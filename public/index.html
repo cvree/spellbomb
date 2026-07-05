@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>SpellBomb — play live with friends</title>
+<style>
+:root{
+  --bg:#120d1d; --panel:#221739; --panel2:#2c1e4a; --line:#3d2b63;
+  --text:#f6efff; --dim:#a291c9;
+  --hot:#ff4d6d; --fuse:#ffb703; --good:#3ddc97; --cool:#7c5cff; --sky:#4cc9f0;
+  --danger:0; --shake:0px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:radial-gradient(1200px 600px at 50% -10%, rgba(124,92,255,.18), transparent 60%),
+    radial-gradient(900px 500px at 50% 115%, rgba(255,77,109,calc(.10 + var(--danger)*.35)), transparent 60%),
+    var(--bg); color:var(--text); min-height:100dvh; overflow-x:hidden;}
+body.shaking{animation:screenshake .12s infinite}
+@keyframes screenshake{0%{transform:translate(0,0)}25%{transform:translate(var(--shake),calc(var(--shake)*-1))}
+  50%{transform:translate(calc(var(--shake)*-1),var(--shake))}75%{transform:translate(var(--shake),var(--shake))}}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001s !important;transition-duration:.001s !important}}
+.screen{display:none;max-width:960px;margin:0 auto;padding:20px 16px 48px;min-height:100dvh}
+.screen.active{display:block}
+button{font:inherit;color:inherit;cursor:pointer;border:none;background:none}
+input,select{font:inherit;color:var(--text)}
+input:focus-visible,button:focus-visible{outline:3px solid var(--sky);outline-offset:2px;border-radius:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:14px 22px;border-radius:14px;
+  font-weight:800;letter-spacing:.03em;background:var(--panel2);border:2px solid var(--line);transition:transform .08s}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:linear-gradient(135deg,var(--hot),#ff7b54);border-color:transparent;color:#fff;box-shadow:0 6px 24px rgba(255,77,109,.35)}
+.btn.good{background:linear-gradient(135deg,#1fae74,var(--good));border-color:transparent;color:#06281a}
+.btn.ghosty{background:#2a2140;border-color:#4a3a75;font-size:.85rem;padding:9px 12px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.home-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80dvh;text-align:center;gap:18px}
+.logo{font-size:clamp(2.4rem,10vw,4.6rem);font-weight:900}
+.logo .l-a{color:var(--fuse)} .logo .l-c{color:var(--hot);text-shadow:0 0 24px rgba(255,77,109,.6)}
+.tagline{color:var(--dim);font-weight:600}
+.home-bomb{font-size:60px;animation:bob 2.4s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-10px) rotate(4deg)}}
+.home-actions{display:flex;flex-direction:column;gap:12px;width:min(360px,90vw)}
+.home-actions .btn{width:100%;font-size:1.05rem}
+.home-actions input{width:100%;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;text-align:center;font-weight:700}
+.divider{color:var(--dim);font-size:.8rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.share-box{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:8px 12px;max-width:92vw}
+.share-box input{flex:1;background:transparent;border:none;font-weight:700;color:var(--fuse)}
+.lobby-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.room-code{font-weight:900;letter-spacing:.2em;background:var(--panel);border:1px dashed var(--line);padding:8px 14px;border-radius:10px;color:var(--fuse)}
+h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);margin-bottom:10px}
+.lobby-grid{display:grid;gap:16px}
+@media(min-width:760px){.lobby-grid{grid-template-columns:1fr 1fr}}
+.lobby-list{display:flex;flex-direction:column;gap:8px}
+.lobby-item{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:700}
+.lobby-item .dot{width:14px;height:14px;border-radius:50%;flex:none}
+.setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.setting:last-child{border-bottom:none}
+.setting label{font-weight:700;font-size:.92rem}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;flex-wrap:wrap}
+.seg button{padding:8px 10px;font-size:.78rem;font-weight:800;color:var(--dim)}
+.seg button.on{background:var(--cool);color:#fff}
+.stepper{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.stepper button{padding:6px 14px;font-size:1.1rem;font-weight:900;color:var(--fuse)}
+.stepper b{min-width:20px;text-align:center}
+.start-bar{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap}
+.start-bar .btn{flex:1;min-width:160px;font-size:1.02rem}
+.hint{color:var(--dim);font-size:.85rem;margin-top:10px}
+.hud{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.hud .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:.78rem;font-weight:800}
+.hud .stat b{color:var(--fuse)}
+.chaos-banner{display:none;text-align:center;font-weight:900;letter-spacing:.08em;color:#120d1d;
+  background:linear-gradient(90deg,var(--fuse),var(--hot));border-radius:12px;padding:8px;margin-bottom:10px;
+  animation:pulse .6s ease-in-out infinite alternate;text-transform:uppercase}
+@keyframes pulse{from{filter:brightness(1)}to{filter:brightness(1.25)}}
+.stage{position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0 4px}
+.bomb-wrap{position:relative;width:160px;height:180px;
+  filter:drop-shadow(0 0 calc(6px + var(--danger)*34px) rgba(255,60,80,calc(.15 + var(--danger)*.75)));
+  animation:wobble .5s ease-in-out infinite;animation-duration:calc(.9s - var(--danger)*.62s)}
+@keyframes wobble{0%,100%{transform:rotate(calc(-2deg - var(--danger)*6deg))}50%{transform:rotate(calc(2deg + var(--danger)*6deg))}}
+.bomb-body{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:132px;height:132px;border-radius:50%;
+  background:radial-gradient(circle at 34% 30%, #5a4a86 0%, #2b2145 42%, #14101f 100%);border:3px solid #0c0817;
+  box-shadow:inset -12px -16px 30px rgba(0,0,0,.6), inset 10px 12px 24px rgba(255,255,255,.06)}
+.bomb-cap{position:absolute;bottom:118px;left:50%;transform:translateX(-50%);width:36px;height:20px;background:#4a3a75;border:3px solid #0c0817;border-radius:8px 8px 4px 4px}
+.spark{position:absolute;font-size:24px;bottom:158px;left:50%;transform:translateX(20px);animation:sparkle .18s linear infinite alternate}
+@keyframes sparkle{from{transform:translateX(20px) scale(.8) rotate(-14deg)}to{transform:translateX(24px) scale(1.2) rotate(16deg)}}
+.bomb-face{position:absolute;bottom:48px;left:50%;transform:translateX(-50%);font-size:28px}
+.fuse-meter{margin-top:6px;font-weight:900;letter-spacing:.1em;font-size:.78rem;color:var(--dim);min-height:1.2em;text-transform:uppercase}
+.fuse-meter.hot{color:var(--hot);animation:pulse .4s infinite alternate}
+.warn-text{position:absolute;top:0;left:50%;transform:translateX(-50%);font-weight:900;color:var(--hot);
+  letter-spacing:.12em;font-size:.85rem;text-shadow:0 0 12px rgba(255,77,109,.8);white-space:nowrap;display:none}
+.boom-flash{position:fixed;inset:0;background:radial-gradient(circle,#fff6d8 0%,#ffb703 25%,#ff4d6d 55%,transparent 75%);opacity:0;pointer-events:none;z-index:50}
+.boom-flash.go{animation:boom .7s ease-out}
+@keyframes boom{0%{opacity:0}12%{opacity:1}100%{opacity:0}}
+.turn-zone{margin:8px auto 14px;max-width:520px;text-align:center}
+.turn-name{font-size:1.2rem;font-weight:900}
+.turn-name .who{color:var(--fuse)}
+.turn-status{color:var(--dim);font-weight:700;font-size:.85rem;min-height:1.2em;margin-bottom:10px}
+.word-hint{font-size:.8rem;color:var(--dim);margin-bottom:8px;min-height:1.1em}
+.answer-row{display:flex;gap:8px}
+.answer-row input{flex:1;background:var(--bg);border:3px solid var(--cool);border-radius:14px;padding:14px 16px;font-size:1.1rem;font-weight:700;text-align:center}
+.answer-row input:disabled{opacity:.5;border-color:var(--line)}
+.timebar{height:10px;background:var(--bg);border-radius:999px;margin-top:10px;overflow:hidden;border:1px solid var(--line)}
+.timebar i{display:block;height:100%;width:100%;border-radius:999px;background:linear-gradient(90deg,var(--good),var(--fuse),var(--hot));transition:width .1s linear}
+.repeat-row{margin-top:10px;display:flex;justify-content:center;gap:8px}
+.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin:6px 0 14px}
+.pcard{position:relative;border-radius:14px;padding:12px 10px 10px;text-align:center;background:var(--panel);border:2px solid var(--line)}
+.pcard .avatar{width:40px;height:40px;border-radius:50%;margin:0 auto 6px;display:flex;align-items:center;justify-content:center;font-weight:900;color:#120d1d}
+.pcard .nm{font-weight:800;font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard .hearts{font-size:.8rem;margin-top:2px}
+.pcard.current{border-color:var(--fuse);transform:scale(1.05);box-shadow:0 0 22px rgba(255,183,3,.35)}
+.pcard.current::after{content:"💣";position:absolute;top:-12px;right:-6px;font-size:20px;animation:bob 1s ease-in-out infinite}
+.pcard.dead{opacity:.5;filter:grayscale(.9)}
+.pcard.ghost .avatar{background:#3a2c5e !important;color:#cbb7f5}
+.pcard.hit{animation:hitflash .5s}
+@keyframes hitflash{0%{background:#5c1630}100%{background:var(--panel)}}
+.feed{max-width:600px;margin:0 auto;display:flex;flex-direction:column-reverse;gap:6px;min-height:100px}
+.feed .msg{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--cool);border-radius:10px;padding:8px 12px;font-size:.86rem;animation:slidein .25s ease-out}
+.feed .msg.good{border-left-color:var(--good)} .feed .msg.bad{border-left-color:var(--hot)}
+.feed .msg.boom{border-left-color:var(--fuse);font-weight:800} .feed .msg.ghost{border-left-color:#8f7bd0;color:#cbb7f5;font-style:italic}
+@keyframes slidein{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ghost-bar{display:none;justify-content:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.ghost-bar .who{width:100%;text-align:center;color:#cbb7f5;font-size:.8rem;font-weight:700}
+.over-wrap{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;padding-top:6dvh}
+.winner{font-size:clamp(1.5rem,7vw,2.4rem);font-weight:900}
+.winner .nm{color:var(--fuse);text-shadow:0 0 20px rgba(255,183,3,.6)}
+.standings{width:min(420px,92vw);display:flex;flex-direction:column;gap:8px}
+.standings .row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-weight:700}
+.standings .row.first{border-color:var(--fuse);box-shadow:0 0 16px rgba(255,183,3,.25)}
+.mute-btn{position:fixed;top:12px;right:12px;z-index:70;width:44px;height:44px;border-radius:50%;background:var(--panel);border:1px solid var(--line);font-size:20px;display:flex;align-items:center;justify-content:center}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:10px 18px;border-radius:12px;font-weight:700;z-index:80;opacity:0;pointer-events:none;transition:opacity .25s}
+.toast.show{opacity:1}
+.fx-layer{position:fixed;inset:0;pointer-events:none;z-index:65;overflow:hidden}
+.fx{position:absolute;font-size:22px;animation:fxfly .9s ease-out forwards}
+@keyframes fxfly{from{transform:translate(0,0) scale(1);opacity:1}to{transform:translate(var(--dx),var(--dy)) scale(1.6) rotate(var(--rot));opacity:0}}
+.combo-pop{position:fixed;left:50%;top:28%;transform:translateX(-50%);font-size:2rem;font-weight:900;color:var(--fuse);text-shadow:0 0 18px rgba(255,183,3,.8);z-index:66;pointer-events:none;animation:comboup .85s ease-out forwards}
+@keyframes comboup{from{opacity:0;transform:translateX(-50%) scale(.6)}30%{opacity:1;transform:translateX(-50%) scale(1.15)}to{opacity:0;transform:translateX(-50%) translateY(-46px) scale(1)}}
+.conn-flag{position:fixed;top:12px;left:12px;z-index:70;font-size:.72rem;font-weight:800;padding:6px 10px;border-radius:8px;background:var(--panel);border:1px solid var(--line);color:var(--dim)}
+.conn-flag.bad{color:var(--hot);border-color:var(--hot)}
+</style>
+</head>
+<body>
+<div class="conn-flag" id="connFlag">connecting…</div>
+<button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
+<div class="boom-flash" id="boomFlash"></div>
+<div class="fx-layer" id="fxLayer"></div>
+<div class="toast" id="toast"></div>
+
+<!-- HOME -->
+<section class="screen active" id="screen-home">
+  <div class="home-wrap">
+    <div class="home-bomb">💣</div>
+    <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
+    <p class="tagline">Spell the word. Pass the bomb. Don't explode.</p>
+    <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
+    <div class="home-actions">
+      <button class="btn primary" id="createBtn">🎉 Create room</button>
+      <div class="divider">— or —</div>
+      <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
+      <button class="btn good" id="joinBtn">🔑 Join room</button>
+    </div>
+    <p class="hint" id="homeHint"></p>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section class="screen" id="screen-lobby">
+  <div class="lobby-head">
+    <h1 style="font-weight:900">💣 Lobby</h1>
+    <div class="room-code" id="roomCode">----</div>
+  </div>
+  <div class="share-box">
+    <span style="font-size:.8rem;color:var(--dim);font-weight:700">SHARE</span>
+    <input id="shareLink" readonly>
+    <button class="btn ghosty" id="copyBtn">Copy</button>
+  </div>
+  <div class="lobby-grid" style="margin-top:14px">
+    <div class="card">
+      <h2>Players</h2>
+      <div class="lobby-list" id="lobbyList"></div>
+      <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
+    </div>
+    <div class="card">
+      <h2>Host settings <span id="notHostNote" class="hint" style="margin:0"></span></h2>
+      <div id="settingsPanel"></div>
+    </div>
+  </div>
+  <div class="start-bar">
+    <button class="btn" id="backHomeBtn">← Leave</button>
+    <button class="btn primary" id="startBtn">🚀 Start game</button>
+  </div>
+</section>
+
+<!-- GAME -->
+<section class="screen" id="screen-game">
+  <div class="hud">
+    <div class="stat">Round <b id="hudRound">1</b></div>
+    <div class="stat">Difficulty <b id="hudTier">Easy</b></div>
+    <div class="stat">Alive <b id="hudAlive">0</b></div>
+  </div>
+  <div class="chaos-banner" id="chaosBanner"></div>
+  <div class="stage">
+    <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
+    <div class="bomb-wrap" id="bombWrap">
+      <div class="spark">✨</div>
+      <div class="bomb-cap"></div>
+      <div class="bomb-body"></div>
+      <div class="bomb-face" id="bombFace">😐</div>
+    </div>
+    <div class="fuse-meter" id="fuseMeter"></div>
+  </div>
+  <div class="turn-zone">
+    <div class="turn-name">🎯 <span class="who" id="turnWho">—</span></div>
+    <div class="turn-status" id="turnStatus">get ready…</div>
+    <div class="word-hint" id="wordHint"></div>
+    <div class="answer-row">
+      <input id="answerInput" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
+      <button class="btn good" id="submitBtn" disabled>GO</button>
+    </div>
+    <div class="timebar"><i id="timeFill"></i></div>
+    <div class="repeat-row"><button class="btn ghosty" id="repeatBtn">🔁 Repeat word</button></div>
+  </div>
+  <div class="ghost-bar" id="ghostBar">
+    <div class="who" id="ghostWho">👻 Ghost powers</div>
+    <button class="btn ghosty" data-g="boo">👻 Boo</button>
+    <button class="btn ghosty" data-g="fake">💥 Fake boom</button>
+    <button class="btn ghosty" data-g="shake">🫨 Rattle bomb</button>
+    <button class="btn ghosty" data-g="emoji">😂 React</button>
+  </div>
+  <div class="players" id="playerCards"></div>
+  <div class="feed" id="feed"></div>
+</section>
+
+<!-- GAME OVER -->
+<section class="screen" id="screen-over">
+  <div class="over-wrap">
+    <div style="font-size:60px">🏆</div>
+    <div class="winner"><span class="nm" id="winnerName">?</span> survived the bomb!</div>
+    <h2>Final standings</h2>
+    <div class="standings" id="standings"></div>
+    <div class="start-bar" style="max-width:420px;width:92vw">
+      <button class="btn primary" id="againBtn">🔁 Play again</button>
+      <button class="btn" id="lobbyBtn">⚙️ Back to lobby</button>
+    </div>
+  </div>
+</section>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const rand = a => a[Math.floor(Math.random()*a.length)];
+const rrange = (a,b) => a + Math.random()*(b-a);
+function showScreen(name){ document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active")); $("screen-"+name).classList.add("active"); }
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
+function escapeHtml(s){ return s; } // server already escapes
+
+/* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
+const AudioFX = (() => {
+  let ctx=null, master=null, muted=false, echo=null;
+  function ensure(){
+    if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
+      master=ctx.createGain(); master.gain.value=.9; master.connect(ctx.destination);
+      echo=ctx.createDelay(1); echo.delayTime.value=.17;
+      const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
+      echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master); }
+    if(ctx.state==="suspended") ctx.resume();
+  }
+  function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false}={}){
+    if(muted) return; ensure();
+    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
+    o.type=type; o.frequency.setValueAtTime(freq,t);
+    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(g); g.connect(master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
+  }
+  function noise(dur,{vol=.5,when=0,lp=null}={}){
+    if(muted) return; ensure();
+    const t=ctx.currentTime+when, len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*(1-i/len);
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const g=ctx.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    let node=src; if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); node=f; }
+    node.connect(g).connect(master); src.start(t);
+  }
+  return {
+    ensure,
+    tick(d){ tone(700+d*900,.04,{type:"square",vol:.10+d*.12}); },
+    heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
+    correct(streak=1){ const s=Math.min(streak,8), base=1+(s-1)*.06;
+      [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.26,when:i*.055,wet:true}));
+      tone(1568*base,.32,{type:"sine",vol:.15,when:.26,wet:true}); noise(.14,{vol:.08,lp:7000,when:.04});
+      if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.13,when:.32+i*.05,wet:true}));
+      if(s>=5) tone(2637*base,.4,{type:"sine",vol:.1,when:.5,wet:true}); },
+    wrong(){ tone(220,.3,{type:"sawtooth",vol:.28,slide:95}); tone(160,.45,{type:"square",vol:.16,slide:60,when:.08}); },
+    crack(){ noise(.12,{vol:.35,lp:1800}); tone(180,.15,{type:"square",vol:.2,slide:80}); },
+    explosion(){ noise(.9,{vol:.85,lp:800}); tone(65,.9,{type:"sine",vol:.7,slide:30});
+      tone(38,1.2,{type:"triangle",vol:.45,slide:24,when:.05}); noise(.4,{vol:.3,lp:4000,when:.08}); },
+    roundStart(){ [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.2,when:i*.09,wet:true})); },
+    whoosh(){ noise(.3,{vol:.22,lp:2500}); tone(280,.28,{type:"sine",vol:.12,slide:900}); },
+    duel(){ [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.22,when:i*.2})); },
+    spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
+    pop(){ tone(520,.05,{type:"triangle",vol:.14}); tone(780,.06,{type:"sine",vol:.09,when:.02}); },
+    key(m=1){ tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.11}); },
+    setMuted(m){ muted=m; }
+  };
+})();
+let MUTED=false;
+$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED);
+  if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
+document.addEventListener("click",e=>{ if(e.target.closest("button")) AudioFX.pop(); },true);
+document.addEventListener("keydown",e=>{
+  const el=e.target;
+  if(el.tagName==="INPUT"&&el.type==="text"){
+    if(e.key==="Backspace") AudioFX.key(.7);
+    else if(e.key==="Enter") AudioFX.key(1.4);
+    else if(e.key.length===1) AudioFX.key(1+Math.min(14,el.value.length)*.035);
+  }
+},true);
+function speak(word,{volume=1,robot=false}={}){
+  if(MUTED||!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(word);
+  u.rate = robot?0.75:0.85; u.volume=volume; u.pitch = robot?0.1:1;
+  speechSynthesis.speak(u);
+}
+function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"]){
+  const layer=$("fxLayer"), b=$("bombWrap"), r=b.getBoundingClientRect();
+  const cx=r.left+r.width/2, cy=r.top+r.height/2;
+  for(let i=0;i<n;i++){ const s=document.createElement("span"); s.className="fx"; s.textContent=rand(ems);
+    s.style.left=cx+"px"; s.style.top=cy+"px";
+    s.style.setProperty("--dx",rrange(-150,150)+"px"); s.style.setProperty("--dy",rrange(-190,40)+"px");
+    s.style.setProperty("--rot",rrange(-180,180)+"deg"); layer.appendChild(s); setTimeout(()=>s.remove(),950); }
+}
+function comboPop(n){ const d=document.createElement("div"); d.className="combo-pop"; d.textContent=`🔥 COMBO x${n}`;
+  document.body.appendChild(d); setTimeout(()=>d.remove(),900); }
+
+/* ---------------- socket + state ---------------- */
+const socket = io();
+let ME=null, ROOM=null, IS_HOST=false;
+let deadline=null, isEveryoneTurn=false, myTurn=false;
+
+socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); });
+socket.on("disconnect", ()=>{ $("connFlag").textContent="🔴 reconnecting…"; $("connFlag").classList.add("bad"); });
+socket.on("error_msg", msg=>toast(msg));
+
+/* ---- home ---- */
+const params=new URLSearchParams(location.search);
+if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
+$("createBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  socket.emit("create_room",{name});
+});
+$("joinBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
+  socket.emit("join_room",{code,name});
+});
+socket.on("joined", ({code,you})=>{
+  ME=you; $("roomCode").textContent=code;
+  const link=`${location.origin}${location.pathname}?room=${code}`;
+  $("shareLink").value=link;
+  history.replaceState(null,"",`?room=${code}`);
+  showScreen("lobby");
+});
+$("copyBtn").addEventListener("click",()=>{
+  navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
+});
+$("backHomeBtn").addEventListener("click",()=>location.reload());
+
+/* ---- lobby / settings ---- */
+const SETTING_DEFS = [
+  {key:"hearts", label:"Hearts", type:"stepper", min:1, max:5},
+  {key:"turnStyle", label:"Turn style", type:"seg", opts:[["passed","Passed Bomb"],["everyone","Everyone Spells"],["hotseat","Hot Seat"]]},
+  {key:"wrongRule", label:"Wrong answer", type:"seg", opts:[["stay","Stay on player"],["pass","Pass anyway"]]},
+  {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
+  {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
+  {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
+  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["meme","Meme"],["school","School"],["medical","Medical"]]},
+  {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
+];
+function renderSettings(settings){
+  $("settingsPanel").innerHTML = SETTING_DEFS.map(def=>{
+    let ctrl="";
+    if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1">＋</button></div>`;
+    else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
+    return `<div class="setting"><label>${def.label}</label>${ctrl}</div>`;
+  }).join("");
+  if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
+  $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
+    const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
+    const v=Math.min(def.max,Math.max(def.min,settings[def.key]+ +b.dataset.d));
+    socket.emit("update_settings",{[def.key]:v});
+  }));
+  $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
+    const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
+    socket.emit("update_settings",{[key]:v});
+  }));
+}
+$("startBtn").addEventListener("click",()=>socket.emit("start_game"));
+
+let lastPlayersForCards=[];
+socket.on("room_update", state=>{
+  ROOM=state; IS_HOST = state.hostId===ME;
+  $("roomCode").textContent=state.code;
+  $("startBtn").style.display = IS_HOST ? "" : "none";
+  $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
+  $("lobbyList").innerHTML = state.players.map(p=>`
+    <div class="lobby-item"><span class="dot" style="background:${p.color}"></span>${p.name}
+      ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
+      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
+  renderSettings(state.settings);
+  lastPlayersForCards=state.players;
+  renderPlayers(state);
+  updateHUD(state);
+  if(state.running && document.querySelector(".screen.active").id==="screen-lobby") showScreen("game");
+  if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
+});
+
+/* ---- feed ---- */
+function feed(text,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=text;
+  const f=$("feed"); f.prepend(d); while(f.children.length>7) f.removeChild(f.lastChild); }
+socket.on("feed", ({text,cls})=>feed(text,cls));
+
+/* ---- player cards ---- */
+function renderPlayers(state){
+  $("playerCards").innerHTML=state.players.map(p=>`
+    <div class="pcard ${p.id===state.holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""}" id="pc-${p.id}">
+      <div class="avatar" style="background:${p.color}">${p.ghost?"👻":p.name[0].toUpperCase()}</div>
+      <div class="nm">${p.name}${p.id===ME?" (you)":""}</div>
+      <div class="hearts">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
+    </div>`).join("");
+  const ghosts=state.players.filter(p=>p.ghost);
+  $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
+}
+function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
+function updateHUD(state){ $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
+  $("hudAlive").textContent=state.players.filter(p=>p.alive).length; }
+
+/* ---- turn / typing ---- */
+socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime})=>{
+  isEveryoneTurn=false; myTurn = playerId===ME;
+  $("turnWho").textContent = myTurn ? "YOUR TURN" : `${name}'s turn`;
+  $("turnStatus").textContent = myTurn ? "listen carefully…" : "waiting on them…";
+  $("wordHint").textContent = `${tier} word · ${wordLength} letters`;
+  $("answerInput").value=""; $("answerInput").disabled=true; $("submitBtn").disabled=true;
+  $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
+  $("repeatBtn").disabled = !myTurn;
+  $("timeFill").style.width="100%";
+});
+socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
+socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
+socket.on("speak_word", ({word,volume,robot})=>speak(word,{volume,robot}));
+socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
+  deadline=dl; isEveryoneTurn=!!everyone;
+  if(everyone){ myTurn = ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
+    $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
+    $("repeatBtn").disabled=true; }
+  else { $("turnStatus").textContent = myTurn ? rand(["locked in","dictionary mode","focused","cooking"]) : "waiting on them…"; }
+  $("answerInput").disabled = !myTurn; $("submitBtn").disabled = !myTurn;
+  if(myTurn) $("answerInput").focus();
+});
+socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; });
+socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
+  $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+});
+socket.on("es_reveal", ({word,results})=>{
+  feed(`📣 The word was "${word}"`,"boom");
+  results.forEach(r=>flashCard && null);
+});
+
+function submitAnswer(){
+  const v=$("answerInput").value.trim(); if(!v) return;
+  socket.emit("submit_answer",{text:v});
+  $("answerInput").disabled=true; $("submitBtn").disabled=true;
+}
+$("submitBtn").addEventListener("click",submitAnswer);
+$("answerInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitAnswer(); });
+$("repeatBtn").addEventListener("click",()=>socket.emit("request_repeat"));
+
+/* ---- fuse / bomb pressure ---- */
+socket.on("fuse", ({frac,seconds,label,warn})=>{
+  document.body.style.setProperty("--danger",frac.toFixed(3));
+  $("bombFace").textContent = frac<.4?"😐":frac<.7?"😬":frac<.9?"😱":"🤯";
+  const fm=$("fuseMeter");
+  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",frac>.7); }
+  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",frac>.7); }
+  else fm.textContent="";
+  if(frac>.02) AudioFX.tick(frac);
+  if(frac>.7 && Math.random()<.5) AudioFX.heartbeat();
+  if(frac>.85){ document.body.classList.add("shaking"); document.body.style.setProperty("--shake",(1+(frac-.85)*20).toFixed(1)+"px");
+    if(warn){ $("warnText").textContent=warn; $("warnText").style.display="block"; } }
+  else { document.body.classList.remove("shaking"); $("warnText").style.display="none"; }
+});
+socket.on("boom", ()=>{
+  $("boomFlash").classList.remove("go"); void $("boomFlash").offsetWidth; $("boomFlash").classList.add("go");
+  document.body.classList.add("shaking"); document.body.style.setProperty("--shake","6px");
+  setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },600);
+});
+socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s"; setTimeout(()=>w.style.animationDuration="",1200); });
+
+/* ---- sfx dispatcher + streak juice ---- */
+let myStreak=0;
+socket.on("sfx", ({name,streak})=>{
+  if(name==="correct"){ AudioFX.correct(streak||1); AudioFX.whoosh(); burstFX(8+Math.min((streak||1)*2,12));
+    if((streak||1)>=3) comboPop(streak); }
+  else if(AudioFX[name]) AudioFX[name]();
+});
+socket.on("hit", ({playerId,hearts})=>flashCard(playerId));
+
+/* ---- countdown bar (client-side render of server deadline; server is authoritative for the real timeout) ---- */
+function loop(){
+  if(deadline && document.querySelector(".screen.active").id==="screen-game"){
+    const left = deadline - Date.now();
+    const total = window._turnTimeMs || 8000;
+    $("timeFill").style.width = Math.max(0,Math.min(100,(left/total)*100))+"%";
+  }
+  requestAnimationFrame(loop);
+}
+socket.on("turn_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
+socket.on("es_round_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
+requestAnimationFrame(loop);
+
+/* ---- ghost powers ---- */
+$("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
+  socket.emit("ghost_power",{type:b.dataset.g}); });
+
+/* ---- game over ---- */
+socket.on("game_over", ({winnerName,standings})=>{
+  $("winnerName").textContent=winnerName;
+  $("standings").innerHTML=standings.map((p,i)=>`
+    <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
+    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${p.name}</div>`).join("");
+  AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
+  setTimeout(()=>showScreen("over"),800);
+});
+$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
+$("lobbyBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
+
+if(window.speechSynthesis) speechSynthesis.getVoices();
+</script>
+</body>
+</html>

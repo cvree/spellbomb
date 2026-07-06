@@ -64,8 +64,9 @@ const GROWTH = { slow: 8, normal: 5, fast: 3, evil: 2 };
 const CHAOS_CHANCE = { off: 0, low: .12, normal: .25, high: .45 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
 
-const GRACE_MS = 3000;      // <-- pass grace: bomb can never explode within 3s of landing on someone
-const TICK_MS = 150;        // server heartbeat for fuse pressure broadcasts
+const MIN_TURN_MS = 3000;   // <-- fairness floor: no player can ever get less than this to answer
+const TIMER_STEP_MS = 350;  // <-- how much the timer shrinks per successful pass this round
+const TICK_MS = 150;        // server heartbeat for bomb-timer broadcasts
 
 const rand = a => a[Math.floor(Math.random() * a.length)];
 const rrange = (a, b) => a + Math.random() * (b - a);
@@ -81,9 +82,8 @@ function newRoom(code) {
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", wrongRule: "stay", bombTimer: "mostly",
       growth: "normal", chaos: "normal", category: "normal", ghosts: true },
-    running: false, round: 1, tier: 0, passes: 0, holder: -1,
-    fuseStart: 0, fuseEnd: 0, fuseSpeed: 1,
-    turn: null,             // {playerId,words,wordIdx,deadline,started,repeatUsed,chaos}
+    running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
+    turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
     es: null,               // Everyone Spells round: {word,answers:Map,deadline}
     eliminationOrder: [],
     duelAnnounced: false,
@@ -114,13 +114,14 @@ function nextAlive(room, fromId) {
 }
 function playerById(room, id) { return room.players.find(p => p.id === id); }
 
-/* ---------------- fuse ---------------- */
-function newFuse(room) {
-  const dur = rrange(26, 44) * (1 - room.tier * 0.14) * 1000;
-  room.fuseStart = now(); room.fuseEnd = now() + dur; room.fuseSpeed = 1;
-}
-function extendForGrace(room) {
-  if (room.fuseEnd - now() < GRACE_MS) room.fuseEnd = now() + GRACE_MS; // <-- the actual grace mechanic
+/* ---------------- turn timer ----------------
+   One timer per turn drives the explosion. It starts at the tier's base
+   time and shrinks a little with each successful pass THIS round to ramp
+   pressure, but is always clamped to MIN_TURN_MS so nobody ever gets an
+   unfairly short (or zero) window to answer. */
+function computeTurnMs(room) {
+  const base = TIER_TIME[room.tier] * 1000;
+  return Math.max(MIN_TURN_MS, base - room.roundPasses * TIMER_STEP_MS);
 }
 
 /* ---------------- word pool ---------------- */
@@ -142,24 +143,24 @@ function levelUp(room, reason) {
 /* =====================================================================
    TURN FLOW (Passed Bomb + Hot Seat share this; Everyone Spells is separate)
    ===================================================================== */
-function startTurn(room, playerId) {
+function startTurn(room, playerId, turnMsOverride) {
   if (!room.running) return;
   const p = playerById(room, playerId);
   if (!p || !p.alive) return;
   room.holder = playerId;
-  extendForGrace(room);                          // <-- grace applied the moment the bomb lands
   const chaos = maybeChaos(room);
+  let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room);
+  if (chaos && chaos.id === "speed") totalMs = Math.max(MIN_TURN_MS, Math.round(totalMs * 0.6));
   room.turn = {
     playerId, words: pickWords(room, chaos && chaos.id === "double" ? 2 : 1), wordIdx: 0,
-    deadline: null, started: false, repeatUsed: false, chaos: chaos ? chaos.id : null
+    totalMs, deadline: null, started: false, repeatUsed: false, chaos: chaos ? chaos.id : null
   };
-  if (chaos && chaos.id === "speed") room.fuseSpeed = 1.9;
 
   broadcastRoom(room);
   io.to(room.code).emit("turn_start", {
     playerId, name: p.name, wordLength: room.turn.words[0].length,
     tier: TIERS[room.tier], round: room.round, chaos: chaos ? chaos.label : null,
-    turnTime: TIER_TIME[room.tier]
+    turnTime: totalMs / 1000
   });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
 
@@ -177,7 +178,7 @@ function speakToHolder(room) {
   io.to(t.playerId).emit("speak_word", { word, volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
-  t.deadline = now() + TIER_TIME[room.tier] * 1000;
+  t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
   io.to(room.code).emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
 }
 
@@ -189,7 +190,7 @@ function submitAnswer(room, socketId, guess) {
   guess = (guess || "").trim().toLowerCase();
 
   if (guess === word.toLowerCase()) {
-    if (t.wordIdx < t.words.length - 1) {          // double-word chaos
+    if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
       t.wordIdx++; t.started = false;
       io.to(room.code).emit("feed", { text: `✅ ${p.name} nailed word 1… one more!`, cls: "good" });
       io.to(room.code).emit("sfx", { name: "correct", streak: 1 });
@@ -199,13 +200,12 @@ function submitAnswer(room, socketId, guess) {
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
     sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
-    room.passes++;
-    if (room.passes % GROWTH[room.settings.growth] === 0) levelUp(room, "The words are getting harder…");
     endTurn(room);
-    passBomb(room);
+    passBombCorrect(room);                          // correct spell: pass on, no explosion, timer ramps up
   } else {
-    p.streak = 0;
-    failTurn(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${rand(ROASTS)}`);
+    p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
+    io.to(room.code).emit("sfx", { name: "wrong" });
+    explodeBomb(room, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${rand(ROASTS)}`);
   }
 }
 
@@ -213,31 +213,40 @@ function timeoutTurn(room) {
   const t = room.turn; if (!t) return;
   const p = playerById(room, t.playerId);
   p.streak = 0;
-  failTurn(room, p, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${t.words[t.wordIdx]}". ${rand(ROASTS)}`);
-}
-
-function failTurn(room, p, msg) {
-  io.to(room.code).emit("sfx", { name: "wrong" });
-  loseHeart(room, p, msg);
-  endTurn(room);
-  if (!room.running) return;
-  if (!p.alive) { passBomb(room); return; }
-  if (room.settings.wrongRule === "pass") { passBomb(room); return; }
-  setTimeout(() => startTurn(room, p.id), 1000);   // bomb stays — new word, same victim
+  explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${t.words[t.wordIdx]}". ${rand(ROASTS)}`);
 }
 
 function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); }
 
-function passBomb(room) {
-  if (!room.running) return;
-  let next;
+/* pick who the bomb goes to next, per turn style (Passed Bomb / Hot Seat) */
+function pickNextHolder(room) {
   if (room.settings.turnStyle === "hotseat") {
     const alive = alivePlayers(room);
     const pool = alive.length > 1 ? alive.filter(p => p.id !== room.holder) : alive;
-    next = rand(pool).id;
+    const next = rand(pool).id;
     sys(room, `🎲 The bomb spins… and picks ${playerById(room, next).name}!`, "boom");
-  } else next = nextAlive(room, room.holder);
-  setTimeout(() => startTurn(room, next), 700);
+    return next;
+  }
+  return nextAlive(room, room.holder);
+}
+
+/* generic pass with no pressure change — used when a turn is aborted (e.g. holder disconnects) */
+function passBomb(room) {
+  if (!room.running) return;
+  io.to(room.code).emit("typing_close");
+  const next = pickNextHolder(room);
+  setTimeout(() => startTurn(room, next, computeTurnMs(room)), 700);
+}
+
+/* successful spell: ramp pressure for THIS round, then pass with the new (shorter, floor-clamped) timer */
+function passBombCorrect(room) {
+  room.passes++;
+  room.roundPasses++;                                             // <-- shrinks next timer via computeTurnMs
+  if (room.passes % GROWTH[room.settings.growth] === 0) levelUp(room, "The words are getting harder…");
+  if (!room.running) return;
+  const next = pickNextHolder(room);
+  const turnMs = computeTurnMs(room);                              // never below MIN_TURN_MS
+  setTimeout(() => startTurn(room, next, turnMs), 700);
 }
 
 /* ---------------- hearts / elimination / explosion ---------------- */
@@ -256,23 +265,26 @@ function loseHeart(room, p, msg) {
   if (alive.length === 2 && !room.duelAnnounced) { room.duelAnnounced = true; io.to(room.code).emit("sfx", { name: "duel" }); sys(room, "⚔️ FINAL DUEL — two spellers remain!", "boom"); }
 }
 
-function explodeBomb(room) {
-  if (!room.running) return;
-  const p = playerById(room, room.holder);
-  endTurn(room); room.turn = null;
+function explodeBomb(room, message) {
+  if (!room.running || !room.turn) return;       // <-- guard: already exploded / turn already resolved
+  const holderId = room.turn.playerId;
+  const p = playerById(room, holderId);
+  room.turn = null;                              // clear FIRST so no other path can fire a second explosion
+  io.to(room.code).emit("typing_close");
   io.to(room.code).emit("sfx", { name: "explosion" });
   io.to(room.code).emit("boom");
-  room.round++;
+  if (message) sys(room, message, "bad");
   sys(room, `💥 KABOOM! The bomb exploded in ${p.name}'s hands!`, "boom");
-  loseHeart(room, p, null);
-  if (!room.running) return;
+  loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
+  if (!room.running) return;                     // game may have just ended (elimination/winner)
+  room.round++;
+  room.roundPasses = 0;                          // fresh round: timer pressure resets to base
   levelUp(room, "Explosions make it angrier.");
-  newFuse(room);
   const alive = alivePlayers(room);
   const nextP = rand(alive);
   sys(room, `💣 Round ${room.round}! The bomb lands on ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
-  setTimeout(() => startTurn(room, nextP.id), 1200);
+  setTimeout(() => startTurn(room, nextP.id, computeTurnMs(room)), 1200);
 }
 
 function gameOver(room) {
@@ -325,23 +337,23 @@ function resolveEveryoneRound(room) {
   setTimeout(() => startEveryoneRound(room), 2600);
 }
 
-/* ---------------- server tick: fuse pressure + timeouts ---------------- */
+/* ---------------- server tick: bomb-timer pressure + the one explosion trigger ---------------- */
 function startTicker(room) {
   stopTicker(room);
   room.tickHandle = setInterval(() => {
     if (!room.running) return;
-    if (room.settings.turnStyle !== "everyone" && room.fuseEnd) {
-      if (room.fuseSpeed > 1) room.fuseEnd -= (room.fuseSpeed - 1) * TICK_MS;
-      const frac = Math.min(1, (now() - room.fuseStart) / (room.fuseEnd - room.fuseStart));
+    const t = room.turn;
+    if (room.settings.turnStyle !== "everyone" && t && t.started && t.deadline) {
+      const elapsed = t.totalMs - (t.deadline - now());
+      const frac = Math.max(0, Math.min(1, elapsed / t.totalMs));
       io.to(room.code).emit("fuse", {
         frac,
-        seconds: room.settings.bombTimer === "visible" ? Math.max(0, (room.fuseEnd - now()) / 1000) : null,
+        seconds: room.settings.bombTimer === "visible" ? Math.max(0, (t.deadline - now()) / 1000) : null,
         label: room.settings.bombTimer === "mostly" ? (frac < .4 ? "stable" : frac < .7 ? "warm" : frac < .9 ? "HOT" : "CRITICAL") : null,
         warn: frac > .85 ? rand(WARNINGS) : null
       });
-      if (now() >= room.fuseEnd) explodeBomb(room);
+      if (now() >= t.deadline) timeoutTurn(room);  // <-- the ONLY place a timeout-explosion is triggered
     }
-    if (room.turn && room.turn.started && now() >= room.turn.deadline) timeoutTurn(room);
   }, TICK_MS);
 }
 function stopTicker(room) { if (room.tickHandle) clearInterval(room.tickHandle); room.tickHandle = null; }
@@ -393,7 +405,7 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     if (room.players.length < 1) return;
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; });
-    room.running = true; room.round = 1; room.passes = 0; room.eliminationOrder = []; room.duelAnnounced = false;
+    room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.eliminationOrder = []; room.duelAnnounced = false;
     room.tier = room.settings.growth === "evil" ? 1 : 0;
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
@@ -405,9 +417,8 @@ io.on("connection", socket => {
       const first = rand(alivePlayers(room)).id;
       if (room.settings.turnStyle === "hotseat") sys(room, "🎲 HOT SEAT — the bomb picks a random victim every time.", "boom");
       sys(room, `💣 Round 1! The bomb lands on ${playerById(room, first).name}…`, "boom");
-      newFuse(room);
       broadcastRoom(room);
-      setTimeout(() => startTurn(room, first), 900);
+      setTimeout(() => startTurn(room, first, computeTurnMs(room)), 900);
     }
   });
 

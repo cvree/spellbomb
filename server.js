@@ -80,7 +80,7 @@ function newRoom(code) {
   return {
     code, hostId: null,
     players: [],           // {id,name,color,hearts,alive,ghost}
-    settings: { hearts: 3, turnStyle: "passed", wrongRule: "stay", bombTimer: "mostly",
+    settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", chaos: "normal", category: "normal", ghosts: true },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
@@ -102,6 +102,16 @@ function pub(room) {
 }
 function broadcastRoom(room) { io.to(room.code).emit("room_update", pub(room)); }
 function sys(room, text, cls) { io.to(room.code).emit("feed", { text, cls }); }
+function sanitizePreviewText(text) {
+  return String(text || "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 24);
+}
+function clearTypingPreview(room) {
+  io.to(room.code).emit("typing_preview", { playerId: null, name: "", text: "" });
+}
 function alivePlayers(room) { return room.players.filter(p => p.alive); }
 function nextAlive(room, fromId) {
   const ids = room.players.map(p => p.id);
@@ -156,6 +166,7 @@ function startTurn(room, playerId, turnMsOverride) {
     totalMs, deadline: null, started: false, repeatUsed: false, chaos: chaos ? chaos.id : null
   };
 
+  clearTypingPreview(room);
   broadcastRoom(room);
   io.to(room.code).emit("turn_start", {
     playerId, name: p.name, wordLength: room.turn.words[0].length,
@@ -198,12 +209,17 @@ function submitAnswer(room, socketId, guess) {
       return;
     }
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
+    io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
     sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
     endTurn(room);
     passBombCorrect(room);                          // correct spell: pass on, no explosion, timer ramps up
   } else {
     p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
+    t.started = false;
+    clearTypingPreview(room);
+    io.to(room.code).emit("turn_result", { type: "wrong", playerId: p.id });
+    io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
     io.to(room.code).emit("sfx", { name: "wrong" });
     explodeBomb(room, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${rand(ROASTS)}`);
   }
@@ -213,10 +229,14 @@ function timeoutTurn(room) {
   const t = room.turn; if (!t) return;
   const p = playerById(room, t.playerId);
   p.streak = 0;
+  t.started = false;
+  clearTypingPreview(room);
+  io.to(room.code).emit("turn_result", { type: "timeout", playerId: p.id });
+  io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
   explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${t.words[t.wordIdx]}". ${rand(ROASTS)}`);
 }
 
-function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); }
+function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); clearTypingPreview(room); }
 
 /* pick who the bomb goes to next, per turn style (Passed Bomb / Hot Seat) */
 function pickNextHolder(room) {
@@ -234,6 +254,7 @@ function pickNextHolder(room) {
 function passBomb(room) {
   if (!room.running) return;
   io.to(room.code).emit("typing_close");
+  clearTypingPreview(room);
   const next = pickNextHolder(room);
   setTimeout(() => startTurn(room, next, computeTurnMs(room)), 700);
 }
@@ -271,8 +292,9 @@ function explodeBomb(room, message) {
   const p = playerById(room, holderId);
   room.turn = null;                              // clear FIRST so no other path can fire a second explosion
   io.to(room.code).emit("typing_close");
+  clearTypingPreview(room);
   io.to(room.code).emit("sfx", { name: "explosion" });
-  io.to(room.code).emit("boom");
+  io.to(room.code).emit("boom", { playerId: holderId });
   if (message) sys(room, message, "bad");
   sys(room, `💥 KABOOM! The bomb exploded in ${p.name}'s hands!`, "boom");
   loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
@@ -302,6 +324,7 @@ function gameOver(room) {
    ===================================================================== */
 function startEveryoneRound(room) {
   if (!room.running) return;
+  clearTypingPreview(room);
   const chaos = maybeChaos(room);
   const word = pickWords(room, 1)[0];
   room.es = { word, answers: new Map(), deadline: now() + TIER_TIME[room.tier] * 1000, chaos: chaos ? chaos.id : null };
@@ -426,6 +449,14 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
     if (room.settings.turnStyle === "everyone") esSubmit(room, socket.id, text);
     else submitAnswer(room, socket.id, text);
+  });
+
+  socket.on("typing_preview", ({ text }) => {
+    const room = rooms.get(roomCodeRef); const t = room && room.turn;
+    if (!room || !room.running || !t || t.playerId !== socket.id || !t.started) return;
+    const p = playerById(room, socket.id); if (!p || !p.alive) return;
+    const clean = sanitizePreviewText(text);
+    io.to(room.code).emit("typing_preview", { playerId: socket.id, name: p.name, text: clean });
   });
 
   socket.on("request_repeat", () => {

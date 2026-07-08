@@ -667,6 +667,16 @@ body.spectating .stream-banner.show{
   .pass-arrow-svg line{stroke-width:10}
 }
 
+
+/* Final timer-display rule: desktop uses only the bar; mobile uses only the ring. */
+@media (min-width:721px){
+  .fuse-ring{display:none !important;visibility:hidden !important;opacity:0 !important;}
+  .arena-timebar{display:block !important;visibility:visible !important;}
+}
+@media (max-width:720px){
+  .fuse-ring{display:block !important;visibility:visible !important;opacity:1 !important;}
+  .arena-timebar{display:none !important;visibility:hidden !important;}
+}
 </style>
 </head>
 <body>
@@ -1311,22 +1321,23 @@ $("repeatBtn").addEventListener("click",()=>socket.emit("request_repeat"));
 
 /* ---- fuse / bomb pressure ---- */
 socket.on("fuse", ({frac,seconds,label,warn})=>{
+  const f=Math.max(0,Math.min(1,Number(frac)||0));
   turnTimerActive=true;
-  lastFuseFrac=frac;
-  document.body.style.setProperty("--danger",frac.toFixed(3));
-  $("bombFace").textContent = frac<.4?"😐":frac<.7?"😬":frac<.9?"😱":"🤯";
-  const remaining=1-Math.max(0,Math.min(1,frac));
+  lastFuseFrac=f;
+  document.body.style.setProperty("--danger",f.toFixed(3));
+  $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
+  const remaining=1-f;
   setTimerFill(remaining);
   const fm=$("fuseMeter");
-  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",frac>.7); }
-  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",frac>.7); }
-  else fm.textContent=frac>.7 ? "fuse: LOW" : "";
-  const panic=frac>.7;
+  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",f>.7); }
+  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",f>.7); }
+  else fm.textContent=f>.7 ? "fuse: LOW" : "";
+  const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
   setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
-  const tickGap = frac>.88 ? 170 : frac>.7 ? 260 : frac>.35 ? 420 : 620;
+  const tickGap = f>.88 ? 170 : f>.7 ? 260 : f>.35 ? 420 : 620;
   const tNow=performance.now();
-  if(frac>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(frac); socket._lastTickAt=tNow; }
+  if(f>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(f); socket._lastTickAt=tNow; }
   if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
   if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
   else { $("warnText").style.display="none"; }
@@ -1376,18 +1387,14 @@ socket.on("hit", ({playerId,hearts})=>{ flashCard(playerId); heartLossFx(playerI
    not local Date.now() guesses. Everyone Spells has no fuse broadcasts, so it
    still uses the local deadline only for that separate mode. */
 function loop(){
-  if(deadline && document.querySelector(".screen.active").id==="screen-game"){
+  // Normal Passed Bomb / Hot Seat timer visuals are updated ONLY by
+  // server fuse events. This avoids the bar drifting from the actual
+  // authoritative explosion deadline. Everyone Spells is separate and
+  // still uses its local deadline because it does not receive fuse ticks.
+  if(deadline && isEveryoneTurn && document.querySelector(".screen.active").id==="screen-game"){
     const left = deadline - Date.now();
     const total = window._turnTimeMs || 8000;
-    const localRemaining=Math.max(0,Math.min(1,left/total));
-    if(isEveryoneTurn){
-      setTimerFill(localRemaining);
-    } else if(turnTimerActive){
-      // Start moving immediately when typing opens, but never show more time
-      // than the latest authoritative server fuse allows.
-      const serverRemaining=1-Math.max(0,Math.min(1,lastFuseFrac||0));
-      setTimerFill(Math.min(localRemaining,serverRemaining));
-    }
+    setTimerFill(Math.max(0,Math.min(1,left/total)));
   }
   requestAnimationFrame(loop);
 }

@@ -627,11 +627,54 @@ body.spectating .stream-banner.show{
   .clip-card.compact .clip-title{font-size:1.75rem}
 }
 
+
+
+/* ================= focused timer/arrow/audio patch ================= */
+.audio-control{position:fixed;top:12px;right:12px;z-index:82;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
+.audio-control .mute-btn{position:static;width:38px;height:38px;border-radius:50%;font-size:18px;background:#120a22;border:1px solid rgba(180,130,255,.45);flex:none}
+.volume-wrap{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.72);font-size:.62rem;font-weight:1000;letter-spacing:.09em;user-select:none}
+.volume-wrap input[type="range"]{width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
+.volume-wrap input[type="range"]::-webkit-slider-runnable-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
+.volume-wrap input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-5.5px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
+.volume-wrap input[type="range"]::-moz-range-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
+.volume-wrap input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
+
+/* Desktop: no green timer ring behind the bomb. Desktop uses the bar/wick. */
+.fuse-ring{display:none !important;position:absolute;inset:-8px;width:190px;height:190px;z-index:0;overflow:visible;transform:rotate(-90deg);pointer-events:none}
+.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.08)}.fuse-ring-arc{stroke:#3ddc97;stroke-linecap:round;stroke-dasharray:515.22;stroke-dashoffset:0;transition:stroke-dashoffset .08s linear, stroke .12s linear;filter:drop-shadow(0 0 7px rgba(61,220,151,.45))}
+.bomb-wrap.panic .fuse-ring-arc{stroke:#ff4d6d;filter:drop-shadow(0 0 11px rgba(255,77,109,.9))}
+
+/* SVG arrow is used instead of the older CSS arrow so it points correctly at any size. */
+.pass-arrow{display:none !important}
+.pass-arrow-svg{position:absolute;inset:0;width:100%;height:100%;z-index:8;overflow:visible;pointer-events:none;opacity:0;transition:opacity .16s ease-out;filter:drop-shadow(0 0 16px rgba(255,183,3,.76))}
+.pass-arrow-svg.show{opacity:1}
+.pass-arrow-svg line{stroke:url(#arrowGradient);stroke:#ffb703;stroke-width:14;stroke-linecap:round;marker-end:url(#arrowHead);filter:drop-shadow(0 0 8px rgba(255,183,3,.85));transition:x1 .22s ease-out,y1 .22s ease-out,x2 .22s ease-out,y2 .22s ease-out}
+.pass-arrow-head{fill:#ff4d6d;filter:drop-shadow(0 0 10px rgba(255,77,109,.9))}
+
+/* Make the desktop bar the authoritative visible timer. */
+.arena-timebar{display:block !important;width:min(260px,48vw);height:15px;background:#05020b;border:1px solid rgba(255,255,255,.18)}
+.arena-timebar i{width:100%;transition:width .045s linear !important}
+
+@media(max-width:720px){
+  .audio-control{top:9px;right:9px;padding:6px 7px;gap:6px}
+  .audio-control .mute-btn{width:34px;height:34px;font-size:16px}
+  .volume-wrap span{display:none}
+  .volume-wrap input[type="range"]{width:82px}
+  /* Mobile uses the ring as the compact timer indicator. Hide the bar to save space. */
+  .fuse-ring{display:block !important;left:50%;top:50%;inset:auto;width:154px;height:154px;transform:translate(-50%,-50%) rotate(-90deg)}
+  .arena-timebar{display:none !important}
+  .bomb-fuse{display:none !important}
+  .pass-arrow-svg line{stroke-width:10}
+}
+
 </style>
 </head>
 <body>
 <div class="conn-flag" id="connFlag">connecting…</div>
-<button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
+<div class="audio-control" id="audioControl" aria-label="Audio controls">
+  <button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
+  <label class="volume-wrap" for="volumeSlider"><span>VOL</span><input id="volumeSlider" type="range" min="0" max="1.35" step="0.05" value="1.15" aria-label="Volume"></label>
+</div>
 <div class="boom-flash" id="boomFlash"></div>
 <div class="fx-layer" id="fxLayer"></div>
 <div class="toast" id="toast"></div>
@@ -702,6 +745,14 @@ body.spectating .stream-banner.show{
   <div class="stage" id="stage">
     <div class="arena" id="arena">
       <div class="pass-arrow" id="passArrow" aria-hidden="true"></div>
+      <svg class="pass-arrow-svg" id="passArrowSvg" aria-hidden="true">
+        <defs>
+          <marker id="arrowHead" markerWidth="18" markerHeight="14" refX="16" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+            <path d="M0,0 L18,7 L0,14 Z" class="pass-arrow-head"></path>
+          </marker>
+        </defs>
+        <line id="passArrowLine" x1="0" y1="0" x2="0" y2="0"></line>
+      </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
       <div class="clip-card" id="clipCard" aria-live="polite"></div>
       <div class="turn-card idle" id="turnCard" aria-live="polite">
@@ -714,6 +765,10 @@ body.spectating .stream-banner.show{
         <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
         <div class="typing-bubble" id="typingBubble" aria-live="polite"></div>
         <div class="bomb-wrap" id="bombWrap">
+          <svg class="fuse-ring" id="fuseRing" viewBox="0 0 190 190" aria-hidden="true">
+            <circle class="fuse-ring-bg" cx="95" cy="95" r="82"></circle>
+            <circle class="fuse-ring-arc" id="fuseRingArc" cx="95" cy="95" r="82"></circle>
+          </svg>
           <div class="bomb-fuse" id="bombFuse" aria-hidden="true">
             <div class="fuse-line" id="fuseLine"></div>
             <div class="spark" id="fuseSpark">🔥</div>
@@ -780,10 +835,10 @@ function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&
 
 /* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
 const AudioFX = (() => {
-  let ctx=null, master=null, muted=false, echo=null;
+  let ctx=null, master=null, muted=false, echo=null, volume=1.15;
   function ensure(){
     if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
-      master=ctx.createGain(); master.gain.value=.9; master.connect(ctx.destination);
+      master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
       echo=ctx.createDelay(1); echo.delayTime.value=.17;
       const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
       echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master); }
@@ -825,10 +880,16 @@ const AudioFX = (() => {
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ tone(520,.05,{type:"triangle",vol:.14}); tone(780,.06,{type:"sine",vol:.09,when:.02}); },
     key(m=1){ tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.11}); },
-    setMuted(m){ muted=m; }
+    setMuted(m){ muted=m; },
+    setVolume(v){ volume=Math.max(0,Math.min(1.35,Number(v)||1)); if(master) master.gain.value=volume; },
+    getVolume(){ return volume; }
   };
 })();
 let MUTED=false;
+let MASTER_VOLUME = Math.max(0,Math.min(1.35,Number(localStorage.getItem("spellbomb_volume")||"1.15")));
+AudioFX.setVolume(MASTER_VOLUME);
+$("volumeSlider").value=String(MASTER_VOLUME);
+$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.35,Number(e.target.value)||1)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); $("muteBtn").textContent="🔊"; } });
 $("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED);
   if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
 document.addEventListener("click",e=>{ if(e.target.closest("button")) AudioFX.pop(); },true);
@@ -844,7 +905,7 @@ function speak(word,{volume=1,robot=false}={}){
   if(MUTED||!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(word);
-  u.rate = robot?0.75:0.85; u.volume=volume; u.pitch = robot?0.1:1;
+  u.rate = robot?0.75:0.85; u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
   speechSynthesis.speak(u);
 }
 function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"]){
@@ -860,7 +921,7 @@ function comboPop(n){ const d=document.createElement("div"); d.className="combo-
 
 
 /* ---------------- arena + turn visual helpers ---------------- */
-let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0;
+let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0, turnTimerActive=false;
 function setTimerFill(ratio){
   const clamped=Math.max(0,Math.min(1,ratio));
   const fill=$("timeFill");
@@ -875,13 +936,18 @@ function setTimerFill(ratio){
 
   // The wick uses the same server-driven remaining ratio as the bar, so it
   // visibly burns down at the exact same pace as the real bomb timer.
-  const line=$("fuseLine"), spark=$("fuseSpark");
+  const line=$("fuseLine"), spark=$("fuseSpark"), arc=$("fuseRingArc");
   const mobile=window.innerWidth<=720;
-  const base=mobile?15:18, max=mobile?(window.innerWidth<=430?88:98):132;
+  const max=mobile?(window.innerWidth<=430?88:98):132;
   const sparkBase=mobile?14:18;
   const sparkX=sparkBase + Math.max(2,max*clamped);
   if(line) line.style.width=Math.max(0,max*clamped).toFixed(1)+"px";
   if(spark) spark.style.left=sparkX.toFixed(1)+"px";
+  if(arc){
+    const circumference=515.22;
+    arc.style.strokeDashoffset=(circumference*(1-clamped)).toFixed(2);
+    arc.style.stroke = clamped>.55 ? "#3ddc97" : clamped>.30 ? "#ffb703" : "#ff4d6d";
+  }
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
 function showArenaLabel(text,kind="pass",ms=1450){
@@ -891,6 +957,7 @@ function showArenaLabel(text,kind="pass",ms=1450){
 }
 function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show"); } }
 function clearTurnVisuals({keepTimer=false}={}){
+  turnTimerActive=false;
   clearTypingBubble();
   const warn=$("warnText"); if(warn){ warn.style.display="none"; warn.textContent="FUSE UNSTABLE"; }
   const label=$("arenaLabel"); if(label){ label.className="arena-label"; label.textContent=""; }
@@ -940,21 +1007,28 @@ function arrangeArena(state=ROOM){
     card.style.left=x+"px"; card.style.top=y+"px";
   });
   updatePassArrow(state.holder);
+  clearTimeout(arrangeArena._h);
+  arrangeArena._h=setTimeout(()=>updatePassArrow(state.holder),120);
+  clearTimeout(arrangeArena._h2);
+  arrangeArena._h2=setTimeout(()=>updatePassArrow(state.holder),460);
 }
 function updatePassArrow(holderId=currentHolderId){
-  const arrow=$("passArrow"), arena=$("arena"), card=holderId && $("pc-"+holderId);
-  if(!arrow || !arena || !card || !ROOM || !ROOM.running){ if(arrow) arrow.classList.remove("show"); return; }
+  const svg=$("passArrowSvg"), line=$("passArrowLine"), arena=$("arena"), card=holderId && $("pc-"+holderId);
+  if(!svg || !line || !arena || !card || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
   const ar=arena.getBoundingClientRect(), cr=card.getBoundingClientRect();
+  if(ar.width<20 || ar.height<20 || cr.width<10){ requestAnimationFrame(()=>updatePassArrow(holderId)); return; }
   const sx=ar.width/2, sy=ar.height/2;
   const tx=cr.left-ar.left+cr.width/2, ty=cr.top-ar.top+cr.height/2;
-  const dx=tx-sx, dy=ty-sy, dist=Math.sqrt(dx*dx+dy*dy);
+  const dx=tx-sx, dy=ty-sy, dist=Math.max(1,Math.hypot(dx,dy));
+  const ux=dx/dist, uy=dy/dist;
   const small=ar.width<520;
-  const bombClear=small?62:88;
-  const cardClear=small?32:48;
-  arrow.style.setProperty("--arrow-angle", Math.atan2(dy,dx)+"rad");
-  arrow.style.setProperty("--arrow-start", bombClear+"px");
-  arrow.style.setProperty("--arrow-len", Math.max(bombClear+56,dist-cardClear)+"px");
-  arrow.classList.add("show");
+  const bombClear=small?66:96;
+  const cardClear=small?42:58;
+  const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
+  const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
+  line.setAttribute("x1",x1.toFixed(1)); line.setAttribute("y1",y1.toFixed(1));
+  line.setAttribute("x2",x2.toFixed(1)); line.setAttribute("y2",y2.toFixed(1));
+  svg.classList.add("show");
 }
 function animateBombPass(newHolderId){
   currentHolderId=newHolderId;
@@ -990,7 +1064,7 @@ function explosionFx(playerId){
   showArenaLabel("BOOM!","boom",1500);
   if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
 }
-window.addEventListener("resize",()=>arrangeArena(ROOM));
+window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
 
 /* ---------------- socket + state ---------------- */
 const socket = io();
@@ -1193,6 +1267,7 @@ socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent 
 socket.on("speak_word", ({word,volume,robot})=>speak(word,{volume,robot}));
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
+  if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
   if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
     $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
     $("repeatBtn").disabled=true; clearTypingBubble(); }
@@ -1204,7 +1279,7 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   $("answerInput").disabled = !myTurn; $("submitBtn").disabled = !myTurn;
   if(myTurn) $("answerInput").focus();
 });
-socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; deadline=null; clearTypingBubble(); setTurnZoneActive(false); });
+socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
   setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
@@ -1224,6 +1299,7 @@ function submitAnswer(){
   socket.emit("typing_preview",{text:""});
   clearTypingBubble();
   socket.emit("submit_answer",{text:v});
+  turnTimerActive=false;
   $("answerInput").disabled=true; $("submitBtn").disabled=true;
 }
 $("submitBtn").addEventListener("click",submitAnswer);
@@ -1235,6 +1311,7 @@ $("repeatBtn").addEventListener("click",()=>socket.emit("request_repeat"));
 
 /* ---- fuse / bomb pressure ---- */
 socket.on("fuse", ({frac,seconds,label,warn})=>{
+  turnTimerActive=true;
   lastFuseFrac=frac;
   document.body.style.setProperty("--danger",frac.toFixed(3));
   $("bombFace").textContent = frac<.4?"😐":frac<.7?"😬":frac<.9?"😱":"🤯";
@@ -1260,6 +1337,8 @@ socket.on("boom", ({playerId,fake}={})=>{
     pulseClass($("bombWrap"),"explode-pop",520);
     return;
   }
+  turnTimerActive=false;
+  setTimerFill(0);
   explosionFx(playerId || currentHolderId);
   $("boomFlash").classList.remove("go"); void $("boomFlash").offsetWidth; $("boomFlash").classList.add("go");
   if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
@@ -1270,6 +1349,7 @@ socket.on("boom", ({playerId,fake}={})=>{
 socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s"; setTimeout(()=>w.style.animationDuration="",1200); });
 
 socket.on("turn_result", ({type,playerId,msLeft})=>{
+  turnTimerActive=false;
   if(type==="correct"){
     successPassFx();
     const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
@@ -1296,10 +1376,18 @@ socket.on("hit", ({playerId,hearts})=>{ flashCard(playerId); heartLossFx(playerI
    not local Date.now() guesses. Everyone Spells has no fuse broadcasts, so it
    still uses the local deadline only for that separate mode. */
 function loop(){
-  if(isEveryoneTurn && deadline && document.querySelector(".screen.active").id==="screen-game"){
+  if(deadline && document.querySelector(".screen.active").id==="screen-game"){
     const left = deadline - Date.now();
     const total = window._turnTimeMs || 8000;
-    setTimerFill(Math.max(0,Math.min(1,left/total)));
+    const localRemaining=Math.max(0,Math.min(1,left/total));
+    if(isEveryoneTurn){
+      setTimerFill(localRemaining);
+    } else if(turnTimerActive){
+      // Start moving immediately when typing opens, but never show more time
+      // than the latest authoritative server fuse allows.
+      const serverRemaining=1-Math.max(0,Math.min(1,lastFuseFrac||0));
+      setTimerFill(Math.min(localRemaining,serverRemaining));
+    }
   }
   requestAnimationFrame(loop);
 }

@@ -895,12 +895,15 @@ const AudioFX = (() => {
     getVolume(){ return volume; }
   };
 })();
-let MUTED=false;
+let MUTED = localStorage.getItem("spellbomb_muted")==="1";
 let MASTER_VOLUME = Math.max(0,Math.min(1.35,Number(localStorage.getItem("spellbomb_volume")||"1.15")));
+if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=1.15;
 AudioFX.setVolume(MASTER_VOLUME);
+AudioFX.setMuted(MUTED);
 $("volumeSlider").value=String(MASTER_VOLUME);
-$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.35,Number(e.target.value)||1)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); $("muteBtn").textContent="🔊"; } });
-$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED);
+$("muteBtn").textContent = MUTED ? "🔇" : "🔊";
+$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.35,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
+$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
   if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
 document.addEventListener("click",e=>{ if(e.target.closest("button")) AudioFX.pop(); },true);
 document.addEventListener("keydown",e=>{
@@ -912,7 +915,7 @@ document.addEventListener("keydown",e=>{
   }
 },true);
 function speak(word,{volume=1,robot=false}={}){
-  if(MUTED||!window.speechSynthesis) return;
+  if(MUTED||MASTER_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(word);
   u.rate = robot?0.75:0.85; u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
@@ -973,7 +976,14 @@ function clearTurnVisuals({keepTimer=false}={}){
   const label=$("arenaLabel"); if(label){ label.className="arena-label"; label.textContent=""; }
   const bomb=$("bombWrap"); if(bomb) bomb.classList.remove("panic","pass-pop","success-pop","explode-pop");
   document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px");
-  if(!keepTimer) setTimerFill(1);
+  if(!keepTimer){
+    // Fresh turn: full bar, calm bomb, no leftover "BOOM" meter from the last explosion.
+    setTimerFill(1);
+    lastFuseFrac=0;
+    document.body.style.setProperty("--danger","0");
+    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.classList.remove("hot"); }
+    const face=$("bombFace"); if(face) face.textContent="😐";
+  }
 }
 function setTurnCard({name="—", meta="waiting…", you=false, panic=false, idle=false}={}){
   const card=$("turnCard"), nm=$("turnCardName"), mt=$("turnCardMeta"), kk=$("turnCardKicker");
@@ -1075,6 +1085,18 @@ function explosionFx(playerId){
   if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
 }
 window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// Orientation flips can settle layout after the resize event fires — recalc again once the new viewport is stable.
+window.addEventListener("orientationchange",()=>{ setTimeout(()=>{ arrangeArena(ROOM); updatePassArrow(currentHolderId); },280); });
+// Mobile keyboards resize the visual viewport without always firing window resize.
+if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// The arena itself can reflow (feed expanding, banners toggling) without a window resize — observe it directly.
+if("ResizeObserver" in window){
+  const arenaEl=document.getElementById("arena");
+  if(arenaEl){
+    let roRaf=null;
+    new ResizeObserver(()=>{ if(roRaf) return; roRaf=requestAnimationFrame(()=>{ roRaf=null; arrangeArena(ROOM); updatePassArrow(currentHolderId); }); }).observe(arenaEl);
+  }
+}
 
 /* ---------------- socket + state ---------------- */
 const socket = io();
@@ -1322,7 +1344,20 @@ $("repeatBtn").addEventListener("click",()=>socket.emit("request_repeat"));
 /* ---- fuse / bomb pressure ---- */
 socket.on("fuse", ({frac,seconds,label,warn})=>{
   const f=Math.max(0,Math.min(1,Number(frac)||0));
-  turnTimerActive=true;
+  if(f>=1){
+    // Authoritative force-empty (wrong answer / timeout). Always honored,
+    // even if the turn was already resolved locally.
+    turnTimerActive=false;
+    lastFuseFrac=1;
+    document.body.style.setProperty("--danger","1");
+    setTimerFill(0);
+    const fmBoom=$("fuseMeter"); if(fmBoom){ fmBoom.textContent="fuse: BOOM"; fmBoom.classList.add("hot"); }
+    return;
+  }
+  // Normal burn ticks only render while the server has this turn open
+  // (typing_open → turn_result/boom/typing_close). A late tick can never
+  // repaint a bar that boom/wrong/timeout already forced to empty.
+  if(!turnTimerActive) return;
   lastFuseFrac=f;
   document.body.style.setProperty("--danger",f.toFixed(3));
   $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";

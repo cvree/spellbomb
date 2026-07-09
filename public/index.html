@@ -207,11 +207,484 @@ select:-webkit-autofill{
 @media(max-width:720px){.screen{padding:14px 10px 26px}.hud{justify-content:center}.arena{height:360px;border-radius:22px}.bomb-center{width:190px;max-width:48vw}.bomb-wrap{width:156px;height:176px}.fuse-ring{width:156px;height:156px;left:50%;transform:translateX(-50%) rotate(-90deg)}.bomb-body{width:120px;height:120px;bottom:8px}.bomb-cap{bottom:120px;width:32px}.spark{bottom:155px}.bomb-face{bottom:58px;font-size:25px}.arena-players .pcard{width:96px;min-height:88px;padding:9px 6px 7px}.pcard .avatar{width:32px;height:32px}.pcard .nm{font-size:.74rem}.pcard .hearts{font-size:.72rem}.arena-players .pcard.current::before{font-size:.48rem;top:-20px}.pass-arrow::before{height:9px}.pass-arrow::after{border-left-width:20px;border-top-width:13px;border-bottom-width:13px}.arena-label{top:calc(50% + 91px);font-size:.76rem;padding:7px 12px}.turn-zone{padding:10px;margin-top:4px}.answer-row{gap:6px}.answer-row input{font-size:1rem;padding:12px 10px}.answer-row .btn{padding:12px 14px}.repeat-row{margin-top:8px}.feed{max-height:130px}.typing-bubble{font-size:.76rem;max-width:68vw}.warn-text{top:-28px;font-size:.7rem}} 
 @media(max-width:430px){.arena{height:330px}.bomb-center{max-width:52vw}.arena-players .pcard{width:86px;min-height:82px}.arena-timebar{width:min(190px,50vw)}.turn-name{font-size:1.06rem}.word-hint,.turn-status{font-size:.78rem}.feed .msg{font-size:.76rem}}
 
+
+
+/* ================= timer accuracy + wick/arrow polish ================= */
+.fuse-ring{display:none !important}
+.bomb-fuse{position:absolute;left:50%;bottom:158px;width:150px;height:58px;transform:translateX(-22px) rotate(-24deg);transform-origin:18px 46px;z-index:7;pointer-events:none}
+.fuse-line{position:absolute;left:18px;top:28px;width:132px;height:10px;border-radius:999px;background:repeating-linear-gradient(90deg,#3a2614 0 10px,#f0c36a 10px 18px,#3a2614 18px 28px);box-shadow:0 0 8px rgba(255,183,3,.28), inset 0 0 0 1px rgba(0,0,0,.35);transform-origin:left center;transition:width .12s linear, filter .12s linear}
+.bomb-fuse .spark{position:absolute;left:150px;top:18px;bottom:auto;transform:translate(-50%,-50%);font-size:25px;z-index:8;animation:fuseSpark .22s linear infinite alternate;filter:drop-shadow(0 0 9px rgba(255,183,3,.85))}
+.bomb-wrap.panic .fuse-line{filter:brightness(1.35) drop-shadow(0 0 9px rgba(255,77,109,.75))}
+.bomb-wrap.panic .bomb-fuse .spark{font-size:33px;animation-duration:.09s;filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
+.bomb-wrap.explode-pop .fuse-line{width:0 !important}
+.bomb-wrap.explode-pop .bomb-fuse .spark{left:20px !important;font-size:42px}
+@keyframes fuseSpark{from{transform:translate(-50%,-50%) scale(.86) rotate(-12deg)}to{transform:translate(-50%,-50%) scale(1.22) rotate(14deg)}}
+.pass-arrow{z-index:8;height:44px;opacity:0;filter:drop-shadow(0 0 16px rgba(255,183,3,.8));}
+.pass-arrow.show{opacity:.98}
+.pass-arrow::before{left:var(--arrow-start,86px);right:28px;height:16px;background:linear-gradient(90deg,rgba(255,183,3,.08),#ffe066 38%,#ffb703 72%,#ff4d6d);box-shadow:0 0 22px rgba(255,183,3,.9),0 0 6px rgba(255,255,255,.55) inset}
+.pass-arrow::after{right:2px;border-left-width:34px;border-top-width:23px;border-bottom-width:23px;border-left-color:#ff3f63;filter:drop-shadow(0 0 14px rgba(255,77,109,.95))}
+.arena-players .pcard.current{box-shadow:0 0 0 6px rgba(255,183,3,.23),0 0 44px rgba(255,183,3,.82),0 13px 32px rgba(0,0,0,.35)}
+.arena-timebar{position:relative;overflow:hidden}
+.arena-timebar::before{content:"";position:absolute;inset:-1px;border-radius:999px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10);pointer-events:none;z-index:2}
+.arena-timebar i{transition:width .08s linear}
+.bomb-wrap.panic + .fuse-meter + .arena-timebar{box-shadow:0 0 22px rgba(255,77,109,.38);border-color:rgba(255,77,109,.55)}
+@media(max-width:720px){.bomb-fuse{bottom:140px;width:126px;height:48px;transform:translateX(-18px) rotate(-24deg)}.fuse-line{left:16px;top:24px;width:106px;height:8px}.bomb-fuse .spark{left:122px;top:15px;font-size:22px}.bomb-wrap.panic .bomb-fuse .spark{font-size:28px}.pass-arrow::before{left:var(--arrow-start,62px);height:12px}.pass-arrow::after{border-left-width:26px;border-top-width:17px;border-bottom-width:17px}}
+
+
+/* ================= mobile layout + bigger turn popups ================= */
+.arena-label{
+  top:50%;
+  min-width:min(360px,78vw);
+  max-width:86vw;
+  padding:16px 24px;
+  border-radius:24px;
+  font-size:clamp(1.35rem,4.8vw,2.65rem);
+  line-height:1.02;
+  text-align:center;
+  letter-spacing:.105em;
+  color:#fff;
+  border:2px solid rgba(255,255,255,.18);
+  box-shadow:0 14px 55px rgba(0,0,0,.42),0 0 38px rgba(255,183,3,.34);
+  text-shadow:0 3px 0 rgba(0,0,0,.28),0 0 18px rgba(255,183,3,.45);
+  backdrop-filter:blur(8px);
+  transform:translate(-50%,-50%);
+}
+.arena-label.show{animation:bigTurnPop 1.38s cubic-bezier(.18,1.35,.22,1) forwards}
+.arena-label.your-turn{
+  color:#120d1d;
+  background:linear-gradient(135deg,#fff3a3,#ffb703 55%,#ff7b54);
+  box-shadow:0 18px 62px rgba(0,0,0,.45),0 0 46px rgba(255,183,3,.72);
+  text-shadow:0 1px 0 rgba(255,255,255,.35);
+}
+.arena-label.pass{background:linear-gradient(135deg,#7c5cff,#ff4d6d);}
+.arena-label.good{
+  color:#06281a;
+  background:linear-gradient(135deg,#c7ffdf,#3ddc97);
+  box-shadow:0 18px 62px rgba(0,0,0,.45),0 0 42px rgba(61,220,151,.62);
+  text-shadow:0 1px 0 rgba(255,255,255,.32);
+}
+.arena-label.boom{
+  color:#fff;
+  background:linear-gradient(135deg,#ff1744,#ff4d6d 45%,#ffb703);
+  font-size:clamp(1.8rem,6vw,3.3rem);
+  box-shadow:0 18px 68px rgba(0,0,0,.52),0 0 60px rgba(255,77,109,.86);
+}
+@keyframes bigTurnPop{
+  0%{opacity:0;transform:translate(-50%,-50%) scale(.62) rotate(-3deg);filter:blur(2px)}
+  16%{opacity:1;transform:translate(-50%,-50%) scale(1.13) rotate(1deg);filter:blur(0)}
+  64%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(0)}
+  100%{opacity:0;transform:translate(-50%,-58%) scale(.94);filter:blur(1px)}
+}
+
+@media(max-width:720px){
+  #screen-game{padding:8px 8px 18px;min-height:100dvh}
+  #screen-game .hud{position:relative;z-index:22;margin-bottom:6px;gap:5px;justify-content:center}
+  #screen-game .hud .stat{padding:5px 8px;font-size:.68rem;border-radius:9px}
+  .chaos-banner{font-size:.72rem;padding:7px;margin-bottom:6px}
+  .stage{padding:2px 0 0}
+  .arena{height:min(342px,47dvh);min-height:292px;margin-bottom:8px;border-radius:20px;overflow:hidden}
+  .bomb-center{width:174px;max-width:50vw}
+  .bomb-wrap{width:146px;height:164px}
+  .bomb-body{width:112px;height:112px;bottom:8px}
+  .bomb-cap{bottom:112px;width:30px;height:18px}
+  .bomb-face{bottom:53px;font-size:24px}
+  .fuse-meter{font-size:.69rem;margin-top:0}
+  .arena-timebar{width:min(176px,48vw);height:11px;margin-top:5px}
+  .bomb-fuse{bottom:132px;width:118px;height:44px;transform:translateX(-17px) rotate(-24deg)}
+  .fuse-line{left:15px;top:22px;width:98px;height:8px}
+  .bomb-fuse .spark{left:113px;top:14px;font-size:21px}
+  .bomb-wrap.panic .bomb-fuse .spark{font-size:27px}
+  .arena-players .pcard{width:84px;min-height:78px;padding:8px 5px 6px;border-radius:13px}
+  .arena-players .pcard.current{box-shadow:0 0 0 4px rgba(255,183,3,.25),0 0 26px rgba(255,183,3,.82),0 9px 22px rgba(0,0,0,.35)}
+  .arena-players .pcard.current::before{top:-18px;font-size:.43rem;padding:2px 6px}
+  .pcard .avatar{width:29px;height:29px;margin-bottom:4px;font-size:.83rem}
+  .pcard .nm{font-size:.68rem;line-height:1.05}
+  .pcard .hearts{font-size:.66rem;margin-top:1px}
+  .pass-arrow{height:22px;z-index:4}
+  .pass-arrow::before{left:var(--arrow-start,54px);height:10px;right:10px}
+  .pass-arrow::after{border-left-width:22px;border-top-width:14px;border-bottom-width:14px}
+  .typing-bubble{bottom:auto;top:100%;transform:translate(-50%,7px);max-width:82vw;font-size:.72rem;padding:7px 10px;border-radius:13px}
+  .typing-bubble.show{animation:mobileBubbleIn .18s ease-out}
+  .warn-text{top:-24px;font-size:.62rem;padding:4px 8px}
+  .arena-label{min-width:min(300px,82vw);padding:13px 16px;font-size:clamp(1.15rem,8vw,2rem);border-radius:20px;z-index:30}
+  .arena-label.boom{font-size:clamp(1.65rem,10vw,2.7rem)}
+  .turn-zone{
+    position:sticky;
+    bottom:6px;
+    z-index:28;
+    margin:2px auto 8px;
+    padding:10px;
+    border-radius:18px;
+    background:rgba(18,10,34,.92);
+    border-color:rgba(180,130,255,.34);
+    box-shadow:0 -10px 34px rgba(0,0,0,.35),0 0 20px rgba(124,92,255,.12);
+    backdrop-filter:blur(10px);
+  }
+  .turn-name{font-size:1.02rem;line-height:1.15}
+  .turn-status{font-size:.76rem;margin:3px 0 6px}
+  .word-hint{font-size:.75rem;margin-bottom:7px}
+  .answer-row input{min-width:0;font-size:1rem;padding:12px 10px;border-radius:13px}
+  .answer-row .btn{padding:12px 13px;min-width:64px;border-radius:13px}
+  .repeat-row{margin-top:7px}
+  .repeat-row .btn{padding:8px 12px;font-size:.78rem}
+  .ghost-bar{margin:4px 0 8px;gap:6px}
+  .ghost-bar .btn{font-size:.72rem;padding:7px 9px}
+  .feed{max-height:92px;min-height:0;max-width:100%;gap:5px;padding-right:1px;overscroll-behavior:contain}
+  .feed .msg{font-size:.72rem;line-height:1.18;padding:6px 8px;border-radius:9px}
+}
+@keyframes mobileBubbleIn{from{opacity:0;transform:translate(-50%,0) scale(.94)}to{opacity:1;transform:translate(-50%,7px) scale(1)}}
+@media(max-width:430px){
+  #screen-game{padding-left:6px;padding-right:6px}
+  .arena{height:min(318px,45dvh);min-height:280px;border-radius:18px}
+  .bomb-center{width:156px;max-width:50vw}
+  .bomb-wrap{width:132px;height:150px}
+  .bomb-body{width:102px;height:102px;bottom:7px}
+  .bomb-cap{bottom:102px;width:28px;height:16px}
+  .bomb-face{bottom:47px;font-size:22px}
+  .bomb-fuse{bottom:120px;width:106px;height:40px;transform:translateX(-15px) rotate(-24deg)}
+  .fuse-line{left:14px;top:20px;width:88px;height:7px}
+  .bomb-fuse .spark{left:102px;top:13px;font-size:20px}
+  .arena-timebar{width:min(154px,48vw);height:10px}
+  .arena-players .pcard{width:76px;min-height:72px;padding:7px 4px 5px}
+  .pcard .avatar{width:27px;height:27px}
+  .pcard .nm{font-size:.63rem}
+  .pcard .hearts{font-size:.6rem}
+  .turn-zone{padding:9px;border-radius:16px}
+  .answer-row{gap:5px}
+  .answer-row input{font-size:.94rem;padding:11px 8px}
+  .answer-row .btn{min-width:58px;padding:11px 10px}
+  .feed{max-height:76px}
+}
+
+
+/* ================= standards pass: clarity, mobile discipline, feedback ================= */
+.lobby-rules{margin:12px 0 4px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.rule-chip{background:rgba(18,10,34,.78);border:1px solid rgba(180,130,255,.34);border-radius:14px;padding:10px 12px;text-align:center;box-shadow:0 10px 24px rgba(0,0,0,.16)}
+.rule-chip b{display:block;color:var(--fuse);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;margin-bottom:2px}.rule-chip span{display:block;color:#efe9ff;font-size:.84rem;font-weight:750;line-height:1.18}
+.turn-card{position:absolute;left:18px;top:18px;z-index:10;width:min(250px,36vw);padding:11px 13px;border-radius:16px;background:rgba(18,10,34,.86);border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 36px rgba(0,0,0,.28);backdrop-filter:blur(8px);pointer-events:none}
+.turn-card-kicker{font-size:.62rem;font-weight:1000;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.58)}
+.turn-card-name{font-size:1.12rem;font-weight:1000;line-height:1.08;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.turn-card-name.you{color:#ffdd61;text-shadow:0 0 16px rgba(255,183,3,.45)}
+.turn-card-meta{font-size:.76rem;font-weight:800;color:#cdbcf5;margin-top:4px;min-height:1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.turn-card.panic{border-color:rgba(255,77,109,.72);box-shadow:0 0 28px rgba(255,77,109,.26),0 12px 36px rgba(0,0,0,.3)}.turn-card.panic .turn-card-meta{color:#ffb703}.turn-card.idle{opacity:.7}
+.turn-zone.my-turn{border-color:rgba(255,183,3,.52);box-shadow:0 0 28px rgba(255,183,3,.16), inset 0 0 0 1px rgba(255,183,3,.12)}
+.answer-row input:not(:disabled){border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.10),0 0 30px rgba(255,183,3,.16)}
+.feed-shell{max-width:760px;margin:0 auto 0}.feed-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:12px;background:rgba(18,10,34,.72);border:1px solid rgba(180,130,255,.20);color:rgba(255,255,255,.75);font-size:.73rem;font-weight:1000;letter-spacing:.08em;text-transform:uppercase}.feed-toggle b{min-width:24px;height:24px;border-radius:999px;background:#2a1c45;color:#ffdd61;display:flex;align-items:center;justify-content:center;font-size:.72rem}.feed-shell .feed{margin-top:6px;min-height:0}.feed-shell.compact .feed .msg:nth-child(n+5){display:none}.feed-shell.collapsed .feed{display:none}.feed-shell.has-new .feed-toggle{border-color:rgba(255,183,3,.5);box-shadow:0 0 18px rgba(255,183,3,.12)}
+.heart-pop{position:fixed;z-index:68;pointer-events:none;font-weight:1000;font-size:1.35rem;text-shadow:0 3px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.6);animation:heartFloat 1.05s ease-out forwards}.heart-pop small{font-size:.72em;color:#ffb703;margin-left:3px}.arena-label.damage{color:#fff;background:linear-gradient(135deg,#8b1234,#ff4d6d);box-shadow:0 18px 60px rgba(0,0,0,.48),0 0 46px rgba(255,77,109,.72)}
+.pcard.hit{animation:hitflash .65s, cardHurt .65s linear}.pcard .hearts{min-height:1em}
+@keyframes heartFloat{0%{opacity:0;transform:translate(-50%,0) scale(.65)}18%{opacity:1;transform:translate(-50%,-14px) scale(1.18)}100%{opacity:0;transform:translate(-50%,-78px) scale(.92)}}
+@keyframes cardHurt{0%,100%{filter:none}20%{filter:brightness(1.5) saturate(1.25)}42%{filter:brightness(.75) saturate(.75)}65%{filter:brightness(1.2)}}
+@media(max-width:760px){.lobby-rules{grid-template-columns:1fr;gap:7px}.rule-chip{text-align:left;display:flex;align-items:center;gap:10px}.rule-chip b{min-width:92px;margin:0}.turn-card{left:50%;top:10px;transform:translateX(-50%);width:min(300px,86vw);padding:8px 11px;text-align:center}.turn-card-name{font-size:.96rem}.turn-card-meta{font-size:.68rem}.feed-shell{margin-top:2px}.feed-toggle{padding:6px 9px;font-size:.66rem}.feed-shell:not(.open) .feed{display:none}.feed-shell.open .feed{display:flex}.turn-zone.my-turn{box-shadow:0 -10px 34px rgba(0,0,0,.35),0 0 26px rgba(255,183,3,.22)}}
+@media(max-width:430px){.rule-chip span{font-size:.78rem}.turn-card{top:8px;width:min(278px,88vw)}.turn-card-kicker{font-size:.53rem}.turn-card-name{font-size:.88rem}.turn-card-meta{font-size:.63rem}.feed-toggle b{min-width:20px;height:20px}}
+@media(prefers-reduced-motion:reduce){body.shaking{animation:none}.bomb-wrap.panic{animation:none}.heart-pop,.arena-label.show,.pcard.hit,.pcard.pass-in,.pcard.pass-out,.pcard.exploding{animation:none !important}.pass-arrow{transition:none}}
+
+
+/* ================= streamer / Discord watchability pass ================= */
+.lobby-rules{grid-template-columns:repeat(4,1fr)}
+.stream-banner{display:none;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:0 auto 8px;width:min(980px,100%);padding:9px 13px;border-radius:16px;background:rgba(18,10,34,.72);border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 34px rgba(0,0,0,.18);font-weight:900;text-align:center}
+.stream-banner.show{display:flex}.stream-banner .brand{color:#ffdd61;letter-spacing:.08em;text-transform:uppercase;font-size:.74rem}.stream-banner .holder{font-size:1.02rem;color:#fff}.stream-banner .meta{color:#cdbcf5;font-size:.78rem}.stream-banner .watching{color:#4cc9f0;font-size:.78rem}
+body.streamer-mode .stream-banner{display:flex}body.streamer-mode .feed-shell{max-width:980px}body.streamer-mode .turn-card{border-color:rgba(255,183,3,.34)}
+.spectator-note{display:none;margin-top:10px;padding:10px 12px;border-radius:14px;background:rgba(76,201,240,.10);border:1px solid rgba(76,201,240,.32);color:#eafaff;font-weight:850;font-size:.88rem}.spectator-note.show{display:block}.spectator-badge{display:inline-flex;align-items:center;gap:5px;margin-left:6px;padding:3px 8px;border-radius:999px;background:rgba(76,201,240,.14);border:1px solid rgba(76,201,240,.36);color:#9deaff;font-size:.68rem;font-weight:1000;letter-spacing:.07em;text-transform:uppercase}
+.clip-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);z-index:38;width:min(470px,88vw);padding:18px;border-radius:24px;background:linear-gradient(180deg,rgba(31,14,48,.96),rgba(15,7,26,.97));border:1px solid rgba(255,255,255,.16);box-shadow:0 26px 90px rgba(0,0,0,.68),0 0 52px rgba(255,77,109,.28);opacity:0;pointer-events:none;text-align:center}.clip-card.show{animation:clipCardPop 3.45s ease-out forwards}.clip-card.clutch{box-shadow:0 26px 90px rgba(0,0,0,.68),0 0 52px rgba(61,220,151,.34)}.clip-kicker{font-size:.72rem;font-weight:1000;letter-spacing:.16em;text-transform:uppercase;color:#ffb703}.clip-title{margin-top:4px;font-size:clamp(1.65rem,6vw,2.8rem);line-height:.95;font-weight:1000;color:#fff;text-shadow:0 0 24px rgba(255,77,109,.55)}.clip-player{margin-top:7px;color:#d8ccff;font-weight:900}.clip-words{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.clip-word{padding:10px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);min-width:0}.clip-word b{display:block;color:rgba(255,255,255,.55);font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;margin-bottom:5px}.clip-word span{display:block;font-size:1.05rem;font-weight:1000;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clip-word.bad span{color:#ff8fab}.clip-word.good span{color:#80ffbd}.clip-roast{margin-top:12px;color:#fff;font-weight:850;font-size:.94rem}.clip-sub{margin-top:9px;color:#ffdd61;font-weight:1000;font-size:.85rem;letter-spacing:.08em;text-transform:uppercase}
+body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}body.spectating .stream-banner{display:flex}body.spectating .turn-card-kicker::after{content:" · watching";color:#4cc9f0}
+@keyframes clipCardPop{0%{opacity:0;transform:translate(-50%,-48%) scale(.86)}10%,78%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-54%) scale(.96)}}
+@media(max-width:760px){.lobby-rules{grid-template-columns:1fr}.stream-banner{padding:7px 9px;gap:6px;margin-bottom:6px;border-radius:13px}.stream-banner .holder{font-size:.86rem}.stream-banner .meta,.stream-banner .watching{font-size:.66rem}.clip-card{padding:14px;border-radius:20px}.clip-words{gap:7px}.clip-word{padding:8px}.clip-word span{font-size:.86rem}.clip-roast{font-size:.82rem}}
+@media(max-width:430px){.clip-words{grid-template-columns:1fr}.clip-card{width:92vw}.clip-title{font-size:2rem}}
+
+
+
+/* ================= avatar + simplified player cards pass ================= */
+.avatar-picker{
+  width:min(370px,92vw);
+  display:grid;
+  grid-template-columns:repeat(6,1fr);
+  gap:7px;
+  padding:9px;
+  border-radius:16px;
+  background:rgba(18,10,34,.72);
+  border:1px solid rgba(180,130,255,.32);
+  box-shadow:0 12px 34px rgba(0,0,0,.18);
+}
+.avatar-choice{
+  min-width:0;
+  height:42px;
+  border-radius:12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:1.35rem;
+  background:#120a22;
+  border:1px solid rgba(180,130,255,.32);
+  color:#fff;
+  transition:transform .08s, border-color .12s, box-shadow .12s, background .12s;
+}
+.avatar-choice:hover{border-color:rgba(255,183,3,.7);background:#1b1030}
+.avatar-choice.on{border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.16),0 0 18px rgba(255,183,3,.28);background:#24163d}
+.avatar-choice:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.lobby-item .lobby-avatar{
+  width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  flex:none;font-size:1rem;background:#120a22;border:1px solid rgba(255,255,255,.18);
+}
+.pcard{overflow:visible}
+.pcard::before,.pcard::after,
+.pcard.current::before,.pcard.current::after,
+.arena-players .pcard.current::before,
+.arena-players .pcard.current::after{
+  content:none !important;
+  display:none !important;
+}
+.pcard .avatar{
+  background:#120a22 !important;
+  border:2px solid var(--avatar-color, rgba(255,255,255,.25));
+  color:#fff;
+  font-size:1.35rem;
+  line-height:1;
+  box-shadow:none;
+}
+.pcard .nm{
+  max-width:100%;
+  color:#fff;
+}
+.pcard .hearts{
+  color:#ff4d6d;
+  letter-spacing:.02em;
+}
+.arena-players .pcard{
+  min-height:92px;
+  padding:10px 8px 8px;
+  background:rgba(28,19,47,.88);
+  border-color:rgba(180,130,255,.26);
+  box-shadow:0 8px 18px rgba(0,0,0,.20);
+}
+.arena-players .pcard:not(.current){
+  transform:translate(-50%,-50%) scale(.98);
+  box-shadow:0 8px 18px rgba(0,0,0,.20);
+}
+.arena-players .pcard.current{
+  border-color:#ffb703;
+  transform:translate(-50%,-50%) scale(1.08);
+  box-shadow:0 0 0 5px rgba(255,183,3,.18),0 0 32px rgba(255,183,3,.66),0 13px 32px rgba(0,0,0,.34);
+  z-index:5;
+}
+.arena-players .pcard.current .avatar{
+  border-color:#ffb703;
+  box-shadow:0 0 20px rgba(255,183,3,.38);
+}
+.arena-players .pcard.dead{
+  opacity:.32;
+  filter:grayscale(.95);
+  border-style:dashed;
+  box-shadow:none;
+}
+.arena-players .pcard.ghost .avatar{
+  border-color:#8f7bd0;
+  background:#211834 !important;
+}
+@media(max-width:720px){
+  .avatar-picker{grid-template-columns:repeat(6,1fr);gap:6px;padding:7px;width:min(340px,92vw)}
+  .avatar-choice{height:37px;border-radius:10px;font-size:1.18rem}
+  .arena-players .pcard{min-height:74px;padding:7px 4px 5px}
+  .pcard .avatar{font-size:1.04rem}
+}
+@media(max-width:430px){
+  .avatar-picker{grid-template-columns:repeat(6,1fr);gap:5px;width:min(318px,94vw)}
+  .avatar-choice{height:34px;font-size:1.05rem}
+  .arena-players .pcard{min-height:68px}
+  .pcard .avatar{font-size:.96rem}
+}
+
+
+/* ================= calm active gameplay focus pass =================
+   Keep the neon/glow personality, but reduce duplicate status clutter.
+   Permanent UI is calmer; turn changes, danger, and explosions still glow. */
+body:not(.streamer-mode):not(.spectating) .stream-banner,
+body:not(.streamer-mode):not(.spectating) .stream-banner.show{
+  display:none !important;
+}
+body.streamer-mode .stream-banner.show,
+body.spectating .stream-banner.show{
+  display:flex;
+}
+
+/* The compact turn card is now the single status source. The lower zone is for action only. */
+.turn-zone{
+  max-width:620px;
+  margin:8px auto 10px;
+  padding:10px 12px;
+  background:rgba(18,10,34,.46);
+  border-color:rgba(180,130,255,.14);
+  box-shadow:0 10px 28px rgba(0,0,0,.16);
+}
+.turn-zone .turn-name,
+.turn-zone .turn-status{
+  display:none !important;
+}
+.turn-zone .word-hint{
+  margin:0 0 8px;
+  min-height:1em;
+  text-align:center;
+  color:#d8ccff;
+  font-size:.82rem;
+  font-weight:900;
+  letter-spacing:.03em;
+}
+.turn-zone.my-turn{
+  border-color:rgba(255,183,3,.52);
+  box-shadow:0 0 30px rgba(255,183,3,.18),0 10px 34px rgba(0,0,0,.25);
+}
+.turn-zone.my-turn .word-hint{
+  color:#ffdd61;
+  text-shadow:0 0 14px rgba(255,183,3,.28);
+}
+
+/* Latest moments stays useful, but stops competing with the bomb. */
+.feed-shell{
+  opacity:.82;
+  transition:opacity .16s ease, filter .16s ease;
+}
+.feed-shell:hover,
+.feed-shell.open,
+.feed-shell.has-new{
+  opacity:1;
+}
+.feed-shell .feed .msg:nth-child(n+4){
+  display:none;
+}
+.feed-shell.open .feed .msg{
+  display:block;
+}
+.feed .msg{
+  background:rgba(24,16,40,.78);
+  border-color:rgba(180,130,255,.18);
+  box-shadow:none;
+}
+.feed-toggle{
+  background:rgba(18,10,34,.55);
+  border-color:rgba(180,130,255,.16);
+}
+
+/* Normal gameplay gets short reveal cards. Streamer/spectator mode keeps full cards. */
+.clip-card.compact{
+  width:min(360px,86vw);
+  padding:14px 16px;
+  border-radius:20px;
+  box-shadow:0 22px 70px rgba(0,0,0,.62),0 0 46px rgba(255,77,109,.26);
+}
+.clip-card.compact.show{
+  animation:clipCardCompact 2.25s ease-out forwards;
+}
+.clip-card.compact .clip-kicker,
+.clip-card.compact .clip-roast{
+  display:none;
+}
+.clip-card.compact .clip-title{
+  margin:0;
+  font-size:clamp(1.35rem,5vw,2.05rem);
+  line-height:.98;
+}
+.clip-card.compact .clip-player{
+  margin-top:5px;
+  font-size:.92rem;
+}
+.clip-card.compact .clip-words{
+  margin-top:10px;
+  gap:7px;
+}
+.clip-card.compact .clip-word{
+  padding:8px;
+  border-radius:13px;
+}
+.clip-card.compact .clip-word b{
+  font-size:.55rem;
+  margin-bottom:4px;
+}
+.clip-card.compact .clip-word span{
+  font-size:.88rem;
+}
+.clip-card.compact .clip-sub{
+  margin-top:7px;
+  font-size:.74rem;
+}
+@keyframes clipCardCompact{
+  0%{opacity:0;transform:translate(-50%,-50%) scale(.92)}
+  12%{opacity:1;transform:translate(-50%,-50%) scale(1.04)}
+  72%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  100%{opacity:0;transform:translate(-50%,-50%) translateY(-12px) scale(.97)}
+}
+
+@media(max-width:760px){
+  .hud{margin-bottom:6px}
+  .hud .stat{font-size:.68rem;padding:5px 8px}
+  .chaos-banner{font-size:.75rem;padding:6px;margin-bottom:6px}
+  .turn-zone{position:sticky;bottom:8px;z-index:45;margin:6px auto 8px;padding:8px 9px;border-radius:16px;background:rgba(18,10,34,.88);backdrop-filter:blur(8px)}
+  .turn-zone .word-hint{font-size:.72rem;margin-bottom:6px}
+  .feed-shell{opacity:.72}
+  .feed-shell.open{opacity:1}
+  .feed-shell:not(.open) .feed{display:none !important}
+  .clip-card.compact{width:88vw;padding:12px;border-radius:18px}
+  .clip-card.compact .clip-words{grid-template-columns:1fr 1fr}
+}
+@media(max-width:430px){
+  .clip-card.compact .clip-words{grid-template-columns:1fr}
+  .clip-card.compact .clip-title{font-size:1.75rem}
+}
+
+
+
+/* ================= focused timer/arrow/audio patch ================= */
+.audio-control{position:fixed;top:12px;right:12px;z-index:82;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
+.audio-control .mute-btn{position:static;width:38px;height:38px;border-radius:50%;font-size:18px;background:#120a22;border:1px solid rgba(180,130,255,.45);flex:none}
+.volume-wrap{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.72);font-size:.62rem;font-weight:1000;letter-spacing:.09em;user-select:none}
+.volume-wrap input[type="range"]{width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
+.volume-wrap input[type="range"]::-webkit-slider-runnable-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
+.volume-wrap input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-5.5px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
+.volume-wrap input[type="range"]::-moz-range-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
+.volume-wrap input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
+
+/* Desktop: no green timer ring behind the bomb. Desktop uses the bar/wick. */
+.fuse-ring{display:none !important;position:absolute;inset:-8px;width:190px;height:190px;z-index:0;overflow:visible;transform:rotate(-90deg);pointer-events:none}
+.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.08)}.fuse-ring-arc{stroke:#3ddc97;stroke-linecap:round;stroke-dasharray:515.22;stroke-dashoffset:0;transition:stroke-dashoffset .08s linear, stroke .12s linear;filter:drop-shadow(0 0 7px rgba(61,220,151,.45))}
+.bomb-wrap.panic .fuse-ring-arc{stroke:#ff4d6d;filter:drop-shadow(0 0 11px rgba(255,77,109,.9))}
+
+/* SVG arrow is used instead of the older CSS arrow so it points correctly at any size. */
+.pass-arrow{display:none !important}
+.pass-arrow-svg{position:absolute;inset:0;width:100%;height:100%;z-index:8;overflow:visible;pointer-events:none;opacity:0;transition:opacity .16s ease-out;filter:drop-shadow(0 0 16px rgba(255,183,3,.76))}
+.pass-arrow-svg.show{opacity:1}
+.pass-arrow-svg line{stroke:url(#arrowGradient);stroke:#ffb703;stroke-width:14;stroke-linecap:round;marker-end:url(#arrowHead);filter:drop-shadow(0 0 8px rgba(255,183,3,.85));transition:x1 .22s ease-out,y1 .22s ease-out,x2 .22s ease-out,y2 .22s ease-out}
+.pass-arrow-head{fill:#ff4d6d;filter:drop-shadow(0 0 10px rgba(255,77,109,.9))}
+
+/* Make the desktop bar the authoritative visible timer. */
+.arena-timebar{display:block !important;width:min(260px,48vw);height:15px;background:#05020b;border:1px solid rgba(255,255,255,.18)}
+.arena-timebar i{width:100%;transition:width .045s linear !important}
+
+@media(max-width:720px){
+  .audio-control{top:9px;right:9px;padding:6px 7px;gap:6px}
+  .audio-control .mute-btn{width:34px;height:34px;font-size:16px}
+  .volume-wrap span{display:none}
+  .volume-wrap input[type="range"]{width:82px}
+  /* Mobile uses the ring as the compact timer indicator. Hide the bar to save space. */
+  .fuse-ring{display:block !important;left:50%;top:50%;inset:auto;width:154px;height:154px;transform:translate(-50%,-50%) rotate(-90deg)}
+  .arena-timebar{display:none !important}
+  .bomb-fuse{display:none !important}
+  .pass-arrow-svg line{stroke-width:10}
+}
+
+
+/* Final timer-display rule: desktop uses only the bar; mobile uses only the ring. */
+@media (min-width:721px){
+  .fuse-ring{display:none !important;visibility:hidden !important;opacity:0 !important;}
+  .arena-timebar{display:block !important;visibility:visible !important;}
+}
+@media (max-width:720px){
+  .fuse-ring{display:block !important;visibility:visible !important;opacity:1 !important;}
+  .arena-timebar{display:none !important;visibility:hidden !important;}
+}
 </style>
 </head>
 <body>
 <div class="conn-flag" id="connFlag">connecting…</div>
-<button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
+<div class="audio-control" id="audioControl" aria-label="Audio controls">
+  <button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
+  <label class="volume-wrap" for="volumeSlider"><span>VOL</span><input id="volumeSlider" type="range" min="0" max="1.35" step="0.05" value="1.15" aria-label="Volume"></label>
+</div>
 <div class="boom-flash" id="boomFlash"></div>
 <div class="fx-layer" id="fxLayer"></div>
 <div class="toast" id="toast"></div>
@@ -223,6 +696,7 @@ select:-webkit-autofill{
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb. Don't explode.</p>
     <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
+    <div class="avatar-picker" id="avatarPicker" aria-label="Choose your avatar"></div>
     <div class="home-actions">
       <button class="btn primary" id="createBtn">🎉 Create room</button>
       <div class="divider">— or —</div>
@@ -244,10 +718,17 @@ select:-webkit-autofill{
     <input id="shareLink" readonly>
     <button class="btn ghosty" id="copyBtn">Copy</button>
   </div>
+  <div class="lobby-rules" aria-label="Basic rules">
+    <div class="rule-chip"><b>Spell</b><span>Listen, type the word, hit GO.</span></div>
+    <div class="rule-chip"><b>Pass</b><span>Correct spelling throws the bomb to the next player.</span></div>
+    <div class="rule-chip"><b>Boom</b><span>Wrong answer or timeout explodes for -1 heart.</span></div>
+    <div class="rule-chip"><b>Watch</b><span>Friends can join a running game as spectators.</span></div>
+  </div>
   <div class="lobby-grid" style="margin-top:14px">
     <div class="card">
       <h2>Players</h2>
       <div class="lobby-list" id="lobbyList"></div>
+      <div class="spectator-note" id="spectatorNote">👀 You joined as a spectator. You can watch this round, but you will not receive the word or submit answers.</div>
       <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
     </div>
     <div class="card">
@@ -267,22 +748,41 @@ select:-webkit-autofill{
     <div class="stat">Round <b id="hudRound">1</b></div>
     <div class="stat">Difficulty <b id="hudTier">Easy</b></div>
     <div class="stat">Alive <b id="hudAlive">0</b></div>
+    <div class="stat">Watching <b id="hudWatchers">0</b></div>
   </div>
   <div class="chaos-banner" id="chaosBanner"></div>
+  <div class="stream-banner" id="streamBanner" aria-live="polite"><span class="brand">SpellBomb Live</span><span class="holder" id="streamHolder">waiting…</span><span class="meta" id="streamMeta">Round 1</span><span class="watching" id="streamWatching">👀 0 watching</span></div>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
       <div class="pass-arrow" id="passArrow" aria-hidden="true"></div>
+      <svg class="pass-arrow-svg" id="passArrowSvg" aria-hidden="true">
+        <defs>
+          <marker id="arrowHead" markerWidth="18" markerHeight="14" refX="16" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+            <path d="M0,0 L18,7 L0,14 Z" class="pass-arrow-head"></path>
+          </marker>
+        </defs>
+        <line id="passArrowLine" x1="0" y1="0" x2="0" y2="0"></line>
+      </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
+      <div class="clip-card" id="clipCard" aria-live="polite"></div>
+      <div class="turn-card idle" id="turnCard" aria-live="polite">
+        <div class="turn-card-kicker" id="turnCardKicker">Current holder</div>
+        <div class="turn-card-name" id="turnCardName">—</div>
+        <div class="turn-card-meta" id="turnCardMeta">waiting…</div>
+      </div>
       <div class="players arena-players" id="playerCards"></div>
       <div class="bomb-center" id="bombCenter">
         <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
         <div class="typing-bubble" id="typingBubble" aria-live="polite"></div>
         <div class="bomb-wrap" id="bombWrap">
-          <svg class="fuse-ring" viewBox="0 0 190 190" aria-hidden="true">
+          <svg class="fuse-ring" id="fuseRing" viewBox="0 0 190 190" aria-hidden="true">
             <circle class="fuse-ring-bg" cx="95" cy="95" r="82"></circle>
-            <circle class="fuse-ring-arc" id="fuseArc" cx="95" cy="95" r="82"></circle>
+            <circle class="fuse-ring-arc" id="fuseRingArc" cx="95" cy="95" r="82"></circle>
           </svg>
-          <div class="spark">✨</div>
+          <div class="bomb-fuse" id="bombFuse" aria-hidden="true">
+            <div class="fuse-line" id="fuseLine"></div>
+            <div class="spark" id="fuseSpark">🔥</div>
+          </div>
           <div class="bomb-cap"></div>
           <div class="bomb-body"></div>
           <div class="bomb-face" id="bombFace">😐</div>
@@ -297,10 +797,10 @@ select:-webkit-autofill{
     <div class="turn-status" id="turnStatus">get ready…</div>
     <div class="word-hint" id="wordHint"></div>
     <div class="answer-row">
-      <input id="answerInput" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
-      <button class="btn good" id="submitBtn" disabled>GO</button>
+      <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
+      <button class="btn good" id="submitBtn" type="button" disabled>GO</button>
     </div>
-    <div class="repeat-row"><button class="btn ghosty" id="repeatBtn">🔁 Repeat word</button></div>
+    <div class="repeat-row"><button class="btn ghosty" id="repeatBtn" type="button">🔁 Repeat word</button></div>
   </div>
   <div class="ghost-bar" id="ghostBar">
     <div class="who" id="ghostWho">👻 Ghost powers</div>
@@ -309,7 +809,10 @@ select:-webkit-autofill{
     <button class="btn ghosty" data-g="shake">🫨 Rattle bomb</button>
     <button class="btn ghosty" data-g="emoji">😂 React</button>
   </div>
-  <div class="feed" id="feed"></div>
+  <div class="feed-shell compact" id="feedShell">
+    <button class="feed-toggle" id="feedToggle" type="button" aria-expanded="false"><span>Latest moments</span><b id="feedCount">0</b></button>
+    <div class="feed" id="feed" aria-live="polite"></div>
+  </div>
 </section>
 
 <!-- GAME OVER -->
@@ -332,16 +835,20 @@ select:-webkit-autofill{
 const $ = id => document.getElementById(id);
 const rand = a => a[Math.floor(Math.random()*a.length)];
 const rrange = (a,b) => a + Math.random()*(b-a);
-function showScreen(name){ document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active")); $("screen-"+name).classList.add("active"); }
+function showScreen(name){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+  $("screen-"+name).classList.add("active");
+  if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
+}
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
 function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 /* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
 const AudioFX = (() => {
-  let ctx=null, master=null, muted=false, echo=null;
+  let ctx=null, master=null, muted=false, echo=null, volume=1.15;
   function ensure(){
     if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
-      master=ctx.createGain(); master.gain.value=.9; master.connect(ctx.destination);
+      master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
       echo=ctx.createDelay(1); echo.delayTime.value=.17;
       const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
       echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master); }
@@ -383,11 +890,20 @@ const AudioFX = (() => {
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ tone(520,.05,{type:"triangle",vol:.14}); tone(780,.06,{type:"sine",vol:.09,when:.02}); },
     key(m=1){ tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.11}); },
-    setMuted(m){ muted=m; }
+    setMuted(m){ muted=m; },
+    setVolume(v){ volume=Math.max(0,Math.min(1.35,Number(v)||1)); if(master) master.gain.value=volume; },
+    getVolume(){ return volume; }
   };
 })();
-let MUTED=false;
-$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED);
+let MUTED = localStorage.getItem("spellbomb_muted")==="1";
+let MASTER_VOLUME = Math.max(0,Math.min(1.35,Number(localStorage.getItem("spellbomb_volume")||"1.15")));
+if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=1.15;
+AudioFX.setVolume(MASTER_VOLUME);
+AudioFX.setMuted(MUTED);
+$("volumeSlider").value=String(MASTER_VOLUME);
+$("muteBtn").textContent = MUTED ? "🔇" : "🔊";
+$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.35,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
+$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
   if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
 document.addEventListener("click",e=>{ if(e.target.closest("button")) AudioFX.pop(); },true);
 document.addEventListener("keydown",e=>{
@@ -399,10 +915,10 @@ document.addEventListener("keydown",e=>{
   }
 },true);
 function speak(word,{volume=1,robot=false}={}){
-  if(MUTED||!window.speechSynthesis) return;
+  if(MUTED||MASTER_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(word);
-  u.rate = robot?0.75:0.85; u.volume=volume; u.pitch = robot?0.1:1;
+  u.rate = robot?0.75:0.85; u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
   speechSynthesis.speak(u);
 }
 function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"]){
@@ -418,28 +934,76 @@ function comboPop(n){ const d=document.createElement("div"); d.className="combo-
 
 
 /* ---------------- arena + turn visual helpers ---------------- */
-const FUSE_CIRC = 515;
-let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0;
+let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0, turnTimerActive=false;
 function setTimerFill(ratio){
   const clamped=Math.max(0,Math.min(1,ratio));
-  const fill=$("timeFill"); if(fill) fill.style.width=(clamped*100).toFixed(1)+"%";
-  const arc=$("fuseArc"); if(arc){ arc.style.strokeDashoffset=(FUSE_CIRC*(1-clamped)).toFixed(1); arc.style.stroke = clamped>.3 ? "var(--good)" : clamped>.15 ? "var(--fuse)" : "var(--hot)"; }
+  const fill=$("timeFill");
+  if(fill){
+    fill.style.width=(clamped*100).toFixed(1)+"%";
+    fill.style.background = clamped>.55
+      ? "linear-gradient(90deg,#3ddc97,#b8ffca)"
+      : clamped>.30
+        ? "linear-gradient(90deg,#ffb703,#ff7b54)"
+        : "linear-gradient(90deg,#ff4d6d,#ff1744)";
+  }
+
+  // The wick uses the same server-driven remaining ratio as the bar, so it
+  // visibly burns down at the exact same pace as the real bomb timer.
+  const line=$("fuseLine"), spark=$("fuseSpark"), arc=$("fuseRingArc");
+  const mobile=window.innerWidth<=720;
+  const max=mobile?(window.innerWidth<=430?88:98):132;
+  const sparkBase=mobile?14:18;
+  const sparkX=sparkBase + Math.max(2,max*clamped);
+  if(line) line.style.width=Math.max(0,max*clamped).toFixed(1)+"px";
+  if(spark) spark.style.left=sparkX.toFixed(1)+"px";
+  if(arc){
+    const circumference=515.22;
+    arc.style.strokeDashoffset=(circumference*(1-clamped)).toFixed(2);
+    arc.style.stroke = clamped>.55 ? "#3ddc97" : clamped>.30 ? "#ffb703" : "#ff4d6d";
+  }
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
-function showArenaLabel(text,kind="pass",ms=1100){
+function showArenaLabel(text,kind="pass",ms=1450){
   const el=$("arenaLabel"); if(!el) return;
   el.textContent=text; el.className="arena-label show "+kind;
   clearTimeout(showArenaLabel._h); showArenaLabel._h=setTimeout(()=>{ el.className="arena-label"; el.textContent=""; },ms);
 }
 function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show"); } }
 function clearTurnVisuals({keepTimer=false}={}){
+  turnTimerActive=false;
   clearTypingBubble();
   const warn=$("warnText"); if(warn){ warn.style.display="none"; warn.textContent="FUSE UNSTABLE"; }
   const label=$("arenaLabel"); if(label){ label.className="arena-label"; label.textContent=""; }
   const bomb=$("bombWrap"); if(bomb) bomb.classList.remove("panic","pass-pop","success-pop","explode-pop");
   document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px");
-  if(!keepTimer) setTimerFill(1);
+  if(!keepTimer){
+    // Fresh turn: full bar, calm bomb, no leftover "BOOM" meter from the last explosion.
+    setTimerFill(1);
+    lastFuseFrac=0;
+    document.body.style.setProperty("--danger","0");
+    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.classList.remove("hot"); }
+    const face=$("bombFace"); if(face) face.textContent="😐";
+  }
 }
+function setTurnCard({name="—", meta="waiting…", you=false, panic=false, idle=false}={}){
+  const card=$("turnCard"), nm=$("turnCardName"), mt=$("turnCardMeta"), kk=$("turnCardKicker");
+  if(!card||!nm||!mt) return;
+  nm.textContent=name; nm.classList.toggle("you",!!you);
+  mt.textContent=meta;
+  if(kk) kk.textContent=you ? "You are holding" : "Current holder";
+  card.classList.toggle("panic",!!panic);
+  card.classList.toggle("idle",!!idle);
+}
+function setTurnZoneActive(active){ const z=document.querySelector(".turn-zone"); if(z) z.classList.toggle("my-turn",!!active); }
+function heartLossFx(playerId, hearts){
+  const card=$("pc-"+playerId); if(!card) return;
+  const r=card.getBoundingClientRect();
+  const h=document.createElement("div"); h.className="heart-pop"; h.innerHTML="💔 <small>-1</small>";
+  h.style.left=(r.left+r.width/2)+"px"; h.style.top=(r.top+18)+"px";
+  document.body.appendChild(h); setTimeout(()=>h.remove(),1100);
+  if(playerId===currentHolderId) showArenaLabel("-1 HEART","damage",1200);
+}
+function setFeedCount(){ const c=$("feedCount"), f=$("feed"); if(c&&f) c.textContent=String(f.children.length); }
 function slotAngles(count){
   if(count===1) return [-90];
   if(count===2) return [180,0];
@@ -463,17 +1027,28 @@ function arrangeArena(state=ROOM){
     card.style.left=x+"px"; card.style.top=y+"px";
   });
   updatePassArrow(state.holder);
+  clearTimeout(arrangeArena._h);
+  arrangeArena._h=setTimeout(()=>updatePassArrow(state.holder),120);
+  clearTimeout(arrangeArena._h2);
+  arrangeArena._h2=setTimeout(()=>updatePassArrow(state.holder),460);
 }
 function updatePassArrow(holderId=currentHolderId){
-  const arrow=$("passArrow"), arena=$("arena"), card=holderId && $("pc-"+holderId);
-  if(!arrow || !arena || !card || !ROOM || !ROOM.running){ if(arrow) arrow.classList.remove("show"); return; }
+  const svg=$("passArrowSvg"), line=$("passArrowLine"), arena=$("arena"), card=holderId && $("pc-"+holderId);
+  if(!svg || !line || !arena || !card || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
   const ar=arena.getBoundingClientRect(), cr=card.getBoundingClientRect();
+  if(ar.width<20 || ar.height<20 || cr.width<10){ requestAnimationFrame(()=>updatePassArrow(holderId)); return; }
   const sx=ar.width/2, sy=ar.height/2;
   const tx=cr.left-ar.left+cr.width/2, ty=cr.top-ar.top+cr.height/2;
-  const dx=tx-sx, dy=ty-sy, dist=Math.sqrt(dx*dx+dy*dy);
-  arrow.style.setProperty("--arrow-angle", Math.atan2(dy,dx)+"rad");
-  arrow.style.setProperty("--arrow-len", Math.max(58,dist-(ar.width<520?48:70))+"px");
-  arrow.classList.add("show");
+  const dx=tx-sx, dy=ty-sy, dist=Math.max(1,Math.hypot(dx,dy));
+  const ux=dx/dist, uy=dy/dist;
+  const small=ar.width<520;
+  const bombClear=small?66:96;
+  const cardClear=small?42:58;
+  const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
+  const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
+  line.setAttribute("x1",x1.toFixed(1)); line.setAttribute("y1",y1.toFixed(1));
+  line.setAttribute("x2",x2.toFixed(1)); line.setAttribute("y2",y2.toFixed(1));
+  svg.classList.add("show");
 }
 function animateBombPass(newHolderId){
   currentHolderId=newHolderId;
@@ -483,7 +1058,7 @@ function animateBombPass(newHolderId){
     pulseClass($("pc-"+newHolderId),"pass-in",760);
     pulseClass($("bombWrap"),"pass-pop",650);
     updatePassArrow(newHolderId);
-    showArenaLabel(newHolderId===ME ? "YOUR TURN" : "BOMB PASSED", newHolderId===ME ? "your-turn" : "pass", 1200);
+    showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
     if(lastHolderId && lastHolderId!==newHolderId) AudioFX.whoosh();
     lastHolderId=newHolderId;
   });
@@ -495,24 +1070,37 @@ function showTypingPreview(name,text,playerId){
   bubble.textContent=`${playerId===ME?"you":name} is typing: ${clean}${clean.length>=24?"…":""}`;
   bubble.classList.add("show");
   if(playerId!==ME) $("turnStatus").textContent=`${name} is typing…`;
+  setTurnCard({name: playerId===ME ? "YOU" : name, meta:`typing: ${clean}${clean.length>=24?"…":""}`, you:playerId===ME, panic:lastFuseFrac>.7});
 }
 function successPassFx(){
   pulseClass($("bombWrap"),"success-pop",560);
-  showArenaLabel("PASSED!","good",950);
+  showArenaLabel("PASSED!","good",1200);
 }
 function explosionFx(playerId){
   setTimerFill(0);
   const fm=$("fuseMeter"); if(fm){ fm.textContent="fuse: BOOM"; fm.classList.add("hot"); }
   const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
   pulseClass($("bombWrap"),"explode-pop",720);
-  showArenaLabel("BOOM!","boom",1200);
+  showArenaLabel("BOOM!","boom",1500);
   if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
 }
-window.addEventListener("resize",()=>arrangeArena(ROOM));
+window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// Orientation flips can settle layout after the resize event fires — recalc again once the new viewport is stable.
+window.addEventListener("orientationchange",()=>{ setTimeout(()=>{ arrangeArena(ROOM); updatePassArrow(currentHolderId); },280); });
+// Mobile keyboards resize the visual viewport without always firing window resize.
+if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// The arena itself can reflow (feed expanding, banners toggling) without a window resize — observe it directly.
+if("ResizeObserver" in window){
+  const arenaEl=document.getElementById("arena");
+  if(arenaEl){
+    let roRaf=null;
+    new ResizeObserver(()=>{ if(roRaf) return; roRaf=requestAnimationFrame(()=>{ roRaf=null; arrangeArena(ROOM); updatePassArrow(currentHolderId); }); }).observe(arenaEl);
+  }
+}
 
 /* ---------------- socket + state ---------------- */
 const socket = io();
-let ME=null, ROOM=null, IS_HOST=false;
+let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
 let deadline=null, isEveryoneTurn=false, myTurn=false;
 
 socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); });
@@ -522,23 +1110,38 @@ socket.on("error_msg", msg=>toast(msg));
 /* ---- home ---- */
 const params=new URLSearchParams(location.search);
 if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
+
+const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"];
+let selectedAvatar = localStorage.getItem("spellbombAvatar") || AVATARS[0];
+if(!AVATARS.includes(selectedAvatar)) selectedAvatar = AVATARS[0];
+function renderAvatarPicker(){
+  const picker=$("avatarPicker"); if(!picker) return;
+  picker.innerHTML = AVATARS.map(a=>`<button type="button" class="avatar-choice ${a===selectedAvatar?"on":""}" data-avatar="${a}" aria-label="Choose avatar ${a}" aria-pressed="${a===selectedAvatar?"true":"false"}">${a}</button>`).join("");
+  picker.querySelectorAll(".avatar-choice").forEach(btn=>btn.addEventListener("click",()=>{
+    selectedAvatar = btn.dataset.avatar;
+    localStorage.setItem("spellbombAvatar", selectedAvatar);
+    renderAvatarPicker();
+  }));
+}
+renderAvatarPicker();
 $("createBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
-  socket.emit("create_room",{name});
+  socket.emit("create_room",{name, avatar:selectedAvatar});
 });
 $("joinBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
-  socket.emit("join_room",{code,name});
+  socket.emit("join_room",{code,name, avatar:selectedAvatar});
 });
-socket.on("joined", ({code,you})=>{
-  ME=you; $("roomCode").textContent=code;
+socket.on("joined", ({code,you,spectator})=>{
+  ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
   const link=`${location.origin}${location.pathname}?room=${code}`;
   $("shareLink").value=link;
   history.replaceState(null,"",`?room=${code}`);
   showScreen("lobby");
+  if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
 });
 $("copyBtn").addEventListener("click",()=>{
   navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
@@ -554,6 +1157,7 @@ const SETTING_DEFS = [
   {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
   {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["meme","Meme"],["school","School"],["medical","Medical"]]},
   {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
+  {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
 ];
 function renderSettings(settings){
   $("settingsPanel").innerHTML = SETTING_DEFS.map(def=>{
@@ -577,54 +1181,116 @@ $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
 
 let lastPlayersForCards=[];
 socket.on("room_update", state=>{
-  ROOM=state; IS_HOST = state.hostId===ME;
+  ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
   $("roomCode").textContent=state.code;
-  $("startBtn").style.display = IS_HOST ? "" : "none";
+  $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
   $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item"><span class="dot" style="background:${p.color}"></span>${escapeHtml(p.name)}
+    <div class="lobby-item"><span class="lobby-avatar" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
   renderSettings(state.settings);
+  updateSpectatorUI(state);
   lastPlayersForCards=state.players;
   renderPlayers(state);
   updateHUD(state);
+  if(state.running && state.holder){
+    const hp=state.players.find(p=>p.id===state.holder);
+    if(hp && !currentTurnName) setTurnCard({name: hp.id===ME ? "YOU" : hp.name, meta:"current holder", you:hp.id===ME, panic:lastFuseFrac>.7});
+  }
   if(state.running && document.querySelector(".screen.active").id==="screen-lobby") showScreen("game");
   if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
 });
 
+
+function updateSpectatorUI(state){
+  const note=$("spectatorNote"); if(note) note.classList.toggle("show",!!IS_SPECTATOR);
+  const watchers=(state.spectators||[]).map(s=>escapeHtml(s.name)).join(", ");
+  const list=$("lobbyList");
+  if(list && state.spectatorCount){
+    const existing=$("spectatorLobbyRow"); if(existing) existing.remove();
+    const row=document.createElement("div"); row.className="lobby-item"; row.id="spectatorLobbyRow";
+    row.innerHTML=`<span class="dot" style="background:#4cc9f0"></span>👀 ${state.spectatorCount} watching ${watchers?`<span class="hint" style="margin:0">${watchers}</span>`:""}`;
+    list.appendChild(row);
+  }
+}
+function updateStreamBanner(state=ROOM){
+  if(!state) return;
+  const banner=$("streamBanner"), holder=$("streamHolder"), meta=$("streamMeta"), watching=$("streamWatching");
+  if(!banner||!holder||!meta||!watching) return;
+  const hp=state.players.find(p=>p.id===state.holder);
+  holder.textContent = hp ? `💣 ${hp.name} has the bomb` : (state.running ? "bomb is choosing…" : "waiting for start");
+  meta.textContent = `Round ${state.round} · ${state.tier}`;
+  watching.textContent = `👀 ${state.spectatorCount||0} watching`;
+  const showStreamBanner = !!(state.settings&&state.settings.streamerMode) || !!IS_SPECTATOR;
+  banner.classList.toggle("show",showStreamBanner);
+}
+function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLeft=null}={}){
+  const card=$("clipCard"); if(!card) return;
+  const isClutch=type==="clutch";
+  const fullMoment = document.body.classList.contains("streamer-mode") || document.body.classList.contains("spectating");
+  const compact = !fullMoment;
+  const title = isClutch ? "CLUTCH PASS" : (type==="timeout" ? "TIME OUT" : (compact ? "BOOM!" : "SPELLING CRIME"));
+  const kicker = isClutch ? "stream moment" : "explosion reveal";
+  const safeName=escapeHtml(name), safeGuess=escapeHtml(guess||""), safeWord=escapeHtml(word||""), safeRoast=escapeHtml(roast||"");
+  card.className="clip-card show "+(isClutch?"clutch ":"")+(compact?"compact":"");
+  card.innerHTML = isClutch
+    ? `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} passed with ${msLeft!=null?(msLeft/1000).toFixed(1):"<1"}s left</div><div class="clip-sub">${compact?"clutch save":"Screenshot-worthy save"}</div>`
+    : `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} exploded</div><div class="clip-words"><div class="clip-word bad"><b>${type==="timeout"?"typed":"wrote"}</b><span>${safeGuess}</span></div><div class="clip-word good"><b>correct</b><span>${safeWord}</span></div></div><div class="clip-roast">${safeRoast}</div><div class="clip-sub">-1 heart</div>`;
+  const duration = compact ? 2250 : 3500;
+  clearTimeout(showClipCard._h); showClipCard._h=setTimeout(()=>{ card.className="clip-card"; card.innerHTML=""; },duration);
+}
+
 /* ---- feed ---- */
-function feed(text,cls){ const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=text;
-  const f=$("feed"); f.prepend(d); while(f.children.length>7) f.removeChild(f.lastChild); }
+function feed(text,cls){
+  const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=text;
+  const f=$("feed"), shell=$("feedShell"); if(!f) return;
+  f.prepend(d); while(f.children.length>6) f.removeChild(f.lastChild);
+  setFeedCount();
+  if(shell){ shell.classList.add("has-new"); clearTimeout(feed._h); feed._h=setTimeout(()=>shell.classList.remove("has-new"),900); }
+}
 socket.on("feed", ({text,cls})=>feed(text,cls));
+$("feedToggle")?.addEventListener("click",()=>{
+  const shell=$("feedShell"); if(!shell) return;
+  const open=shell.classList.toggle("open");
+  shell.classList.toggle("collapsed",!open && window.innerWidth>760);
+  $("feedToggle").setAttribute("aria-expanded",open?"true":"false");
+});
 
 /* ---- player cards ---- */
 function renderPlayers(state){
   const holder=state.holder;
   $("playerCards").innerHTML=state.players.map(p=>`
     <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""}" id="pc-${p.id}" data-player="${p.id}">
-      <div class="avatar" style="background:${p.color}">${p.ghost?"👻":escapeHtml((p.name[0]||"?").toUpperCase())}</div>
-      <div class="nm">${escapeHtml(p.name)}${p.id===ME?" (you)":""}</div>
-      <div class="hearts">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
+      <div class="avatar" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
+      <div class="nm">${escapeHtml(p.name)}</div>
+      <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
     </div>`).join("");
   const ghosts=state.players.filter(p=>p.ghost);
   $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
   requestAnimationFrame(()=>arrangeArena(state));
 }
 function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
-function updateHUD(state){ $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
-  $("hudAlive").textContent=state.players.filter(p=>p.alive).length; }
+function updateHUD(state){
+  $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
+  $("hudAlive").textContent=state.players.filter(p=>p.alive).length;
+  const w=$("hudWatchers"); if(w) w.textContent=String(state.spectatorCount||0);
+  updateStreamBanner(state);
+}
 
 /* ---- turn / typing ---- */
 socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime})=>{
-  isEveryoneTurn=false; myTurn = playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
+  isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
   clearTurnVisuals();
-  $("turnWho").textContent = myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`;
+  $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
   $("turnStatus").textContent = myTurn ? "listen, then type fast…" : `waiting on ${name}…`;
   $("wordHint").textContent = `${tier} word · ${wordLength} letters`;
+  setTurnZoneActive(myTurn);
+  setTurnCard({name: myTurn ? "YOU" : name, meta:`${tier} · ${wordLength} letters`, you:myTurn});
   $("answerInput").value=""; $("answerInput").disabled=true; $("submitBtn").disabled=true;
   $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
   $("repeatBtn").disabled = !myTurn;
+  updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
   animateBombPass(playerId);
 });
@@ -633,16 +1299,22 @@ socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent 
 socket.on("speak_word", ({word,volume,robot})=>speak(word,{volume,robot}));
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
-  if(everyone){ myTurn = ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
+  if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
+  if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
     $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
     $("repeatBtn").disabled=true; clearTypingBubble(); }
-  else { $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`; }
+  else {
+    $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
+    setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn});
+  }
+  setTurnZoneActive(myTurn);
   $("answerInput").disabled = !myTurn; $("submitBtn").disabled = !myTurn;
   if(myTurn) $("answerInput").focus();
 });
-socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; deadline=null; clearTypingBubble(); });
+socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+  setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
 });
 socket.on("es_reveal", ({word,results})=>{
   feed(`📣 The word was "${word}"`,"boom");
@@ -650,7 +1322,7 @@ socket.on("es_reveal", ({word,results})=>{
 });
 
 socket.on("typing_preview", ({playerId,name,text})=>{
-  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; return; }
+  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn, panic:lastFuseFrac>.7}); return; }
   showTypingPreview(name,text,playerId);
 });
 
@@ -659,6 +1331,7 @@ function submitAnswer(){
   socket.emit("typing_preview",{text:""});
   clearTypingBubble();
   socket.emit("submit_answer",{text:v});
+  turnTimerActive=false;
   $("answerInput").disabled=true; $("submitBtn").disabled=true;
 }
 $("submitBtn").addEventListener("click",submitAnswer);
@@ -670,34 +1343,70 @@ $("repeatBtn").addEventListener("click",()=>socket.emit("request_repeat"));
 
 /* ---- fuse / bomb pressure ---- */
 socket.on("fuse", ({frac,seconds,label,warn})=>{
-  lastFuseFrac=frac;
-  document.body.style.setProperty("--danger",frac.toFixed(3));
-  $("bombFace").textContent = frac<.4?"😐":frac<.7?"😬":frac<.9?"😱":"🤯";
-  const remaining=1-Math.max(0,Math.min(1,frac));
+  const f=Math.max(0,Math.min(1,Number(frac)||0));
+  if(f>=1){
+    // Authoritative force-empty (wrong answer / timeout). Always honored,
+    // even if the turn was already resolved locally.
+    turnTimerActive=false;
+    lastFuseFrac=1;
+    document.body.style.setProperty("--danger","1");
+    setTimerFill(0);
+    const fmBoom=$("fuseMeter"); if(fmBoom){ fmBoom.textContent="fuse: BOOM"; fmBoom.classList.add("hot"); }
+    return;
+  }
+  // Normal burn ticks only render while the server has this turn open
+  // (typing_open → turn_result/boom/typing_close). A late tick can never
+  // repaint a bar that boom/wrong/timeout already forced to empty.
+  if(!turnTimerActive) return;
+  lastFuseFrac=f;
+  document.body.style.setProperty("--danger",f.toFixed(3));
+  $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
+  const remaining=1-f;
   setTimerFill(remaining);
   const fm=$("fuseMeter");
-  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",frac>.7); }
-  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",frac>.7); }
-  else fm.textContent=frac>.7 ? "fuse: LOW" : "";
-  const panic=frac>.7;
+  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",f>.7); }
+  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",f>.7); }
+  else fm.textContent=f>.7 ? "fuse: LOW" : "";
+  const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
-  if(frac>.02) AudioFX.tick(frac);
-  if(panic && Math.random()<.5) AudioFX.heartbeat();
+  setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
+  const tickGap = f>.88 ? 170 : f>.7 ? 260 : f>.35 ? 420 : 620;
+  const tNow=performance.now();
+  if(f>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(f); socket._lastTickAt=tNow; }
+  if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
   if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
   else { $("warnText").style.display="none"; }
 });
-socket.on("boom", ({playerId}={})=>{
+socket.on("boom", ({playerId,fake}={})=>{
+  if(fake){
+    showArenaLabel("FAKE BOOM!","pass",1100);
+    pulseClass($("bombWrap"),"explode-pop",520);
+    return;
+  }
+  turnTimerActive=false;
+  setTimerFill(0);
   explosionFx(playerId || currentHolderId);
   $("boomFlash").classList.remove("go"); void $("boomFlash").offsetWidth; $("boomFlash").classList.add("go");
-  document.body.classList.add("shaking"); document.body.style.setProperty("--shake","7px");
+  if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+    document.body.classList.add("shaking"); document.body.style.setProperty("--shake","7px");
+  }
   setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); $("bombWrap").classList.remove("panic"); },650);
 });
 socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s"; setTimeout(()=>w.style.animationDuration="",1200); });
 
-socket.on("turn_result", ({type,playerId})=>{
-  if(type==="correct") successPassFx();
-  else explosionFx(playerId || currentHolderId);
+socket.on("turn_result", ({type,playerId,msLeft})=>{
+  turnTimerActive=false;
+  if(type==="correct"){
+    successPassFx();
+    const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
+    if(msLeft!=null && msLeft<=1000 && p) showClipCard({type:"clutch",name:p.name,msLeft});
+  } else {
+    setTimerFill(0);
+    showArenaLabel(type==="timeout" ? "TIME OUT!" : "WRONG SPELLING!", "damage", 950);
+    if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
+  }
 });
+socket.on("explosion_reveal", data=>showClipCard(data));
 
 /* ---- sfx dispatcher + streak juice ---- */
 let myStreak=0;
@@ -706,11 +1415,18 @@ socket.on("sfx", ({name,streak})=>{
     if((streak||1)>=3) comboPop(streak); }
   else if(AudioFX[name]) AudioFX[name]();
 });
-socket.on("hit", ({playerId,hearts})=>flashCard(playerId));
+socket.on("hit", ({playerId,hearts})=>{ flashCard(playerId); heartLossFx(playerId,hearts); });
 
-/* ---- countdown bar (client-side render of server deadline; server is authoritative for the real timeout) ---- */
+/* ---- timer rendering ----
+   Passed Bomb / Hot Seat timer visuals are driven by the server's fuse.frac,
+   not local Date.now() guesses. Everyone Spells has no fuse broadcasts, so it
+   still uses the local deadline only for that separate mode. */
 function loop(){
-  if(deadline && document.querySelector(".screen.active").id==="screen-game"){
+  // Normal Passed Bomb / Hot Seat timer visuals are updated ONLY by
+  // server fuse events. This avoids the bar drifting from the actual
+  // authoritative explosion deadline. Everyone Spells is separate and
+  // still uses its local deadline because it does not receive fuse ticks.
+  if(deadline && isEveryoneTurn && document.querySelector(".screen.active").id==="screen-game"){
     const left = deadline - Date.now();
     const total = window._turnTimeMs || 8000;
     setTimerFill(Math.max(0,Math.min(1,left/total)));

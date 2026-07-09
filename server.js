@@ -63,6 +63,7 @@ const CHAOS_EVENTS = [
 const GROWTH = { slow: 8, normal: 5, fast: 3, evil: 2 };
 const CHAOS_CHANCE = { off: 0, low: .12, normal: .25, high: .45 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
+const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
 
 const MIN_TURN_MS = 3000;   // <-- fairness floor: no player can ever get less than this to answer
 const TIMER_STEP_MS = 350;  // <-- how much the timer shrinks per successful pass this round
@@ -81,10 +82,11 @@ function newRoom(code) {
     code, hostId: null,
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
-      growth: "normal", chaos: "normal", category: "normal", ghosts: true },
+      growth: "normal", chaos: "normal", category: "normal", ghosts: true, streamerMode: false },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
     es: null,               // Everyone Spells round: {word,answers:Map,deadline}
+    spectators: [],         // {id,name} — watch-only sockets that joined after the game started
     eliminationOrder: [],
     duelAnnounced: false,
     tickHandle: null
@@ -96,8 +98,10 @@ function pub(room) {
     code: room.code, hostId: room.hostId, running: room.running,
     settings: room.settings, round: room.round, tier: TIERS[room.tier],
     holder: room.holder, players: room.players.map(p => ({
-      id: p.id, name: p.name, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost
-    }))
+      id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost
+    })),
+    spectatorCount: room.spectators.length,
+    spectators: room.spectators.map(s => ({ name: s.name }))
   };
 }
 function broadcastRoom(room) { io.to(room.code).emit("room_update", pub(room)); }
@@ -191,6 +195,15 @@ function speakToHolder(room) {
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
   io.to(room.code).emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+  // Authoritative "fuse lit" zero-tick: every client starts the turn with a
+  // full bar driven by the server, not by a local guess. Mirrors the ticker's
+  // payload shape so the bombTimer visibility setting is respected.
+  io.to(room.code).emit("fuse", {
+    frac: 0,
+    seconds: room.settings.bombTimer === "visible" ? t.totalMs / 1000 : null,
+    label: room.settings.bombTimer === "mostly" ? "stable" : null,
+    warn: null
+  });
 }
 
 function submitAnswer(room, socketId, guess) {
@@ -208,8 +221,9 @@ function submitAnswer(room, socketId, guess) {
       speakToHolder(room);
       return;
     }
+    const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
-    io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id });
+    io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id, msLeft });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
     sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
     endTurn(room);
@@ -218,10 +232,12 @@ function submitAnswer(room, socketId, guess) {
     p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
     t.started = false;
     clearTypingPreview(room);
+    const roast = rand(ROASTS);
     io.to(room.code).emit("turn_result", { type: "wrong", playerId: p.id });
     io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
     io.to(room.code).emit("sfx", { name: "wrong" });
-    explodeBomb(room, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${rand(ROASTS)}`);
+    io.to(room.code).emit("explosion_reveal", { type: "wrong", name: p.name, guess: guess || "(nothing)", word, roast });
+    explodeBomb(room, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${roast}`);
   }
 }
 
@@ -231,9 +247,12 @@ function timeoutTurn(room) {
   p.streak = 0;
   t.started = false;
   clearTypingPreview(room);
+  const word = t.words[t.wordIdx];
+  const roast = rand(ROASTS);
   io.to(room.code).emit("turn_result", { type: "timeout", playerId: p.id });
   io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
-  explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${t.words[t.wordIdx]}". ${rand(ROASTS)}`);
+  io.to(room.code).emit("explosion_reveal", { type: "timeout", name: p.name, guess: "(nothing)", word, roast });
+  explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${word}". ${roast}`);
 }
 
 function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); clearTypingPreview(room); }
@@ -389,25 +408,26 @@ function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp
 io.on("connection", socket => {
   let roomCodeRef = null;
 
-  socket.on("create_room", ({ name }) => {
+  socket.on("create_room", ({ name, avatar }) => {
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
-    joinRoom(socket, room, name, true);
+    joinRoom(socket, room, name, true, avatar);
   });
 
-  socket.on("join_room", ({ code, name }) => {
+  socket.on("join_room", ({ code, name, avatar }) => {
     const room = rooms.get((code || "").toUpperCase());
     if (!room) return socket.emit("error_msg", "Room not found. Check the code and try again.");
-    if (room.running) return socket.emit("error_msg", "That game already started — ask the host for a new room.");
+    if (room.running) return joinSpectator(socket, room, name);   // late arrivals watch live instead of bouncing
     if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
     if (room.players.some(p => p.name.toLowerCase() === (name || "").trim().toLowerCase()))
       return socket.emit("error_msg", "That name is taken in this room.");
-    joinRoom(socket, room, name, false);
+    joinRoom(socket, room, name, false, avatar);
   });
 
-  function joinRoom(socket, room, name, isHost) {
+  function joinRoom(socket, room, name, isHost, avatar) {
     roomCodeRef = room.code; socket.join(room.code);
     const player = { id: socket.id, name: (name || "Player").trim().slice(0, 12) || "Player",
+      avatar: AVATARS.includes(avatar) ? avatar : AVATARS[0],
       color: COLORS[room.players.length % COLORS.length], hearts: room.settings.hearts,
       alive: true, ghost: false, streak: 0, best: 0 };
     room.players.push(player);
@@ -415,6 +435,16 @@ io.on("connection", socket => {
     socket.emit("joined", { code: room.code, you: socket.id });
     broadcastRoom(room);
     sys(room, `👋 ${player.name} joined the lobby.`);
+  }
+
+  function joinSpectator(socket, room, name) {
+    if (room.spectators.length >= 20) return socket.emit("error_msg", "Spectator seats are full for this room.");
+    roomCodeRef = room.code; socket.join(room.code);
+    const spec = { id: socket.id, name: (name || "Guest").trim().slice(0, 12) || "Guest" };
+    room.spectators.push(spec);
+    socket.emit("joined", { code: room.code, you: socket.id, spectator: true });
+    broadcastRoom(room);
+    sys(room, `👀 ${spec.name} is watching.`);
   }
 
   socket.on("update_settings", settings => {
@@ -470,7 +500,7 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
     const p = playerById(room, socket.id); if (!p || !p.ghost) return;
     if (type === "boo") { io.to(room.code).emit("sfx", { name: "spooky" }); sys(room, `👻 ${p.name} ${rand(GHOST_WHISPERS)}`, "ghost"); }
-    else if (type === "fake") { io.to(room.code).emit("sfx", { name: "explosion" }); io.to(room.code).emit("boom"); sys(room, `💥 …that was a FAKE explosion. ${p.name} is giggling.`, "ghost"); }
+    else if (type === "fake") { io.to(room.code).emit("sfx", { name: "explosion" }); io.to(room.code).emit("boom", { fake: true }); sys(room, `💥 …that was a FAKE explosion. ${p.name} is giggling.`, "ghost"); }
     else if (type === "shake") { io.to(room.code).emit("rattle"); sys(room, `🫨 ${p.name} rattles the bomb!`, "ghost"); }
     else if (type === "emoji") sys(room, `${p.name} reacts: ${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}`, "ghost");
   });
@@ -482,6 +512,13 @@ io.on("connection", socket => {
 
   socket.on("disconnect", () => {
     const room = rooms.get(roomCodeRef); if (!room) return;
+    const sIdx = room.spectators.findIndex(s => s.id === socket.id);
+    if (sIdx !== -1) {
+      const [gone] = room.spectators.splice(sIdx, 1);
+      sys(room, `👀 ${gone.name} stopped watching.`);
+      broadcastRoom(room);
+      return;
+    }
     const idx = room.players.findIndex(p => p.id === socket.id);
     if (idx === -1) return;
     const [left] = room.players.splice(idx, 1);

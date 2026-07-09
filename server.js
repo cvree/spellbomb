@@ -19,7 +19,7 @@ const PORT = process.env.PORT || 3000;
 
 /* ---------------- word data (mirrors the design brief) ---------------- */
 const TIERS = ["Easy", "Medium", "Hard", "Evil"];
-const TIER_TIME = [8, 6, 5, 4]; // seconds per turn
+const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
 const WORDS = {
   normal: {
     0: ["apple","water","table","music","school","banana","orange","happy","pencil","window"],
@@ -60,14 +60,25 @@ const CHAOS_EVENTS = [
   { id: "speed", label: "⚡ SPEED FUSE — it burns fast now" },
   { id: "norepeat", label: "🔇 NO REPEAT — one listen only" }
 ];
-const GROWTH = { slow: 8, normal: 5, fast: 3, evil: 2 };
+const GROWTH = { slow: 14, normal: 10, fast: 7, evil: 5 }; // V3: slower difficulty ramp
 const CHAOS_CHANCE = { off: 0, low: .12, normal: .25, high: .45 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
 
-const MIN_TURN_MS = 3000;   // <-- fairness floor: no player can ever get less than this to answer
-const TIMER_STEP_MS = 350;  // <-- how much the timer shrinks per successful pass this round
+const MIN_TURN_MS = 3000;   // absolute floor for very short words
+const TIMER_STEP_MS = 200;  // V3: pressure ramps slower after correct passes
 const TICK_MS = 150;        // server heartbeat for bomb-timer broadcasts
+
+// V3 difficulty fairness tuning.
+const LONG_WORD_START = 5;             // words longer than this earn extra spelling time
+const LONG_WORD_BONUS_MS = 450;        // extra time per letter after LONG_WORD_START
+const DOUBLE_WORD_BONUS_MS = 1200;     // extra time when chaos asks for more than one word
+const MAX_PRESSURE_RATIO = 0.35;       // later rounds can speed up, but never erase all fairness time
+const WRONG_LOCK_PASSES = 2;           // after a miss, correct passes pay this off before difficulty moves
+const EXPLOSION_LOCK_PASSES = 4;       // after a boom, stay in the current tier longer
+const EXPLOSION_EASE = 0.10;           // one boom makes upcoming words/timers about 10% easier
+const MAX_MISTAKE_EASE = 0.30;         // repeated booms can help, but not make the game trivial
+const EASE_DECAY_PER_CORRECT = 0.025;  // ease fades only after successful spelling
 
 const rand = a => a[Math.floor(Math.random() * a.length)];
 const rrange = (a, b) => a + Math.random() * (b - a);
@@ -84,6 +95,7 @@ function newRoom(code) {
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", chaos: "normal", category: "normal", ghosts: true, streamerMode: false },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
+    difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
     turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
     es: null,               // Everyone Spells round: {word,answers:Map,deadline}
     spectators: [],         // {id,name} — watch-only sockets that joined after the game started
@@ -133,14 +145,34 @@ function playerById(room, id) { return room.players.find(p => p.id === id); }
    time and shrinks a little with each successful pass THIS round to ramp
    pressure, but is always clamped to MIN_TURN_MS so nobody ever gets an
    unfairly short (or zero) window to answer. */
-function computeTurnMs(room) {
+function wordTimerBonusMs(words) {
+  const list = Array.isArray(words) ? words : (words ? [words] : []);
+  const totalLetters = list.reduce((sum, w) => sum + String(w || "").replace(/[^a-z0-9]/gi, "").length, 0);
+  const longWordBonus = Math.max(0, totalLetters - LONG_WORD_START) * LONG_WORD_BONUS_MS;
+  const multiWordBonus = Math.max(0, list.length - 1) * DOUBLE_WORD_BONUS_MS;
+  return longWordBonus + multiWordBonus;
+}
+function computeTurnMs(room, words = []) {
   const base = TIER_TIME[room.tier] * 1000;
-  return Math.max(MIN_TURN_MS, base - room.roundPasses * TIMER_STEP_MS);
+  const lengthBonus = wordTimerBonusMs(words);
+  const raw = base + lengthBonus;
+  const pressure = Math.min(room.roundPasses * TIMER_STEP_MS, Math.round(raw * MAX_PRESSURE_RATIO));
+  const eased = Math.round((raw - pressure) * (1 + (room.mistakeEase || 0)));
+  const wordAwareFloor = MIN_TURN_MS + Math.round(lengthBonus * 0.45);
+  return Math.max(wordAwareFloor, eased);
 }
 
 /* ---------------- word pool ---------------- */
+function effectiveWordTier(room) {
+  // A bomb explosion adds about a 10% chance that the next pick comes from one tier easier.
+  // This lets the game ease up without instantly dropping the displayed difficulty tier.
+  if (room.tier > 0 && Math.random() < (room.mistakeEase || 0)) return room.tier - 1;
+  return room.tier;
+}
 function pickWords(room, n) {
-  const pool = (WORDS[room.settings.category] || WORDS.normal)[room.tier] || WORDS.normal[room.tier];
+  const tier = effectiveWordTier(room);
+  const category = WORDS[room.settings.category] || WORDS.normal;
+  const pool = category[tier] || WORDS.normal[tier] || WORDS.normal[room.tier];
   const out = [];
   while (out.length < n) { const w = rand(pool); if (!out.includes(w) || pool.length < 2) out.push(w); }
   return out;
@@ -151,7 +183,32 @@ function maybeChaos(room) {
   return rand(CHAOS_EVENTS);
 }
 function levelUp(room, reason) {
-  if (room.tier < 3) { room.tier++; sys(room, `📈 Difficulty up: ${TIERS[room.tier]}. ${reason || ""}`, "boom"); }
+  if (room.tier < 3) { room.tier++; room.difficultyProgress = 0; sys(room, `📈 Difficulty up: ${TIERS[room.tier]}. ${reason || ""}`, "boom"); }
+}
+function difficultyThreshold(room) {
+  return GROWTH[room.settings.growth] + room.tier * 2;
+}
+function rewardCorrectSpell(room) {
+  room.passes++;
+  room.roundPasses++;
+  if (room.mistakeEase) room.mistakeEase = Math.max(0, room.mistakeEase - EASE_DECAY_PER_CORRECT);
+
+  // If someone recently missed or exploded, keep the lobby in this tier longer.
+  if (room.mistakeLock > 0) {
+    room.mistakeLock--;
+    return;
+  }
+
+  room.difficultyProgress++;
+  if (room.difficultyProgress >= difficultyThreshold(room)) {
+    levelUp(room, "The lobby is spelling cleanly.");
+  }
+}
+function punishMistake(room, exploded = false) {
+  const setback = exploded ? 3 : 2;
+  room.difficultyProgress = Math.max(0, (room.difficultyProgress || 0) - setback);
+  room.mistakeLock = Math.max(room.mistakeLock || 0, exploded ? EXPLOSION_LOCK_PASSES : WRONG_LOCK_PASSES);
+  if (exploded) room.mistakeEase = Math.min(MAX_MISTAKE_EASE, (room.mistakeEase || 0) + EXPLOSION_EASE);
 }
 
 /* =====================================================================
@@ -163,10 +220,12 @@ function startTurn(room, playerId, turnMsOverride) {
   if (!p || !p.alive) return;
   room.holder = playerId;
   const chaos = maybeChaos(room);
-  let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room);
-  if (chaos && chaos.id === "speed") totalMs = Math.max(MIN_TURN_MS, Math.round(totalMs * 0.6));
+  const words = pickWords(room, chaos && chaos.id === "double" ? 2 : 1);
+  let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room, words);
+  if (chaos && chaos.id === "speed") totalMs = Math.max(computeTurnMs(room, words) * 0.65, Math.round(totalMs * 0.6));
+  totalMs = Math.round(totalMs);
   room.turn = {
-    playerId, words: pickWords(room, chaos && chaos.id === "double" ? 2 : 1), wordIdx: 0,
+    playerId, words, wordIdx: 0,
     totalMs, deadline: null, started: false, repeatUsed: false, chaos: chaos ? chaos.id : null
   };
 
@@ -189,8 +248,8 @@ function startTurn(room, playerId, turnMsOverride) {
 function speakToHolder(room) {
   const t = room.turn; if (!t) return;
   const word = t.words[t.wordIdx];
-  // only the current holder receives the actual word; everyone else gets length only
-  io.to(t.playerId).emit("speak_word", { word, volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
+  // V3: the spoken prompt is shared with the whole lobby so everyone can react.
+  io.to(room.code).emit("speak_word", { word, volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
@@ -275,18 +334,15 @@ function passBomb(room) {
   io.to(room.code).emit("typing_close");
   clearTypingPreview(room);
   const next = pickNextHolder(room);
-  setTimeout(() => startTurn(room, next, computeTurnMs(room)), 700);
+  setTimeout(() => startTurn(room, next), 700);
 }
 
 /* successful spell: ramp pressure for THIS round, then pass with the new (shorter, floor-clamped) timer */
 function passBombCorrect(room) {
-  room.passes++;
-  room.roundPasses++;                                             // <-- shrinks next timer via computeTurnMs
-  if (room.passes % GROWTH[room.settings.growth] === 0) levelUp(room, "The words are getting harder…");
+  rewardCorrectSpell(room);                                       // V3: difficulty rises only after clean spelling
   if (!room.running) return;
   const next = pickNextHolder(room);
-  const turnMs = computeTurnMs(room);                              // never below MIN_TURN_MS
-  setTimeout(() => startTurn(room, next, turnMs), 700);
+  setTimeout(() => startTurn(room, next), 700);
 }
 
 /* ---------------- hearts / elimination / explosion ---------------- */
@@ -318,14 +374,15 @@ function explodeBomb(room, message) {
   sys(room, `💥 KABOOM! The bomb exploded in ${p.name}'s hands!`, "boom");
   loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
   if (!room.running) return;                     // game may have just ended (elimination/winner)
+  punishMistake(room, true);                         // V3: explosions ease difficulty instead of raising it
   room.round++;
   room.roundPasses = 0;                          // fresh round: timer pressure resets to base
-  levelUp(room, "Explosions make it angrier.");
+  sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
   const alive = alivePlayers(room);
   const nextP = rand(alive);
   sys(room, `💣 Round ${room.round}! The bomb lands on ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
-  setTimeout(() => startTurn(room, nextP.id, computeTurnMs(room)), 1200);
+  setTimeout(() => startTurn(room, nextP.id), 1200);
 }
 
 function gameOver(room) {
@@ -346,14 +403,16 @@ function startEveryoneRound(room) {
   clearTypingPreview(room);
   const chaos = maybeChaos(room);
   const word = pickWords(room, 1)[0];
-  room.es = { word, answers: new Map(), deadline: now() + TIER_TIME[room.tier] * 1000, chaos: chaos ? chaos.id : null };
+  let totalMs = computeTurnMs(room, [word]);
+  if (chaos && chaos.id === "speed") totalMs = Math.round(Math.max(computeTurnMs(room, [word]) * 0.65, totalMs * 0.6));
+  room.es = { word, answers: new Map(), deadline: now() + totalMs, chaos: chaos ? chaos.id : null, totalMs };
   broadcastRoom(room);
-  io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: TIER_TIME[room.tier], chaos: chaos ? chaos.label : null });
+  io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: totalMs / 1000, chaos: chaos ? chaos.label : null });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
-  // send the word to every alive player individually (their own TTS)
-  alivePlayers(room).forEach(p => io.to(p.id).emit("speak_word", { word, volume: chaos === "whisper" ? 0.25 : 1, robot: chaos === "robot" }));
+  // V3: one shared lobby prompt; everyone hears what is being spelled.
+  io.to(room.code).emit("speak_word", { word, volume: chaos === "whisper" ? 0.25 : 1, robot: chaos === "robot" });
   io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
-  setTimeout(() => resolveEveryoneRound(room), TIER_TIME[room.tier] * 1000 + 50);
+  setTimeout(() => resolveEveryoneRound(room), totalMs + 50);
 }
 function esSubmit(room, socketId, guess) {
   if (!room.es) return;
@@ -373,8 +432,11 @@ function resolveEveryoneRound(room) {
   });
   io.to(room.code).emit("es_reveal", { word, results });
   io.to(room.code).emit("typing_close");
-  room.es = null; room.round++; room.passes++;
-  if (room.passes % GROWTH[room.settings.growth] === 0) levelUp(room, "The words are getting harder…");
+  const anyWrong = results.some(r => !r.correct);
+  const allCorrect = results.length > 0 && results.every(r => r.correct);
+  if (anyWrong) punishMistake(room, false);
+  if (allCorrect) rewardCorrectSpell(room);
+  room.es = null; room.round++;
   if (!room.running) return;
   setTimeout(() => startEveryoneRound(room), 2600);
 }
@@ -458,7 +520,7 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     if (room.players.length < 1) return;
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; });
-    room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.eliminationOrder = []; room.duelAnnounced = false;
+    room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
     room.tier = room.settings.growth === "evil" ? 1 : 0;
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
@@ -471,7 +533,7 @@ io.on("connection", socket => {
       if (room.settings.turnStyle === "hotseat") sys(room, "🎲 HOT SEAT — the bomb picks a random victim every time.", "boom");
       sys(room, `💣 Round 1! The bomb lands on ${playerById(room, first).name}…`, "boom");
       broadcastRoom(room);
-      setTimeout(() => startTurn(room, first, computeTurnMs(room)), 900);
+      setTimeout(() => startTurn(room, first), 900);
     }
   });
 
@@ -493,7 +555,8 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); const t = room && room.turn;
     if (!t || t.playerId !== socket.id || t.repeatUsed || !t.started || t.chaos === "norepeat") return;
     t.repeatUsed = true;
-    socket.emit("speak_word", { word: t.words[t.wordIdx], volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
+    // Repeat is also lobby-wide so the group stays involved.
+    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
   });
 
   socket.on("ghost_power", ({ type }) => {

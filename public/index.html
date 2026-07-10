@@ -1140,13 +1140,28 @@ const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pump
 const NAV_SCREENS=["daily","leaderboard","shop","profile","words","settings","about"];
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
+let CURRENT_SCREEN=null;
 function showScreen(name){
+  onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("screen-"+name).classList.add("active");
   [...document.body.classList].filter(c=>c.startsWith("scr-")).forEach(c=>document.body.classList.remove(c));
   document.body.classList.add("scr-"+name);
   if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
+  CURRENT_SCREEN=name;
   onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
+}
+function onScreenLeaving(prevName,nextName){
+  if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
+}
+function abandonDailyRun(){
+  if(!dailyState) return; // nothing in progress, nothing to clean up
+  clearInterval(dailyTimer); dailyTimer=null;
+  clearInterval(dailyCountdownTimer); dailyCountdownTimer=null;
+  dailyState=null; window.CURRENT_WORD=null;
+  // Server only marks the day "used" once daily_submit lands, so leaving early costs nothing —
+  // next visit to Daily shows a clean intro and a fresh attempt at today's words.
+  toast("Left the daily early — no attempt used. Come back anytime today!");
 }
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
 function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -1176,12 +1191,15 @@ const AudioFX = (() => {
       decodeAll(); }
     if(ctx.state==="suspended") ctx.resume();
   }
-  function play(name,{vol=1,rate=1,when=0}={}){
+  function play(name,{vol=1,rate=1,when=0,lp=null}={}){
     if(muted) return false; ensure();
     const b=buffers[name]; if(!b) return false;
     const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
     src.buffer=b; src.playbackRate.value=rate;
-    g.gain.value=vol; src.connect(g); g.connect(master); src.start(t);
+    g.gain.value=vol;
+    if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
+    else src.connect(g);
+    g.connect(master); src.start(t);
     return true;
   }
   function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
@@ -1260,7 +1278,7 @@ document.addEventListener("keydown",e=>{
 function speak(word,{volume=1,robot=false}={}){
   if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
-  AudioFX.play("word_incoming",{vol:.12});
+  AudioFX.play("word_incoming",{vol:.06,lp:5000});
   const u=new SpeechSynthesisUtterance(word);
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*(window.VOICE_VOLUME??1.15))); u.pitch = robot?0.1:1;
   setTimeout(()=>speechSynthesis.speak(u), 240);
@@ -1935,7 +1953,7 @@ function onScreenShown(name){
   updateMusic();
   if(window._screenSeen){ // no sound on first paint
     if(name==="profile") AudioFX.play("profile_open",{vol:.3});
-    else if(name==="daily") AudioFX.play("daily_open",{vol:.28});
+    else if(name==="daily") AudioFX.play("daily_open",{vol:.09,lp:3200});
     else AudioFX.play("ui_page_open",{vol:.22});
   }
   window._screenSeen=true;
@@ -2187,7 +2205,7 @@ $("dailyStartBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   if(dailyState) return; // run already in progress
   if(MUTED || MASTER_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
-  AudioFX.play("daily_start",{vol:.32});
+  AudioFX.play("daily_start",{vol:.1,lp:3200});
   socket.emit("daily_start");
 });
 socket.on("daily_words", ({date,words})=>{
@@ -2203,7 +2221,7 @@ socket.on("daily_words", ({date,words})=>{
     if(!dailyState) return;
     if(n>0){
       $("dailyWordHint").textContent="Get ready… "+n;
-      AudioFX.play("countdown_"+n,{vol:.32});
+      AudioFX.play("countdown_"+n,{vol:.1,lp:3200});
       n--; setTimeout(cd,800);
     } else startDailyWord();
   };
@@ -2257,15 +2275,15 @@ $("dailyGoBtn").addEventListener("click",()=>submitDailyWord(false));
 $("dailyInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitDailyWord(false); });
 $("dailyRepeatBtn").addEventListener("click",()=>{
   if(!dailyState||dailyState.repeatsLeft<=0){ AudioFX.deny(); return toast("No repeats left for this word!"); }
-  AudioFX.play("word_repeat",{vol:.3});
+  AudioFX.play("word_repeat",{vol:.1,lp:3200});
   dailyState.repeatsLeft--; speak(dailyState.words[dailyState.idx]);
 });
 socket.on("daily_result", res=>{
   dailyState=null; window.CURRENT_WORD=null; clearInterval(dailyTimer); updateMusic();
   if(res.perfect || res.correct>=3){
-    AudioFX.play("daily_complete",{vol:.5});
-    if(res.streak>1) AudioFX.play("daily_streak",{vol:.4,when:.7});
-  } else AudioFX.play("daily_failed",{vol:.35});
+    AudioFX.play("daily_complete",{vol:.18,lp:3800});
+    if(res.streak>1) AudioFX.play("daily_streak",{vol:.13,when:.7,lp:3200});
+  } else AudioFX.play("daily_failed",{vol:.12,lp:3000});
   PROFILE=res.profile; renderHeader();
   DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
@@ -2350,6 +2368,7 @@ function loadWords(){
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
 })();
 
+CURRENT_SCREEN="home";
 onScreenShown("home");
 if(window.speechSynthesis) speechSynthesis.getVoices();
 </script>

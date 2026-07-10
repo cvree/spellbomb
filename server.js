@@ -64,6 +64,12 @@ const WORDS = {
     1: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot"],
     2: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram"],
     3: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent"]
+  },
+  overwatch: {
+    0: ["tracer","mercy","reaper","sombra","orisa","moira","sigma","echo","ashe","hanzo","genji","zarya","pharah","mauga","venture","juno","reyes","sniper","healer","tank","medic","hitscan","payload","spawn"],
+    1: ["widowmaker","roadhog","zenyatta","baptiste","brigitte","torbjorn","symmetra","kiriko","illari","lifeweaver","reinhardt","cassidy","sojourn","ramattra","junkrat","winston","bastion","wrecking","ultimate","cooldown","headshot","deflect","discord","overtime"],
+    2: ["overwatch","resurrect","translocator","suppression","annihilation","elimination","flashbang","deflection","ricochet","projectile","barrier","regeneration","immortality","synchronize","counterattack","positioning","crossfire","ability","competitive","reconnaissance"],
+    3: ["synchronization","invulnerability","counterintelligence","teleportation","disintegration","reconfiguration","decontamination","overwhelming","unstoppable","annihilator"]
   }
 };
 const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left.","Spellcheck just rage quit.","That word is now in witness protection.","Vowels were harmed in that attempt.","A bold reimagining of the English language.","The alphabet would like a word. A correct one."];

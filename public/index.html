@@ -1022,6 +1022,7 @@ body:not(.scr-game) .audio-control{display:none}
       <button class="btn primary" id="againBtn">🔁 Play again</button>
       <button class="btn" id="lobbyBtn">⚙️ Back to lobby</button>
     </div>
+    <div class="hint" id="lobbyCountdown" style="margin-top:10px;text-align:center"></div>
   </div>
 </section>
 
@@ -1107,6 +1108,8 @@ body:not(.scr-game) .audio-control{display:none}
   <div class="card">
     <div class="setting"><label>Sound volume</label><input id="setVolume" type="range" min="0" max="1.35" step="0.05" style="width:140px;accent-color:#ffb703"></div>
     <div class="setting"><label>Sound</label><div class="seg" id="setMute"><button data-v="on">On</button><button data-v="off">Muted</button></div></div>
+    <div class="setting"><label>Music</label><div class="seg" id="setMusic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <div class="setting"><label>Music volume</label><input id="setMusicVol" type="range" min="0" max="1" step="0.05" style="width:140px;accent-color:#7c5cff"></div>
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
   </div>
@@ -1150,13 +1153,40 @@ function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&
 /* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
 const AudioFX = (() => {
   let ctx=null, master=null, muted=false, echo=null, volume=1.15;
+  /* --- sample engine: real SFX pack, routed through the same master gain --- */
+  const SFX_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_dropdown_open","ui_dropdown_close","ui_error","ui_success","ui_toggle_on","ui_toggle_off",
+    "room_create","room_join","room_copy_code","lobby_player_join","lobby_player_join_hi","lobby_player_join_lo","lobby_player_leave","lobby_ready","lobby_unready","countdown_start","countdown_1","countdown_2","countdown_3","game_start",
+    "word_incoming","word_ping","type_tick","type_tick_hi","type_tick_lo","letter_correct","letter_correct_hi","letter_correct_lo","letter_wrong","word_correct","word_correct_alt1","word_failed","word_repeat","turn_change","bomb_pass","bomb_pass_hi","bomb_pass_lo","bomb_catch","pass_near_miss","pass_clutch",
+    "fuse_tick","fuse_tick_hi","fuse_tick_lo","bomb_half","bomb_low","bomb_critical","bomb_final","bomb_explosion","post_boom_pop","player_eliminated","player_survive",
+    "difficulty_up","difficulty_down","new_round","hard_word","boss_word","final_two","sudden_death",
+    "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
+    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
+  const raw={}, buffers={};
+  // Fetch bytes immediately (allowed pre-gesture); decode once the AudioContext exists.
+  SFX_NAMES.forEach(n=>{ fetch("/audio/sfx/"+n+".wav").then(r=>r.ok?r.arrayBuffer():null).then(b=>{ if(b){ raw[n]=b; if(ctx) decode(n); } }).catch(()=>{}); });
+  function decode(n){ if(!raw[n]||buffers[n]) return; ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>{}); }
+  function decodeAll(){ SFX_NAMES.forEach(decode); }
   function ensure(){
     if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
       master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
       echo=ctx.createDelay(1); echo.delayTime.value=.17;
       const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
-      echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master); }
+      echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master);
+      decodeAll(); }
     if(ctx.state==="suspended") ctx.resume();
+  }
+  function play(name,{vol=1,rate=1,when=0}={}){
+    if(muted) return false; ensure();
+    const b=buffers[name]; if(!b) return false;
+    const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
+    src.buffer=b; src.playbackRate.value=rate;
+    g.gain.value=vol; src.connect(g); g.connect(master); src.start(t);
+    return true;
+  }
+  function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
+    const variants=[base,base+"_hi",base+"_lo"].filter(n=>buffers[n]);
+    if(!variants.length) return play(base,opts);
+    return play(variants[Math.floor(Math.random()*variants.length)],opts);
   }
   function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false}={}){
     if(muted) return; ensure();
@@ -1176,24 +1206,30 @@ const AudioFX = (() => {
     node.connect(g).connect(master); src.start(t);
   }
   return {
-    ensure,
-    tick(d){ tone(700+d*900,.04,{type:"square",vol:.10+d*.12}); },
+    ensure, play, playV,
+    tick(d){ if(playV("fuse_tick",{vol:.18+d*.35,rate:1+d*.3})) return; tone(700+d*900,.04,{type:"square",vol:.10+d*.12}); },
     heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
-    correct(streak=1){ const s=Math.min(streak,8), base=1+(s-1)*.06;
+    correct(streak=1){
+      const alt = streak>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
+      if(play(alt,{vol:.9})){ if(streak>=3) play("streak_bonus",{vol:.45,when:.28}); return; }
+      const s=Math.min(streak,8), base=1+(s-1)*.06;
       [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.26,when:i*.055,wet:true}));
       tone(1568*base,.32,{type:"sine",vol:.15,when:.26,wet:true}); noise(.14,{vol:.08,lp:7000,when:.04});
       if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.13,when:.32+i*.05,wet:true}));
       if(s>=5) tone(2637*base,.4,{type:"sine",vol:.1,when:.5,wet:true}); },
-    wrong(){ tone(220,.3,{type:"sawtooth",vol:.28,slide:95}); tone(160,.45,{type:"square",vol:.16,slide:60,when:.08}); },
+    wrong(){ if(play("word_failed",{vol:.8})) return;
+      tone(220,.3,{type:"sawtooth",vol:.28,slide:95}); tone(160,.45,{type:"square",vol:.16,slide:60,when:.08}); },
+    deny(){ if(play("ui_error",{vol:.7})) return; tone(220,.25,{type:"square",vol:.2,slide:120}); },
     crack(){ noise(.12,{vol:.35,lp:1800}); tone(180,.15,{type:"square",vol:.2,slide:80}); },
-    explosion(){ noise(.9,{vol:.85,lp:800}); tone(65,.9,{type:"sine",vol:.7,slide:30});
+    explosion(){ if(play("bomb_explosion",{vol:1})){ play("post_boom_pop",{vol:.6,when:1.05}); return; }
+      noise(.9,{vol:.85,lp:800}); tone(65,.9,{type:"sine",vol:.7,slide:30});
       tone(38,1.2,{type:"triangle",vol:.45,slide:24,when:.05}); noise(.4,{vol:.3,lp:4000,when:.08}); },
-    roundStart(){ [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.2,when:i*.09,wet:true})); },
+    roundStart(){ if(play("new_round",{vol:.6})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.2,when:i*.09,wet:true})); },
     whoosh(){ noise(.3,{vol:.22,lp:2500}); tone(280,.28,{type:"sine",vol:.12,slide:900}); },
-    duel(){ [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.22,when:i*.2})); },
+    duel(){ if(play("final_two",{vol:.8})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.22,when:i*.2})); },
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
-    pop(){ tone(520,.05,{type:"triangle",vol:.14}); tone(780,.06,{type:"sine",vol:.09,when:.02}); },
-    key(m=1){ tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.11}); },
+    pop(){ if(playV("ui_click",{vol:.5})) return; tone(520,.05,{type:"triangle",vol:.14}); tone(780,.06,{type:"sine",vol:.09,when:.02}); },
+    key(m=1){ if(playV("type_tick",{vol:.4,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.11}); },
     setMuted(m){ muted=m; },
     setVolume(v){ volume=Math.max(0,Math.min(1.35,Number(v)||1)); if(master) master.gain.value=volume; },
     getVolume(){ return volume; }
@@ -1221,9 +1257,10 @@ document.addEventListener("keydown",e=>{
 function speak(word,{volume=1,robot=false}={}){
   if(MUTED||MASTER_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
+  AudioFX.play("word_incoming",{vol:.4});
   const u=new SpeechSynthesisUtterance(word);
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
-  speechSynthesis.speak(u);
+  setTimeout(()=>speechSynthesis.speak(u), 240);
 }
 function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"],target=null){
   const layer=$("fxLayer"), b=target||$("bombWrap"), r=b.getBoundingClientRect();
@@ -1363,7 +1400,10 @@ function animateBombPass(newHolderId){
     pulseClass($("bombWrap"),"pass-pop",650);
     updatePassArrow(newHolderId);
     showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
-    if(lastHolderId && lastHolderId!==newHolderId) AudioFX.whoosh();
+    if(lastHolderId && lastHolderId!==newHolderId){
+      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.75}) || AudioFX.whoosh(); }
+      else { AudioFX.playV("bomb_pass",{vol:.55}) || AudioFX.whoosh(); }
+    }
     lastHolderId=newHolderId;
   });
 }
@@ -1409,7 +1449,7 @@ let deadline=null, isEveryoneTurn=false, myTurn=false;
 
 socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); sendProfileHello(); });
 socket.on("disconnect", ()=>{ $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad"); });
-socket.on("error_msg", msg=>toast(msg));
+socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
 
 /* ---- home ---- */
 const params=new URLSearchParams(location.search);
@@ -1447,8 +1487,9 @@ $("joinBtn").addEventListener("click",()=>{
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID});
 });
-socket.on("joined", ({code,you,spectator})=>{
+socket.on("joined", ({code,you,spectator,host})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
+  AudioFX.play(host?"room_create":"room_join",{vol:.7});
   const link=`${location.origin}${location.pathname}?room=${code}`;
   $("shareLink").value=link;
   history.replaceState(null,"",`?room=${code}`);
@@ -1456,6 +1497,7 @@ socket.on("joined", ({code,you,spectator})=>{
   if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
 });
 $("copyBtn").addEventListener("click",()=>{
+  AudioFX.play("room_copy_code",{vol:.6});
   navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
 });
 $("backHomeBtn").addEventListener("click",()=>location.reload());
@@ -1493,7 +1535,9 @@ $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
 
 let lastPlayersForCards=[];
 socket.on("room_update", state=>{
+  const prev=ROOM;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
+  soundDiff(prev,state);
   $("roomCode").textContent=state.code;
   $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
   $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
@@ -1503,6 +1547,7 @@ socket.on("room_update", state=>{
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
   applyHolderCosmetics(state);
   updateReturnChip();
+  updateMusic();
   renderSettings(state.settings);
   updateSpectatorUI(state);
   lastPlayersForCards=state.players;
@@ -1611,7 +1656,7 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime})=>
 });
 socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
 socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
-socket.on("speak_word", ({word,volume,robot})=>speak(word,{volume,robot}));
+socket.on("speak_word", ({word,volume,robot})=>{ window.CURRENT_WORD=word; speak(word,{volume,robot}); });
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
@@ -1688,6 +1733,16 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   const tickGap = f>.88 ? 170 : f>.7 ? 260 : f>.35 ? 420 : 620;
   const tNow=performance.now();
   if(f>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(f); socket._lastTickAt=tNow; }
+  // one-shot escalation stingers at fuse thresholds (reset when a new turn brings f back down)
+  if(f<.3 && socket._fuseStage>0) socket._fuseStage=0;
+  const stage = f>=.93?4 : f>=.85?3 : f>=.72?2 : f>=.5?1 : 0;
+  if(stage>(socket._fuseStage||0)){
+    socket._fuseStage=stage;
+    if(stage===1) AudioFX.play("bomb_half",{vol:.5});
+    else if(stage===2) AudioFX.play("bomb_low",{vol:.55});
+    else if(stage===3) AudioFX.play("bomb_critical",{vol:.6});
+    else if(stage===4) AudioFX.play("bomb_final",{vol:.65});
+  }
   if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
   if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
   else { $("warnText").style.display="none"; }
@@ -1727,6 +1782,8 @@ socket.on("explosion_reveal", data=>showClipCard(data));
 let myStreak=0;
 socket.on("sfx", ({name,streak})=>{
   if(name==="correct"){ AudioFX.correct(streak||1); burstFX(8+Math.min((streak||1)*2,12));
+    if(lastFuseFrac>.9) AudioFX.play("pass_clutch",{vol:.85,when:.15});
+    else if(lastFuseFrac>.75) AudioFX.play("pass_near_miss",{vol:.7,when:.12});
     if((streak||1)>=3) comboPop(streak); }
   else if(AudioFX[name]) AudioFX[name]();
 });
@@ -1764,15 +1821,34 @@ socket.on("game_over", ({winnerName,standings})=>{
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
     <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${p.name}</div>`).join("");
-  AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
+  const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
+  if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .95 : .7})){
+    AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
+  }
   setTimeout(()=>showScreen("over"),800);
+  // Host controls the rematch; everyone else waits for the auto-return.
+  $("againBtn").style.display = IS_HOST ? "" : "none";
+  $("lobbyBtn").textContent = IS_HOST ? "⚙️ Back to lobby" : "⚙️ Back to lobby (just me)";
+  stopLobbyCountdown();
+  let left=15;
+  const tick=()=>{ if(!ROOM){ stopLobbyCountdown(); return; }
+    $("lobbyCountdown").textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
+    if(left--<=0) stopLobbyCountdown(); };
+  tick(); lobbyCountdownIv=setInterval(tick,1000);
 });
-$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
-$("lobbyBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
+let lobbyCountdownIv=null;
+function stopLobbyCountdown(){ clearInterval(lobbyCountdownIv); lobbyCountdownIv=null; const el=$("lobbyCountdown"); if(el) el.textContent=""; }
+$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+$("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+socket.on("back_to_lobby",()=>{
+  stopLobbyCountdown();
+  if(!ROOM) return;
+  const active=document.querySelector(".screen.active");
+  if(active && (active.id==="screen-over"||active.id==="screen-game")) showScreen("lobby");
+});
 
 /* ================= PROGRESSION / META ================= */
 /* (state declared at top of script) */
-
 
 function sendProfileHello(){
   socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
@@ -1800,7 +1876,7 @@ function applyHolderCosmetics(state, holderId){
 function renderHeader(){
   if(!PROFILE) return;
   const c=$("headerCoinsVal"), l=$("headerLpVal");
-const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
+  const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
   c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp);
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
@@ -1812,19 +1888,19 @@ function coinFly(anchor, text){
   s.style.left=(r.left+r.width/2)+"px"; s.style.top=(r.bottom+6)+"px";
   document.body.appendChild(s); setTimeout(()=>s.remove(),1300);
 }
-function animateCount(el, from, to, ms=900, prefix="", suffix=""){
+function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
   const t0=performance.now(); let lastTick=0;
+  if(tick==="lp") AudioFX.play("leader_points",{vol:.7});
   function step(t){
     const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
     el.textContent=prefix+v+suffix;
-    if(v!==lastTick && v%3===0){ AudioFX.pop&&AudioFX.pop(); lastTick=v; }
+    if(tick==="coin" && v!==lastTick && v%3===0){ AudioFX.playV("coin",{vol:.5})||AudioFX.pop(); lastTick=v; }
     if(k<1) requestAnimationFrame(step);
   }
   requestAnimationFrame(step);
 }
 
 /* ---- nav ---- */
-
 function navOpen(open){
   $("navSheet").classList.toggle("open",open);
   $("navVeil").classList.toggle("show",open);
@@ -1853,12 +1929,123 @@ function onScreenShown(name){
   navOpen(false);
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
   updateReturnChip();
+  updateMusic();
+  if(window._screenSeen){ // no sound on first paint
+    if(name==="profile") AudioFX.play("profile_open",{vol:.55});
+    else if(name==="daily") AudioFX.play("daily_open",{vol:.55});
+    else AudioFX.play("ui_page_open",{vol:.4});
+  }
+  window._screenSeen=true;
   if(name==="leaderboard") socket.emit("leaderboard_get");
   if(name==="daily") socket.emit("daily_get");
   if(name==="shop") renderShop();
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
 }
+
+/* ---- music (looping tracks, crossfaded per scene) ---- */
+const Music=(()=>{
+  const TRACKS={menu:"/audio/menu.mp3",lobby:"/audio/lobby.mp3",game:"/audio/game.mp3",hard:"/audio/game_hard.mp3",duel:"/audio/duel.mp3",daily:"/audio/daily.mp3"};
+  const pool={}; let cur=null, curKey=null, wantKey="menu", fadeIv=null, unlocked=false;
+  let musicOn=localStorage.getItem("spellbomb_music_on")!=="off";
+  let musicVol=parseFloat(localStorage.getItem("spellbomb_music_vol")??"0.5");
+  if(!Number.isFinite(musicVol)) musicVol=0.5; musicVol=Math.max(0,Math.min(1,musicVol));
+  function target(){ return (musicOn && !MUTED) ? musicVol : 0; }
+  function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key]); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
+  function crossfade(next){
+    const old=cur; cur=next; curKey=next?next._k:null;
+    clearInterval(fadeIv);
+    if(next){ next.volume=0; next.play().catch(()=>{}); }
+    let t=0;
+    fadeIv=setInterval(()=>{
+      t+=80; const k=Math.min(1,t/700);
+      if(next) next.volume=target()*k;
+      if(old && old!==next) old.volume=Math.max(0,target()*(1-k));
+      if(k>=1){ clearInterval(fadeIv); if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) next.volume=target(); }
+    },80);
+  }
+  function set(key){
+    wantKey=key;
+    if(!unlocked) return;
+    if(!musicOn || MUTED){ if(cur) crossfade(null); return; }
+    if(curKey===key && cur && !cur.paused){ cur.volume=target(); return; }
+    crossfade(el(key));
+  }
+  function refresh(){ if(!unlocked) return; if(!musicOn||MUTED){ if(cur) crossfade(null); } else set(wantKey); }
+  function unlock(){ if(unlocked) return; unlocked=true; set(wantKey); }
+  return { set, refresh, unlock,
+    isOn:()=>musicOn, setOn(v){ musicOn=v; localStorage.setItem("spellbomb_music_on",v?"on":"off"); refresh(); },
+    vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(1,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur) cur.volume=target(); } };
+})();
+function updateMusic(){
+  const active=document.querySelector(".screen.active"); if(!active) return;
+  const name=active.id.replace("screen-","");
+  let key="menu";
+  if(typeof dailyState!=="undefined" && dailyState) key="daily";
+  else if(name==="lobby") key="lobby";
+  else if(name==="game" && ROOM){
+    const alive=ROOM.players.filter(p=>p.alive).length;
+    if(ROOM.players.length>2 && alive===2) key="duel";           // final showdown
+    else if(ROOM.tier==="Hard"||ROOM.tier==="Evil") key="hard";  // difficulty ramp
+    else key="game";
+  }
+  Music.set(key);
+}
+document.addEventListener("click",()=>Music.unlock(),{once:true,capture:true});
+/* ---- state-diff sounds: lobby joins, game start, rounds, tiers, duels, eliminations ---- */
+const TIER_ORDER={Easy:0,Medium:1,Hard:2,Evil:3};
+let finalTwoPlayed=false;
+function soundDiff(prev,state){
+  if(!prev || prev.code!==state.code) return;
+  // lobby fills and empties
+  if(!state.running && !prev.running){
+    if(state.players.length>prev.players.length) AudioFX.playV("lobby_player_join",{vol:.6});
+    else if(state.players.length<prev.players.length) AudioFX.play("lobby_player_leave",{vol:.55});
+  }
+  // game starts
+  if(state.running && !prev.running){ finalTwoPlayed=false; AudioFX.play("game_start",{vol:.85}); }
+  if(state.running && prev.running){
+    // new round
+    if(state.round>prev.round) AudioFX.play("new_round",{vol:.55});
+    // difficulty shifts
+    const pt=TIER_ORDER[prev.tier]??0, nt=TIER_ORDER[state.tier]??0;
+    if(nt>pt) AudioFX.play("difficulty_up",{vol:.6});
+    else if(nt<pt) AudioFX.play("difficulty_down",{vol:.5});
+    // final two standoff
+    const alive=state.players.filter(p=>p.alive).length, prevAlive=prev.players.filter(p=>p.alive).length;
+    if(!finalTwoPlayed && state.players.length>2 && alive===2 && prevAlive>2){ finalTwoPlayed=true; AudioFX.play("final_two",{vol:.8,when:.4}); }
+    // my elimination / my survival of someone else's boom
+    const meNow=state.players.find(p=>p.id===ME), mePrev=prev.players.find(p=>p.id===ME);
+    if(mePrev && meNow && mePrev.alive && !meNow.alive) AudioFX.play("player_eliminated",{vol:.8,when:.9});
+    else if(meNow && meNow.alive && prevAlive>alive) AudioFX.play("player_survive",{vol:.35,when:1.1});
+  }
+}
+function equipSound(type){
+  const m={avatar:"equip_avatar",arrow:"equip_arrow",bomb:"equip_bomb_skin",frame:"ui_success"};
+  AudioFX.play(m[type]||"ui_success",{vol:.65});
+}
+/* ---- per-letter micro feedback while spelling (client knows the word for TTS) ---- */
+["answerInput","dailyInput"].forEach(id=>{
+  const el=$(id); if(!el) return;
+  el.addEventListener("input",()=>{
+    const target=window.CURRENT_WORD; if(!target) return;
+    if(el.id==="answerInput" && !myTurn && !isEveryoneTurn) return;
+    const v=el.value.trim().toLowerCase(); if(!v) return;
+    if(target.toLowerCase().startsWith(v)) AudioFX.playV("letter_correct",{vol:.28});
+    else AudioFX.play("letter_wrong",{vol:.25});
+  });
+});
+/* ---- soft hover blips on desktop pointers ---- */
+if(matchMedia("(hover: hover) and (pointer: fine)").matches){
+  let lastHover=0;
+  document.addEventListener("mouseover",e=>{
+    if(!e.target.closest("button")) return;
+    const n=performance.now(); if(n-lastHover<90) return; lastHover=n;
+    AudioFX.play("ui_hover",{vol:.18});
+  },true);
+}
+$("muteBtn").addEventListener("click",()=>Music.refresh());
+$("volumeSlider").addEventListener("input",()=>Music.refresh());
 
 /* ---- profile data ---- */
 socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
@@ -1902,10 +2089,11 @@ function renderShop(){
     const it=findShopItem(card.dataset.id);
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
     if(buy) buy.addEventListener("click",()=>{ AudioFX.ensure();
-      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.wrong&&AudioFX.wrong(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.75})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
     });
     if(eqb) eqb.addEventListener("click",()=>{ AudioFX.ensure();
+      equipSound(it.type);
       socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
     });
   });
@@ -1913,7 +2101,8 @@ function renderShop(){
 socket.on("shop_result", res=>{
   if(res.ok){
     PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker();
-    AudioFX.correct&&AudioFX.correct(1);
+    if(!AudioFX.play("shop_buy",{vol:.85})) AudioFX.correct(1);
+    if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.9,when:.35});
     const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
     burstFX(10,["✨","🛍️","⭐","🎉"], card||$("shopGrid"));
     toast("Unlocked & equipped: "+res.item.name+"!");
@@ -1946,7 +2135,8 @@ function renderProfile(){
     g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${i.v}">${i.html}</button>`).join("")
   }</div></div>`).join("");
   $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
-    AudioFX.ensure(); socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
+    AudioFX.ensure(); equipSound(b.dataset.type);
+    socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
     if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   }));
 }
@@ -1954,12 +2144,14 @@ $("profileNameSave").addEventListener("click",()=>{
   const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
   localStorage.setItem("spellbomb_name",n); $("nameInput").value=n;
   socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
+  AudioFX.play("ui_success",{vol:.6});
   toast("Name saved!");
 });
 
 /* ---- leaderboard ---- */
 socket.on("leaderboard_data", ({rows,myRank})=>{
   if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">No spellers ranked yet — win games to earn ⭐ Leader Points!</div>'; return; }
+  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.3,when:i*.07}));
   $("lbList").innerHTML=rows.map(r=>`
     <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
       <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
@@ -1974,9 +2166,9 @@ socket.on("leaderboard_data", ({rows,myRank})=>{
 let dailyState=null, dailyTimer=null, dailyCountdownTimer=null;
 function msToNextUtcMidnight(){ const n=new Date(); return Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+1)-n.getTime(); }
 function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
-socket.on("daily_data", d=>{ DAILY=d; updateDailyDot(); renderDailyIntro(); });
+socket.on("daily_data", d=>{ DAILY=d; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
 function renderDailyIntro(){
-  if(!DAILY) return;
+  if(!DAILY || dailyState) return; // never repaint the intro over an active run
   $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
   $("dailyStreak").textContent = DAILY.streak>0 ? `🔥 ${DAILY.streak} day streak` : "🔥 Start a streak today";
   const done=DAILY.completedToday;
@@ -1988,12 +2180,31 @@ function renderDailyIntro(){
     tick(); dailyCountdownTimer=setInterval(tick,1000);
   }
 }
-$("dailyStartBtn").addEventListener("click",()=>{ AudioFX.ensure(); socket.emit("daily_start"); });
+$("dailyStartBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  if(dailyState) return; // run already in progress
+  if(MUTED || MASTER_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
+  AudioFX.play("daily_start",{vol:.7});
+  socket.emit("daily_start");
+});
 socket.on("daily_words", ({date,words})=>{
-  dailyState={words, idx:0, answers:[], repeatsLeft:1};
+  clearInterval(dailyCountdownTimer);
+  dailyState={words, idx:0, answers:[], repeatsLeft:1, locked:true};
   $("dailyIntro").style.display="none"; $("dailyResult").style.display="none"; $("dailyPlay").style.display="";
-  showScreen("daily");
-  startDailyWord();
+  showScreen("daily"); updateMusic();
+  // 3‑2‑1 focus countdown, then the first word
+  $("dailyDots").innerHTML=dailyState.words.map(()=>"<i></i>").join("");
+  $("dailyInput").value=""; $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
+  let n=3;
+  const cd=()=>{
+    if(!dailyState) return;
+    if(n>0){
+      $("dailyWordHint").textContent="Get ready… "+n;
+      AudioFX.play("countdown_"+n,{vol:.6});
+      n--; setTimeout(cd,800);
+    } else startDailyWord();
+  };
+  cd();
 });
 function renderDailyDots(){
   $("dailyDots").innerHTML=dailyState.words.map((_,i)=>{
@@ -2003,7 +2214,8 @@ function renderDailyDots(){
 }
 function startDailyWord(){
   const w=dailyState.words[dailyState.idx];
-  dailyState.repeatsLeft=1; renderDailyDots();
+  window.CURRENT_WORD=w;
+  dailyState.repeatsLeft=1; dailyState.locked=false; renderDailyDots();
   $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.words.length} · ${w.length} letters`;
   $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
   setTimeout(()=>{ $("dailyInput").focus(); },50);
@@ -2018,10 +2230,11 @@ function startDailyWord(){
   },80);
 }
 function submitDailyWord(timeout=false){
-  if(!dailyState) return;
+  if(!dailyState || dailyState.locked) return; // one submission per word — blocks Enter+GO double-fires
+  dailyState.locked=true;
   clearInterval(dailyTimer);
   const w=dailyState.words[dailyState.idx];
-  const guess=timeout?"":$("dailyInput").value.trim().toLowerCase();
+  const guess=$("dailyInput").value.trim().toLowerCase(); // even on timeout, grade whatever they typed
   const ok=guess===w.toLowerCase();
   dailyState.answers.push({guess,ok});
   const card=$("dailyPlay");
@@ -2040,11 +2253,16 @@ function submitDailyWord(timeout=false){
 $("dailyGoBtn").addEventListener("click",()=>submitDailyWord(false));
 $("dailyInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitDailyWord(false); });
 $("dailyRepeatBtn").addEventListener("click",()=>{
-  if(!dailyState||dailyState.repeatsLeft<=0) return toast("No repeats left for this word!");
+  if(!dailyState||dailyState.repeatsLeft<=0){ AudioFX.deny(); return toast("No repeats left for this word!"); }
+  AudioFX.play("word_repeat",{vol:.55});
   dailyState.repeatsLeft--; speak(dailyState.words[dailyState.idx]);
 });
 socket.on("daily_result", res=>{
-  dailyState=null; clearInterval(dailyTimer);
+  dailyState=null; window.CURRENT_WORD=null; clearInterval(dailyTimer); updateMusic();
+  if(res.perfect || res.correct>=3){
+    AudioFX.play("daily_complete",{vol:.85});
+    if(res.streak>1) AudioFX.play("daily_streak",{vol:.7,when:.7});
+  } else AudioFX.play("daily_failed",{vol:.7});
   PROFILE=res.profile; renderHeader();
   DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
@@ -2066,7 +2284,10 @@ socket.on("daily_result", res=>{
 
 /* ---- post-game rewards ---- */
 socket.on("rewards", r=>{
-  LAST_REWARDS=r; PROFILE=r.profile;
+  LAST_REWARDS=r;
+  const prevBest=PROFILE?PROFILE.bestStreak:0;
+  PROFILE=r.profile;
+  if(PROFILE.bestStreak>prevBest && prevBest>0) AudioFX.play("personal_best",{vol:.75,when:1.6});
   setTimeout(()=>{
     renderHeader();
     const rc=$("rewardsCard"); if(!rc) return;
@@ -2084,7 +2305,7 @@ socket.on("rewards", r=>{
       </div>`;
     rc.style.display="";
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
-    if(r.multi) animateCount($("rwLp"),0,r.lp,1000,"+"," ⭐");
+    if(r.multi) animateCount($("rwLp"),0,r.lp,1000,"+"," ⭐","lp");
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
   }, 1000);
 });
@@ -2117,6 +2338,9 @@ function loadWords(){
   }
   segInit("setMute", (typeof MUTED!=="undefined"&&MUTED)?"off":"on", v=>{ const want=(v==="off"); if(typeof MUTED!=="undefined" && MUTED!==want && $("muteBtn")) $("muteBtn").click(); });
   segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
+  segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
+  const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
+  mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
 })();
 

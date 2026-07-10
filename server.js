@@ -617,6 +617,13 @@ function gameOver(room) {
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings });
   grantGameRewards(room);
   broadcastRoom(room);
+  // After the results linger for a bit, pull everyone back to the lobby together.
+  clearTimeout(room.lobbyTimer);
+  room.lobbyTimer = setTimeout(() => {
+    const r = rooms.get(room.code);
+    if (!r || r.running) return;
+    io.to(r.code).emit("back_to_lobby");
+  }, 15000);
 }
 
 /* =====================================================================
@@ -723,7 +730,7 @@ io.on("connection", socket => {
       arrowSkin: prof ? prof.equipped.arrow : "classic" };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
-    socket.emit("joined", { code: room.code, you: socket.id });
+    socket.emit("joined", { code: room.code, you: socket.id, host: isHost });
     broadcastRoom(room);
     sys(room, `👋 ${player.name} joined the lobby.`);
   }
@@ -747,6 +754,7 @@ io.on("connection", socket => {
 
   socket.on("start_game", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
+    clearTimeout(room.lobbyTimer);
     if (room.players.length < 1) return;
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
     room.startedCount = room.players.length;
@@ -801,7 +809,9 @@ io.on("connection", socket => {
 
   socket.on("play_again", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id) return;
+    clearTimeout(room.lobbyTimer);
     room.running = false; broadcastRoom(room);
+    io.to(room.code).emit("back_to_lobby");
   });
 
   /* ---------------- progression: profile / shop / equip / leaderboard / daily ---------------- */
@@ -932,7 +942,7 @@ io.on("connection", socket => {
     const [left] = room.players.splice(idx, 1);
     sys(room, `👋 ${left.name} left.`);
     if (room.hostId === socket.id) room.hostId = room.players[0] ? room.players[0].id : null;
-    if (room.players.length === 0) { stopTicker(room); rooms.delete(room.code); return; }
+    if (room.players.length === 0) { stopTicker(room); clearTimeout(room.lobbyTimer); rooms.delete(room.code); return; }
     if (room.running && room.turn && room.turn.playerId === socket.id) passBomb(room);
     broadcastRoom(room);
   });

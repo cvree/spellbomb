@@ -1,3 +1,5 @@
+https://spell-bob.onrender.com/
+
 # SpellBomb — live multiplayer
 
 Real-time party spelling game. One person hosts a room, everyone else joins

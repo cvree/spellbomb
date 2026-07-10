@@ -146,7 +146,7 @@ const MAX_ROUNDS_PAID = 25;            // survival coins cap so marathon lobbies
 const DAILY_COINS_PER_CORRECT = 8;
 const DAILY_PERFECT_COINS = 20;
 const DAILY_PERFECT_LP = 10;
-const DAILY_GOOD_LP = 4;               // 3+ correct
+const DAILY_GOOD_LP = 4;               // 4+ correct (of 7)
 const DAILY_STREAK_COIN_STEP = 2;      // × streak, capped
 const DAILY_STREAK_CAP = 10;
 
@@ -234,7 +234,8 @@ function newProfile(pid, name, avatar) {
       frame: "none", bomb: "classic", arrow: "classic"
     },
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
-             bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null }
+             bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null,
+             progress: null } // { date, answers: [guesses so far], activeMs } — mid-run save
   };
 }
 function getProfile(pid, name, avatar) {
@@ -252,6 +253,7 @@ function getProfile(pid, name, avatar) {
     if (d.bestMs === undefined) d.bestMs = null;
     if (d.todayCorrect === undefined) d.todayCorrect = 0;
     if (d.todayMs === undefined) d.todayMs = null;
+    if (d.progress === undefined) d.progress = null;
   }
   return p;
 }
@@ -274,12 +276,18 @@ function allowedAvatar(prof, requested) {
 }
 function dailySummary(prof) {
   const today = todayKey();
-  return prof ? {
+  if (!prof) return { date: today, completedToday: false, streak: 0, total: 0, inProgress: false, progressCount: 0 };
+  const completedToday = prof.daily.lastDate === today;
+  const prog = prof.daily.progress;
+  const inProgress = !completedToday && prof.daily.startedDate === today && !!prog && prog.date === today;
+  return {
     date: today,
-    completedToday: prof.daily.lastDate === today,
+    completedToday,
     streak: prof.daily.streak || 0,
-    total: prof.daily.total || 0
-  } : { date: today, completedToday: false, streak: 0, total: 0 };
+    total: prof.daily.total || 0,
+    inProgress,
+    progressCount: inProgress ? (prog.answers || []).length : 0
+  };
 }
 function publicProfile(prof) {
   return prof ? { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned }, equipped: { ...prof.equipped } } : null;
@@ -289,6 +297,16 @@ function publicProfile(prof) {
 function todayKey() { return new Date().toISOString().slice(0, 10); }
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+/* Curated finale pool for daily words 6–7: rare, interesting, tricky — but every one is a
+   real word people have heard, of reasonable length. No tier-3 monsters like
+   "antidisestablishmentarianism" here; the daily should feel hard-but-fair, not absurd. */
+const DAILY_RARE = [
+  "connoisseur","rendezvous","serendipity","onomatopoeia","kaleidoscope","perseverance",
+  "idiosyncrasy","quintessential","labyrinth","cacophony","ephemeral","ubiquitous",
+  "mnemonic","chiaroscuro","liaison","surreptitious","sacrilegious","conscientious",
+  "juxtaposition","reminiscence","dilapidated","picturesque","millennium","rhapsody",
+  "zeitgeist","bourgeois","pharaoh","colonel","fuchsia","xylophone","pneumatic","gossamer"
+];
 function dailyWords(dateKey = todayKey()) {
   const rng = mulberry32(hashStr("spellbomb-daily-" + dateKey));
   const pickFrom = (pool, n, out) => {
@@ -297,10 +315,13 @@ function dailyWords(dateKey = todayKey()) {
   };
   // Pull from every category so the daily has real variety day to day.
   const tierPool = t => Object.values(WORDS).flatMap(cat => cat[t] || []);
+  // 7 words, ramping in difficulty:
+  //   words 1–2: easy → medium, words 3–5: medium → hard, words 6–7: rare but fair.
   const out = [];
-  pickFrom(tierPool(0), 2, out);
-  pickFrom(tierPool(1), 2, out);
-  pickFrom(tierPool(2), 1, out);
+  pickFrom(tierPool(0), 1, out);       // word 1: easy
+  pickFrom(tierPool(1), 2, out);       // words 2–3: medium
+  pickFrom(tierPool(2), 2, out);       // words 4–5: hard
+  pickFrom(DAILY_RARE, 2, out);        // words 6–7: rare/difficult but spellable
   return out;
 }
 
@@ -992,11 +1013,41 @@ io.on("connection", socket => {
     if (!prof) return socket.emit("error_msg", "No profile loaded.");
     const today = todayKey();
     if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
-    prof.daily.startedDate = today; prof.daily.startedAt = Date.now(); saveProfiles();
-    socket.emit("daily_words", { date: today, words: dailyWords(today) });
+    const words = dailyWords(today);
+    // Resume a saved run from earlier today instead of restarting from zero.
+    const prog = prof.daily.progress;
+    if (prof.daily.startedDate === today && prog && prog.date === today) {
+      return socket.emit("daily_words", {
+        date: today, words,
+        resume: (prog.answers || []).slice(0, words.length),
+        activeMs: Math.max(0, Number(prog.activeMs) || 0)
+      });
+    }
+    prof.daily.startedDate = today; prof.daily.startedAt = Date.now();
+    prof.daily.progress = { date: today, answers: [], activeMs: 0 };
+    saveProfiles();
+    socket.emit("daily_words", { date: today, words });
   });
 
-  socket.on("daily_submit", ({ answers } = {}) => {
+  /* Mid-run progress save — called after every answered word so leaving the page,
+     switching tabs, or closing the app never loses the day's run. */
+  socket.on("daily_progress", ({ answers, activeMs } = {}) => {
+    const prof = myProfile();
+    if (!prof) return;
+    const today = todayKey();
+    if (prof.daily.lastDate === today) return;                 // already completed today
+    if (prof.daily.startedDate !== today) return;              // no run started today
+    const words = dailyWords(today);
+    const clean = (Array.isArray(answers) ? answers : [])
+      .slice(0, words.length)
+      .map(a => String(a || "").slice(0, 64));
+    const prev = prof.daily.progress && prof.daily.progress.date === today ? prof.daily.progress : { answers: [] };
+    if (clean.length < (prev.answers || []).length) return;    // never let a stale client rewind progress
+    prof.daily.progress = { date: today, answers: clean, activeMs: Math.max(0, Math.min(Number(activeMs) || 0, 36e5)) };
+    saveProfiles();
+  });
+
+  socket.on("daily_submit", ({ answers, activeMs } = {}) => {
     const prof = myProfile();
     if (!prof) return socket.emit("error_msg", "No profile loaded.");
     const today = todayKey();
@@ -1010,16 +1061,22 @@ io.on("connection", socket => {
     });
     const correct = results.filter(r => r.correct).length;
     const perfect = correct === words.length;
-    // how long the run took (server-measured, from daily_start to submit)
-    const elapsedMs = prof.daily.startedAt ? Math.max(0, Date.now() - prof.daily.startedAt) : null;
-    // streak: continues only if you also completed yesterday
+    // The daily is untimed and resumable, so wall-clock time since daily_start can span hours.
+    // For the "fastest run" tie-break we use active spelling time (summed while a word was on
+    // screen), capped by the server-measured wall clock and a sanity ceiling of 1 hour.
+    const wallMs = prof.daily.startedAt ? Math.max(0, Date.now() - prof.daily.startedAt) : null;
+    let elapsedMs = Math.max(0, Math.min(Number(activeMs) || 0, 36e5));
+    if (wallMs != null) elapsedMs = Math.min(elapsedMs, wallMs);
+    if (!elapsedMs) elapsedMs = wallMs;
+    // streak: continues only if you also completed yesterday (4+ of 7 keeps it alive)
     const yest = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-    if (correct >= 3) prof.daily.streak = (prof.daily.lastDate === yest ? (prof.daily.streak || 0) : 0) + 1;
+    if (correct >= 4) prof.daily.streak = (prof.daily.lastDate === yest ? (prof.daily.streak || 0) : 0) + 1;
     else prof.daily.streak = 0;
     const streakCoins = Math.min(prof.daily.streak, DAILY_STREAK_CAP) * DAILY_STREAK_COIN_STEP;
     const coins = correct * DAILY_COINS_PER_CORRECT + (perfect ? DAILY_PERFECT_COINS : 0) + streakCoins;
-    const lp = perfect ? DAILY_PERFECT_LP : (correct >= 3 ? DAILY_GOOD_LP : 0);
+    const lp = perfect ? DAILY_PERFECT_LP : (correct >= 4 ? DAILY_GOOD_LP : 0);
     prof.daily.lastDate = today;
+    prof.daily.progress = null; // run finished — clear the mid-run save
     prof.daily.total = (prof.daily.total || 0) + 1;
     prof.daily.todayCorrect = correct;
     prof.daily.todayMs = elapsedMs;

@@ -150,30 +150,80 @@ const DAILY_GOOD_LP = 4;               // 3+ correct
 const DAILY_STREAK_COIN_STEP = 2;      // × streak, capped
 const DAILY_STREAK_CAP = 10;
 
-/* ---------------- profile store (single JSON file, debounced saves) ---------------- */
+/* ---------------- profile store: Postgres (DATABASE_URL) with JSON-file fallback ----------------
+   One table, whole profile as JSONB — the game plays from the in-memory Map either way.
+   Saves are debounced and only write profiles whose content actually changed. */
 const DATA_DIR = path.join(__dirname, "data");
 const PROFILE_FILE = path.join(DATA_DIR, "profiles.json");
 const profiles = new Map(); // pid -> profile
-try {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (fs.existsSync(PROFILE_FILE)) {
-    const raw = JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
-    for (const [k, v] of Object.entries(raw)) profiles.set(k, v);
-    console.log(`Loaded ${profiles.size} player profile(s).`);
+const DB_URL = process.env.DATABASE_URL || null;
+let pgPool = null;
+const lastSaved = new Map(); // pid -> JSON string of last persisted state
+
+async function initStorage() {
+  if (DB_URL) {
+    try {
+      const { Pool } = require("pg");
+      pgPool = new Pool({
+        connectionString: DB_URL,
+        ssl: DB_URL.includes("localhost") ? false : { rejectUnauthorized: false },
+        max: 5
+      });
+      await pgPool.query(`CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        updated_at TIMESTAMPTZ DEFAULT now()
+      )`);
+      const res = await pgPool.query("SELECT id, data FROM profiles");
+      for (const row of res.rows) { profiles.set(row.id, row.data); lastSaved.set(row.id, JSON.stringify(row.data)); }
+      console.log(`Storage: Postgres connected — loaded ${res.rows.length} profile(s).`);
+      return;
+    } catch (e) {
+      console.error("Storage: Postgres unavailable, falling back to local JSON:", e.message);
+      pgPool = null;
+    }
   }
-} catch (e) { console.error("Could not load profiles:", e.message); }
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(PROFILE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
+      for (const [k, v] of Object.entries(raw)) profiles.set(k, v);
+      console.log(`Storage: local JSON — loaded ${profiles.size} profile(s).`);
+    }
+  } catch (e) { console.error("Could not load profiles:", e.message); }
+}
+
 let saveHandle = null;
 function saveProfiles() {
   clearTimeout(saveHandle);
-  saveHandle = setTimeout(() => {
-    try { fs.writeFileSync(PROFILE_FILE, JSON.stringify(Object.fromEntries(profiles))); }
-    catch (e) { console.error("Could not save profiles:", e.message); }
-  }, 400);
+  saveHandle = setTimeout(flushProfiles, 400);
+}
+function flushProfiles() {
+  if (pgPool) {
+    for (const [pid, prof] of profiles) {
+      const json = JSON.stringify(prof);
+      if (lastSaved.get(pid) === json) continue; // unchanged, skip the round trip
+      lastSaved.set(pid, json);
+      pgPool.query(
+        "INSERT INTO profiles (id, data, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (id) DO UPDATE SET data = $2::jsonb, updated_at = now()",
+        [pid, json]
+      ).catch(e => { lastSaved.delete(pid); console.error("Profile save failed:", e.message); });
+    }
+    return;
+  }
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(PROFILE_FILE, JSON.stringify(Object.fromEntries(profiles))); }
+  catch (e) { console.error("Could not save profiles:", e.message); }
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
-const cleanName = n => String(n || "Player").trim().slice(0, 12) || "Player";
+const NAME_BLOCKLIST = ["fuck","shit","bitch","cunt","nigg","faggot","rape","nazi","hitler","cock","penis","vagin","whore","slut"];
+const cleanName = n => {
+  const name = String(n || "Player").trim().slice(0, 12) || "Player";
+  const low = name.toLowerCase();
+  return NAME_BLOCKLIST.some(b => low.includes(b)) ? "Speller" : name;
+};
 function newProfile(pid, name, avatar) {
   return {
+    v: 2,
     id: pid, name: cleanName(name),
     createdAt: Date.now(),
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
@@ -193,6 +243,7 @@ function getProfile(pid, name, avatar) {
   if (!p) { p = newProfile(pid, name, avatar); profiles.set(pid, p); saveProfiles(); }
   else if (name) { const nm = cleanName(name); if (nm !== p.name) { p.name = nm; saveProfiles(); } }
   // migrate older profiles that predate the daily-leaderboard fields
+  if (p && !p.v) p.v = 2;
   if (p && p.daily) {
     const d = p.daily;
     if (d.startedAt === undefined) d.startedAt = 0;
@@ -717,8 +768,16 @@ function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp
    ===================================================================== */
 io.on("connection", socket => {
   let roomCodeRef = null;
+  // light per-socket rate limiting: true = "too fast, ignore this one"
+  const lastAt = {};
+  function tooFast(key, ms) {
+    const now = Date.now();
+    if (lastAt[key] && now - lastAt[key] < ms) return true;
+    lastAt[key] = now; return false;
+  }
 
   socket.on("create_room", ({ name, avatar, pid }) => {
+    if (tooFast("create_room", 1500)) return;
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
     joinRoom(socket, room, name, true, avatar, pid);
@@ -835,6 +894,7 @@ io.on("connection", socket => {
   let myPid = null;
 
   socket.on("profile_hello", ({ pid, name, avatar } = {}) => {
+    if (tooFast("profile_hello", 500)) return;
     const prof = getProfile(pid, name, avatar);
     if (!prof) return socket.emit("error_msg", "Could not load your profile.");
     myPid = prof.id;
@@ -858,6 +918,7 @@ io.on("connection", socket => {
   }
 
   socket.on("shop_buy", ({ itemId } = {}) => {
+    if (tooFast("shop_buy", 300)) return;
     const prof = myProfile();
     if (!prof) return socket.emit("shop_result", { ok: false, error: "No profile loaded." });
     const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
@@ -876,6 +937,7 @@ io.on("connection", socket => {
   });
 
   socket.on("equip", ({ type, value } = {}) => {
+    if (tooFast("equip", 150)) return;
     const prof = myProfile(); if (!prof) return;
     if (type === "avatar") {
       if (!ownsAvatar(prof, value)) return;
@@ -890,6 +952,7 @@ io.on("connection", socket => {
   });
 
   socket.on("leaderboard_get", () => {
+    if (tooFast("leaderboard_get", 800)) return;
     const rows = [...profiles.values()]
       .filter(p => (p.lp || 0) > 0)
       .sort((a, b) => (b.lp - a.lp) || (b.wins - a.wins) || (b.totalCorrect - a.totalCorrect))
@@ -900,6 +963,7 @@ io.on("connection", socket => {
   });
 
   socket.on("daily_leaderboard_get", () => {
+    if (tooFast("daily_leaderboard_get", 800)) return;
     const today = todayKey();
     // everyone who completed TODAY's challenge, ranked: most correct, then fastest time as tie-breaker
     const rows = [...profiles.values()]
@@ -923,6 +987,7 @@ io.on("connection", socket => {
   });
 
   socket.on("daily_start", () => {
+    if (tooFast("daily_start", 1000)) return;
     const prof = myProfile();
     if (!prof) return socket.emit("error_msg", "No profile loaded.");
     const today = todayKey();
@@ -993,4 +1058,8 @@ io.on("connection", socket => {
   });
 });
 
-server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));
+initStorage().finally(() => {
+  server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));
+});
+// flush any pending profile writes if the process is asked to stop
+process.on("SIGTERM", () => { clearTimeout(saveHandle); flushProfiles(); setTimeout(()=>process.exit(0), 500); });

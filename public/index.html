@@ -1098,6 +1098,20 @@ body:not(.scr-game) .audio-control{display:none}
     <div id="profileEquip"></div>
     <p class="hint">Tap anything you own to equip it. Get more in the Shop.</p>
   </div>
+  <div class="card" style="margin-top:12px">
+    <h2>🔑 Transfer code</h2>
+    <p class="hint">Your profile lives on this device. Use this code to load it on another phone or browser. Anyone with the code can load your profile — share carefully.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin:10px 0">
+      <input id="transferCode" readonly style="flex:1;font-family:monospace;font-size:.78rem" aria-label="Your transfer code">
+      <button class="btn ghosty" id="transferCopyBtn" type="button">Copy</button>
+    </div>
+    <h3 style="margin-top:14px">Link existing profile</h3>
+    <p class="hint">Paste a transfer code from your other device. This replaces the profile on <em>this</em> device.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+      <input id="linkCodeInput" placeholder="paste transfer code…" autocomplete="off" spellcheck="false" style="flex:1;font-family:monospace;font-size:.78rem">
+      <button class="btn primary" id="linkCodeBtn" type="button">Link</button>
+    </div>
+  </div>
 </section>
 
 <!-- WORDS -->
@@ -1883,6 +1897,19 @@ socket.on("back_to_lobby",()=>{
 function sendProfileHello(){
   socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
 }
+/* ---- profile transfer: the PID itself is the transfer code, no server change needed ---- */
+function linkProfile(code){
+  const clean=String(code||"").trim();
+  if(!/^[A-Za-z0-9_-]{6,64}$/.test(clean)){ AudioFX.deny(); toast("That doesn't look like a valid transfer code."); return; }
+  if(clean===PID){ toast("That's already this device's profile."); return; }
+  if(!window.confirm("This replaces the profile on this device with the one from that code. Your current local coins, LP, and cosmetics on this device will no longer be shown here (they aren't deleted — you can always link back with this device's code first). Continue?")) return;
+  if(dailyState) abandonDailyRun();
+  PID=clean; localStorage.setItem("spellbomb_pid",PID);
+  localStorage.removeItem("spellbomb_name"); // this device's old name belongs to the old profile — don't carry it over
+  PROFILE=null; // clear stale UI until the new profile arrives
+  socket.emit("profile_hello",{pid:PID}); // no name/avatar override — load the linked profile exactly as it is
+  toast("Linking profile…");
+}
 function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
 function findShopItem(id){
   if(!CATALOG) return null;
@@ -2083,6 +2110,7 @@ $("volumeSlider").addEventListener("input",()=>Music.refresh());
 socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
   renderHeader(); renderAvatarPicker(); updateDailyDot();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
@@ -2171,6 +2199,7 @@ function renderProfile(){
     socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
     if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   }));
+  if($("transferCode")) $("transferCode").value=PID;
 }
 $("profileNameSave").addEventListener("click",()=>{
   const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
@@ -2178,6 +2207,16 @@ $("profileNameSave").addEventListener("click",()=>{
   socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
   AudioFX.play("ui_success",{vol:.26});
   toast("Name saved!");
+});
+$("transferCopyBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  navigator.clipboard?.writeText($("transferCode").value).then(()=>{ AudioFX.play("ui_success",{vol:.26}); toast("Transfer code copied!"); })
+    .catch(()=>{ $("transferCode").select(); toast("Select the code above and copy it manually."); });
+});
+$("linkCodeBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  linkProfile($("linkCodeInput").value);
+  $("linkCodeInput").value="";
 });
 
 /* ---- leaderboard ---- */

@@ -18,6 +18,35 @@ npm start
 Open `http://localhost:3000`. Anyone on your same Wi-Fi can join at
 `http://<your-computer's-local-IP>:3000` (find your IP with `ipconfig`/`ifconfig`).
 
+## Persistent storage (profiles, coins, leaderboard)
+
+By default profiles save to `data/profiles.json` on disk. **On Render, that disk
+is wiped every redeploy** — so for anything you want to keep, set a
+`DATABASE_URL` environment variable pointing at a Postgres database (a free
+[Neon](https://neon.tech) project works well). The server creates its own
+table on first boot — no migrations to run by hand.
+
+- **No `DATABASE_URL` set** → falls back to the local JSON file automatically.
+  Nothing to configure for local dev.
+- **`DATABASE_URL` set but unreachable** (bad password, typo, network hiccup)
+  → the server logs a warning and falls back to JSON rather than crashing.
+- Once it's working, reset the database password in Neon's dashboard if it
+  was ever shared or pasted anywhere outside your own `.env`/Render settings.
+
+### Setting it up on Render
+1. Create a free Postgres project at neon.tech, copy its connection string.
+2. Render dashboard → your service → **Environment** → add `DATABASE_URL`
+   with that connection string as the value.
+3. Redeploy. Check the deploy logs for `Storage: Postgres connected`.
+
+## Moving your profile to a new device
+
+Profile → **🔑 Transfer code** shows a code (your profile's ID). On a new
+phone or browser, paste that code into **Link existing profile** on the same
+page. This *replaces* the profile on the new device with the one from the
+code — it doesn't merge the two, so treat the code like a bearer token and
+only share it with yourself.
+
 ## Get a real link you can send to friends anywhere (not just same Wi-Fi)
 
 You need the server reachable on the public internet. Easiest options, free:

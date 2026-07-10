@@ -9,12 +9,14 @@
 const express = require("express");
 const http = require("http");
 const path = require("path");
+const fs = require("fs");
 const { Server } = require("socket.io");
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 app.use(express.static(path.join(__dirname, "public")));
+app.get("/api/words", (req, res) => res.json({ tiers: TIERS, categories: WORDS }));
 const PORT = process.env.PORT || 3000;
 
 /* ---------------- word data (mirrors the design brief) ---------------- */
@@ -22,33 +24,51 @@ const TIERS = ["Easy", "Medium", "Hard", "Evil"];
 const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
 const WORDS = {
   normal: {
-    0: ["apple","water","table","music","school","banana","orange","happy","pencil","window"],
-    1: ["awkward","journey","enough","foreign","rhythm","answer","believe","cousin","february","island"],
-    2: ["silhouette","mischievous","camouflage","questionnaire","entrepreneur","conscience","maintenance","restaurant","privilege","separate"],
-    3: ["onomatopoeia","conscientious","worcestershire","otorhinolaryngology","antidisestablishmentarianism","supercalifragilisticexpialidocious"]
+    0: ["apple","water","table","music","school","banana","orange","happy","pencil","window","garden","yellow","monkey","rocket","summer","winter","pocket","market","button","ladder","mirror","basket","candle","jungle"],
+    1: ["awkward","journey","enough","foreign","rhythm","answer","believe","cousin","february","island","neighbor","tomorrow","calendar","umbrella","chocolate","adventure","favorite","surprise","whistle","squirrel","knuckle","stubborn","curious","mystery"],
+    2: ["silhouette","mischievous","camouflage","questionnaire","entrepreneur","conscience","maintenance","restaurant","privilege","separate","definitely","embarrass","occurrence","necessary","guarantee","bureaucracy","miniature","pronunciation","acknowledgment","surveillance"],
+    3: ["onomatopoeia","conscientious","worcestershire","otorhinolaryngology","antidisestablishmentarianism","supercalifragilisticexpialidocious","triskaidekaphobia","floccinaucinihilipilification","chiaroscuro","connoisseur"]
   },
   meme: {
-    0: ["vibe","yeet","drip","based","sigma","goated","cringe","salty"],
-    1: ["unhinged","ratio","gaslight","doomscroll","delulu","mid","clout","npc"],
-    2: ["shenanigans","bamboozled","kerfuffle","copypasta","algorithm","influencer","monetize"],
-    3: ["discombobulated","flabbergasted","onomatopoeia","antidisestablishmentarianism"]
+    0: ["vibe","yeet","drip","based","sigma","goated","cringe","salty","bet","flex","ghosted","simp","stan","mood","slay","bruh","noob","toxic","troll","viral","meme","spam"],
+    1: ["unhinged","ratio","gaslight","doomscroll","delulu","clout","streamer","hashtag","trending","cancelled","podcast","filter","emoji","subtweet","lurker","mainstream","glitch","upload","rizz","mewing","lowkey","highkey"],
+    2: ["shenanigans","bamboozled","kerfuffle","copypasta","influencer","monetize","aesthetic","parasocial","brainrot","notification","subscription","verification","engagement","clickbait","misinformation","livestream","unsubscribe","screenshot","compilation","shadowban"],
+    3: ["discombobulated","flabbergasted","absquatulate","cattywampus","lollygagging","snollygoster","widdershins","brouhaha","hullabaloo","persnickety"]
   },
   school: {
-    0: ["ruler","teacher","eraser","recess","folder","locker","crayon","notebook"],
-    1: ["algebra","grammar","science","library","principal","homework","subject"],
-    2: ["photosynthesis","mitochondria","parallelogram","bibliography","hypotenuse","isosceles"],
-    3: ["chrysanthemum","hieroglyphics","pterodactyl","conscientious","trigonometry"]
+    0: ["ruler","teacher","eraser","recess","folder","locker","crayon","notebook","chalk","backpack","marker","lunchbox","essay","grade","desk","stapler","binder","poster","spelling","reading","pastel","report"],
+    1: ["algebra","grammar","science","library","principal","homework","subject","geometry","history","geography","chemistry","biology","physics","semester","syllabus","paragraph","sentence","calculator","dictionary","assignment","detention","cafeteria","gymnasium","fraction"],
+    2: ["photosynthesis","mitochondria","parallelogram","bibliography","hypotenuse","isosceles","metamorphosis","circumference","denominator","quadrilateral","thesaurus","encyclopedia","perpendicular","equilibrium","chlorophyll","punctuation","apostrophe","exaggerate","curriculum","archaeologist"],
+    3: ["chrysanthemum","hieroglyphics","pterodactyl","trigonometry","baccalaureate","valedictorian","mnemonic","deoxyribonucleic","archaeopteryx","epistemology"]
   },
   medical: {
-    0: ["nurse","fever","clinic","tablet","doctor","bandage","pulse"],
-    1: ["stomach","muscle","allergy","vaccine","symptom","therapy"],
-    2: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage"],
-    3: ["otorhinolaryngology","ophthalmologist","sphygmomanometer","subcutaneous"]
+    0: ["nurse","fever","clinic","tablet","doctor","bandage","pulse","cough","sneeze","tissue","vitamin","germ","virus","brain","heart","lungs","elbow","ankle","bruise","blister","dentist","checkup"],
+    1: ["stomach","allergy","vaccine","symptom","therapy","muscle","appendix","asthma","bacteria","digestion","fracture","hygiene","immune","infection","medicine","nausea","oxygen","skeleton","surgery","thermometer","tonsils","vertigo","wheelchair","dosage"],
+    2: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage","cardiologist","dehydration","epidemic","laryngitis","ligament","metabolism","pediatrician","prescription","quarantine","respiratory","stethoscope","tourniquet","vaccination","physician"],
+    3: ["otorhinolaryngology","ophthalmologist","sphygmomanometer","subcutaneous","gastroenterologist","electroencephalogram","immunodeficiency","staphylococcus","anesthesiologist","myocardium"]
+  },
+  animals: {
+    0: ["tiger","zebra","panda","eagle","shark","whale","otter","camel","koala","gecko","moose","bison","raven","cobra","llama","sloth","ferret","badger","beaver","falcon","turtle","donkey","walrus","hyena"],
+    1: ["penguin","dolphin","giraffe","ostrich","raccoon","cheetah","leopard","gorilla","hamster","hedgehog","jaguar","kangaroo","lobster","meerkat","octopus","panther","pelican","platypus","reindeer","scorpion","toucan","vulture","weasel","iguana"],
+    2: ["chameleon","orangutan","porcupine","rhinoceros","salamander","tarantula","wolverine","armadillo","barracuda","chinchilla","hippopotamus","porpoise","pheasant","caterpillar","dragonfly","wilderness","avalanche","archipelago","peninsula","tortoise"],
+    3: ["coelacanth","axolotl","chihuahua","dachshund","tyrannosaurus","paramecium","bioluminescence","cephalopod","crustacean","invertebrate"]
+  },
+  food: {
+    0: ["pizza","taco","mango","bacon","salad","honey","butter","cookie","donut","waffle","noodle","cheese","grape","lemon","olive","peach","toast","syrup","muffin","pickle","cherry","pasta","bagel","melon"],
+    1: ["pretzel","avocado","broccoli","burrito","cinnamon","cupcake","ketchup","lasagna","omelet","pancake","popcorn","sandwich","sausage","smoothie","spinach","tortilla","vanilla","yogurt","oatmeal","granola","coconut","pepperoni","meatball","brownie"],
+    2: ["spaghetti","zucchini","guacamole","quesadilla","mozzarella","parmesan","croissant","cappuccino","artichoke","asparagus","cauliflower","mayonnaise","barbecue","macaroni","pistachio","raspberry","tangerine","marshmallow","licorice","espresso"],
+    3: ["bouillabaisse","charcuterie","prosciutto","gnocchi","bruschetta","tzatziki","vichyssoise","quinoa","croquembouche","ratatouille"]
+  },
+  tech: {
+    0: ["laptop","robot","pixel","email","wifi","click","screen","mouse","coding","gamer","laser","drone","cable","modem","reboot","webcam","avatar","cursor","folder","backup","widget","gadget"],
+    1: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot"],
+    2: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram"],
+    3: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent"]
   }
 };
-const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left."];
-const PRAISE = ["CLEAN SPELL 🔥","Certified literate.","Dictionary approved ✅","The bomb respects you.","Effortless. Disgusting. Correct.","Spelled it AND ate."];
-const TIMEOUT_LINES = ["froze like a Windows 98 PC.","stared into the void. The void won.","ran out of alphabet time.","was buffering… still buffering…"];
+const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left.","Spellcheck just rage quit.","That word is now in witness protection.","Vowels were harmed in that attempt.","A bold reimagining of the English language.","The alphabet would like a word. A correct one."];
+const PRAISE = ["CLEAN SPELL 🔥","Certified literate.","Dictionary approved ✅","The bomb respects you.","Effortless. Disgusting. Correct.","Spelled it AND ate.","The alphabet fears you.","Letter-perfect. Literally.","Zero hesitation. All correct.","Spelling bee scouts have been notified."];
+const TIMEOUT_LINES = ["froze like a Windows 98 PC.","stared into the void. The void won.","ran out of alphabet time.","was buffering… still buffering…","left the letters on read.","achieved peak deer-in-headlights."];
 const WARNINGS = ["FUSE UNSTABLE","PASS IT NOW","IT'S GONNA BLOW","WHY ARE YOU STILL HOLDING IT"];
 const GHOST_WHISPERS = ["whispers: sssspell it wrong…","rattles the chains of bad grammar…","haunts the vowels…","boo. that's it. boo."];
 const GHOST_EMOJI = ["😂","💀","🍿","👀","🤡","📉"];
@@ -64,6 +84,194 @@ const GROWTH = { slow: 14, normal: 10, fast: 7, evil: 5 }; // V3: slower difficu
 const CHAOS_CHANCE = { off: 0, low: .12, normal: .25, high: .45 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
+
+/* =====================================================================
+   PROGRESSION — profiles, coins, Leader Points, cosmetics, daily
+   Kept intentionally light: one JSON file, cosmetic-only shop,
+   no ranked / tournament systems.
+   ===================================================================== */
+const FREE_AVATARS = AVATARS;
+const SHOP = {
+  avatars: [
+    { id: "av_turtle",  type: "avatar", emoji: "🐢", name: "Turtle",   price: 60 },
+    { id: "av_bee",     type: "avatar", emoji: "🐝", name: "Bee",      price: 60 },
+    { id: "av_dino",    type: "avatar", emoji: "🦖", name: "Dino",     price: 80 },
+    { id: "av_octo",    type: "avatar", emoji: "🐙", name: "Octo",     price: 80 },
+    { id: "av_owl",     type: "avatar", emoji: "🦉", name: "Owl",      price: 80 },
+    { id: "av_pizza",   type: "avatar", emoji: "🍕", name: "Pizza",    price: 100 },
+    { id: "av_cactus",  type: "avatar", emoji: "🌵", name: "Cactus",   price: 100 },
+    { id: "av_pumpkin", type: "avatar", emoji: "🎃", name: "Pumpkin",  price: 100 },
+    { id: "av_ninja",   type: "avatar", emoji: "🥷", name: "Ninja",    price: 120 },
+    { id: "av_vamp",    type: "avatar", emoji: "🧛", name: "Vampire",  price: 120 },
+    { id: "av_shark",   type: "avatar", emoji: "🦈", name: "Shark",    price: 120 },
+    { id: "av_crown",   type: "avatar", emoji: "👑", name: "Royalty",  price: 200 }
+  ],
+  frames: [
+    { id: "fr_neon",    type: "frame", key: "neon",    name: "Neon Glow",    price: 100 },
+    { id: "fr_ice",     type: "frame", key: "ice",     name: "Ice Ring",     price: 100 },
+    { id: "fr_gold",    type: "frame", key: "gold",    name: "Gold Ring",    price: 120 },
+    { id: "fr_fire",    type: "frame", key: "fire",    name: "Fire Ring",    price: 150 },
+    { id: "fr_rainbow", type: "frame", key: "rainbow", name: "Rainbow Ring", price: 250 }
+  ],
+  bombs: [
+    { id: "bs_pumpkin", type: "bomb", key: "pumpkin", name: "Pumpkin Bomb", price: 120 },
+    { id: "bs_beach",   type: "bomb", key: "beach",   name: "Beach Ball",   price: 120 },
+    { id: "bs_melon",   type: "bomb", key: "melon",   name: "Melon Bomb",   price: 140 },
+    { id: "bs_gold",    type: "bomb", key: "gold",    name: "Golden Bomb",  price: 180 },
+    { id: "bs_disco",   type: "bomb", key: "disco",   name: "Disco Bomb",   price: 200 }
+  ],
+  arrows: [
+    { id: "ar_electric", type: "arrow", key: "electric", name: "Electric Arrow", price: 90 },
+    { id: "ar_toxic",    type: "arrow", key: "toxic",    name: "Toxic Arrow",    price: 90 },
+    { id: "ar_candy",    type: "arrow", key: "candy",    name: "Candy Arrow",    price: 90 },
+    { id: "ar_royal",    type: "arrow", key: "royal",    name: "Royal Arrow",    price: 150 }
+  ]
+};
+const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows];
+const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows" };
+
+/* Rewards (coins buy cosmetics only — never gameplay advantages). */
+const LP_BY_PLACE = [25, 15, 10];      // 1st / 2nd / 3rd in multiplayer games
+const LP_PARTICIPATION = 5;            // everyone else in a multiplayer game
+const COINS_PER_CORRECT = 2;
+const COINS_PER_ROUND_SURVIVED = 2;
+const COINS_WIN_BONUS = 30;
+const MAX_ROUNDS_PAID = 25;            // survival coins cap so marathon lobbies don't print money
+const DAILY_COINS_PER_CORRECT = 8;
+const DAILY_PERFECT_COINS = 20;
+const DAILY_PERFECT_LP = 10;
+const DAILY_GOOD_LP = 4;               // 3+ correct
+const DAILY_STREAK_COIN_STEP = 2;      // × streak, capped
+const DAILY_STREAK_CAP = 10;
+
+/* ---------------- profile store (single JSON file, debounced saves) ---------------- */
+const DATA_DIR = path.join(__dirname, "data");
+const PROFILE_FILE = path.join(DATA_DIR, "profiles.json");
+const profiles = new Map(); // pid -> profile
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (fs.existsSync(PROFILE_FILE)) {
+    const raw = JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
+    for (const [k, v] of Object.entries(raw)) profiles.set(k, v);
+    console.log(`Loaded ${profiles.size} player profile(s).`);
+  }
+} catch (e) { console.error("Could not load profiles:", e.message); }
+let saveHandle = null;
+function saveProfiles() {
+  clearTimeout(saveHandle);
+  saveHandle = setTimeout(() => {
+    try { fs.writeFileSync(PROFILE_FILE, JSON.stringify(Object.fromEntries(profiles))); }
+    catch (e) { console.error("Could not save profiles:", e.message); }
+  }, 400);
+}
+const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
+const cleanName = n => String(n || "Player").trim().slice(0, 12) || "Player";
+function newProfile(pid, name, avatar) {
+  return {
+    id: pid, name: cleanName(name),
+    createdAt: Date.now(),
+    wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
+    lp: 0, coins: 0,
+    owned: { avatars: [], frames: [], bombs: [], arrows: [] },
+    equipped: {
+      avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
+      frame: "none", bomb: "classic", arrow: "classic"
+    },
+    daily: { lastDate: null, startedDate: null, streak: 0, total: 0 }
+  };
+}
+function getProfile(pid, name, avatar) {
+  if (!validPid(pid)) return null;
+  let p = profiles.get(pid);
+  if (!p) { p = newProfile(pid, name, avatar); profiles.set(pid, p); saveProfiles(); }
+  else if (name) { const nm = cleanName(name); if (nm !== p.name) { p.name = nm; saveProfiles(); } }
+  return p;
+}
+function ownsAvatar(prof, emoji) {
+  if (FREE_AVATARS.includes(emoji)) return true;
+  if (!prof) return false;
+  return SHOP.avatars.some(it => it.emoji === emoji && prof.owned.avatars.includes(it.id));
+}
+function ownsKey(prof, type, key) {
+  const freeKey = type === "frame" ? "none" : "classic";
+  if (key === freeKey) return true;
+  if (!prof) return false;
+  const pool = SHOP[OWNED_KEY[type]] || [];
+  return pool.some(it => it.key === key && prof.owned[OWNED_KEY[type]].includes(it.id));
+}
+function allowedAvatar(prof, requested) {
+  if (ownsAvatar(prof, requested)) return requested;
+  if (prof && ownsAvatar(prof, prof.equipped.avatar)) return prof.equipped.avatar;
+  return FREE_AVATARS[0];
+}
+function dailySummary(prof) {
+  const today = todayKey();
+  return prof ? {
+    date: today,
+    completedToday: prof.daily.lastDate === today,
+    streak: prof.daily.streak || 0,
+    total: prof.daily.total || 0
+  } : { date: today, completedToday: false, streak: 0, total: 0 };
+}
+function publicProfile(prof) {
+  return prof ? { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned }, equipped: { ...prof.equipped } } : null;
+}
+
+/* ---------------- daily spelling challenge (seeded per calendar day) ---------------- */
+function todayKey() { return new Date().toISOString().slice(0, 10); }
+function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function dailyWords(dateKey = todayKey()) {
+  const rng = mulberry32(hashStr("spellbomb-daily-" + dateKey));
+  const pickFrom = (pool, n, out) => {
+    const copy = pool.slice();
+    while (n-- > 0 && copy.length) out.push(copy.splice(Math.floor(rng() * copy.length), 1)[0]);
+  };
+  // Pull from every category so the daily has real variety day to day.
+  const tierPool = t => Object.values(WORDS).flatMap(cat => cat[t] || []);
+  const out = [];
+  pickFrom(tierPool(0), 2, out);
+  pickFrom(tierPool(1), 2, out);
+  pickFrom(tierPool(2), 1, out);
+  return out;
+}
+
+/* ---------------- post-game rewards ---------------- */
+function grantGameRewards(room) {
+  const multi = (room.startedCount || room.players.length) >= 2;
+  const winner = alivePlayers(room)[0] || null;
+  const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()]
+    .filter(id => playerById(room, id));
+  room.players.forEach(p => {
+    const prof = p.profileId ? profiles.get(p.profileId) : null;
+    if (!prof) return;
+    const place = order.indexOf(p.id); // 0-based, -1 if somehow unplaced
+    const isWin = multi && place === 0;
+    const correct = p.correct || 0;
+    const rounds = Math.min(MAX_ROUNDS_PAID, Math.max(0, p.outRound || room.round || 1));
+    const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : 0;
+    const correctCoins = correct * COINS_PER_CORRECT;
+    const survivalCoins = rounds * COINS_PER_ROUND_SURVIVED;
+    const winCoins = isWin ? COINS_WIN_BONUS : 0;
+    const coins = correctCoins + survivalCoins + winCoins;
+    prof.gamesPlayed++;
+    if (isWin) prof.wins++;
+    prof.bestStreak = Math.max(prof.bestStreak || 0, p.best || 0);
+    prof.totalCorrect = (prof.totalCorrect || 0) + correct;
+    prof.lp += lp;
+    prof.coins += coins;
+    io.to(p.id).emit("rewards", {
+      lp, coins, place: place >= 0 ? place + 1 : null, isWin, multi,
+      breakdown: {
+        correctWords: correct, correctCoins,
+        roundsSurvived: rounds, survivalCoins,
+        winCoins
+      },
+      profile: publicProfile(prof)
+    });
+  });
+  saveProfiles();
+}
 
 const MIN_TURN_MS = 3000;   // absolute floor for very short words
 const TIMER_STEP_MS = 200;  // V3: pressure ramps slower after correct passes
@@ -110,7 +318,8 @@ function pub(room) {
     code: room.code, hostId: room.hostId, running: room.running,
     settings: room.settings, round: room.round, tier: TIERS[room.tier],
     holder: room.holder, players: room.players.map(p => ({
-      id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost
+      id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
+      frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic"
     })),
     spectatorCount: room.spectators.length,
     spectators: room.spectators.map(s => ({ name: s.name }))
@@ -171,10 +380,22 @@ function effectiveWordTier(room) {
 }
 function pickWords(room, n) {
   const tier = effectiveWordTier(room);
-  const category = WORDS[room.settings.category] || WORDS.normal;
-  const pool = category[tier] || WORDS.normal[tier] || WORDS.normal[room.tier];
+  room.usedWords = room.usedWords || new Set();
   const out = [];
-  while (out.length < n) { const w = rand(pool); if (!out.includes(w) || pool.length < 2) out.push(w); }
+  while (out.length < n) {
+    const catKey = room.settings.category === "mix"
+      ? rand(Object.keys(WORDS))
+      : room.settings.category;
+    const category = WORDS[catKey] || WORDS.normal;
+    const pool = category[tier] || WORDS.normal[tier] || WORDS.normal[room.tier];
+    // Prefer words nobody has heard this game; recycle the pool only when exhausted.
+    let fresh = pool.filter(w => !room.usedWords.has(w) && !out.includes(w));
+    if (!fresh.length) { pool.forEach(w => room.usedWords.delete(w)); fresh = pool.filter(w => !out.includes(w)); }
+    if (!fresh.length) fresh = pool;
+    const w = rand(fresh);
+    room.usedWords.add(w);
+    out.push(w);
+  }
   return out;
 }
 function maybeChaos(room) {
@@ -274,6 +495,7 @@ function submitAnswer(room, socketId, guess) {
 
   if (guess === word.toLowerCase()) {
     if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
+      p.correct = (p.correct || 0) + 1;
       t.wordIdx++; t.started = false;
       io.to(room.code).emit("feed", { text: `✅ ${p.name} nailed word 1… one more!`, cls: "good" });
       io.to(room.code).emit("sfx", { name: "correct", streak: 1 });
@@ -282,6 +504,7 @@ function submitAnswer(room, socketId, guess) {
     }
     const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
+    p.correct = (p.correct || 0) + 1;
     io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id, msLeft });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
     sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
@@ -351,7 +574,7 @@ function loseHeart(room, p, msg) {
   if (msg) sys(room, msg, "bad");
   io.to(room.code).emit("hit", { playerId: p.id, hearts: p.hearts });
   if (p.hearts <= 0) {
-    p.alive = false; room.eliminationOrder.push(p.id);
+    p.alive = false; room.eliminationOrder.push(p.id); p.outRound = room.round;
     if (room.settings.ghosts) { p.ghost = true; sys(room, `👻 ${p.name} is out — now haunting the lobby!`, "ghost"); }
     else sys(room, `💀 ${p.name} is eliminated!`, "bad");
   }
@@ -390,8 +613,9 @@ function gameOver(room) {
   stopTicker(room);
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()];
-  const standings = order.map(id => { const pl = playerById(room, id); return { name: pl.name, color: pl.color }; });
+  const standings = order.map(id => playerById(room, id)).filter(Boolean).map(pl => ({ name: pl.name, color: pl.color }));
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings });
+  grantGameRewards(room);
   broadcastRoom(room);
 }
 
@@ -428,7 +652,7 @@ function resolveEveryoneRound(room) {
     const correct = guess === word.toLowerCase();
     results.push({ name: p.name, guess: guess || "(no answer)", correct });
     if (!correct) { p.streak = 0; loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${rand(ROASTS)}`); }
-    else { p.streak = (p.streak || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
+    else { p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
   });
   io.to(room.code).emit("es_reveal", { word, results });
   io.to(room.code).emit("typing_close");
@@ -470,28 +694,33 @@ function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp
 io.on("connection", socket => {
   let roomCodeRef = null;
 
-  socket.on("create_room", ({ name, avatar }) => {
+  socket.on("create_room", ({ name, avatar, pid }) => {
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
-    joinRoom(socket, room, name, true, avatar);
+    joinRoom(socket, room, name, true, avatar, pid);
   });
 
-  socket.on("join_room", ({ code, name, avatar }) => {
+  socket.on("join_room", ({ code, name, avatar, pid }) => {
     const room = rooms.get((code || "").toUpperCase());
     if (!room) return socket.emit("error_msg", "Room not found. Check the code and try again.");
     if (room.running) return joinSpectator(socket, room, name);   // late arrivals watch live instead of bouncing
     if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
     if (room.players.some(p => p.name.toLowerCase() === (name || "").trim().toLowerCase()))
       return socket.emit("error_msg", "That name is taken in this room.");
-    joinRoom(socket, room, name, false, avatar);
+    joinRoom(socket, room, name, false, avatar, pid);
   });
 
-  function joinRoom(socket, room, name, isHost, avatar) {
+  function joinRoom(socket, room, name, isHost, avatar, pid) {
     roomCodeRef = room.code; socket.join(room.code);
+    const prof = getProfile(pid, name, avatar);
     const player = { id: socket.id, name: (name || "Player").trim().slice(0, 12) || "Player",
-      avatar: AVATARS.includes(avatar) ? avatar : AVATARS[0],
+      avatar: allowedAvatar(prof, avatar),
       color: COLORS[room.players.length % COLORS.length], hearts: room.settings.hearts,
-      alive: true, ghost: false, streak: 0, best: 0 };
+      alive: true, ghost: false, streak: 0, best: 0,
+      profileId: prof ? prof.id : null, correct: 0, outRound: null,
+      frame: prof ? prof.equipped.frame : "none",
+      bombSkin: prof ? prof.equipped.bomb : "classic",
+      arrowSkin: prof ? prof.equipped.arrow : "classic" };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
     socket.emit("joined", { code: room.code, you: socket.id });
@@ -519,8 +748,10 @@ io.on("connection", socket => {
   socket.on("start_game", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     if (room.players.length < 1) return;
-    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; });
+    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
+    room.startedCount = room.players.length;
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
+    room.usedWords = new Set();
     room.tier = room.settings.growth === "evil" ? 1 : 0;
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
@@ -571,6 +802,120 @@ io.on("connection", socket => {
   socket.on("play_again", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id) return;
     room.running = false; broadcastRoom(room);
+  });
+
+  /* ---------------- progression: profile / shop / equip / leaderboard / daily ---------------- */
+  let myPid = null;
+
+  socket.on("profile_hello", ({ pid, name, avatar } = {}) => {
+    const prof = getProfile(pid, name, avatar);
+    if (!prof) return socket.emit("error_msg", "Could not load your profile.");
+    myPid = prof.id;
+    socket.emit("profile_data", {
+      profile: publicProfile(prof),
+      catalog: SHOP,
+      freeAvatars: FREE_AVATARS,
+      daily: dailySummary(prof)
+    });
+  });
+
+  function myProfile() { return myPid ? profiles.get(myPid) : null; }
+
+  /* keep the player's live room entry in sync when they equip something mid-lobby */
+  function syncRoomCosmetics(prof) {
+    const room = rooms.get(roomCodeRef); if (!room) return;
+    const p = room.players.find(pl => pl.id === socket.id); if (!p) return;
+    p.avatar = allowedAvatar(prof, prof.equipped.avatar);
+    p.frame = prof.equipped.frame; p.bombSkin = prof.equipped.bomb; p.arrowSkin = prof.equipped.arrow;
+    broadcastRoom(room);
+  }
+
+  socket.on("shop_buy", ({ itemId } = {}) => {
+    const prof = myProfile();
+    if (!prof) return socket.emit("shop_result", { ok: false, error: "No profile loaded." });
+    const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
+    if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
+    const bucket = prof.owned[OWNED_KEY[item.type]];
+    if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
+    if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough coins yet — play a game or the daily!" });
+    prof.coins -= item.price;
+    bucket.push(item.id);
+    // instant gratification: equip what you just bought
+    if (item.type === "avatar") prof.equipped.avatar = item.emoji;
+    else prof.equipped[item.type] = item.key;
+    saveProfiles();
+    syncRoomCosmetics(prof);
+    socket.emit("shop_result", { ok: true, item, profile: publicProfile(prof) });
+  });
+
+  socket.on("equip", ({ type, value } = {}) => {
+    const prof = myProfile(); if (!prof) return;
+    if (type === "avatar") {
+      if (!ownsAvatar(prof, value)) return;
+      prof.equipped.avatar = value;
+    } else if (type === "frame" || type === "bomb" || type === "arrow") {
+      if (!ownsKey(prof, type, value)) return;
+      prof.equipped[type] = value;
+    } else return;
+    saveProfiles();
+    syncRoomCosmetics(prof);
+    socket.emit("profile_update", { profile: publicProfile(prof) });
+  });
+
+  socket.on("leaderboard_get", () => {
+    const rows = [...profiles.values()]
+      .filter(p => (p.lp || 0) > 0)
+      .sort((a, b) => (b.lp - a.lp) || (b.wins - a.wins) || (b.totalCorrect - a.totalCorrect))
+      .slice(0, 50)
+      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame, lp: p.lp, wins: p.wins }));
+    const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
+    socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), myRank });
+  });
+
+  socket.on("daily_get", () => {
+    const prof = myProfile();
+    socket.emit("daily_data", dailySummary(prof));
+  });
+
+  socket.on("daily_start", () => {
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    const today = todayKey();
+    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
+    prof.daily.startedDate = today; saveProfiles();
+    socket.emit("daily_words", { date: today, words: dailyWords(today) });
+  });
+
+  socket.on("daily_submit", ({ answers } = {}) => {
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    const today = todayKey();
+    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
+    if (prof.daily.startedDate !== today) return socket.emit("error_msg", "Start today's challenge first.");
+    const words = dailyWords(today);
+    const given = Array.isArray(answers) ? answers : [];
+    const results = words.map((w, i) => {
+      const guess = String(given[i] || "").trim().toLowerCase();
+      return { word: w, guess, correct: guess === w.toLowerCase() };
+    });
+    const correct = results.filter(r => r.correct).length;
+    const perfect = correct === words.length;
+    // streak: continues only if you also completed yesterday
+    const yest = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    if (correct >= 3) prof.daily.streak = (prof.daily.lastDate === yest ? (prof.daily.streak || 0) : 0) + 1;
+    else prof.daily.streak = 0;
+    const streakCoins = Math.min(prof.daily.streak, DAILY_STREAK_CAP) * DAILY_STREAK_COIN_STEP;
+    const coins = correct * DAILY_COINS_PER_CORRECT + (perfect ? DAILY_PERFECT_COINS : 0) + streakCoins;
+    const lp = perfect ? DAILY_PERFECT_LP : (correct >= 3 ? DAILY_GOOD_LP : 0);
+    prof.daily.lastDate = today;
+    prof.daily.total = (prof.daily.total || 0) + 1;
+    prof.totalCorrect = (prof.totalCorrect || 0) + correct;
+    prof.coins += coins; prof.lp += lp;
+    saveProfiles();
+    socket.emit("daily_result", {
+      correct, outOf: words.length, perfect, coins, lp, streakCoins,
+      streak: prof.daily.streak, results, profile: publicProfile(prof)
+    });
   });
 
   socket.on("disconnect", () => {

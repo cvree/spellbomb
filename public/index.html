@@ -677,10 +677,205 @@ body.spectating .stream-banner.show{
   .fuse-ring{display:block !important;visibility:visible !important;opacity:1 !important;}
   .arena-timebar{display:none !important;visibility:hidden !important;}
 }
+
+
+/* ================= progression update: header, nav, pages, shop, cosmetics ================= */
+:root{--coin:#ffd253;--lp:#4cc9f0}
+.app-header{position:fixed;top:0;left:0;right:0;height:54px;z-index:96;display:flex;align-items:center;gap:8px;padding:0 10px;background:rgba(14,8,26,.94);border-bottom:1px solid rgba(180,130,255,.28);backdrop-filter:blur(12px)}
+.menu-btn{width:42px;height:42px;border-radius:12px;background:#1d1233;border:1px solid rgba(180,130,255,.4);font-size:19px;display:flex;align-items:center;justify-content:center;flex:none}
+.header-logo{display:flex;align-items:center;gap:6px;font-weight:1000;font-size:1rem;min-width:0;background:none;border:none;padding:4px}
+.header-logo .hl-a{color:var(--fuse)}.header-logo .hl-b{color:var(--hot)}
+.conn-flag{position:static;font-size:.6rem;padding:3px 7px;border-radius:999px;flex:none}
+.header-spacer{flex:1}
+.currency-pill{display:flex;align-items:center;gap:5px;padding:6px 10px;border-radius:999px;background:#1d1233;border:1px solid rgba(180,130,255,.4);font-weight:1000;font-size:.8rem;flex:none;color:#fff}
+.currency-pill.coins{color:var(--coin);border-color:rgba(255,210,83,.45)}
+.currency-pill.lp{color:var(--lp);border-color:rgba(76,201,240,.45)}
+.currency-pill.bump{animation:pillBump .5s cubic-bezier(.2,1.6,.3,1)}
+@keyframes pillBump{0%{transform:scale(1)}40%{transform:scale(1.24)}100%{transform:scale(1)}}
+.coin-fly{position:fixed;z-index:97;font-weight:1000;color:var(--coin);text-shadow:0 0 12px rgba(255,210,83,.75);pointer-events:none;animation:coinFly 1.1s ease-out forwards;font-size:.95rem}
+@keyframes coinFly{0%{opacity:0;transform:translateY(14px) scale(.7)}25%{opacity:1;transform:translateY(0) scale(1.1)}100%{opacity:0;transform:translateY(-28px) scale(.95)}}
+.nav-veil{position:fixed;inset:0;background:rgba(6,3,12,.55);backdrop-filter:blur(2px);z-index:110;opacity:0;pointer-events:none;transition:opacity .18s}
+.nav-veil.show{opacity:1;pointer-events:auto}
+.nav-sheet{position:fixed;top:0;bottom:0;left:0;width:min(300px,84vw);z-index:120;background:linear-gradient(180deg,#1c1130,#120a22);border-right:1px solid rgba(180,130,255,.3);box-shadow:18px 0 60px rgba(0,0,0,.5);transform:translateX(-103%);transition:transform .22s cubic-bezier(.2,.9,.25,1);display:flex;flex-direction:column;padding:14px 12px calc(14px + env(safe-area-inset-bottom))}
+.nav-sheet.open{transform:none}
+.nav-title{display:flex;align-items:center;gap:8px;font-weight:1000;font-size:1.08rem;padding:6px 8px 14px}
+.nav-items{display:flex;flex-direction:column;gap:6px;overflow:auto}
+.nav-item{display:flex;align-items:center;gap:12px;padding:13px 12px;border-radius:14px;font-weight:900;font-size:.96rem;color:#e9e1ff;border:1px solid transparent;position:relative;text-align:left;width:100%}
+.nav-item .ni-ico{font-size:1.2rem;width:28px;text-align:center;flex:none}
+.nav-item:hover{background:#221739}
+.nav-item.on{background:#2a1c45;border-color:rgba(255,183,3,.5);color:#ffdd61;box-shadow:0 0 18px rgba(255,183,3,.12)}
+.nav-dot{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:9px;height:9px;border-radius:50%;background:var(--hot);box-shadow:0 0 10px rgba(255,77,109,.9);display:none}
+.nav-dot.show{display:block}
+.nav-foot{margin-top:auto;color:var(--dim);font-size:.68rem;font-weight:700;padding:12px 8px 0}
+.return-chip{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:95;display:none;align-items:center;gap:8px;padding:11px 18px;border-radius:999px;font-weight:1000;color:#120d1d;background:linear-gradient(135deg,#ffdd61,#ffb703);box-shadow:0 10px 30px rgba(0,0,0,.4),0 0 26px rgba(255,183,3,.5)}
+.return-chip.show{display:flex;animation:chipIn .25s ease-out}
+@keyframes chipIn{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%)}}
+.screen{padding-top:68px}
+@media(max-width:720px){#screen-game{padding-top:62px}}
+.audio-control{top:62px}
+body:not(.scr-game) .audio-control{display:none}
+.page{max-width:720px}
+.page-head{margin-bottom:14px}
+.page-head h1{font-size:1.45rem;font-weight:1000}
+.page-sub{color:var(--dim);font-weight:700;font-size:.87rem;margin-top:4px}
+.stack{display:flex;flex-direction:column;gap:12px}
+.empty-note{color:var(--dim);font-weight:700;font-size:.9rem;text-align:center;padding:22px 10px}
+.profile-hero{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.profile-avatar{width:76px;height:76px;border-radius:50%;background:#120a22;border:3px solid var(--cool);display:flex;align-items:center;justify-content:center;font-size:2.2rem;flex:none}
+.profile-name-row{display:flex;gap:8px;flex:1;min-width:200px}
+.profile-name-row input{flex:1;min-width:0;padding:11px 12px;border-radius:12px;font-weight:800}
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.stat-tile{background:#120a22;border:1px solid rgba(180,130,255,.3);border-radius:14px;padding:10px;text-align:center}
+.stat-tile b{display:block;font-size:1.22rem;font-weight:1000;color:#fff}
+.stat-tile.gold b{color:var(--coin)}.stat-tile.blue b{color:var(--lp)}
+.stat-tile span{display:block;color:var(--dim);font-size:.6rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase;margin-top:3px}
+@media(max-width:430px){.stat-grid{grid-template-columns:repeat(2,1fr)}}
+.equip-group{margin-top:14px}
+.equip-group h3{font-size:.7rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}
+.equip-row{display:flex;gap:8px;flex-wrap:wrap}
+.equip-swatch{width:52px;height:52px;border-radius:14px;background:#120a22;border:2px solid rgba(180,130,255,.32);display:flex;align-items:center;justify-content:center;font-size:1.4rem}
+.equip-swatch.on{border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.16),0 0 16px rgba(255,183,3,.3)}
+.shop-balance{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.shop-balance .bal{font-size:1.3rem;font-weight:1000;color:var(--coin)}
+.shop-balance .bal small{display:block;font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:900}
+.shop-note{font-size:.7rem;color:var(--dim);font-weight:800;text-align:right;max-width:210px}
+.shop-tabs{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;padding-bottom:2px}
+.shop-tabs button{flex:none;padding:9px 14px;border-radius:999px;font-weight:900;font-size:.78rem;background:#1d1233;border:1px solid rgba(180,130,255,.35);color:var(--dim)}
+.shop-tabs button.on{background:var(--cool);color:#fff;border-color:transparent}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.shop-item{position:relative;background:var(--panel);border:2px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center;cursor:pointer;transition:transform .1s,border-color .12s}
+.shop-item:active{transform:scale(.96)}
+.shop-item .si-preview{height:56px;display:flex;align-items:center;justify-content:center;font-size:2rem;margin-bottom:6px}
+.shop-item .si-name{font-weight:900;font-size:.82rem}
+.shop-item .si-action{margin-top:7px;display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;font-weight:1000;font-size:.72rem;background:#120a22;border:1px solid rgba(255,210,83,.4);color:var(--coin)}
+.shop-item.owned .si-action{color:var(--good);border-color:rgba(61,220,151,.4)}
+.shop-item.equipped{border-color:#ffb703;box-shadow:0 0 20px rgba(255,183,3,.22)}
+.shop-item.equipped .si-action{color:#ffdd61;border-color:rgba(255,183,3,.55)}
+.shop-item.shake{animation:noFunds .4s}
+@keyframes noFunds{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.mini-bomb{width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#5a4a86 0%,#2b2145 42%,#14101f 100%);border:2px solid #0c0817}
+.arrow-swatch{font-size:1.9rem;font-weight:1000}
+.arrow-swatch.as-classic{color:#ffb703;text-shadow:0 0 12px rgba(255,183,3,.7)}
+.arrow-swatch.as-electric{color:#4cc9f0;text-shadow:0 0 12px rgba(76,201,240,.8)}
+.arrow-swatch.as-toxic{color:#3ddc97;text-shadow:0 0 12px rgba(61,220,151,.8)}
+.arrow-swatch.as-candy{color:#ff8fab;text-shadow:0 0 12px rgba(255,143,171,.8)}
+.arrow-swatch.as-royal{color:#ffd253;text-shadow:0 0 12px rgba(124,92,255,.9)}
+.lb-list{display:flex;flex-direction:column;gap:8px}
+.lb-row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:800}
+.lb-row .lb-rank{width:36px;text-align:center;font-weight:1000;color:var(--fuse);flex:none}
+.lb-row .lb-avatar{width:36px;height:36px;border-radius:50%;background:#120a22;border:2px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex:none}
+.lb-row .lb-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-row .lb-lp{color:var(--lp);font-weight:1000;flex:none}
+.lb-row .lb-wins{color:var(--dim);font-size:.72rem;width:60px;text-align:right;flex:none}
+.lb-row.top1{border-color:#ffd253;box-shadow:0 0 18px rgba(255,210,83,.2)}
+.lb-row.you{border-color:var(--sky);background:rgba(76,201,240,.08)}
+.daily-hero{text-align:center;padding:20px 14px}
+.daily-hero .dh-ico{font-size:44px}
+.daily-streak{display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 14px;border-radius:999px;background:#2a1c45;border:1px solid rgba(255,123,46,.5);color:#ffb703;font-weight:1000;font-size:.84rem}
+.daily-desc{color:var(--dim);font-weight:700;font-size:.9rem;margin:12px auto 6px;max-width:420px}
+.daily-reward-hint{color:#d8ccff;font-weight:800;font-size:.78rem;margin-bottom:16px}
+.daily-hero .btn{min-width:min(300px,80vw);font-size:1.02rem}
+.daily-done{margin-top:6px}
+.daily-done .big-check{font-size:40px}
+.daily-countdown{color:var(--dim);font-weight:800;font-size:.82rem;margin-top:8px}
+.daily-dots{display:flex;justify-content:center;gap:8px;margin:8px 0 14px}
+.daily-dots i{width:12px;height:12px;border-radius:50%;background:#2a2140;border:1px solid rgba(180,130,255,.4)}
+.daily-dots i.now{background:var(--fuse);box-shadow:0 0 10px rgba(255,183,3,.8)}
+.daily-dots i.good{background:var(--good);border-color:transparent}
+.daily-dots i.bad{background:var(--hot);border-color:transparent}
+.daily-word-hint{text-align:center;font-weight:900;color:#d8ccff;margin-bottom:8px;min-height:1.2em}
+#dailyPlay.flash-good{animation:dGood .5s}
+#dailyPlay.flash-bad{animation:dBad .5s}
+@keyframes dGood{30%{box-shadow:0 0 44px rgba(61,220,151,.55);border-color:rgba(61,220,151,.8)}}
+@keyframes dBad{30%{box-shadow:0 0 44px rgba(255,77,109,.55);border-color:rgba(255,77,109,.8)}}
+.daily-result-num{font-size:2.5rem;font-weight:1000;text-align:center}
+.daily-result-sub{text-align:center;color:var(--dim);font-weight:800;font-size:.84rem;margin-top:2px}
+.reward-lines{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.reward-line{display:flex;justify-content:space-between;gap:10px;background:#120a22;border:1px solid rgba(180,130,255,.28);border-radius:12px;padding:9px 12px;font-weight:800;font-size:.84rem}
+.reward-line b{color:var(--coin)}
+.reward-line.lp b{color:var(--lp)}
+.daily-word-review{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px}
+.daily-word-review .word-chip.good{border-color:rgba(61,220,151,.6);color:#80ffbd}
+.daily-word-review .word-chip.bad{border-color:rgba(255,77,109,.6);color:#ff8fab}
+.rewards-card{width:min(430px,92vw);text-align:left}
+.rewards-title{font-size:.7rem;font-weight:1000;letter-spacing:.14em;text-transform:uppercase;color:var(--coin);text-align:center}
+.rewards-totals{display:flex;justify-content:center;gap:10px;margin:10px 0 4px}
+.rewards-total{flex:1;background:#120a22;border:1px solid rgba(255,210,83,.4);border-radius:14px;padding:12px;text-align:center}
+.rewards-total b{display:block;font-size:1.55rem;font-weight:1000;color:var(--coin)}
+.rewards-total.lp{border-color:rgba(76,201,240,.4)}
+.rewards-total.lp b{color:var(--lp)}
+.rewards-total span{font-size:.6rem;color:var(--dim);letter-spacing:.1em;text-transform:uppercase;font-weight:900}
+.word-cat{margin-bottom:12px}
+.word-cat h3{font-weight:1000;margin-bottom:8px;text-transform:capitalize}
+.word-tier{margin-bottom:10px}
+.word-tier b{display:block;font-size:.64rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:5px}
+.word-chips{display:flex;flex-wrap:wrap;gap:6px}
+.word-chip{padding:5px 10px;border-radius:999px;background:#120a22;border:1px solid rgba(180,130,255,.3);font-size:.76rem;font-weight:800}
+/* avatar frames (player cards, lobby, leaderboard, profile) */
+.frame-gold{border-color:#ffd253 !important;box-shadow:0 0 0 2px rgba(255,210,83,.35),0 0 14px rgba(255,196,0,.55) !important}
+.frame-neon{border-color:#4cc9f0 !important;box-shadow:0 0 0 2px rgba(76,201,240,.3),0 0 16px rgba(76,201,240,.65) !important}
+.frame-fire{border-color:#ff7b2e !important;box-shadow:0 0 0 2px rgba(255,123,46,.35),0 0 16px rgba(255,77,30,.7) !important;animation:framePulse 1.1s ease-in-out infinite alternate}
+.frame-ice{border-color:#bfe9ff !important;box-shadow:0 0 0 2px rgba(191,233,255,.4),0 0 14px rgba(150,220,255,.6) !important}
+.frame-rainbow{animation:frameRainbow 3s linear infinite !important;box-shadow:0 0 14px rgba(255,255,255,.35) !important}
+@keyframes framePulse{from{box-shadow:0 0 0 2px rgba(255,123,46,.35),0 0 10px rgba(255,77,30,.55)}to{box-shadow:0 0 0 2px rgba(255,123,46,.5),0 0 22px rgba(255,77,30,.95)}}
+@keyframes frameRainbow{0%{border-color:#ff4d6d}25%{border-color:#ffb703}50%{border-color:#3ddc97}75%{border-color:#4cc9f0}100%{border-color:#ff4d6d}}
+/* bomb skins (live bomb + shop mini previews) */
+.bombskin-gold .bomb-body,.mini-bomb.bs-gold{background:radial-gradient(circle at 34% 30%,#ffe9a3 0%,#e6b422 45%,#8a6508 100%);border-color:#5c430a}
+.bombskin-gold .bomb-cap{background:#c99b1d;border-color:#5c430a}
+.bombskin-pumpkin .bomb-body,.mini-bomb.bs-pumpkin{background:radial-gradient(circle at 34% 30%,#ffb35c 0%,#f4771f 50%,#7a3106 100%);border-color:#571f03}
+.bombskin-pumpkin .bomb-cap{background:#2e7d32;border-color:#571f03}
+.bombskin-beach .bomb-body,.mini-bomb.bs-beach{background:conic-gradient(#ff4d6d 0 60deg,#ffb703 60deg 120deg,#3ddc97 120deg 180deg,#4cc9f0 180deg 240deg,#7c5cff 240deg 300deg,#ff8fab 300deg 360deg);border-color:#fff}
+.bombskin-disco .bomb-body,.mini-bomb.bs-disco{background:radial-gradient(circle at 34% 30%,#ffffff 0%,#b9c6ff 35%,#5560a8 100%);animation:discoHue 2.2s linear infinite}
+.bombskin-melon .bomb-body,.mini-bomb.bs-melon{background:radial-gradient(circle at 50% 58%,#ff6d8a 0 50%,#ffe9ee 53% 58%,#2e9e4f 61% 100%);border-color:#1d6b34}
+@keyframes discoHue{to{filter:hue-rotate(360deg)}}
+/* arrow skins (SVG pass arrow) */
+.arrowskin-electric line{stroke:#4cc9f0 !important;filter:drop-shadow(0 0 9px rgba(76,201,240,.95))}
+.arrowskin-electric .pass-arrow-head{fill:#4cc9f0}
+.arrowskin-toxic line{stroke:#3ddc97 !important;filter:drop-shadow(0 0 9px rgba(61,220,151,.95))}
+.arrowskin-toxic .pass-arrow-head{fill:#3ddc97}
+.arrowskin-candy line{stroke:#ff8fab !important;filter:drop-shadow(0 0 9px rgba(255,143,171,.95))}
+.arrowskin-candy .pass-arrow-head{fill:#ff8fab}
+.arrowskin-royal line{stroke:#ffd253 !important;filter:drop-shadow(0 0 9px rgba(255,210,83,.95))}
+.arrowskin-royal .pass-arrow-head{fill:#7c5cff}
+@media(max-width:720px){
+  .app-header{height:50px;gap:6px;padding:0 8px}
+  .menu-btn{width:38px;height:38px;font-size:17px}
+  .header-logo{font-size:.9rem}
+  .currency-pill{padding:5px 8px;font-size:.72rem}
+  .screen{padding-top:62px}
+  .audio-control{top:58px}
+  .shop-grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+  .shop-item .si-preview{height:48px;font-size:1.7rem}
+  .page-head h1{font-size:1.25rem}
+}
+@media(prefers-reduced-motion:reduce){.frame-fire,.frame-rainbow,.bombskin-disco .bomb-body,.mini-bomb.bs-disco{animation:none !important}}
 </style>
 </head>
 <body>
-<div class="conn-flag" id="connFlag">connecting…</div>
+<header class="app-header">
+  <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false">☰</button>
+  <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
+  <div class="conn-flag" id="connFlag" title="Connection status">…</div>
+  <div class="header-spacer"></div>
+  <button class="currency-pill coins" id="headerCoins" aria-label="Your coins — open profile">🪙 <b id="headerCoinsVal">0</b></button>
+  <button class="currency-pill lp" id="headerLp" aria-label="Your Leader Points — open profile">⭐ <b id="headerLpVal">0</b></button>
+</header>
+<div class="nav-veil" id="navVeil"></div>
+<nav class="nav-sheet" id="navSheet" aria-label="Main menu">
+  <div class="nav-title">💣 SpellBomb</div>
+  <div class="nav-items">
+    <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
+    <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
+    <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
+    <button class="nav-item" data-nav="shop"><span class="ni-ico">🛍️</span>Shop</button>
+    <button class="nav-item" data-nav="profile"><span class="ni-ico">👤</span>Profile</button>
+    <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button>
+    <button class="nav-item" data-nav="settings"><span class="ni-ico">⚙️</span>Settings</button>
+    <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
+  </div>
+  <div class="nav-foot">Coins buy looks only — never advantages.</div>
+</nav>
+<button class="return-chip" id="returnChip">💣 Return to game</button>
 <div class="audio-control" id="audioControl" aria-label="Audio controls">
   <button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
   <label class="volume-wrap" for="volumeSlider"><span>VOL</span><input id="volumeSlider" type="range" min="0" max="1.35" step="0.05" value="1.15" aria-label="Volume"></label>
@@ -820,12 +1015,110 @@ body.spectating .stream-banner.show{
   <div class="over-wrap">
     <div style="font-size:60px">🏆</div>
     <div class="winner"><span class="nm" id="winnerName">?</span> survived the bomb!</div>
+    <div class="card rewards-card" id="rewardsCard" style="display:none"></div>
     <h2>Final standings</h2>
     <div class="standings" id="standings"></div>
     <div class="start-bar" style="max-width:420px;width:92vw">
       <button class="btn primary" id="againBtn">🔁 Play again</button>
       <button class="btn" id="lobbyBtn">⚙️ Back to lobby</button>
     </div>
+  </div>
+</section>
+
+<!-- DAILY CHALLENGE -->
+<section class="screen page" id="screen-daily">
+  <div class="page-head"><h1>📅 Daily Challenge</h1><p class="page-sub">Five secret words, one shot per day. Keep the streak alive.</p></div>
+  <div class="card daily-hero" id="dailyIntro">
+    <div class="dh-ico">🎧</div>
+    <div><span class="daily-streak" id="dailyStreak">🔥 0 day streak</span></div>
+    <p class="daily-desc">Listen to each word, then spell it before the fuse runs out. No hearts, no pressure from friends — just you vs the dictionary.</p>
+    <p class="daily-reward-hint">🪙 8 per correct word · ✨ perfect run = +20 coins & +10 ⭐</p>
+    <button class="btn primary" id="dailyStartBtn">▶️ Play today's challenge</button>
+    <div class="daily-done" id="dailyDoneBox" style="display:none">
+      <div class="big-check">✅</div>
+      <div style="font-weight:1000;margin-top:4px">Done for today!</div>
+      <div class="daily-countdown" id="dailyCountdown"></div>
+    </div>
+  </div>
+  <div class="card" id="dailyPlay" style="display:none">
+    <div class="daily-dots" id="dailyDots"></div>
+    <div class="daily-word-hint" id="dailyWordHint"></div>
+    <div class="answer-row">
+      <input id="dailyInput" aria-label="Type the daily word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button class="btn good" id="dailyGoBtn" type="button">GO</button>
+    </div>
+    <div class="timebar" style="margin-top:12px"><i id="dailyTimeFill"></i></div>
+    <div class="repeat-row"><button class="btn ghosty" id="dailyRepeatBtn" type="button">🔁 Repeat word</button></div>
+  </div>
+  <div class="card" id="dailyResult" style="display:none"></div>
+</section>
+
+<!-- LEADERBOARD -->
+<section class="screen page" id="screen-leaderboard">
+  <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">Ranked by ⭐ Leader Points — earned by winning and placing in games.</p></div>
+  <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
+</section>
+
+<!-- SHOP -->
+<section class="screen page" id="screen-shop">
+  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Cosmetics only — style points, never gameplay advantages.</p></div>
+  <div class="shop-balance">
+    <div class="bal"><small>Your coins</small><span id="shopCoins">🪙 0</span></div>
+    <div class="shop-note">Earn coins from correct words, surviving rounds, wins, and the Daily.</div>
+  </div>
+  <div class="shop-tabs" id="shopTabs">
+    <button data-tab="avatars" class="on">😀 Avatars</button>
+    <button data-tab="frames">🖼️ Frames</button>
+    <button data-tab="bombs">💣 Bomb skins</button>
+    <button data-tab="arrows">➤ Arrow skins</button>
+  </div>
+  <div class="shop-grid" id="shopGrid"></div>
+</section>
+
+<!-- PROFILE -->
+<section class="screen page" id="screen-profile">
+  <div class="page-head"><h1>👤 Profile</h1><p class="page-sub">Your stats and your look.</p></div>
+  <div class="card">
+    <div class="profile-hero">
+      <div class="profile-avatar" id="profileAvatar">🧙</div>
+      <div class="profile-name-row">
+        <input id="profileNameInput" maxlength="12" placeholder="Your name" autocomplete="off">
+        <button class="btn ghosty" id="profileNameSave">Save</button>
+      </div>
+    </div>
+    <div class="stat-grid" id="profileStats"></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <h2>Equipped</h2>
+    <div id="profileEquip"></div>
+    <p class="hint">Tap anything you own to equip it. Get more in the Shop.</p>
+  </div>
+</section>
+
+<!-- WORDS -->
+<section class="screen page" id="screen-words">
+  <div class="page-head"><h1>📚 Words</h1><p class="page-sub">Every word pack in the game, from Easy to Evil. Study up.</p></div>
+  <div class="card"><div id="wordsList"><div class="empty-note">Loading word packs…</div></div></div>
+</section>
+
+<!-- SETTINGS -->
+<section class="screen page" id="screen-settings">
+  <div class="page-head"><h1>⚙️ Settings</h1><p class="page-sub">Sound and comfort. Game rules live in the room lobby.</p></div>
+  <div class="card">
+    <div class="setting"><label>Sound volume</label><input id="setVolume" type="range" min="0" max="1.35" step="0.05" style="width:140px;accent-color:#ffb703"></div>
+    <div class="setting"><label>Sound</label><div class="seg" id="setMute"><button data-v="on">On</button><button data-v="off">Muted</button></div></div>
+    <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
+    <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+  </div>
+</section>
+
+<!-- ABOUT -->
+<section class="screen page" id="screen-about">
+  <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">SpellBomb — the live multiplayer spelling party game.</p></div>
+  <div class="card stack">
+    <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. Don't explode. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Spell words, survive rounds, and finish the Daily Challenge to earn 🪙 coins — then spend them on avatars, frames, bomb skins, and arrow skins in the Shop. Coins never buy gameplay power.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb, Everyone Spells, and Hot Seat — plus chaos events, ghost powers, and spectator seats. Set hearts, difficulty, and word packs in the room lobby.</p>
   </div>
 </section>
 
@@ -838,7 +1131,10 @@ const rrange = (a,b) => a + Math.random()*(b-a);
 function showScreen(name){
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("screen-"+name).classList.add("active");
+  [...document.body.classList].filter(c=>c.startsWith("scr-")).forEach(c=>document.body.classList.remove(c));
+  document.body.classList.add("scr-"+name);
   if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
+  onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
 }
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
 function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -918,11 +1214,11 @@ function speak(word,{volume=1,robot=false}={}){
   if(MUTED||MASTER_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(word);
-  u.rate = robot?0.75:0.85; u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
+  u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*MASTER_VOLUME)); u.pitch = robot?0.1:1;
   speechSynthesis.speak(u);
 }
-function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"]){
-  const layer=$("fxLayer"), b=$("bombWrap"), r=b.getBoundingClientRect();
+function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"],target=null){
+  const layer=$("fxLayer"), b=target||$("bombWrap"), r=b.getBoundingClientRect();
   const cx=r.left+r.width/2, cy=r.top+r.height/2;
   for(let i=0;i<n;i++){ const s=document.createElement("span"); s.className="fx"; s.textContent=rand(ems);
     s.style.left=cx+"px"; s.style.top=cy+"px";
@@ -1103,8 +1399,8 @@ const socket = io();
 let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
 let deadline=null, isEveryoneTurn=false, myTurn=false;
 
-socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); });
-socket.on("disconnect", ()=>{ $("connFlag").textContent="🔴 reconnecting…"; $("connFlag").classList.add("bad"); });
+socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); sendProfileHello(); });
+socket.on("disconnect", ()=>{ $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad"); });
 socket.on("error_msg", msg=>toast(msg));
 
 /* ---- home ---- */
@@ -1114,26 +1410,34 @@ if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"];
 let selectedAvatar = localStorage.getItem("spellbombAvatar") || AVATARS[0];
 if(!AVATARS.includes(selectedAvatar)) selectedAvatar = AVATARS[0];
+function availableAvatars(){
+  if(!PROFILE) return AVATARS.slice();
+  const owned=(PROFILE.owned&&PROFILE.owned.avatars||[]).map(id=>{const it=findShopItem(id);return it&&it.emoji;}).filter(Boolean);
+  return [...AVATARS, ...owned.filter(e=>!AVATARS.includes(e))];
+}
 function renderAvatarPicker(){
   const picker=$("avatarPicker"); if(!picker) return;
-  picker.innerHTML = AVATARS.map(a=>`<button type="button" class="avatar-choice ${a===selectedAvatar?"on":""}" data-avatar="${a}" aria-label="Choose avatar ${a}" aria-pressed="${a===selectedAvatar?"true":"false"}">${a}</button>`).join("");
+  picker.innerHTML = availableAvatars().map(a=>`<button type="button" class="avatar-choice ${a===selectedAvatar?"on":""}" data-avatar="${a}" aria-label="Choose avatar ${a}" aria-pressed="${a===selectedAvatar?"true":"false"}">${a}</button>`).join("");
   picker.querySelectorAll(".avatar-choice").forEach(btn=>btn.addEventListener("click",()=>{
     selectedAvatar = btn.dataset.avatar;
     localStorage.setItem("spellbombAvatar", selectedAvatar);
+    if(PROFILE) socket.emit("equip",{type:"avatar",value:selectedAvatar});
     renderAvatarPicker();
   }));
 }
 renderAvatarPicker();
+const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
+$("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name",$("nameInput").value.trim()));
 $("createBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
-  socket.emit("create_room",{name, avatar:selectedAvatar});
+  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID});
 });
 $("joinBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
-  socket.emit("join_room",{code,name, avatar:selectedAvatar});
+  socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID});
 });
 socket.on("joined", ({code,you,spectator})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
@@ -1155,7 +1459,7 @@ const SETTING_DEFS = [
   {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
   {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
   {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
-  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["meme","Meme"],["school","School"],["medical","Medical"]]},
+  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"]]},
   {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
   {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
 ];
@@ -1186,9 +1490,11 @@ socket.on("room_update", state=>{
   $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
   $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item"><span class="lobby-avatar" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+    <div class="lobby-item"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
+  applyHolderCosmetics(state);
+  updateReturnChip();
   renderSettings(state.settings);
   updateSpectatorUI(state);
   lastPlayersForCards=state.players;
@@ -1262,7 +1568,7 @@ function renderPlayers(state){
   const holder=state.holder;
   $("playerCards").innerHTML=state.players.map(p=>`
     <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""}" id="pc-${p.id}" data-player="${p.id}">
-      <div class="avatar" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
+      <div class="avatar ${frameClass(p.frame)}" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
       <div class="nm">${escapeHtml(p.name)}</div>
       <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
     </div>`).join("");
@@ -1281,6 +1587,7 @@ function updateHUD(state){
 /* ---- turn / typing ---- */
 socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime})=>{
   isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
+  if(ROOM) applyHolderCosmetics(ROOM, playerId);
   clearTurnVisuals();
   $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
   $("turnStatus").textContent = myTurn ? "listen, then type fast…" : `waiting on ${name}…`;
@@ -1387,7 +1694,7 @@ socket.on("boom", ({playerId,fake}={})=>{
   setTimerFill(0);
   explosionFx(playerId || currentHolderId);
   $("boomFlash").classList.remove("go"); void $("boomFlash").offsetWidth; $("boomFlash").classList.add("go");
-  if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+  if(!matchMedia("(prefers-reduced-motion: reduce)").matches && window.SHAKE_ON!==false){
     document.body.classList.add("shaking"); document.body.style.setProperty("--shake","7px");
   }
   setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); $("bombWrap").classList.remove("panic"); },650);
@@ -1444,6 +1751,7 @@ $("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); 
 /* ---- game over ---- */
 socket.on("game_over", ({winnerName,standings})=>{
   clearTurnVisuals({keepTimer:true});
+  const rc=$("rewardsCard"); if(rc){ rc.style.display="none"; rc.innerHTML=""; }
   $("winnerName").textContent=winnerName;
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
@@ -1454,6 +1762,361 @@ socket.on("game_over", ({winnerName,standings})=>{
 $("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
 $("lobbyBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScreen("lobby"); });
 
+/* ================= PROGRESSION / META ================= */
+let PID = localStorage.getItem("spellbomb_pid");
+if(!PID){ PID = (crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
+let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null;
+const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
+window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
+window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
+
+function sendProfileHello(){
+  socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
+}
+function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
+function findShopItem(id){
+  if(!CATALOG) return null;
+  for(const k of ["avatars","frames","bombs","arrows"]){ const hit=(CATALOG[k]||[]).find(i=>i.id===id); if(hit) return hit; }
+  return null;
+}
+function ownsItem(it){
+  if(!PROFILE||!it) return false;
+  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
+  return (PROFILE.owned[key]||[]).includes(it.id);
+}
+function applyHolderCosmetics(state, holderId){
+  const hid = holderId || (state&&state.holder); if(!state) return;
+  const hp = state.players.find(p=>p.id===hid);
+  const bw=$("bombWrap"), svg=$("passArrowSvg");
+  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(hp && BOMB_KEYS.includes(hp.bombSkin)) bw.classList.add("bombskin-"+hp.bombSkin); }
+  if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
+}
+
+/* ---- header ---- */
+function renderHeader(){
+  if(!PROFILE) return;
+  const c=$("headerCoinsVal"), l=$("headerLpVal");
+  const prevC=parseInt(c.textContent.replace(/\D/g,""))||0, prevL=parseInt(l.textContent.replace(/\D/g,""))||0;
+  c.textContent=PROFILE.coins; l.textContent=PROFILE.lp;
+  if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
+  if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
+}
+function bumpPill(el){ el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+function coinFly(anchor, text){
+  const r=anchor.getBoundingClientRect(), s=document.createElement("div");
+  s.className="coin-fly"; s.textContent=text;
+  s.style.left=(r.left+r.width/2)+"px"; s.style.top=(r.bottom+6)+"px";
+  document.body.appendChild(s); setTimeout(()=>s.remove(),1300);
+}
+function animateCount(el, from, to, ms=900, prefix="", suffix=""){
+  const t0=performance.now(); let lastTick=0;
+  function step(t){
+    const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
+    el.textContent=prefix+v+suffix;
+    if(v!==lastTick && v%3===0){ AudioFX.pop&&AudioFX.pop(); lastTick=v; }
+    if(k<1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+/* ---- nav ---- */
+const NAV_SCREENS=["daily","leaderboard","shop","profile","words","settings","about"];
+function navOpen(open){
+  $("navSheet").classList.toggle("open",open);
+  $("navVeil").classList.toggle("show",open);
+  $("menuBtn").setAttribute("aria-expanded",open?"true":"false");
+}
+$("menuBtn").addEventListener("click",()=>navOpen(!$("navSheet").classList.contains("open")));
+$("navVeil").addEventListener("click",()=>navOpen(false));
+$("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); });
+$("headerCoins").addEventListener("click",()=>goNav("shop"));
+$("headerLp").addEventListener("click",()=>goNav("profile"));
+document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
+function goNav(name){
+  navOpen(false);
+  if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
+  showScreen(name);
+}
+$("returnChip").addEventListener("click",()=>goNav("rooms"));
+function updateReturnChip(){
+  const active=document.querySelector(".screen.active"); if(!active) return;
+  const name=active.id.replace("screen-","");
+  const show = !!ROOM && NAV_SCREENS.includes(name);
+  $("returnChip").classList.toggle("show",show);
+  if(show) $("returnChip").textContent = ROOM.running ? "💣 Return to game" : "🎮 Return to lobby";
+}
+function onScreenShown(name){
+  navOpen(false);
+  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
+  updateReturnChip();
+  if(name==="leaderboard") socket.emit("leaderboard_get");
+  if(name==="daily") socket.emit("daily_get");
+  if(name==="shop") renderShop();
+  if(name==="profile") renderProfile();
+  if(name==="words") loadWords();
+}
+
+/* ---- profile data ---- */
+socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
+  PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
+  if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  renderHeader(); renderAvatarPicker(); updateDailyDot();
+  const active=document.querySelector(".screen.active");
+  if(active){ const n=active.id.replace("screen-","");
+    if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
+});
+socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker();
+  const active=document.querySelector(".screen.active");
+  if(active){ const n=active.id.replace("screen-","");
+    if(n==="shop") renderShop(); if(n==="profile") renderProfile(); }
+});
+function updateDailyDot(){ $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday); }
+
+/* ---- shop ---- */
+let shopTab="avatars";
+$("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ shopTab=b.dataset.tab;
+  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
+function shopPreview(it){
+  if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
+  if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
+  if(it.type==="bomb") return `<div class="si-preview"><span class="mini-bomb bs-${it.key}"></span></div>`;
+  return `<div class="si-preview"><span class="arrow-swatch as-${it.key}">➤</span></div>`;
+}
+function renderShop(){
+  if(!CATALOG||!PROFILE){ $("shopGrid").innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
+  $("shopCoins").textContent="🪙 "+PROFILE.coins;
+  const eq=PROFILE.equipped;
+  $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
+    const owned=ownsItem(it);
+    const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
+    const action = equipped ? '<span class="si-action" style="background:#1f3b2e;color:var(--good)">✔ Equipped</span>'
+      : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
+      : `<button class="btn primary si-action" data-buy="1">🪙 ${it.price}</button>`;
+    return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
+  }).join("") || '<div class="empty-note">Nothing here yet.</div>';
+  $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
+    const it=findShopItem(card.dataset.id);
+    const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
+    if(buy) buy.addEventListener("click",()=>{ AudioFX.ensure();
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.wrong&&AudioFX.wrong(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      socket.emit("shop_buy",{itemId:it.id});
+    });
+    if(eqb) eqb.addEventListener("click",()=>{ AudioFX.ensure();
+      socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
+    });
+  });
+}
+socket.on("shop_result", res=>{
+  if(res.ok){
+    PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker();
+    AudioFX.correct&&AudioFX.correct(1);
+    const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
+    burstFX(10,["✨","🛍️","⭐","🎉"], card||$("shopGrid"));
+    toast("Unlocked & equipped: "+res.item.name+"!");
+  } else toast(res.error||"Couldn't buy that.");
+});
+
+/* ---- profile page ---- */
+function renderProfile(){
+  if(!PROFILE){ $("profileStats").innerHTML='<div class="empty-note">Connecting…</div>'; return; }
+  const pa=$("profileAvatar");
+  pa.textContent=PROFILE.equipped.avatar||"🧙";
+  pa.className="profile-avatar "+frameClass(PROFILE.equipped.frame);
+  if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
+  const s=PROFILE;
+  $("profileStats").innerHTML=`
+    <div class="stat-tile"><b>${s.wins}</b><small>Wins</small></div>
+    <div class="stat-tile"><b>${s.gamesPlayed}</b><small>Games</small></div>
+    <div class="stat-tile"><b>${s.bestStreak}</b><small>Best streak</small></div>
+    <div class="stat-tile"><b>${s.totalCorrect}</b><small>Words spelled</small></div>
+    <div class="stat-tile blue"><b>⭐ ${s.lp}</b><small>Leader Points</small></div>
+    <div class="stat-tile gold"><b>🪙 ${s.coins}</b><small>Coins</small></div>`;
+  const eq=PROFILE.equipped;
+  const groups=[
+    {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},
+    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="${frameClass(k)}" style="display:inline-flex;width:100%;height:100%;border-radius:12px;align-items:center;justify-content:center">🧙</span>`, on:eq.frame===k}))]},
+    {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
+    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]}
+  ];
+  $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
+    g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${i.v}">${i.html}</button>`).join("")
+  }</div></div>`).join("");
+  $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
+    AudioFX.ensure(); socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
+    if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  }));
+}
+$("profileNameSave").addEventListener("click",()=>{
+  const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
+  localStorage.setItem("spellbomb_name",n); $("nameInput").value=n;
+  socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
+  toast("Name saved!");
+});
+
+/* ---- leaderboard ---- */
+socket.on("leaderboard_data", ({rows,myRank})=>{
+  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">No spellers ranked yet — win games to earn ⭐ Leader Points!</div>'; return; }
+  $("lbList").innerHTML=rows.map(r=>`
+    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
+      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
+      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
+      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}</span>
+      <span class="lb-wins">${r.wins}W</span>
+      <span class="lb-lp">⭐ ${r.lp}</span>
+    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
+});
+
+/* ---- daily challenge ---- */
+let dailyState=null, dailyTimer=null, dailyCountdownTimer=null;
+function msToNextUtcMidnight(){ const n=new Date(); return Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+1)-n.getTime(); }
+function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
+socket.on("daily_data", d=>{ DAILY=d; updateDailyDot(); renderDailyIntro(); });
+function renderDailyIntro(){
+  if(!DAILY) return;
+  $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
+  $("dailyStreak").textContent = DAILY.streak>0 ? `🔥 ${DAILY.streak} day streak` : "🔥 Start a streak today";
+  const done=DAILY.completedToday;
+  $("dailyStartBtn").style.display=done?"none":"";
+  $("dailyDoneBox").style.display=done?"":"none";
+  clearInterval(dailyCountdownTimer);
+  if(done){
+    const tick=()=>$("dailyCountdown").textContent="Next challenge in "+fmtHMS(msToNextUtcMidnight());
+    tick(); dailyCountdownTimer=setInterval(tick,1000);
+  }
+}
+$("dailyStartBtn").addEventListener("click",()=>{ AudioFX.ensure(); socket.emit("daily_start"); });
+socket.on("daily_words", ({date,words})=>{
+  dailyState={words, idx:0, answers:[], repeatsLeft:1};
+  $("dailyIntro").style.display="none"; $("dailyResult").style.display="none"; $("dailyPlay").style.display="";
+  showScreen("daily");
+  startDailyWord();
+});
+function renderDailyDots(){
+  $("dailyDots").innerHTML=dailyState.words.map((_,i)=>{
+    let cls=""; if(i<dailyState.idx) cls=dailyState.answers[i].ok?"good":"bad"; else if(i===dailyState.idx) cls="now";
+    return `<i class="${cls}"></i>`;
+  }).join("");
+}
+function startDailyWord(){
+  const w=dailyState.words[dailyState.idx];
+  dailyState.repeatsLeft=1; renderDailyDots();
+  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.words.length} · ${w.length} letters`;
+  $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
+  setTimeout(()=>{ $("dailyInput").focus(); },50);
+  speak(w);
+  const ms=8000+w.length*600, t0=performance.now();
+  clearInterval(dailyTimer);
+  $("dailyTimeFill").style.width="100%";
+  dailyTimer=setInterval(()=>{
+    const k=Math.max(0,1-(performance.now()-t0)/ms);
+    $("dailyTimeFill").style.width=(k*100)+"%";
+    if(k<=0) submitDailyWord(true);
+  },80);
+}
+function submitDailyWord(timeout=false){
+  if(!dailyState) return;
+  clearInterval(dailyTimer);
+  const w=dailyState.words[dailyState.idx];
+  const guess=timeout?"":$("dailyInput").value.trim().toLowerCase();
+  const ok=guess===w.toLowerCase();
+  dailyState.answers.push({guess,ok});
+  const card=$("dailyPlay");
+  card.classList.remove("flash-good","flash-bad"); void card.offsetWidth;
+  card.classList.add(ok?"flash-good":"flash-bad");
+  if(ok){ AudioFX.correct&&AudioFX.correct(1); } else { AudioFX.wrong&&AudioFX.wrong(); }
+  $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
+  dailyState.idx++;
+  setTimeout(()=>{
+    if(dailyState.idx>=dailyState.words.length){
+      socket.emit("daily_submit",{answers:dailyState.answers.map(a=>a.guess)});
+      $("dailyWordHint").textContent="Checking your run…";
+    } else startDailyWord();
+  }, 700);
+}
+$("dailyGoBtn").addEventListener("click",()=>submitDailyWord(false));
+$("dailyInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitDailyWord(false); });
+$("dailyRepeatBtn").addEventListener("click",()=>{
+  if(!dailyState||dailyState.repeatsLeft<=0) return toast("No repeats left for this word!");
+  dailyState.repeatsLeft--; speak(dailyState.words[dailyState.idx]);
+});
+socket.on("daily_result", res=>{
+  dailyState=null; clearInterval(dailyTimer);
+  PROFILE=res.profile; renderHeader();
+  DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
+  $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
+  const box=$("dailyResult"); box.style.display="";
+  box.innerHTML=`
+    <div class="daily-result-num">${res.perfect?"🌟":"📅"} ${res.correct}/${res.outOf}</div>
+    <div class="daily-result-sub">${res.perfect?"PERFECT RUN!":res.correct>=3?"Nice spelling!":"Tomorrow's a new day."}</div>
+    <div class="reward-lines">
+      <div class="reward-line">🪙 Word coins <b id="drCoins">0</b></div>
+      ${res.streakCoins?`<div class="reward-line">🔥 Streak bonus (${res.streak} days) <b>+${res.streakCoins} 🪙</b></div>`:""}
+      ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
+    </div>
+    <div class="daily-word-review">${res.results.map(r=>`<div>${r.correct?"✅":"❌"} <b>${escapeHtml(r.word)}</b>${!r.correct&&r.guess?` — you typed “${escapeHtml(r.guess)}”`:""}</div>`).join("")}</div>
+    <button class="btn primary" id="dailyBackBtn" style="margin-top:12px">Done</button>`;
+  animateCount($("drCoins"),0,res.coins,900,"+"," 🪙");
+  if(res.correct>0) burstFX(res.perfect?14:8, res.perfect?["🌟","🎉","⭐","✨"]:["✨","⭐"], box);
+  $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
+});
+
+/* ---- post-game rewards ---- */
+socket.on("rewards", r=>{
+  LAST_REWARDS=r; PROFILE=r.profile;
+  setTimeout(()=>{
+    renderHeader();
+    const rc=$("rewardsCard"); if(!rc) return;
+    const b=r.breakdown;
+    rc.innerHTML=`
+      <div class="rewards-title">${r.isWin?"🏆 Victory rewards":"🎁 Rewards"}</div>
+      <div class="reward-lines">
+        <div class="reward-line">✏️ ${b.correctWords} words spelled <b>+${b.correctCoins} 🪙</b></div>
+        <div class="reward-line">🛡️ ${b.roundsSurvived} rounds survived <b>+${b.survivalCoins} 🪙</b></div>
+        ${b.winCoins?`<div class="reward-line">👑 Win bonus <b>+${b.winCoins} 🪙</b></div>`:""}
+      </div>
+      <div class="rewards-totals">
+        <div class="rewards-total"><small>Coins earned</small><b id="rwCoins">0</b></div>
+        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Solo practice</small><b>no ⭐</b></div>`}
+      </div>`;
+    rc.style.display="";
+    animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
+    if(r.multi) animateCount($("rwLp"),0,r.lp,1000,"+"," ⭐");
+    if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
+  }, 1000);
+});
+
+/* ---- words page ---- */
+let wordsLoaded=false;
+function loadWords(){
+  if(wordsLoaded) return;
+  fetch("/api/words").then(r=>r.json()).then(({tiers,categories})=>{
+    wordsLoaded=true;
+    const catNames={normal:"📗 Normal",meme:"😂 Meme / Internet",school:"🏫 School",medical:"🩺 Medical",animals:"🐾 Animals & Nature",food:"🍔 Food",tech:"💻 Tech & Gaming"};
+    $("wordsList").innerHTML=Object.entries(categories).map(([cat,tiersArr])=>`
+      <div class="word-cat"><h2>${catNames[cat]||cat}</h2>${
+        tiersArr.map((list,i)=>`<div class="word-tier"><h3>${tiers[i]||("Tier "+(i+1))} · ${list.length} words</h3>
+          <div class="word-chips">${list.map(w=>`<span class="word-chip">${escapeHtml(w)}</span>`).join("")}</div></div>`).join("")
+      }</div>`).join("");
+  }).catch(()=>{ $("wordsList").innerHTML='<div class="empty-note">Couldn\'t load words — is the server running?</div>'; });
+}
+
+/* ---- settings ---- */
+(function initSettings(){
+  const vol=$("setVolume"); vol.value=String(MASTER_VOLUME);
+  vol.addEventListener("input",()=>{ const v=parseFloat(vol.value); if($("volumeSlider")){ $("volumeSlider").value=vol.value; $("volumeSlider").dispatchEvent(new Event("input")); } else { window.MASTER_VOLUME=v; } });
+  function segInit(id, current, onPick){
+    const seg=$(id);
+    seg.querySelectorAll("button").forEach(b=>{
+      b.classList.toggle("on", b.dataset.v===current);
+      b.addEventListener("click",()=>{ seg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); onPick(b.dataset.v); });
+    });
+  }
+  segInit("setMute", (typeof MUTED!=="undefined"&&MUTED)?"off":"on", v=>{ const want=(v==="off"); if(typeof MUTED!=="undefined" && MUTED!==want && $("muteBtn")) $("muteBtn").click(); });
+  segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
+  segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
+})();
+
+onScreenShown("home");
 if(window.speechSynthesis) speechSynthesis.getVoices();
 </script>
 </body>

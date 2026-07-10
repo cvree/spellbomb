@@ -1266,7 +1266,7 @@ $("muteBtn").textContent = MUTED ? "🔇" : "🔊";
 $("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.1,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
 $("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
   if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
-document.addEventListener("click",e=>{ if(e.target.closest("button")) AudioFX.pop(); },true);
+document.addEventListener("click",e=>{ const b=e.target.closest("button"); if(b && b.id!=="menuBtn") AudioFX.pop(); },true);
 document.addEventListener("keydown",e=>{
   const el=e.target;
   if(el.tagName==="INPUT"&&el.type==="text"){
@@ -1275,6 +1275,11 @@ document.addEventListener("keydown",e=>{
     else if(e.key.length===1) AudioFX.key(1+Math.min(14,el.value.length)*.035);
   }
 },true);
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape") return;
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  navOpen(!$("navSheet").classList.contains("open"));
+});
 function speak(word,{volume=1,robot=false}={}){
   if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis) return;
   speechSynthesis.cancel();
@@ -1923,9 +1928,11 @@ function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
 
 /* ---- nav ---- */
 function navOpen(open){
+  const wasOpen=$("navSheet").classList.contains("open");
   $("navSheet").classList.toggle("open",open);
   $("navVeil").classList.toggle("show",open);
   $("menuBtn").setAttribute("aria-expanded",open?"true":"false");
+  if(open!==wasOpen) AudioFX.play(open?"ui_dropdown_open":"ui_dropdown_close",{vol:.22,lp:4200});
 }
 $("menuBtn").addEventListener("click",()=>navOpen(!$("navSheet").classList.contains("open")));
 $("navVeil").addEventListener("click",()=>navOpen(false));
@@ -2281,9 +2288,9 @@ $("dailyRepeatBtn").addEventListener("click",()=>{
 socket.on("daily_result", res=>{
   dailyState=null; window.CURRENT_WORD=null; clearInterval(dailyTimer); updateMusic();
   if(res.perfect || res.correct>=3){
-    AudioFX.play("daily_complete",{vol:.18,lp:3800});
-    if(res.streak>1) AudioFX.play("daily_streak",{vol:.13,when:.7,lp:3200});
-  } else AudioFX.play("daily_failed",{vol:.12,lp:3000});
+    AudioFX.play("daily_complete",{vol:.07,lp:2600});
+    if(res.streak>1) AudioFX.play("daily_streak",{vol:.05,when:.7,lp:2400});
+  } else AudioFX.play("daily_failed",{vol:.05,lp:2200});
   PROFILE=res.profile; renderHeader();
   DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";

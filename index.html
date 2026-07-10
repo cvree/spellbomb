@@ -1056,7 +1056,11 @@ body:not(.scr-game) .audio-control{display:none}
 
 <!-- LEADERBOARD -->
 <section class="screen page" id="screen-leaderboard">
-  <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">Ranked by ⭐ Leader Points — earned by winning and placing in games.</p></div>
+  <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">Compete for the top spot — all-time glory or today's fastest daily run.</p></div>
+  <div class="shop-tabs" id="lbTabs">
+    <button data-lb="alltime" class="on">⭐ All-time</button>
+    <button data-lb="daily">📅 Today's Daily</button>
+  </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>
 
@@ -1230,22 +1234,22 @@ const AudioFX = (() => {
     heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
     correct(streak=1){
       const alt = streak>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
-      if(play(alt,{vol:.9})){ if(streak>=3) play("streak_bonus",{vol:.45,when:.28}); return; }
+      if(play(alt,{vol:.4})){ if(streak>=3) play("streak_bonus",{vol:.22,when:.28}); return; }
       const s=Math.min(streak,8), base=1+(s-1)*.06;
-      [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.26,when:i*.055,wet:true}));
-      tone(1568*base,.32,{type:"sine",vol:.15,when:.26,wet:true}); noise(.14,{vol:.08,lp:7000,when:.04});
-      if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.13,when:.32+i*.05,wet:true}));
-      if(s>=5) tone(2637*base,.4,{type:"sine",vol:.1,when:.5,wet:true}); },
-    wrong(){ if(play("word_failed",{vol:.8})) return;
-      tone(220,.3,{type:"sawtooth",vol:.28,slide:95}); tone(160,.45,{type:"square",vol:.16,slide:60,when:.08}); },
-    deny(){ if(play("ui_error",{vol:.7})) return; tone(220,.25,{type:"square",vol:.2,slide:120}); },
+      [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.14,when:i*.055,wet:true}));
+      tone(1568*base,.32,{type:"sine",vol:.08,when:.26,wet:true}); noise(.14,{vol:.05,lp:7000,when:.04});
+      if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.07,when:.32+i*.05,wet:true}));
+      if(s>=5) tone(2637*base,.4,{type:"sine",vol:.06,when:.5,wet:true}); },
+    wrong(){ if(play("word_failed",{vol:.42})) return;
+      tone(220,.3,{type:"sawtooth",vol:.16,slide:95}); tone(160,.45,{type:"square",vol:.1,slide:60,when:.08}); },
+    deny(){ if(play("ui_error",{vol:.38})) return; tone(220,.25,{type:"square",vol:.12,slide:120}); },
     crack(){ noise(.12,{vol:.35,lp:1800}); tone(180,.15,{type:"square",vol:.2,slide:80}); },
-    explosion(){ if(play("bomb_explosion",{vol:1})){ play("post_boom_pop",{vol:.6,when:1.05}); return; }
-      noise(.9,{vol:.85,lp:800}); tone(65,.9,{type:"sine",vol:.7,slide:30});
-      tone(38,1.2,{type:"triangle",vol:.45,slide:24,when:.05}); noise(.4,{vol:.3,lp:4000,when:.08}); },
-    roundStart(){ if(play("new_round",{vol:.6})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.2,when:i*.09,wet:true})); },
-    whoosh(){ noise(.3,{vol:.22,lp:2500}); tone(280,.28,{type:"sine",vol:.12,slide:900}); },
-    duel(){ if(play("final_two",{vol:.8})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.22,when:i*.2})); },
+    explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
+      noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
+      tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
+    roundStart(){ if(play("new_round",{vol:.32})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.12,when:i*.09,wet:true})); },
+    whoosh(){ noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
+    duel(){ if(play("final_two",{vol:.45})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.13,when:i*.2})); },
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
     key(m=1){ if(playV("type_tick",{vol:.2,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07}); },
@@ -1427,8 +1431,8 @@ function animateBombPass(newHolderId){
     updatePassArrow(newHolderId);
     showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
     if(lastHolderId && lastHolderId!==newHolderId){
-      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.5}) || AudioFX.whoosh(); }
-      else { AudioFX.playV("bomb_pass",{vol:.4}) || AudioFX.whoosh(); }
+      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.3}) || AudioFX.whoosh(); }
+      else { AudioFX.playV("bomb_pass",{vol:.24}) || AudioFX.whoosh(); }
     }
     lastHolderId=newHolderId;
   });
@@ -1523,7 +1527,7 @@ socket.on("joined", ({code,you,spectator,host})=>{
   if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
 });
 $("copyBtn").addEventListener("click",()=>{
-  AudioFX.play("room_copy_code",{vol:.4});
+  AudioFX.play("room_copy_code",{vol:.25});
   navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
 });
 $("backHomeBtn").addEventListener("click",()=>location.reload());
@@ -1765,9 +1769,9 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   if(stage>(socket._fuseStage||0)){
     socket._fuseStage=stage;
     if(stage===1) AudioFX.play("bomb_half",{vol:.3});
-    else if(stage===2) AudioFX.play("bomb_low",{vol:.35});
-    else if(stage===3) AudioFX.play("bomb_critical",{vol:.4});
-    else if(stage===4) AudioFX.play("bomb_final",{vol:.45});
+    else if(stage===2) AudioFX.play("bomb_low",{vol:.22});
+    else if(stage===3) AudioFX.play("bomb_critical",{vol:.26});
+    else if(stage===4) AudioFX.play("bomb_final",{vol:.3});
   }
   if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
   if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
@@ -1808,8 +1812,8 @@ socket.on("explosion_reveal", data=>showClipCard(data));
 let myStreak=0;
 socket.on("sfx", ({name,streak})=>{
   if(name==="correct"){ AudioFX.correct(streak||1); burstFX(8+Math.min((streak||1)*2,12));
-    if(lastFuseFrac>.9) AudioFX.play("pass_clutch",{vol:.55,when:.15});
-    else if(lastFuseFrac>.75) AudioFX.play("pass_near_miss",{vol:.45,when:.12});
+    if(lastFuseFrac>.9) AudioFX.play("pass_clutch",{vol:.35,when:.15});
+    else if(lastFuseFrac>.75) AudioFX.play("pass_near_miss",{vol:.28,when:.12});
     if((streak||1)>=3) comboPop(streak); }
   else if(AudioFX[name]) AudioFX[name]();
 });
@@ -1848,7 +1852,7 @@ socket.on("game_over", ({winnerName,standings})=>{
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
     <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${p.name}</div>`).join("");
   const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
-  if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .75 : .5})){
+  if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
   }
   setTimeout(()=>showScreen("over"),800);
@@ -1916,11 +1920,11 @@ function coinFly(anchor, text){
 }
 function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
   const t0=performance.now(); let lastTick=0;
-  if(tick==="lp") AudioFX.play("leader_points",{vol:.5});
+  if(tick==="lp") AudioFX.play("leader_points",{vol:.3});
   function step(t){
     const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
     el.textContent=prefix+v+suffix;
-    if(tick==="coin" && v!==lastTick && v%3===0){ AudioFX.playV("coin",{vol:.32})||AudioFX.pop(); lastTick=v; }
+    if(tick==="coin" && v!==lastTick && v%3===0){ AudioFX.playV("coin",{vol:.2})||AudioFX.pop(); lastTick=v; }
     if(k<1) requestAnimationFrame(step);
   }
   requestAnimationFrame(step);
@@ -1964,7 +1968,7 @@ function onScreenShown(name){
     else AudioFX.play("ui_page_open",{vol:.22});
   }
   window._screenSeen=true;
-  if(name==="leaderboard") socket.emit("leaderboard_get");
+  if(name==="leaderboard") loadLeaderboard();
   if(name==="daily") socket.emit("daily_get");
   if(name==="shop") renderShop();
   if(name==="profile") renderProfile();
@@ -2027,24 +2031,24 @@ function soundDiff(prev,state){
   if(!prev || prev.code!==state.code) return;
   // lobby fills and empties
   if(!state.running && !prev.running){
-    if(state.players.length>prev.players.length) AudioFX.playV("lobby_player_join",{vol:.4});
-    else if(state.players.length<prev.players.length) AudioFX.play("lobby_player_leave",{vol:.35});
+    if(state.players.length>prev.players.length) AudioFX.playV("lobby_player_join",{vol:.26});
+    else if(state.players.length<prev.players.length) AudioFX.play("lobby_player_leave",{vol:.22});
   }
   // game starts
-  if(state.running && !prev.running){ finalTwoPlayed=false; AudioFX.play("game_start",{vol:.65}); }
+  if(state.running && !prev.running){ finalTwoPlayed=false; AudioFX.play("game_start",{vol:.42}); }
   if(state.running && prev.running){
     // new round
-    if(state.round>prev.round) AudioFX.play("new_round",{vol:.35});
+    if(state.round>prev.round) AudioFX.play("new_round",{vol:.22});
     // difficulty shifts
     const pt=TIER_ORDER[prev.tier]??0, nt=TIER_ORDER[state.tier]??0;
-    if(nt>pt) AudioFX.play("difficulty_up",{vol:.4});
-    else if(nt<pt) AudioFX.play("difficulty_down",{vol:.32});
+    if(nt>pt) AudioFX.play("difficulty_up",{vol:.26});
+    else if(nt<pt) AudioFX.play("difficulty_down",{vol:.2});
     // final two standoff
     const alive=state.players.filter(p=>p.alive).length, prevAlive=prev.players.filter(p=>p.alive).length;
-    if(!finalTwoPlayed && state.players.length>2 && alive===2 && prevAlive>2){ finalTwoPlayed=true; AudioFX.play("final_two",{vol:.55,when:.4}); }
+    if(!finalTwoPlayed && state.players.length>2 && alive===2 && prevAlive>2){ finalTwoPlayed=true; AudioFX.play("final_two",{vol:.35,when:.4}); }
     // my elimination / my survival of someone else's boom
     const meNow=state.players.find(p=>p.id===ME), mePrev=prev.players.find(p=>p.id===ME);
-    if(mePrev && meNow && mePrev.alive && !meNow.alive) AudioFX.play("player_eliminated",{vol:.55,when:.9});
+    if(mePrev && meNow && mePrev.alive && !meNow.alive) AudioFX.play("player_eliminated",{vol:.35,when:.9});
     else if(meNow && meNow.alive && prevAlive>alive) AudioFX.play("player_survive",{vol:.25,when:1.1});
   }
 }
@@ -2117,7 +2121,7 @@ function renderShop(){
     const it=findShopItem(card.dataset.id);
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
     if(buy) buy.addEventListener("click",()=>{ AudioFX.ensure();
-      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.5})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
     });
     if(eqb) eqb.addEventListener("click",()=>{ AudioFX.ensure();
@@ -2129,8 +2133,8 @@ function renderShop(){
 socket.on("shop_result", res=>{
   if(res.ok){
     PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker();
-    if(!AudioFX.play("shop_buy",{vol:.6})) AudioFX.correct(1);
-    if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.65,when:.35});
+    if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
+    if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.42,when:.35});
     const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
     burstFX(10,["✨","🛍️","⭐","🎉"], card||$("shopGrid"));
     toast("Unlocked & equipped: "+res.item.name+"!");
@@ -2172,12 +2176,30 @@ $("profileNameSave").addEventListener("click",()=>{
   const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
   localStorage.setItem("spellbomb_name",n); $("nameInput").value=n;
   socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
-  AudioFX.play("ui_success",{vol:.4});
+  AudioFX.play("ui_success",{vol:.26});
   toast("Name saved!");
 });
 
 /* ---- leaderboard ---- */
+let lbTab="alltime";
+function fmtSolveTime(ms){
+  if(ms==null) return "—";
+  const s=ms/1000;
+  if(s<60) return s.toFixed(1)+"s";
+  const m=Math.floor(s/60), rem=Math.round(s%60);
+  return m+"m "+String(rem).padStart(2,"0")+"s";
+}
+function loadLeaderboard(){
+  $("lbList").innerHTML='<div class="empty-note">Loading rankings…</div>';
+  socket.emit(lbTab==="daily" ? "daily_leaderboard_get" : "leaderboard_get");
+}
+$("lbTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+  lbTab=b.dataset.lb;
+  $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  loadLeaderboard();
+}));
 socket.on("leaderboard_data", ({rows,myRank})=>{
+  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
   if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">No spellers ranked yet — win games to earn ⭐ Leader Points!</div>'; return; }
   rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
   $("lbList").innerHTML=rows.map(r=>`
@@ -2188,6 +2210,19 @@ socket.on("leaderboard_data", ({rows,myRank})=>{
       <span class="lb-wins">${r.wins}W</span>
       <span class="lb-lp">⭐ ${r.lp}</span>
     </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
+});
+socket.on("daily_leaderboard_data", ({rows,myRank})=>{
+  if(lbTab!=="daily") return;
+  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">Nobody\'s finished today\'s daily yet — be the first! ⚡ Ties are broken by speed.</div>'; return; }
+  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
+  $("lbList").innerHTML=rows.map(r=>`
+    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
+      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
+      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
+      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}${r.streak>1?` <small style="opacity:.7">🔥${r.streak}</small>`:""}</span>
+      <span class="lb-wins">${r.correct}/5</span>
+      <span class="lb-lp" title="Solve time (tie-breaker)">⚡ ${fmtSolveTime(r.ms)}</span>
+    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} today — keep at it!</div>`:"");
 });
 
 /* ---- daily challenge ---- */
@@ -2297,17 +2332,19 @@ socket.on("daily_result", res=>{
   const box=$("dailyResult"); box.style.display="";
   box.innerHTML=`
     <div class="daily-result-num">${res.perfect?"🌟":"📅"} ${res.correct}/${res.outOf}</div>
-    <div class="daily-result-sub">${res.perfect?"PERFECT RUN!":res.correct>=3?"Nice spelling!":"Tomorrow's a new day."}</div>
+    <div class="daily-result-sub">${res.perfect?"PERFECT RUN!":res.correct>=3?"Nice spelling!":"Tomorrow's a new day."}${res.elapsedMs!=null?` · ⚡ ${fmtSolveTime(res.elapsedMs)}`:""}</div>
     <div class="reward-lines">
       <div class="reward-line">🪙 Word coins <b id="drCoins">0</b></div>
       ${res.streakCoins?`<div class="reward-line">🔥 Streak bonus (${res.streak} days) <b>+${res.streakCoins} 🪙</b></div>`:""}
       ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
     </div>
     <div class="daily-word-review">${res.results.map(r=>`<div>${r.correct?"✅":"❌"} <b>${escapeHtml(r.word)}</b>${!r.correct&&r.guess?` — you typed “${escapeHtml(r.guess)}”`:""}</div>`).join("")}</div>
-    <button class="btn primary" id="dailyBackBtn" style="margin-top:12px">Done</button>`;
+    <button class="btn primary" id="dailyBackBtn" style="margin-top:12px">Done</button>
+    <button class="btn ghosty" id="dailyLbBtn" style="margin-top:8px">🏆 See today's rankings</button>`;
   animateCount($("drCoins"),0,res.coins,900,"+"," 🪙");
   if(res.correct>0) burstFX(res.perfect?14:8, res.perfect?["🌟","🎉","⭐","✨"]:["✨","⭐"], box);
   $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
+  $("dailyLbBtn").addEventListener("click",()=>{ lbTab="daily"; $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.lb==="daily")); showScreen("leaderboard"); });
 });
 
 /* ---- post-game rewards ---- */
@@ -2315,7 +2352,7 @@ socket.on("rewards", r=>{
   LAST_REWARDS=r;
   const prevBest=PROFILE?PROFILE.bestStreak:0;
   PROFILE=r.profile;
-  if(PROFILE.bestStreak>prevBest && prevBest>0) AudioFX.play("personal_best",{vol:.5,when:1.6});
+  if(PROFILE.bestStreak>prevBest && prevBest>0) AudioFX.play("personal_best",{vol:.32,when:1.6});
   setTimeout(()=>{
     renderHeader();
     const rc=$("rewardsCard"); if(!rc) return;

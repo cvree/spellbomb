@@ -183,7 +183,8 @@ function newProfile(pid, name, avatar) {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
       frame: "none", bomb: "classic", arrow: "classic"
     },
-    daily: { lastDate: null, startedDate: null, streak: 0, total: 0 }
+    daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
+             bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null }
   };
 }
 function getProfile(pid, name, avatar) {
@@ -191,6 +192,16 @@ function getProfile(pid, name, avatar) {
   let p = profiles.get(pid);
   if (!p) { p = newProfile(pid, name, avatar); profiles.set(pid, p); saveProfiles(); }
   else if (name) { const nm = cleanName(name); if (nm !== p.name) { p.name = nm; saveProfiles(); } }
+  // migrate older profiles that predate the daily-leaderboard fields
+  if (p && p.daily) {
+    const d = p.daily;
+    if (d.startedAt === undefined) d.startedAt = 0;
+    if (d.bestDate === undefined) d.bestDate = null;
+    if (d.bestCorrect === undefined) d.bestCorrect = 0;
+    if (d.bestMs === undefined) d.bestMs = null;
+    if (d.todayCorrect === undefined) d.todayCorrect = 0;
+    if (d.todayMs === undefined) d.todayMs = null;
+  }
   return p;
 }
 function ownsAvatar(prof, emoji) {
@@ -888,6 +899,24 @@ io.on("connection", socket => {
     socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), myRank });
   });
 
+  socket.on("daily_leaderboard_get", () => {
+    const today = todayKey();
+    // everyone who completed TODAY's challenge, ranked: most correct, then fastest time as tie-breaker
+    const rows = [...profiles.values()]
+      .filter(p => p.daily && p.daily.lastDate === today && (p.daily.todayCorrect || 0) > 0)
+      .sort((a, b) => (b.daily.todayCorrect - a.daily.todayCorrect) ||
+        ((a.daily.todayMs == null ? Infinity : a.daily.todayMs) - (b.daily.todayMs == null ? Infinity : b.daily.todayMs)))
+      .slice(0, 50)
+      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame,
+        correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
+    const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
+    socket.emit("daily_leaderboard_data", {
+      date: today,
+      rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })),
+      myRank
+    });
+  });
+
   socket.on("daily_get", () => {
     const prof = myProfile();
     socket.emit("daily_data", dailySummary(prof));
@@ -898,7 +927,7 @@ io.on("connection", socket => {
     if (!prof) return socket.emit("error_msg", "No profile loaded.");
     const today = todayKey();
     if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
-    prof.daily.startedDate = today; saveProfiles();
+    prof.daily.startedDate = today; prof.daily.startedAt = Date.now(); saveProfiles();
     socket.emit("daily_words", { date: today, words: dailyWords(today) });
   });
 
@@ -916,6 +945,8 @@ io.on("connection", socket => {
     });
     const correct = results.filter(r => r.correct).length;
     const perfect = correct === words.length;
+    // how long the run took (server-measured, from daily_start to submit)
+    const elapsedMs = prof.daily.startedAt ? Math.max(0, Date.now() - prof.daily.startedAt) : null;
     // streak: continues only if you also completed yesterday
     const yest = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
     if (correct >= 3) prof.daily.streak = (prof.daily.lastDate === yest ? (prof.daily.streak || 0) : 0) + 1;
@@ -925,12 +956,20 @@ io.on("connection", socket => {
     const lp = perfect ? DAILY_PERFECT_LP : (correct >= 3 ? DAILY_GOOD_LP : 0);
     prof.daily.lastDate = today;
     prof.daily.total = (prof.daily.total || 0) + 1;
+    prof.daily.todayCorrect = correct;
+    prof.daily.todayMs = elapsedMs;
+    // track personal best (more correct wins; on a tie, faster time wins)
+    const better = correct > (prof.daily.bestCorrect || 0) ||
+      (correct === (prof.daily.bestCorrect || 0) && elapsedMs != null &&
+       (prof.daily.bestMs == null || elapsedMs < prof.daily.bestMs));
+    if (better) { prof.daily.bestCorrect = correct; prof.daily.bestMs = elapsedMs; prof.daily.bestDate = today; }
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.coins += coins; prof.lp += lp;
+    prof.daily.startedAt = 0;
     saveProfiles();
     socket.emit("daily_result", {
       correct, outOf: words.length, perfect, coins, lp, streakCoins,
-      streak: prof.daily.streak, results, profile: publicProfile(prof)
+      streak: prof.daily.streak, elapsedMs, results, profile: publicProfile(prof)
     });
   });
 

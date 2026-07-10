@@ -1773,6 +1773,7 @@ $("lobbyBtn").addEventListener("click",()=>{ socket.emit("play_again"); showScre
 /* ================= PROGRESSION / META ================= */
 /* (state declared at top of script) */
 
+
 function sendProfileHello(){
   socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
 }
@@ -1799,7 +1800,7 @@ function applyHolderCosmetics(state, holderId){
 function renderHeader(){
   if(!PROFILE) return;
   const c=$("headerCoinsVal"), l=$("headerLpVal");
-  const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
+const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
   c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp);
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
@@ -1823,6 +1824,7 @@ function animateCount(el, from, to, ms=900, prefix="", suffix=""){
 }
 
 /* ---- nav ---- */
+
 function navOpen(open){
   $("navSheet").classList.toggle("open",open);
   $("navVeil").classList.toggle("show",open);

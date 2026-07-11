@@ -3,10 +3,36 @@
   --text:#f6efff; --dim:#a291c9;
   --hot:#ff4d6d; --fuse:#ffb703; --good:#3ddc97; --cool:#7c5cff; --sky:#4cc9f0;
   --danger:0; --shake:0px;
+
+  /* ---- typography system ---- */
+  --font-display:"Baloo 2","Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-body:"Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+
+  --fs-title:clamp(2.6rem,10vw,4.8rem);   /* logo / victory */
+  --fs-h1:1.5rem;                          /* page headings */
+  --fs-h2:.95rem;                          /* section headings (uppercase) */
+  --fs-body:1rem;
+  --fs-btn:1rem;
+  --fs-btn-big:1.08rem;                    /* primary CTAs */
+  --fs-small:.8rem;
+
+  --lh-tight:1.08;                         /* display text */
+  --lh-heading:1.2;
+  --lh-body:1.55;                          /* descriptions / paragraphs */
+
+  --ls-display:.005em;
+  --ls-heading:.02em;
+  --ls-caps:.09em;                         /* uppercase labels & pills */
+  --ls-code:.24em;                         /* room codes */
+
+  --shadow-pop:0 2px 0 rgba(0,0,0,.35);                              /* soft cartoon lift */
+  --glow-gold:0 0 22px rgba(255,183,3,.55);
+  --glow-hot:0 0 22px rgba(255,77,109,.55);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+body{font-family:var(--font-body);line-height:1.4;
   background:radial-gradient(1200px 600px at 50% -10%, rgba(124,92,255,.18), transparent 60%),
     radial-gradient(900px 500px at 50% 115%, rgba(255,77,109,calc(.10 + var(--danger)*.35)), transparent 60%),
     var(--bg); color:var(--text); min-height:100dvh; overflow-x:hidden;}
@@ -900,3 +926,112 @@ body.kb-open .repeat-row{margin-top:5px}
 /* voice-unavailable warning banner */
 .tts-warn{position:fixed;left:50%;transform:translateX(-50%);top:calc(60px + env(safe-area-inset-top));z-index:98;display:none;padding:9px 14px;border-radius:12px;background:#3a1220;border:1px solid rgba(255,77,109,.6);color:#ffc7d2;font-weight:800;font-size:.78rem;max-width:92vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 .tts-warn.show{display:block}
+
+/* ============================================================
+   TYPOGRAPHY SYSTEM — SpellBomb brand type
+   Display: "Baloo 2" (big rounded arcade) · Body/UI: "Nunito"
+   Room codes: display face + wide tracking · code inputs: mono
+   This layer sits last so it wins the cascade over older rules.
+   ============================================================ */
+
+/* ---- display face: the moments that should feel like the brand ---- */
+.logo,
+h1,.page-head h1,h2,
+.winner,
+.turn-name,
+.arena-label,
+.boss-banner,
+.chaos-banner,
+.warn-text,
+.nav-title,
+.header-logo,
+.daily-result-num,
+.rewards-total b,
+.stat-tile b,
+.shop-balance .bal,
+.block-overlay h2,
+.return-chip{
+  font-family:var(--font-display);
+}
+
+/* ---- logo / title ---- */
+.logo{
+  font-size:var(--fs-title);
+  font-weight:800;
+  line-height:var(--lh-tight);
+  letter-spacing:var(--ls-display);
+  text-shadow:var(--shadow-pop);
+}
+.logo .l-a{text-shadow:var(--shadow-pop),0 0 30px rgba(255,183,3,.35)}
+.logo .l-c{text-shadow:var(--shadow-pop),var(--glow-hot)}
+.tagline{font-weight:700;font-size:.95rem;letter-spacing:.01em}
+.header-logo{font-weight:800;letter-spacing:.01em}
+
+/* ---- headings ---- */
+.page-head h1{font-size:var(--fs-h1);font-weight:800;line-height:var(--lh-heading);letter-spacing:var(--ls-heading)}
+h2{font-size:var(--fs-h2);font-weight:800;letter-spacing:var(--ls-caps);line-height:var(--lh-heading)}
+.nav-title{font-weight:800;letter-spacing:.01em}
+.equip-group h3,.word-tier b,.rewards-title,.stat-tile span,
+.shop-balance .bal small,.divider{letter-spacing:var(--ls-caps)}
+
+/* ---- buttons & nav: bold, chunky, consistent ---- */
+.btn{font-family:var(--font-body);font-weight:800;font-size:var(--fs-btn);letter-spacing:.02em;line-height:1.2}
+.btn.primary,.btn.good{font-weight:900;letter-spacing:.025em}
+.home-actions .btn,.start-bar .btn,.daily-hero .btn{font-size:var(--fs-btn-big)}
+.nav-item{font-weight:800;letter-spacing:.01em}
+.seg button,.shop-tabs button{font-weight:800;letter-spacing:.03em}
+.pill{letter-spacing:var(--ls-caps)}
+
+/* ---- room code: chunky arcade ticket ---- */
+.room-code{
+  font-family:var(--font-display);
+  font-weight:800;
+  font-size:1.15rem;
+  letter-spacing:var(--ls-code);
+  text-indent:var(--ls-code); /* visually re-center: tracking adds a trailing gap */
+  text-shadow:0 0 16px rgba(255,183,3,.35);
+}
+.share-box input{font-weight:800;letter-spacing:.06em}
+input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) !important;letter-spacing:.04em}
+
+/* ---- gameplay text: exciting but never harder to read ---- */
+.turn-name{font-weight:800;letter-spacing:var(--ls-heading);line-height:var(--lh-heading)}
+.turn-name .who{text-shadow:0 0 14px rgba(255,183,3,.4)}
+.turn-status{font-weight:700;letter-spacing:.015em}
+.word-hint,.daily-word-hint{font-weight:800;letter-spacing:.02em}
+.answer-row input{font-family:var(--font-body);font-weight:800;letter-spacing:.03em}
+.arena-label{font-weight:800;letter-spacing:var(--ls-caps)}
+.boss-banner{font-weight:800;letter-spacing:.05em;line-height:var(--lh-heading)}
+.boss-banner small{font-weight:800;letter-spacing:var(--ls-caps)}
+.chaos-banner{font-weight:800;letter-spacing:var(--ls-caps)}
+.winner{font-weight:800;line-height:var(--lh-tight);letter-spacing:var(--ls-display)}
+
+/* ---- timers & numbers: tabular digits so nothing jitters ---- */
+.fuse-meter,.daily-countdown,.hud .stat,.currency-pill,
+.stat-tile b,.rewards-total b,.shop-balance .bal,.lb-lp,.lb-wins,
+.daily-result-num,.stepper b{
+  font-variant-numeric:tabular-nums;
+}
+.fuse-meter{font-weight:800;letter-spacing:var(--ls-caps)}
+.daily-result-num{font-weight:800;letter-spacing:.01em;text-shadow:var(--shadow-pop)}
+
+/* ---- descriptions & long-form: breathing room ---- */
+.daily-desc,.hint,.page-sub,.empty-note,.block-overlay p,
+.home-wrap p,#screen-home p{line-height:var(--lh-body)}
+.daily-desc{font-weight:700}
+.page-sub{font-weight:700}
+.feed .msg{line-height:1.4}
+.toast{font-weight:800;letter-spacing:.01em}
+.tts-warn{line-height:1.4}
+
+/* ---- player cards & leaderboard ---- */
+.pcard .nm{font-weight:800;letter-spacing:.01em}
+.lb-row .lb-name{font-weight:800}
+.lb-row .lb-rank{font-family:var(--font-display);font-weight:800}
+.lobby-item{font-weight:800}
+
+/* ---- mobile: same hierarchy, tuned sizes (never smaller gameplay text) ---- */
+@media(max-width:720px){
+  .page-head h1{font-size:1.3rem}
+  .room-code{font-size:1.05rem}
+}

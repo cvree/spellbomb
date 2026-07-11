@@ -39,7 +39,7 @@ function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&
 
 /* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
 const AudioFX = (() => {
-  let ctx=null, master=null, muted=false, echo=null, volume=1.15;
+  let ctx=null, master=null, muted=false, echo=null, volume=.5;
   /* --- sample engine: real SFX pack, routed through the same master gain --- */
   const SFX_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_dropdown_open","ui_dropdown_close","ui_error","ui_success","ui_toggle_on","ui_toggle_off",
     "room_create","room_join","room_copy_code","lobby_player_join","lobby_player_join_hi","lobby_player_join_lo","lobby_player_leave","lobby_ready","lobby_unready","countdown_start","countdown_1","countdown_2","countdown_3","game_start",
@@ -128,8 +128,8 @@ const AudioFX = (() => {
 let MUTED = localStorage.getItem("spellbomb_muted")==="1";
 window.VOICE_VOLUME = Math.max(0.3,Math.min(1,Number(localStorage.getItem("spellbomb_voice_vol")??"0.95")));
 if(!Number.isFinite(window.VOICE_VOLUME)) window.VOICE_VOLUME=0.95;
-let MASTER_VOLUME = Math.max(0,Math.min(1.1,Number(localStorage.getItem("spellbomb_volume")||"0.8")));
-if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=0.8;
+let MASTER_VOLUME = Math.max(0,Math.min(1.1,Number(localStorage.getItem("spellbomb_volume")||"0.5")));
+if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=0.5;
 AudioFX.setVolume(MASTER_VOLUME);
 AudioFX.setMuted(MUTED);
 $("volumeSlider").value=String(MASTER_VOLUME);
@@ -1225,7 +1225,7 @@ socket.on("leaderboard_data", ({rows,myRank})=>{
       <span class="lb-lp">⭐ ${r.lp}</span>
     </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
 });
-socket.on("daily_leaderboard_data", ({rows,myRank})=>{
+socket.on("daily_leaderboard_data", ({rows,myRank,total})=>{
   if(lbTab!=="daily") return;
   if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">Nobody\'s finished today\'s daily yet — be the first! ⚡ Ties are broken by speed.</div>'; return; }
   rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
@@ -1234,7 +1234,7 @@ socket.on("daily_leaderboard_data", ({rows,myRank})=>{
       <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
       <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
       <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}${r.streak>1?` <small style="opacity:.7">🔥${r.streak}</small>`:""}</span>
-      <span class="lb-wins">${r.correct}/5</span>
+      <span class="lb-wins">${r.correct}/${total||7}</span>
       <span class="lb-lp" title="Solve time (tie-breaker)">⚡ ${fmtSolveTime(r.ms)}</span>
     </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} today — keep at it!</div>`:"");
 });

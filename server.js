@@ -1201,6 +1201,7 @@ io.on("connection", socket => {
     const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
     socket.emit("daily_leaderboard_data", {
       date: today,
+      total: dailyWords(today).length, // how many words today's daily actually has
       rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })),
       myRank
     });

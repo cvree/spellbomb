@@ -16,60 +16,88 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 app.use(express.static(path.join(__dirname, "public")));
-app.get("/api/words", (req, res) => res.json({ tiers: TIERS, categories: WORDS }));
+app.get("/api/words", (req, res) => res.json({
+  tiers: OBSCURITY_LABELS,
+  categories: Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, [1, 2, 3, 4, 5].map(o => v[o] || [])]))
+}));
 const PORT = process.env.PORT || 3000;
 
-/* ---------------- word data (mirrors the design brief) ---------------- */
+/* ---------------- word data ----------------
+   Every category is shelved by OBSCURITY, the fairness axis of the scaling system:
+     1 = common        2 = slightly tricky     3 = obscure but fair
+     4 = extremely obscure but still fair (boss words / earned picks)
+     5 = daily/special only — joke-tier words that NEVER appear in normal play
+   Normal play draws from 1–3; high room mastery unlocks more 3s and the odd 4.
+   room.tier (Easy/Medium/Hard/Evil) still paces the CLOCK — obscurity paces the WORDS. */
 const TIERS = ["Easy", "Medium", "Hard", "Evil"];
+const OBSCURITY_LABELS = ["Common", "Tricky", "Obscure", "Rare (boss-worthy)", "Evil — special only"];
 const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
 const WORDS = {
   normal: {
-    0: ["apple","water","table","music","school","banana","orange","happy","pencil","window","garden","yellow","monkey","rocket","summer","winter","pocket","market","button","ladder","mirror","basket","candle","jungle"],
-    1: ["awkward","journey","enough","foreign","rhythm","answer","believe","cousin","february","island","neighbor","tomorrow","calendar","umbrella","chocolate","adventure","favorite","surprise","whistle","squirrel","knuckle","stubborn","curious","mystery"],
-    2: ["silhouette","mischievous","camouflage","questionnaire","entrepreneur","conscience","maintenance","restaurant","privilege","separate","definitely","embarrass","occurrence","necessary","guarantee","bureaucracy","miniature","pronunciation","acknowledgment","surveillance"],
-    3: ["onomatopoeia","conscientious","worcestershire","otorhinolaryngology","antidisestablishmentarianism","supercalifragilisticexpialidocious","triskaidekaphobia","floccinaucinihilipilification","chiaroscuro","connoisseur"]
+    1: ["apple","water","table","music","school","banana","orange","happy","pencil","window","garden","yellow","monkey","rocket","summer","winter","pocket","market","button","ladder","mirror","basket","candle","jungle"],
+    2: ["awkward","journey","enough","foreign","rhythm","answer","believe","cousin","february","island","neighbor","tomorrow","calendar","umbrella","chocolate","adventure","favorite","surprise","whistle","squirrel","knuckle","stubborn","curious","mystery","receive","daughter","language","weird"],
+    3: ["silhouette","mischievous","camouflage","questionnaire","entrepreneur","conscience","maintenance","restaurant","privilege","separate","definitely","embarrass","occurrence","necessary","guarantee","bureaucracy","miniature","pronunciation","acknowledgment","surveillance","vacuum","cemetery","playwright","colleague","fluorescent","khaki","yacht","subtle","gauge","license"],
+    4: ["rendezvous","serendipity","idiosyncrasy","surreptitious","sacrilegious","juxtaposition","gossamer","ubiquitous","cacophony","ephemeral","labyrinth","mnemonic","connoisseur","chiaroscuro","onomatopoeia","conscientious","zeitgeist","bourgeois","kaleidoscope","perseverance","quintessential","reminiscence","picturesque","dilapidated","rhapsody","millennium","pharaoh","colonel","fuchsia","pneumatic"],
+    5: ["antidisestablishmentarianism","supercalifragilisticexpialidocious","floccinaucinihilipilification","otorhinolaryngology","triskaidekaphobia","worcestershire"]
   },
   meme: {
-    0: ["vibe","yeet","drip","based","sigma","goated","cringe","salty","bet","flex","ghosted","simp","stan","mood","slay","bruh","noob","toxic","troll","viral","meme","spam"],
-    1: ["unhinged","ratio","gaslight","doomscroll","delulu","clout","streamer","hashtag","trending","cancelled","podcast","filter","emoji","subtweet","lurker","mainstream","glitch","upload","rizz","mewing","lowkey","highkey"],
-    2: ["shenanigans","bamboozled","kerfuffle","copypasta","influencer","monetize","aesthetic","parasocial","brainrot","notification","subscription","verification","engagement","clickbait","misinformation","livestream","unsubscribe","screenshot","compilation","shadowban"],
-    3: ["discombobulated","flabbergasted","absquatulate","cattywampus","lollygagging","snollygoster","widdershins","brouhaha","hullabaloo","persnickety"]
+    1: ["vibe","yeet","drip","based","sigma","goated","cringe","salty","bet","flex","ghosted","simp","stan","mood","slay","bruh","noob","toxic","troll","viral","meme","spam"],
+    2: ["unhinged","ratio","gaslight","doomscroll","delulu","clout","streamer","hashtag","trending","cancelled","podcast","filter","emoji","subtweet","lurker","mainstream","glitch","upload","rizz","mewing","lowkey","highkey"],
+    3: ["shenanigans","bamboozled","kerfuffle","copypasta","influencer","monetize","aesthetic","parasocial","brainrot","notification","subscription","verification","engagement","clickbait","misinformation","livestream","unsubscribe","screenshot","compilation","shadowban","tomfoolery","malarkey","nincompoop"],
+    4: ["discombobulated","flabbergasted","absquatulate","cattywampus","lollygagging","snollygoster","widdershins","brouhaha","hullabaloo","persnickety","gobbledygook","balderdash","codswallop","rigmarole","hootenanny","whippersnapper","skulduggery","gallivanting"]
   },
   school: {
-    0: ["ruler","teacher","eraser","recess","folder","locker","crayon","notebook","chalk","backpack","marker","lunchbox","essay","grade","desk","stapler","binder","poster","spelling","reading","pastel","report"],
-    1: ["algebra","grammar","science","library","principal","homework","subject","geometry","history","geography","chemistry","biology","physics","semester","syllabus","paragraph","sentence","calculator","dictionary","assignment","detention","cafeteria","gymnasium","fraction"],
-    2: ["photosynthesis","mitochondria","parallelogram","bibliography","hypotenuse","isosceles","metamorphosis","circumference","denominator","quadrilateral","thesaurus","encyclopedia","perpendicular","equilibrium","chlorophyll","punctuation","apostrophe","exaggerate","curriculum","archaeologist"],
-    3: ["chrysanthemum","hieroglyphics","pterodactyl","trigonometry","baccalaureate","valedictorian","mnemonic","deoxyribonucleic","archaeopteryx","epistemology"]
+    1: ["ruler","teacher","eraser","recess","folder","locker","crayon","notebook","chalk","backpack","marker","lunchbox","essay","grade","desk","stapler","binder","poster","spelling","reading","pastel","report"],
+    2: ["algebra","grammar","science","library","principal","homework","subject","geometry","history","geography","chemistry","biology","physics","semester","syllabus","paragraph","sentence","calculator","dictionary","assignment","detention","cafeteria","gymnasium","fraction"],
+    3: ["photosynthesis","mitochondria","parallelogram","bibliography","hypotenuse","isosceles","metamorphosis","circumference","denominator","quadrilateral","thesaurus","encyclopedia","perpendicular","equilibrium","chlorophyll","punctuation","apostrophe","exaggerate","curriculum","archaeologist","plagiarism","parliament"],
+    4: ["chrysanthemum","hieroglyphics","pterodactyl","trigonometry","baccalaureate","valedictorian","mnemonic","epistemology","matriculation","extracurricular","dissertation","onomastics"],
+    5: ["deoxyribonucleic","archaeopteryx","sesquipedalian"]
   },
   medical: {
-    0: ["nurse","fever","clinic","tablet","doctor","bandage","pulse","cough","sneeze","tissue","vitamin","germ","virus","brain","heart","lungs","elbow","ankle","bruise","blister","dentist","checkup"],
-    1: ["stomach","allergy","vaccine","symptom","therapy","muscle","appendix","asthma","bacteria","digestion","fracture","hygiene","immune","infection","medicine","nausea","oxygen","skeleton","surgery","thermometer","tonsils","vertigo","wheelchair","dosage"],
-    2: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage","cardiologist","dehydration","epidemic","laryngitis","ligament","metabolism","pediatrician","prescription","quarantine","respiratory","stethoscope","tourniquet","vaccination","physician"],
-    3: ["otorhinolaryngology","ophthalmologist","sphygmomanometer","subcutaneous","gastroenterologist","electroencephalogram","immunodeficiency","staphylococcus","anesthesiologist","myocardium"]
+    1: ["nurse","fever","clinic","tablet","doctor","bandage","pulse","cough","sneeze","tissue","vitamin","germ","virus","brain","heart","lungs","elbow","ankle","bruise","blister","dentist","checkup"],
+    2: ["stomach","allergy","vaccine","symptom","therapy","muscle","appendix","asthma","bacteria","digestion","fracture","hygiene","immune","infection","medicine","nausea","oxygen","skeleton","surgery","thermometer","tonsils","vertigo","wheelchair","dosage"],
+    3: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage","cardiologist","dehydration","epidemic","laryngitis","ligament","metabolism","pediatrician","prescription","quarantine","respiratory","stethoscope","tourniquet","vaccination","physician","catheter","triage","cartilage"],
+    4: ["subcutaneous","myocardium","diaphragm","hemoglobin","aneurysm","jaundice","embolism","auscultation","cerebellum","esophagus","phlegm","hypochondriac","defibrillator","epiglottis","ophthalmologist"],
+    5: ["otorhinolaryngology","sphygmomanometer","electroencephalogram","gastroenterologist","staphylococcus","immunodeficiency","anesthesiologist"]
   },
   animals: {
-    0: ["tiger","zebra","panda","eagle","shark","whale","otter","camel","koala","gecko","moose","bison","raven","cobra","llama","sloth","ferret","badger","beaver","falcon","turtle","donkey","walrus","hyena"],
-    1: ["penguin","dolphin","giraffe","ostrich","raccoon","cheetah","leopard","gorilla","hamster","hedgehog","jaguar","kangaroo","lobster","meerkat","octopus","panther","pelican","platypus","reindeer","scorpion","toucan","vulture","weasel","iguana"],
-    2: ["chameleon","orangutan","porcupine","rhinoceros","salamander","tarantula","wolverine","armadillo","barracuda","chinchilla","hippopotamus","porpoise","pheasant","caterpillar","dragonfly","wilderness","avalanche","archipelago","peninsula","tortoise"],
-    3: ["coelacanth","axolotl","chihuahua","dachshund","tyrannosaurus","paramecium","bioluminescence","cephalopod","crustacean","invertebrate"]
+    1: ["tiger","zebra","panda","eagle","shark","whale","otter","camel","koala","gecko","moose","bison","raven","cobra","llama","sloth","ferret","badger","beaver","falcon","turtle","donkey","walrus","hyena"],
+    2: ["penguin","dolphin","giraffe","ostrich","raccoon","cheetah","leopard","gorilla","hamster","hedgehog","jaguar","kangaroo","lobster","meerkat","octopus","panther","pelican","platypus","reindeer","scorpion","toucan","vulture","weasel","iguana"],
+    3: ["chameleon","orangutan","porcupine","rhinoceros","salamander","tarantula","wolverine","armadillo","barracuda","chinchilla","hippopotamus","porpoise","pheasant","caterpillar","dragonfly","wilderness","avalanche","archipelago","peninsula","tortoise","narwhal","capybara","mongoose"],
+    4: ["coelacanth","axolotl","chihuahua","dachshund","cephalopod","crustacean","invertebrate","paramecium","tyrannosaurus","bioluminescence","numbat","quokka","okapi","cassowary","echidna","pangolin","wildebeest","marsupial","ptarmigan"]
   },
   food: {
-    0: ["pizza","taco","mango","bacon","salad","honey","butter","cookie","donut","waffle","noodle","cheese","grape","lemon","olive","peach","toast","syrup","muffin","pickle","cherry","pasta","bagel","melon"],
-    1: ["pretzel","avocado","broccoli","burrito","cinnamon","cupcake","ketchup","lasagna","omelet","pancake","popcorn","sandwich","sausage","smoothie","spinach","tortilla","vanilla","yogurt","oatmeal","granola","coconut","pepperoni","meatball","brownie"],
-    2: ["spaghetti","zucchini","guacamole","quesadilla","mozzarella","parmesan","croissant","cappuccino","artichoke","asparagus","cauliflower","mayonnaise","barbecue","macaroni","pistachio","raspberry","tangerine","marshmallow","licorice","espresso"],
-    3: ["bouillabaisse","charcuterie","prosciutto","gnocchi","bruschetta","tzatziki","vichyssoise","quinoa","croquembouche","ratatouille"]
+    1: ["pizza","taco","mango","bacon","salad","honey","butter","cookie","donut","waffle","noodle","cheese","grape","lemon","olive","peach","toast","syrup","muffin","pickle","cherry","pasta","bagel","melon"],
+    2: ["pretzel","avocado","broccoli","burrito","cinnamon","cupcake","ketchup","lasagna","omelet","pancake","popcorn","sandwich","sausage","smoothie","spinach","tortilla","vanilla","yogurt","oatmeal","granola","coconut","pepperoni","meatball","brownie"],
+    3: ["spaghetti","zucchini","guacamole","quesadilla","mozzarella","parmesan","croissant","cappuccino","artichoke","asparagus","cauliflower","mayonnaise","barbecue","macaroni","pistachio","raspberry","tangerine","marshmallow","licorice","espresso","teriyaki","tiramisu","kimchi"],
+    4: ["charcuterie","prosciutto","gnocchi","bruschetta","tzatziki","quinoa","ratatouille","focaccia","gazpacho","paella","sauerkraut","jambalaya","chimichurri","baklava","falafel","macaron","edamame","hollandaise"],
+    5: ["vichyssoise","bouillabaisse","croquembouche","bourguignon"]
   },
   tech: {
-    0: ["laptop","robot","pixel","email","wifi","click","screen","mouse","coding","gamer","laser","drone","cable","modem","reboot","webcam","avatar","cursor","folder","backup","widget","gadget"],
-    1: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot"],
-    2: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram"],
-    3: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent"]
+    1: ["laptop","robot","pixel","email","wifi","click","screen","mouse","coding","gamer","laser","drone","cable","modem","reboot","webcam","avatar","cursor","folder","backup","widget","gadget"],
+    2: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot"],
+    3: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram","telemetry","biometrics"],
+    4: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent","polymorphism","concurrency","quaternion","deprecation"]
+  },
+  gaming: {
+    1: ["quest","combo","loot","mana","guild","arcade","spawn","cheat","score","raid","level","sword","potion","boss","dungeon","streak","badge","health","enemy","portal","arrow","shield"],
+    2: ["respawn","checkpoint","inventory","speedrun","sandbox","headshot","tutorial","minimap","hitbox","esports","powerup","cutscene","sidequest","keybind","modding","campaign","cooldown","critical","platformer","controller","emulator","strategy"],
+    3: ["achievement","leaderboard","matchmaking","walkthrough","permadeath","roguelike","procedural","juggernaut","immersion","spectator","tournament","mechanics","franchise","projectile","teleporter","expansion","collectible","hardcore","penalty","spectate"],
+    4: ["metroidvania","machinima","isometric","rasterization","ludology","novelization","cinematics","minmaxing","theorycrafting","backcompat"]
+  },
+  names: {
+    1: ["emma","liam","noah","olivia","mason","sophia","lucas","mia","ethan","ava","jacob","henry","grace","leo","ruby","oscar","jack","lily","max","chloe","daniel","sarah"],
+    2: ["gabriel","isabella","sebastian","penelope","theodore","natalie","dominic","eleanor","charlotte","benjamin","victoria","zachary","madeline","nathaniel","harrison","scarlett","xavier","vivian","cassandra","gregory","meredith","fiona"],
+    3: ["guinevere","anastasia","evangeline","maximilian","seraphina","alejandro","katarina","montgomery","genevieve","phoebe","giselle","lorelei","octavia","peregrine","rosalind","thaddeus","ophelia","cordelia","demetrius","isadora"],
+    4: ["bartholomew","persephone","giuseppe","siobhan","hermione","aloysius","beauregard","xiomara","ignatius","archimedes","euphemia","montague"],
+    5: ["scheherazade","nebuchadnezzar","tutankhamun"]
   },
   overwatch: {
-    0: ["tracer","mercy","reaper","sombra","orisa","moira","sigma","echo","ashe","hanzo","genji","zarya","pharah","mauga","venture","juno","reyes","sniper","healer","tank","medic","hitscan","payload","spawn"],
-    1: ["widowmaker","roadhog","zenyatta","baptiste","brigitte","torbjorn","symmetra","kiriko","illari","lifeweaver","reinhardt","cassidy","sojourn","ramattra","junkrat","winston","bastion","wrecking","ultimate","cooldown","headshot","deflect","discord","overtime"],
-    2: ["overwatch","resurrect","translocator","suppression","annihilation","elimination","flashbang","deflection","ricochet","projectile","barrier","regeneration","immortality","synchronize","counterattack","positioning","crossfire","ability","competitive","reconnaissance"],
-    3: ["synchronization","invulnerability","counterintelligence","teleportation","disintegration","reconfiguration","decontamination","overwhelming","unstoppable","annihilator"]
+    1: ["tracer","mercy","reaper","sombra","orisa","moira","sigma","echo","ashe","hanzo","genji","zarya","pharah","mauga","venture","juno","reyes","sniper","healer","tank","medic","hitscan","payload","spawn","peel","diff","smurf","carry"],
+    2: ["widowmaker","roadhog","zenyatta","baptiste","brigitte","torbjorn","symmetra","kiriko","illari","lifeweaver","reinhardt","cassidy","sojourn","ramattra","junkrat","winston","bastion","wrecking","ultimate","cooldown","headshot","deflect","discord","overtime","dorado","hanamura","numbani","hollywood","rialto","havana","busan","junkertown","onetrick","backfill","stagger"],
+    3: ["overwatch","resurrect","translocator","suppression","annihilation","elimination","flashbang","deflection","ricochet","projectile","barrier","regeneration","immortality","synchronize","counterattack","positioning","crossfire","ability","competitive","reconnaissance","gibraltar","ilios","anubis","earthshatter","dragonblade","deadeye","whipshot","amplification","pharmercy","antiheal","lindholm","amari"],
+    4: ["eichenwalde","volskaya","junkenstein","lijiang","zaryanova","ogundimu","colomar","shambali","adawe","lacroix","vishkar","petras"],
+    5: ["synchronization","invulnerability","counterintelligence","reconfiguration","decontamination"]
   }
 };
 const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left.","Spellcheck just rage quit.","That word is now in witness protection.","Vowels were harmed in that attempt.","A bold reimagining of the English language.","The alphabet would like a word. A correct one."];
@@ -314,13 +342,13 @@ function dailyWords(dateKey = todayKey()) {
     while (n-- > 0 && copy.length) out.push(copy.splice(Math.floor(rng() * copy.length), 1)[0]);
   };
   // Pull from every category so the daily has real variety day to day.
-  const tierPool = t => Object.values(WORDS).flatMap(cat => cat[t] || []);
+  const shelf = o => Object.values(WORDS).flatMap(cat => cat[o] || []);
   // 7 words, ramping in difficulty:
   //   words 1–2: easy → medium, words 3–5: medium → hard, words 6–7: rare but fair.
   const out = [];
-  pickFrom(tierPool(0), 1, out);       // word 1: easy
-  pickFrom(tierPool(1), 2, out);       // words 2–3: medium
-  pickFrom(tierPool(2), 2, out);       // words 4–5: hard
+  pickFrom(shelf(1), 1, out);          // word 1: common
+  pickFrom(shelf(2), 2, out);          // words 2–3: tricky
+  pickFrom(shelf(3), 2, out);          // words 4–5: obscure but fair
   pickFrom(DAILY_RARE, 2, out);        // words 6–7: rare/difficult but spellable
   return out;
 }
@@ -377,6 +405,24 @@ const EXPLOSION_EASE = 0.10;           // one boom makes upcoming words/timers a
 const MAX_MISTAKE_EASE = 0.30;         // repeated booms can help, but not make the game trivial
 const EASE_DECAY_PER_CORRECT = 0.025;  // ease fades only after successful spelling
 
+/* V4 — hidden room mastery. The lobby earns harder words by PROVING skill, never by
+   letting time pass. Mastery is 0–100 and moves only on answer events. */
+const MASTERY_MAX = 100;
+const MASTERY_FAST_GAIN = 6;      // correct with 60%+ of the fuse left — they're crushing it
+const MASTERY_GAIN = 4;           // solid correct answer
+const MASTERY_CLUTCH_GAIN = 1.5;  // barely made it (<25% of the fuse left) — count it, but lightly
+const MASTERY_WRONG_LOSS = 8;     // a miss cools the room
+const MASTERY_BOOM_LOSS = 14;     // an explosion cools it more
+const TIER_MASTERY_GATE = [0, 18, 38, 58]; // mastery required to ENTER each tier — no skill, no climb
+/* Boss Words — rare hype rewards when the lobby is hot. Obscurity 4 only: shocking, never absurd. */
+const BOSS_MIN_STREAK = 4;        // lobby-wide consecutive correct answers required
+const BOSS_MIN_MASTERY = 55;
+const BOSS_BASE_CHANCE = 0.10;
+const BOSS_MAX_CHANCE = 0.28;     // even a red-hot lobby keeps bosses feeling rare
+const BOSS_COOLDOWN_TURNS = 6;
+const BOSS_TIME_BONUS = 1.3;      // boss words get 30% more clock — hype moment, not a trap
+const RECENT_WORDS_CAP = 140;     // anti-repeat memory per room (persists across rematches)
+
 const rand = a => a[Math.floor(Math.random() * a.length)];
 const rrange = (a, b) => a + Math.random() * (b - a);
 const now = () => Date.now();
@@ -393,6 +439,9 @@ function newRoom(code) {
       growth: "normal", chaos: "normal", category: "normal", ghosts: true, streamerMode: false },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
+    mastery: 0, lobbyStreak: 0, masteryStage: 0,   // hidden skill pressure + lobby-wide correct streak
+    bossCooldown: 0,                                // turns until another Boss Word may trigger
+    recentWords: [],                                // FIFO anti-repeat ring, survives rematches
     turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
     es: null,               // Everyone Spells round: {word,answers:Map,deadline}
     spectators: [],         // {id,name} — watch-only sockets that joined after the game started
@@ -460,32 +509,121 @@ function computeTurnMs(room, words = []) {
   return Math.max(wordAwareFloor, eased);
 }
 
-/* ---------------- word pool ---------------- */
-function effectiveWordTier(room) {
-  // A bomb explosion adds about a 10% chance that the next pick comes from one tier easier.
-  // This lets the game ease up without instantly dropping the displayed difficulty tier.
-  if (room.tier > 0 && Math.random() < (room.mistakeEase || 0)) return room.tier - 1;
-  return room.tier;
+/* ---------------- word pool: obscurity engine ----------------
+   room.tier paces the CLOCK; obscurity paces the WORDS. The mix below is the
+   heart of "the game is adapting to us": a lobby that spells fast and clean
+   pushes mastery up, which visibly shifts picks toward obscure/rare shelves —
+   while a struggling lobby drifts back to common words. Obscurity 5 never
+   appears here. */
+const TIER_OBSCURITY = [
+  { 1: 75, 2: 25 },              // Easy
+  { 1: 30, 2: 55, 3: 15 },       // Medium
+  { 2: 35, 3: 55, 4: 10 },       // Hard
+  { 2: 12, 3: 58, 4: 30 }        // Evil pacing still uses fair words — just more of the deep shelves
+];
+function obscurityWeights(room) {
+  const w = { ...TIER_OBSCURITY[room.tier] };
+  const m = Math.max(0, Math.min(1, (room.mastery || 0) / MASTERY_MAX));
+  w[3] = (w[3] || 0) + Math.round(28 * m);                        // hot lobby → more obscure-but-fair
+  // Rare (4) is overwhelmingly mastery-earned: a cold lobby keeps only 30% of the tier's
+  // base rare weight, while a proven one adds a quadratic bonus on top.
+  if (room.tier >= 1) w[4] = Math.round((w[4] || 0) * (0.3 + 0.7 * m) + 14 * m * m);
+  if (w[1]) w[1] = Math.max(4, Math.round(w[1] * (1 - 0.7 * m)));
+  if (w[2]) w[2] = Math.max(6, Math.round(w[2] * (1 - 0.4 * m)));
+  return w;
 }
-function pickWords(room, n) {
-  const tier = effectiveWordTier(room);
+function pickObscurity(room) {
+  // Post-explosion ease: a chance to step one shelf gentler without changing the shown tier.
+  const w = obscurityWeights(room);
+  const entries = Object.entries(w).filter(([, v]) => v > 0);
+  const total = entries.reduce((s, [, v]) => s + v, 0);
+  let roll = Math.random() * total;
+  let picked = 1;
+  for (const [o, v] of entries) { roll -= v; if (roll <= 0) { picked = Number(o); break; } }
+  if (picked > 1 && Math.random() < (room.mistakeEase || 0)) picked--;
+  return picked;
+}
+function poolFor(catKey, obscurity) {
+  const category = WORDS[catKey] || WORDS.normal;
+  // Step down the shelf ladder if a category is missing that obscurity level.
+  for (let o = obscurity; o >= 1; o--) { if ((category[o] || []).length) return category[o]; }
+  return WORDS.normal[1];
+}
+function shelfLadder(obscurity) {
+  // Requested shelf first, then nearest neighbors (easier before harder). Never obscurity 5.
+  const order = [obscurity];
+  for (let d = 1; d <= 3; d++) {
+    if (obscurity - d >= 1) order.push(obscurity - d);
+    if (obscurity + d <= 4) order.push(obscurity + d);
+  }
+  return order;
+}
+function rememberWord(room, w) {
+  room.recentWords = room.recentWords || [];
+  room.recentWords.push(w);
+  if (room.recentWords.length > RECENT_WORDS_CAP) room.recentWords.shift();
+}
+function pickWords(room, n, forceObscurity = null) {
   room.usedWords = room.usedWords || new Set();
+  const recent = new Set(room.recentWords || []);
   const out = [];
   while (out.length < n) {
+    const obscurity = forceObscurity || pickObscurity(room);
     const catKey = room.settings.category === "mix"
       ? rand(Object.keys(WORDS))
       : room.settings.category;
     const category = WORDS[catKey] || WORDS.normal;
-    const pool = category[tier] || WORDS.normal[tier] || WORDS.normal[room.tier];
-    // Prefer words nobody has heard this game; recycle the pool only when exhausted.
-    let fresh = pool.filter(w => !room.usedWords.has(w) && !out.includes(w));
-    if (!fresh.length) { pool.forEach(w => room.usedWords.delete(w)); fresh = pool.filter(w => !out.includes(w)); }
-    if (!fresh.length) fresh = pool;
-    const w = rand(fresh);
-    room.usedWords.add(w);
-    out.push(w);
+    let chosen = null;
+    // Pass 1 — a word nobody has heard this game OR in recent rematches. If the requested
+    // shelf is dry, walk neighboring shelves before ever repeating anything.
+    for (const o of shelfLadder(obscurity)) {
+      const fresh = (category[o] || []).filter(w => !room.usedWords.has(w) && !recent.has(w) && !out.includes(w));
+      if (fresh.length) { chosen = rand(fresh); break; }
+    }
+    // Pass 2 — relax the cross-rematch memory (pool too small to honor it), still no repeats this game.
+    if (!chosen) for (const o of shelfLadder(obscurity)) {
+      const fresh = (category[o] || []).filter(w => !room.usedWords.has(w) && !out.includes(w));
+      if (fresh.length) { chosen = rand(fresh); break; }
+    }
+    // Pass 3 — the entire category is spent this game: recycle the requested shelf.
+    if (!chosen) {
+      const pool = poolFor(catKey, obscurity);
+      pool.forEach(w => room.usedWords.delete(w));
+      const fresh = pool.filter(w => !out.includes(w));
+      chosen = rand(fresh.length ? fresh : pool);
+    }
+    room.usedWords.add(chosen);
+    rememberWord(room, chosen);
+    out.push(chosen);
   }
   return out;
+}
+
+/* ---------------- hidden mastery pressure ---------------- */
+function bumpMastery(room, amt) {
+  // Repeated recent mistakes halve gains — the room stays in friendlier words longer.
+  if (amt > 0 && (room.mistakeLock || 0) > 0) amt *= 0.5;
+  room.mastery = Math.max(0, Math.min(MASTERY_MAX, (room.mastery || 0) + amt));
+  // Flavor-only hints so the adaptation is FELT (thresholds hysteretic to avoid spam).
+  const stage = room.mastery >= 70 ? 2 : room.mastery >= 45 ? 1 : 0;
+  if (stage > (room.masteryStage || 0)) {
+    sys(room, stage === 2 ? "🧠 This lobby is ON FIRE — the dictionary is reaching for its deepest shelves…"
+                          : "📖 The game is noticing… words are getting more interesting.", "boom");
+    room.masteryStage = stage;
+  } else if (stage < (room.masteryStage || 0) && room.mastery < 30) {
+    sys(room, "😮‍💨 Easing up — back to friendlier words for a bit.", "good");
+    room.masteryStage = stage;
+  }
+}
+function masteryOnCorrect(room, msLeft, totalMs) {
+  const fracLeft = totalMs > 0 ? msLeft / totalMs : 0;
+  // Speed matters: crushing it fast proves more than squeaking by at the buzzer.
+  bumpMastery(room, fracLeft >= 0.6 ? MASTERY_FAST_GAIN : fracLeft >= 0.25 ? MASTERY_GAIN : MASTERY_CLUTCH_GAIN);
+  room.lobbyStreak = (room.lobbyStreak || 0) + 1;
+}
+function masteryOnMistake(room, exploded) {
+  bumpMastery(room, exploded ? -MASTERY_BOOM_LOSS : -MASTERY_WRONG_LOSS);
+  room.lobbyStreak = 0;
 }
 function maybeChaos(room) {
   if (room.round < 2) return null;
@@ -511,7 +649,10 @@ function rewardCorrectSpell(room) {
 
   room.difficultyProgress++;
   if (room.difficultyProgress >= difficultyThreshold(room)) {
-    levelUp(room, "The lobby is spelling cleanly.");
+    // Passes alone don't open the door — the lobby's mastery has to prove they can handle it.
+    const gate = TIER_MASTERY_GATE[room.tier + 1] != null ? TIER_MASTERY_GATE[room.tier + 1] : Infinity;
+    if ((room.mastery || 0) >= gate) levelUp(room, "The lobby is spelling cleanly.");
+    else room.difficultyProgress = difficultyThreshold(room); // hold at the door until skill is proven
   }
 }
 function punishMistake(room, exploded = false) {
@@ -529,13 +670,22 @@ function startTurn(room, playerId, turnMsOverride) {
   const p = playerById(room, playerId);
   if (!p || !p.alive) return;
   room.holder = playerId;
-  const chaos = maybeChaos(room);
-  const words = pickWords(room, chaos && chaos.id === "double" ? 2 : 1);
+  // Boss Word check — a rare hype reward for a hot lobby, never a random ambush.
+  let boss = false;
+  if ((room.bossCooldown || 0) > 0) room.bossCooldown--;
+  else if ((room.lobbyStreak || 0) >= BOSS_MIN_STREAK && (room.mastery || 0) >= BOSS_MIN_MASTERY) {
+    const chance = Math.min(BOSS_MAX_CHANCE, BOSS_BASE_CHANCE + ((room.mastery - BOSS_MIN_MASTERY) / MASTERY_MAX) * 0.5);
+    if (Math.random() < chance) { boss = true; room.bossCooldown = BOSS_COOLDOWN_TURNS; }
+  }
+  const chaos = boss ? null : maybeChaos(room);   // bosses stand alone — no chaos stacking on top
+  const words = boss ? pickWords(room, 1, 4)      // obscurity 4: extremely obscure, definitely spellable
+                     : pickWords(room, chaos && chaos.id === "double" ? 2 : 1);
   let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room, words);
   if (chaos && chaos.id === "speed") totalMs = Math.max(computeTurnMs(room, words) * 0.65, Math.round(totalMs * 0.6));
+  if (boss) totalMs = Math.round(totalMs * BOSS_TIME_BONUS); // extra clock: hype moment, not a trap
   totalMs = Math.round(totalMs);
   room.turn = {
-    playerId, words, wordIdx: 0,
+    playerId, words, wordIdx: 0, boss,
     totalMs, deadline: null, started: false, repeatUsed: false, chaos: chaos ? chaos.id : null
   };
 
@@ -544,8 +694,9 @@ function startTurn(room, playerId, turnMsOverride) {
   io.to(room.code).emit("turn_start", {
     playerId, name: p.name, wordLength: room.turn.words[0].length,
     tier: TIERS[room.tier], round: room.round, chaos: chaos ? chaos.label : null,
-    turnTime: totalMs / 1000
+    turnTime: totalMs / 1000, boss
   });
+  if (boss) sys(room, `👑 BOSS WORD! ${p.name} faces a legend — spell it for +1 ❤️. Miss it? Just a normal boom, no extra pain.`, "boom");
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
 
   const afterFakeout = () => speakToHolder(room);
@@ -585,6 +736,7 @@ function submitAnswer(room, socketId, guess) {
   if (guess === word.toLowerCase()) {
     if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
       p.correct = (p.correct || 0) + 1;
+      bumpMastery(room, 2);                        // half a word solved — a small proof of skill
       t.wordIdx++; t.started = false;
       io.to(room.code).emit("feed", { text: `✅ ${p.name} nailed word 1… one more!`, cls: "good" });
       io.to(room.code).emit("sfx", { name: "correct", streak: 1 });
@@ -594,9 +746,22 @@ function submitAnswer(room, socketId, guess) {
     const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
     p.correct = (p.correct || 0) + 1;
+    masteryOnCorrect(room, msLeft, t.totalMs);     // V4: fast+correct heats the room up
     io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id, msLeft });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
-    sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
+    if (t.boss) {                                   // BOSS DOWN → +1 heart, capped at the room's starting hearts
+      bumpMastery(room, 3);
+      if (p.hearts < room.settings.hearts) {
+        p.hearts++;
+        io.to(room.code).emit("heart_gain", { playerId: p.id, hearts: p.hearts, name: p.name });
+        sys(room, `👑💖 ${p.name} SLAYED the boss word "${word}" — +1 heart!`, "good");
+      } else {
+        sys(room, `👑 ${p.name} slayed the boss word "${word}" at full health — pure style points.`, "good");
+      }
+      broadcastRoom(room);
+    } else {
+      sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
+    }
     endTurn(room);
     passBombCorrect(room);                          // correct spell: pass on, no explosion, timer ramps up
   } else {
@@ -687,6 +852,7 @@ function explodeBomb(room, message) {
   loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
   if (!room.running) return;                     // game may have just ended (elimination/winner)
   punishMistake(room, true);                         // V3: explosions ease difficulty instead of raising it
+  masteryOnMistake(room, true);                      // V4: a boom cools the room hard and resets the lobby streak
   room.round++;
   room.roundPasses = 0;                          // fresh round: timer pressure resets to base
   sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
@@ -754,8 +920,8 @@ function resolveEveryoneRound(room) {
   io.to(room.code).emit("typing_close");
   const anyWrong = results.some(r => !r.correct);
   const allCorrect = results.length > 0 && results.every(r => r.correct);
-  if (anyWrong) punishMistake(room, false);
-  if (allCorrect) rewardCorrectSpell(room);
+  if (anyWrong) { punishMistake(room, false); masteryOnMistake(room, false); }
+  if (allCorrect) { rewardCorrectSpell(room); bumpMastery(room, MASTERY_GAIN); room.lobbyStreak = (room.lobbyStreak || 0) + 1; }
   room.es = null; room.round++;
   if (!room.running) return;
   setTimeout(() => startEveryoneRound(room), 2600);
@@ -856,7 +1022,8 @@ io.on("connection", socket => {
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
     room.startedCount = room.players.length;
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
-    room.usedWords = new Set();
+    room.mastery = 0; room.lobbyStreak = 0; room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
+    room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
     room.tier = room.settings.growth === "evil" ? 1 : 0;
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });

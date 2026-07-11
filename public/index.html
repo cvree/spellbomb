@@ -369,6 +369,14 @@ select:-webkit-autofill{
 .answer-row input:not(:disabled){border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.10),0 0 30px rgba(255,183,3,.16)}
 .feed-shell{max-width:760px;margin:0 auto 0}.feed-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:12px;background:rgba(18,10,34,.72);border:1px solid rgba(180,130,255,.20);color:rgba(255,255,255,.75);font-size:.73rem;font-weight:1000;letter-spacing:.08em;text-transform:uppercase}.feed-toggle b{min-width:24px;height:24px;border-radius:999px;background:#2a1c45;color:#ffdd61;display:flex;align-items:center;justify-content:center;font-size:.72rem}.feed-shell .feed{margin-top:6px;min-height:0}.feed-shell.compact .feed .msg:nth-child(n+5){display:none}.feed-shell.collapsed .feed{display:none}.feed-shell.has-new .feed-toggle{border-color:rgba(255,183,3,.5);box-shadow:0 0 18px rgba(255,183,3,.12)}
 .heart-pop{position:fixed;z-index:68;pointer-events:none;font-weight:1000;font-size:1.35rem;text-shadow:0 3px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.6);animation:heartFloat 1.05s ease-out forwards}.heart-pop small{font-size:.72em;color:#ffb703;margin-left:3px}.arena-label.damage{color:#fff;background:linear-gradient(135deg,#8b1234,#ff4d6d);box-shadow:0 18px 60px rgba(0,0,0,.48),0 0 46px rgba(255,77,109,.72)}
+.heart-pop.gain{text-shadow:0 3px 0 rgba(0,0,0,.35),0 0 22px rgba(61,220,151,.85)}.heart-pop.gain small{color:#80ffbd}
+.boss-banner{display:none;text-align:center;margin:8px auto 2px;padding:10px 18px;border-radius:14px;font-weight:1000;font-size:1.05rem;letter-spacing:.06em;color:#1a1030;background:linear-gradient(135deg,#ffb703,#ff7b2e,#ffd166);border:2px solid #fff3;box-shadow:0 0 34px rgba(255,183,3,.75),0 10px 30px rgba(0,0,0,.4);max-width:min(440px,92%)}
+.boss-banner small{display:block;font-size:.68rem;letter-spacing:.02em;font-weight:900;opacity:.85;margin-top:2px}
+.boss-banner.show{display:block;animation:bossIn .9s cubic-bezier(.2,1.6,.35,1)}
+@keyframes bossIn{0%{opacity:0;transform:scale(.4) rotate(-4deg)}45%{opacity:1;transform:scale(1.12) rotate(2deg)}70%{transform:scale(.97) rotate(-1deg)}100%{transform:scale(1) rotate(0)}}
+.pcard.heal{animation:healGlow .9s}
+@keyframes healGlow{0%{box-shadow:0 0 0 rgba(61,220,151,0)}35%{box-shadow:0 0 30px rgba(61,220,151,.9)}100%{box-shadow:0 0 0 rgba(61,220,151,0)}}
+@media(prefers-reduced-motion:reduce){.boss-banner.show,.pcard.heal{animation:none !important}}
 .pcard.hit{animation:hitflash .65s, cardHurt .65s linear}.pcard .hearts{min-height:1em}
 @keyframes heartFloat{0%{opacity:0;transform:translate(-50%,0) scale(.65)}18%{opacity:1;transform:translate(-50%,-14px) scale(1.18)}100%{opacity:0;transform:translate(-50%,-78px) scale(.92)}}
 @keyframes cardHurt{0%,100%{filter:none}20%{filter:brightness(1.5) saturate(1.25)}42%{filter:brightness(.75) saturate(.75)}65%{filter:brightness(1.2)}}
@@ -917,6 +925,7 @@ body:not(.scr-game) .audio-control{display:none}
     <div class="rule-chip"><b>Spell</b><span>Listen, type the word, hit GO.</span></div>
     <div class="rule-chip"><b>Pass</b><span>Correct spelling throws the bomb to the next player.</span></div>
     <div class="rule-chip"><b>Boom</b><span>Wrong answer or timeout explodes for -1 heart.</span></div>
+    <div class="rule-chip"><b>👑 Boss Words</b><span>Spell cleanly and fast, and the game serves a rare boss word — slay it for +1 heart. Missing it is just a normal boom.</span></div>
     <div class="rule-chip"><b>Watch</b><span>Friends can join a running game as spectators.</span></div>
   </div>
   <div class="lobby-grid" style="margin-top:14px">
@@ -946,6 +955,7 @@ body:not(.scr-game) .audio-control{display:none}
     <div class="stat">Watching <b id="hudWatchers">0</b></div>
   </div>
   <div class="chaos-banner" id="chaosBanner"></div>
+  <div class="boss-banner" id="bossBanner">👑 BOSS WORD! 👑<small>slay it for +1 ❤️ — miss it, no extra pain</small></div>
   <div class="stream-banner" id="streamBanner" aria-live="polite"><span class="brand">SpellBomb Live</span><span class="holder" id="streamHolder">waiting…</span><span class="meta" id="streamMeta">Round 1</span><span class="watching" id="streamWatching">👀 0 watching</span></div>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
@@ -1553,7 +1563,7 @@ const SETTING_DEFS = [
   {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
   {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
   {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
-  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["overwatch","Overwatch"]]},
+  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"]]},
   {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
   {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
 ];
@@ -1682,17 +1692,20 @@ function updateHUD(state){
 }
 
 /* ---- turn / typing ---- */
-socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime})=>{
+socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,boss})=>{
   isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
   if(ROOM) applyHolderCosmetics(ROOM, playerId);
   clearTurnVisuals();
   $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
-  $("turnStatus").textContent = myTurn ? "listen, then type fast…" : `waiting on ${name}…`;
-  $("wordHint").textContent = `${tier} word · ${wordLength} letters`;
+  $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
+  $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
   setTurnZoneActive(myTurn);
-  setTurnCard({name: myTurn ? "YOU" : name, meta:`${tier} · ${wordLength} letters`, you:myTurn});
+  setTurnCard({name: myTurn ? "YOU" : name, meta: boss ? `👑 BOSS · ${wordLength} letters` : `${tier} · ${wordLength} letters`, you:myTurn});
   $("answerInput").value=""; $("answerInput").disabled=true; $("submitBtn").disabled=true;
   $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
+  const bb=$("bossBanner");
+  bb.classList.remove("show"); void bb.offsetWidth;
+  if(boss){ bb.classList.add("show"); AudioFX.play("boss_word",{vol:.4}); }
   $("repeatBtn").disabled = !myTurn;
   updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
@@ -1832,6 +1845,17 @@ socket.on("sfx", ({name,streak})=>{
   else if(AudioFX[name]) AudioFX[name]();
 });
 socket.on("hit", ({playerId,hearts})=>{ flashCard(playerId); heartLossFx(playerId,hearts); });
+socket.on("heart_gain", ({playerId,hearts,name})=>{
+  const c=$("pc-"+playerId);
+  if(c){ c.classList.remove("heal"); void c.offsetWidth; c.classList.add("heal");
+    const r=c.getBoundingClientRect(), h=document.createElement("div");
+    h.className="heart-pop gain"; h.innerHTML="💖 <small>+1</small>";
+    h.style.left=(r.left+r.width/2)+"px"; h.style.top=(r.top-6)+"px";
+    document.body.appendChild(h); setTimeout(()=>h.remove(),1200);
+  }
+  AudioFX.play("streak_bonus",{vol:.4})||AudioFX.play("chest_open",{vol:.35});
+  burstFX(12,["💖","👑","✨","⭐"]);
+});
 
 /* ---- timer rendering ----
    Passed Bomb / Hot Seat timer visuals are driven by the server's fuse.frac,
@@ -2445,10 +2469,10 @@ function loadWords(){
   if(wordsLoaded) return;
   fetch("/api/words").then(r=>r.json()).then(({tiers,categories})=>{
     wordsLoaded=true;
-    const catNames={normal:"📗 Normal",meme:"😂 Meme / Internet",school:"🏫 School",medical:"🩺 Medical",animals:"🐾 Animals & Nature",food:"🍔 Food",tech:"💻 Tech & Gaming",overwatch:"🎮 Overwatch"};
+    const catNames={normal:"📗 Normal",meme:"😂 Meme / Internet",school:"🏫 School",medical:"🩺 Medical",animals:"🐾 Animals & Nature",food:"🍔 Food",tech:"💻 Tech",gaming:"🕹️ Gaming",names:"🧑 Names",overwatch:"🎮 Overwatch"};
     $("wordsList").innerHTML=Object.entries(categories).map(([cat,tiersArr])=>`
       <div class="word-cat"><h2>${catNames[cat]||cat}</h2>${
-        tiersArr.map((list,i)=>`<div class="word-tier"><h3>${tiers[i]||("Tier "+(i+1))} · ${list.length} words</h3>
+        tiersArr.map((list,i)=>!list.length?"":`<div class="word-tier"><h3>${tiers[i]||("Tier "+(i+1))} · ${list.length} words</h3>
           <div class="word-chips">${list.map(w=>`<span class="word-chip">${escapeHtml(w)}</span>`).join("")}</div></div>`).join("")
       }</div>`).join("");
   }).catch(()=>{ $("wordsList").innerHTML='<div class="empty-note">Couldn\'t load words — is the server running?</div>'; });

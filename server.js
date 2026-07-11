@@ -16,10 +16,16 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 app.use(express.static(path.join(__dirname, "public")));
-app.get("/api/words", (req, res) => res.json({
-  tiers: OBSCURITY_LABELS,
-  categories: Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, [1, 2, 3, 4, 5].map(o => v[o] || [])]))
-}));
+// Word-list browsing is DISABLED for now — no studying/tryharding the pools.
+// Flip this to true (and restore the Words nav button in index.html) to bring the page back.
+const WORDS_API_ENABLED = false;
+app.get("/api/words", (req, res) => {
+  if (!WORDS_API_ENABLED) return res.status(404).json({ error: "The word list is hidden — no studying! 😉" });
+  res.json({
+    tiers: OBSCURITY_LABELS,
+    categories: Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, [1, 2, 3, 4, 5].map(o => v[o] || [])]))
+  });
+});
 const PORT = process.env.PORT || 3000;
 
 /* ---------------- word data ----------------
@@ -28,7 +34,8 @@ const PORT = process.env.PORT || 3000;
      4 = extremely obscure but still fair (boss words / earned picks)
      5 = daily/special only — joke-tier words that NEVER appear in normal play
    Normal play draws from 1–3; high room mastery unlocks more 3s and the odd 4.
-   room.tier (Easy/Medium/Hard/Evil) still paces the CLOCK — obscurity paces the WORDS. */
+   room.tier (Easy/Medium/Hard/Evil) still paces the CLOCK — obscurity paces the WORDS.
+   NOTE: the browsable word list is hidden (see /api/words) so these stay un-studyable. */
 const TIERS = ["Easy", "Medium", "Hard", "Evil"];
 const OBSCURITY_LABELS = ["Common", "Tricky", "Obscure", "Rare (boss-worthy)", "Evil — special only"];
 const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
@@ -54,10 +61,10 @@ const WORDS = {
     5: ["deoxyribonucleic","archaeopteryx","sesquipedalian"]
   },
   medical: {
-    1: ["nurse","fever","clinic","tablet","doctor","bandage","pulse","cough","sneeze","tissue","vitamin","germ","virus","brain","heart","lungs","elbow","ankle","bruise","blister","dentist","checkup"],
-    2: ["stomach","allergy","vaccine","symptom","therapy","muscle","appendix","asthma","bacteria","digestion","fracture","hygiene","immune","infection","medicine","nausea","oxygen","skeleton","surgery","thermometer","tonsils","vertigo","wheelchair","dosage"],
-    3: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage","cardiologist","dehydration","epidemic","laryngitis","ligament","metabolism","pediatrician","prescription","quarantine","respiratory","stethoscope","tourniquet","vaccination","physician","catheter","triage","cartilage"],
-    4: ["subcutaneous","myocardium","diaphragm","hemoglobin","aneurysm","jaundice","embolism","auscultation","cerebellum","esophagus","phlegm","hypochondriac","defibrillator","epiglottis","ophthalmologist"],
+    1: ["nurse","fever","clinic","tablet","doctor","bandage","pulse","cough","sneeze","tissue","vitamin","germ","virus","brain","heart","lungs","elbow","ankle","bruise","blister","dentist","checkup","plasma","vein","gauze","vial","yeast","mold","culture","protein","fungus","posture"],
+    2: ["stomach","allergy","vaccine","symptom","therapy","muscle","appendix","asthma","bacteria","digestion","fracture","hygiene","immune","infection","medicine","nausea","oxygen","skeleton","surgery","thermometer","tonsils","vertigo","wheelchair","dosage","serum","syringe","artery","lancet","specimen","platelets","microbe","spore","antibody","enzyme","agar","colony","sterilize","incubate","parasite","anatomy","nutrition","glucose","insulin","diabetes","diagnosis"],
+    3: ["pneumonia","diarrhea","arthritis","migraine","anesthesia","hemorrhage","cardiologist","dehydration","epidemic","laryngitis","ligament","metabolism","pediatrician","prescription","quarantine","respiratory","stethoscope","tourniquet","vaccination","physician","catheter","triage","cartilage","hematoma","capillary","centrifuge","antiseptic","coagulation","pathogen","antigen","salmonella","listeria","penicillin","virology","protozoa","amoeba","pipette","physiology","prognosis","cholesterol","hypertension"],
+    4: ["subcutaneous","myocardium","diaphragm","hemoglobin","aneurysm","jaundice","embolism","auscultation","cerebellum","esophagus","phlegm","hypochondriac","defibrillator","epiglottis","ophthalmologist","phlebotomy","venipuncture","hemolysis","anticoagulant","phlebotomist","fibrinogen","bacillus","streptococcus","flagella","cardiovascular","rehabilitation","physiotherapy","kinesiology","epidemiology"],
     5: ["otorhinolaryngology","sphygmomanometer","electroencephalogram","gastroenterologist","staphylococcus","immunodeficiency","anesthesiologist"]
   },
   animals: {
@@ -67,23 +74,23 @@ const WORDS = {
     4: ["coelacanth","axolotl","chihuahua","dachshund","cephalopod","crustacean","invertebrate","paramecium","tyrannosaurus","bioluminescence","numbat","quokka","okapi","cassowary","echidna","pangolin","wildebeest","marsupial","ptarmigan"]
   },
   food: {
-    1: ["pizza","taco","mango","bacon","salad","honey","butter","cookie","donut","waffle","noodle","cheese","grape","lemon","olive","peach","toast","syrup","muffin","pickle","cherry","pasta","bagel","melon"],
-    2: ["pretzel","avocado","broccoli","burrito","cinnamon","cupcake","ketchup","lasagna","omelet","pancake","popcorn","sandwich","sausage","smoothie","spinach","tortilla","vanilla","yogurt","oatmeal","granola","coconut","pepperoni","meatball","brownie"],
-    3: ["spaghetti","zucchini","guacamole","quesadilla","mozzarella","parmesan","croissant","cappuccino","artichoke","asparagus","cauliflower","mayonnaise","barbecue","macaroni","pistachio","raspberry","tangerine","marshmallow","licorice","espresso","teriyaki","tiramisu","kimchi"],
-    4: ["charcuterie","prosciutto","gnocchi","bruschetta","tzatziki","quinoa","ratatouille","focaccia","gazpacho","paella","sauerkraut","jambalaya","chimichurri","baklava","falafel","macaron","edamame","hollandaise"],
+    1: ["pizza","taco","mango","bacon","salad","honey","butter","cookie","donut","waffle","noodle","cheese","grape","lemon","olive","peach","toast","syrup","muffin","pickle","cherry","pasta","bagel","melon","sushi","ramen","curry","salsa","chips","steak","gravy","jelly","fudge","nacho"],
+    2: ["pretzel","avocado","broccoli","burrito","cinnamon","cupcake","ketchup","lasagna","omelet","pancake","popcorn","sandwich","sausage","smoothie","spinach","tortilla","vanilla","yogurt","oatmeal","granola","coconut","pepperoni","meatball","brownie","dumpling","hummus","wonton","churros","tempura","paneer"],
+    3: ["spaghetti","zucchini","guacamole","quesadilla","mozzarella","parmesan","croissant","cappuccino","artichoke","asparagus","cauliflower","mayonnaise","barbecue","macaroni","pistachio","raspberry","tangerine","marshmallow","licorice","espresso","teriyaki","tiramisu","kimchi","quiche","gyoza","burrata","pierogi","schnitzel","pastrami","calzone","biryani","empanada","ceviche","pancetta","bratwurst"],
+    4: ["charcuterie","prosciutto","gnocchi","bruschetta","tzatziki","quinoa","ratatouille","focaccia","gazpacho","paella","sauerkraut","jambalaya","chimichurri","baklava","falafel","macaron","edamame","hollandaise","ciabatta","beignet","bibimbap","gochujang","sriracha","croquette"],
     5: ["vichyssoise","bouillabaisse","croquembouche","bourguignon"]
   },
   tech: {
-    1: ["laptop","robot","pixel","email","wifi","click","screen","mouse","coding","gamer","laser","drone","cable","modem","reboot","webcam","avatar","cursor","folder","backup","widget","gadget"],
-    2: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot"],
-    3: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram","telemetry","biometrics"],
-    4: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent","polymorphism","concurrency","quaternion","deprecation"]
+    1: ["laptop","robot","pixel","email","wifi","click","screen","mouse","coding","gamer","laser","drone","cable","modem","reboot","webcam","avatar","cursor","folder","backup","widget","gadget","server","browser","tablet","charger","printer","battery"],
+    2: ["bluetooth","software","hardware","download","firewall","gigabyte","joystick","monitor","password","router","terabyte","username","website","wireless","console","graphics","headphones","microphone","desktop","ethernet","charging","speaker","antenna","hotspot","keyboard","database","streaming","upgrade"],
+    3: ["encryption","motherboard","peripheral","processor","resolution","simulation","spreadsheet","semiconductor","cybersecurity","multiplayer","compression","subroutine","firmware","animation","latency","algorithm","bandwidth","gigahertz","cryptocurrency","hologram","telemetry","biometrics","blockchain","javascript","serverless","webhook","quantum"],
+    4: ["asynchronous","virtualization","nanotechnology","pseudocode","heuristic","steganography","cryptography","obfuscation","middleware","idempotent","polymorphism","concurrency","quaternion","deprecation","kubernetes","orchestration","microservices","containerization","refactoring"]
   },
   gaming: {
-    1: ["quest","combo","loot","mana","guild","arcade","spawn","cheat","score","raid","level","sword","potion","boss","dungeon","streak","badge","health","enemy","portal","arrow","shield"],
-    2: ["respawn","checkpoint","inventory","speedrun","sandbox","headshot","tutorial","minimap","hitbox","esports","powerup","cutscene","sidequest","keybind","modding","campaign","cooldown","critical","platformer","controller","emulator","strategy"],
-    3: ["achievement","leaderboard","matchmaking","walkthrough","permadeath","roguelike","procedural","juggernaut","immersion","spectator","tournament","mechanics","franchise","projectile","teleporter","expansion","collectible","hardcore","penalty","spectate"],
-    4: ["metroidvania","machinima","isometric","rasterization","ludology","novelization","cinematics","minmaxing","theorycrafting","backcompat"]
+    1: ["quest","combo","loot","mana","guild","arcade","spawn","cheat","score","raid","level","sword","potion","boss","dungeon","streak","badge","health","enemy","portal","arrow","shield","cheese","sweaty","farming","tryhard","whiff","camp","pog","sus","clutch"],
+    2: ["respawn","checkpoint","inventory","speedrun","sandbox","headshot","tutorial","minimap","hitbox","esports","powerup","cutscene","sidequest","keybind","modding","campaign","cooldown","critical","platformer","controller","emulator","strategy","poggers","noscope","aimbot","smurfing","griefing","ragequit","backseat","wallhack"],
+    3: ["achievement","leaderboard","matchmaking","walkthrough","permadeath","roguelike","procedural","juggernaut","immersion","spectator","tournament","mechanics","franchise","projectile","teleporter","expansion","collectible","hardcore","penalty","spectate","metagame","kiting","ganking","sweatlord","speedrunner","pwned","cheesing","netcode"],
+    4: ["metroidvania","machinima","isometric","rasterization","ludology","novelization","cinematics","minmaxing","theorycrafting","backcompat","gitgud"]
   },
   names: {
     1: ["emma","liam","noah","olivia","mason","sophia","lucas","mia","ethan","ava","jacob","henry","grace","leo","ruby","oscar","jack","lily","max","chloe","daniel","sarah"],
@@ -98,6 +105,42 @@ const WORDS = {
     3: ["overwatch","resurrect","translocator","suppression","annihilation","elimination","flashbang","deflection","ricochet","projectile","barrier","regeneration","immortality","synchronize","counterattack","positioning","crossfire","ability","competitive","reconnaissance","gibraltar","ilios","anubis","earthshatter","dragonblade","deadeye","whipshot","amplification","pharmercy","antiheal","lindholm","amari"],
     4: ["eichenwalde","volskaya","junkenstein","lijiang","zaryanova","ogundimu","colomar","shambali","adawe","lacroix","vishkar","petras"],
     5: ["synchronization","invulnerability","counterintelligence","reconfiguration","decontamination"]
+  },
+  pokemon: {
+    1: ["pikachu","eevee","mew","ditto","snorlax","squirtle","bulbasaur","charmander","meowth","magikarp","onix","abra","machop","geodude","vulpix","poliwag","zubat","lapras","mewtwo","togepi","pokeball","pokedex","shiny","trainer"],
+    2: ["jigglypuff","psyduck","gastly","gyarados","dragonite","charizard","blastoise","venusaur","butterfree","nidoking","clefairy","wigglytuff","ninetales","arcanine","alakazam","machamp","rapidash","hitmonlee","weezing","chansey","scyther","vaporeon","jolteon","flareon","umbreon","espeon","sylveon","lugia","groudon","evolution","legendary"],
+    3: ["kangaskhan","dragonair","aerodactyl","omanyte","kabutops","articuno","zapdos","moltres","typhlosion","meganium","sudowoodo","girafarig","heracross","houndoom","tyranitar","celebi","entei","raikou","suicune","cyndaquil","totodile","chikorita","rayquaza","kyogre","deoxys","jirachi","incineroar","primarina","dragapult","corviknight","noivern"],
+    4: ["feraligatr","chandelure","ferrothorn","reuniclus","gothitelle","scolipede","galvantula","hydreigon","volcarona","virizion","meloetta","decidueye","toxtricity","grimmsnarl","copperajah","regieleki","regidrago","enamorus","quaquaval","skeledirge","meowscarada"]
+  },
+  athletes: {
+    1: ["messi","ronaldo","lebron","kobe","curry","brady","serena","tiger","bolt","jordan","shaq","pele","neymar","durant","ali","osaka","phelps","biles","beckham","zidane","haaland","judge"],
+    2: ["federer","nadal","mahomes","ohtani","ichiro","hamilton","jokic","mbappe","crosby","mcdavid","maradona","zlatan","senna","pirlo","buffon","modric","lukaku","alcaraz","griffey","jeter","iverson","yamal"],
+    3: ["djokovic","gretzky","verstappen","giannis","ovechkin","ledecky","ronaldinho","embiid","medvedev","sabalenka","schumacher","doncic","tsitsipas","kipchoge"],
+    4: ["antetokounmpo","ibrahimovic","lewandowski","wembanyama","swiatek","shevchenko","mkhitaryan","aubameyang","griezmann"]
+  },
+  anime: {
+    1: ["naruto","goku","luffy","anime","manga","sensei","ninja","sasuke","sakura","hinata","vegeta","gohan","zoro","nami","mecha","chibi","dojo","titan","levi","deku","jojo","gundam"],
+    2: ["senpai","kakashi","otaku","itachi","madara","boruto","bakugo","tanjiro","nezuko","eren","mikasa","armin","shonen","kawaii","cosplay","saitama","genos","hokage","bankai","totoro","berserk","isekai","waifu"],
+    3: ["jiraiya","todoroki","inosuke","zenitsu","sharingan","rasengan","shinigami","akatsuki","tsundere","doraemon","gintama","sukuna","mangaka","seinen","yugioh"],
+    4: ["evangelion","ghibli","mononoke","jujutsu","tokusatsu","nichijou","haikyuu","josei"]
+  },
+  hardwords: {
+    1: ["laugh","tough","break","ocean","again","month","sugar","busy","once","friend","phone","early","heavy","learn","could","would","should","honest","hour","world"],
+    2: ["wednesday","receipt","doubt","sword","listen","castle","knife","wrist","thumb","autumn","biscuit","minute","choir","tongue","straight","answer","island","weird","stomach","whistle"],
+    3: ["definitely","restaurant","necessary","embarrass","separate","accommodate","occasionally","immediately","government","environment","temperature","vegetable","jewelry","acquire","beginning","rhythm","conscience","champagne","sergeant","mischievous"],
+    4: ["colonel","queue","bologna","lieutenant","maneuver","aisle","fuchsia","pharaoh","subpoena","mnemonic","silhouette","bureaucracy"]
+  },
+  geography: {
+    1: ["river","ocean","desert","island","valley","canyon","forest","beach","cliff","plain","lake","delta","coast","volcano","africa","europe","brazil","canada","france","china","japan","egypt","india","texas"],
+    2: ["tundra","glacier","continent","equator","latitude","longitude","savanna","monsoon","atlas","compass","tropics","mexico","germany","russia","australia","kenya","norway","sweden","portugal","argentina","peninsula","sahara","amazon","pacific"],
+    3: ["hemisphere","plateau","meridian","morocco","switzerland","himalayas","mississippi","tennessee","connecticut","philippines","madagascar","ethiopia","venezuela","guatemala","colombia","scandinavia","antarctica","archipelago","luxembourg","kathmandu"],
+    4: ["massachusetts","mediterranean","nicaragua","caribbean","kyrgyzstan","azerbaijan","liechtenstein","albuquerque","reykjavik","dubrovnik","marrakech","isthmus","fjord"]
+  },
+  spanish: {
+    1: ["hola","adios","amigo","agua","casa","gato","perro","libro","playa","sol","luna","fiesta","siesta","madre","padre","rojo","azul","verde","uno","dos","tres","feliz"],
+    2: ["gracias","escuela","ventana","zapato","hermano","cocina","familia","trabajo","ciudad","semana","tiempo","dinero","pescado","naranja","manzana","caballo","abuela","mochila","queso","huevo","jueves"],
+    3: ["mariposa","estrella","cerveza","bienvenido","biblioteca","aeropuerto","computadora","desayuno","universidad","restaurante","escritorio","enfermedad","cocodrilo"],
+    4: ["ferrocarril","mantequilla","zanahoria","refrigerador","murcielago","ayuntamiento","extraordinario","imprescindible","escalofriante","aproximadamente"]
   }
 };
 const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left.","Spellcheck just rage quit.","That word is now in witness protection.","Vowels were harmed in that attempt.","A bold reimagining of the English language.","The alphabet would like a word. A correct one."];
@@ -340,8 +383,10 @@ function dailyWords(dateKey = todayKey()) {
     const copy = pool.slice();
     while (n-- > 0 && copy.length) out.push(copy.splice(Math.floor(rng() * copy.length), 1)[0]);
   };
-  // Pull from every category so the daily has real variety day to day.
-  const shelf = o => Object.values(WORDS).flatMap(cat => cat[o] || []);
+  // Pull from broadly-known categories only — the daily shouldn't hinge on knowing
+  // a fandom (Pokémon, anime, Overwatch), athlete surnames, or Spanish vocabulary.
+  const DAILY_CATEGORIES = ["normal", "school", "medical", "animals", "food", "tech", "gaming", "meme", "hardwords", "geography"];
+  const shelf = o => DAILY_CATEGORIES.flatMap(k => (WORDS[k] || {})[o] || []);
   // 7 words, ramping in difficulty:
   //   words 1–2: easy → medium, words 3–5: medium → hard, words 6–7: rare but fair.
   const out = [];

@@ -885,7 +885,8 @@ body:not(.scr-game) .audio-control{display:none}
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
     <button class="nav-item" data-nav="shop"><span class="ni-ico">🛍️</span>Shop</button>
     <button class="nav-item" data-nav="profile"><span class="ni-ico">👤</span>Profile</button>
-    <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button>
+    <!-- Words page hidden for now — no studying the pools. Re-add this button to bring it back.
+    <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button> -->
     <button class="nav-item" data-nav="settings"><span class="ni-ico">⚙️</span>Settings</button>
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
@@ -1176,7 +1177,7 @@ let PID = localStorage.getItem("spellbomb_pid");
 if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
 let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
-const NAV_SCREENS=["daily","leaderboard","shop","profile","words","settings","about"];
+const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 let CURRENT_SCREEN=null;
@@ -1599,7 +1600,7 @@ const SETTING_DEFS = [
   {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
   {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
   {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
-  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"]]},
+  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
   {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
   {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
 ];

@@ -107,7 +107,6 @@ const WARNINGS = ["FUSE UNSTABLE","PASS IT NOW","IT'S GONNA BLOW","WHY ARE YOU S
 const GHOST_WHISPERS = ["whispers: sssspell it wrong…","rattles the chains of bad grammar…","haunts the vowels…","boo. that's it. boo."];
 const GHOST_EMOJI = ["😂","💀","🍿","👀","🤡","📉"];
 const CHAOS_EVENTS = [
-  { id: "whisper", label: "🤫 WHISPER ROUND — listen closely" },
   { id: "robot", label: "🤖 ROBOT VOICE — beep boop" },
   { id: "double", label: "✌️ DOUBLE WORD — spell two in a row" },
   { id: "fakeout", label: "🎭 FAKEOUT — don't trust the drama" },
@@ -710,7 +709,7 @@ function speakToHolder(room) {
   const t = room.turn; if (!t) return;
   const word = t.words[t.wordIdx];
   // V3: the spoken prompt is shared with the whole lobby so everyone can react.
-  io.to(room.code).emit("speak_word", { word, volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
+  io.to(room.code).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
@@ -842,11 +841,12 @@ function explodeBomb(room, message) {
   if (!room.running || !room.turn) return;       // <-- guard: already exploded / turn already resolved
   const holderId = room.turn.playerId;
   const p = playerById(room, holderId);
+  const lethal = p.hearts <= 1;                  // this boom will eliminate them — the client goes bigger
   room.turn = null;                              // clear FIRST so no other path can fire a second explosion
   io.to(room.code).emit("typing_close");
   clearTypingPreview(room);
   io.to(room.code).emit("sfx", { name: "explosion" });
-  io.to(room.code).emit("boom", { playerId: holderId });
+  io.to(room.code).emit("boom", { playerId: holderId, lethal });
   if (message) sys(room, message, "bad");
   sys(room, `💥 KABOOM! The bomb exploded in ${p.name}'s hands!`, "boom");
   loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
@@ -896,7 +896,7 @@ function startEveryoneRound(room) {
   io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: totalMs / 1000, chaos: chaos ? chaos.label : null });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
   // V3: one shared lobby prompt; everyone hears what is being spelled.
-  io.to(room.code).emit("speak_word", { word, volume: chaos === "whisper" ? 0.25 : 1, robot: chaos === "robot" });
+  io.to(room.code).emit("speak_word", { word, volume: 1, robot: chaos === "robot" });
   io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
   setTimeout(() => resolveEveryoneRound(room), totalMs + 50);
 }
@@ -1059,7 +1059,7 @@ io.on("connection", socket => {
     if (!t || t.playerId !== socket.id || t.repeatUsed || !t.started || t.chaos === "norepeat") return;
     t.repeatUsed = true;
     // Repeat is also lobby-wide so the group stays involved.
-    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: t.chaos === "whisper" ? 0.25 : 1, robot: t.chaos === "robot" });
+    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
   });
 
   socket.on("ghost_power", ({ type }) => {

@@ -1,0 +1,1549 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const rand = a => a[Math.floor(Math.random()*a.length)];
+const rrange = (a,b) => a + Math.random()*(b-a);
+/* ---- progression state (must be declared before any load-time render calls) ---- */
+let PID = localStorage.getItem("spellbomb_pid");
+if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
+let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null;
+const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
+const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
+window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
+window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
+let CURRENT_SCREEN=null;
+function showScreen(name){
+  onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+  $("screen-"+name).classList.add("active");
+  [...document.body.classList].filter(c=>c.startsWith("scr-")).forEach(c=>document.body.classList.remove(c));
+  document.body.classList.add("scr-"+name);
+  if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
+  CURRENT_SCREEN=name;
+  onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
+}
+function onScreenLeaving(prevName,nextName){
+  if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
+}
+function abandonDailyRun(){
+  if(!dailyState) return; // nothing in progress, nothing to clean up
+  clearInterval(dailyCountdownTimer); dailyCountdownTimer=null;
+  const done=dailyState.answers.length;
+  dailyState=null; window.CURRENT_WORD=null;
+  // Every answered word was already synced to the server via daily_progress, so pausing
+  // costs nothing — the next visit to Daily resumes exactly where they left off today.
+  if(done>0) toast(`Daily paused at ${done}/7 — progress saved. Come back anytime today!`);
+  else toast("Daily paused — come back anytime today!");
+}
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
+function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
+const AudioFX = (() => {
+  let ctx=null, master=null, muted=false, echo=null, volume=1.15;
+  /* --- sample engine: real SFX pack, routed through the same master gain --- */
+  const SFX_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_dropdown_open","ui_dropdown_close","ui_error","ui_success","ui_toggle_on","ui_toggle_off",
+    "room_create","room_join","room_copy_code","lobby_player_join","lobby_player_join_hi","lobby_player_join_lo","lobby_player_leave","lobby_ready","lobby_unready","countdown_start","countdown_1","countdown_2","countdown_3","game_start",
+    "word_incoming","word_ping","type_tick","type_tick_hi","type_tick_lo","letter_correct","letter_correct_hi","letter_correct_lo","letter_wrong","word_correct","word_correct_alt1","word_failed","word_repeat","turn_change","bomb_pass","bomb_pass_hi","bomb_pass_lo","bomb_catch","pass_near_miss","pass_clutch",
+    "fuse_tick","fuse_tick_hi","fuse_tick_lo","bomb_half","bomb_low","bomb_critical","bomb_final","bomb_explosion","post_boom_pop","player_eliminated","player_survive",
+    "difficulty_up","difficulty_down","new_round","hard_word","boss_word","final_two","sudden_death",
+    "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
+    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
+  const raw={}, buffers={};
+  // Fetch bytes immediately (allowed pre-gesture); decode once the AudioContext exists.
+  SFX_NAMES.forEach(n=>{ fetch("/audio/sfx/"+n+".wav").then(r=>r.ok?r.arrayBuffer():null).then(b=>{ if(b){ raw[n]=b; if(ctx) decode(n); } }).catch(()=>{}); });
+  function decode(n){ if(!raw[n]||buffers[n]) return; ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>{}); }
+  function decodeAll(){ SFX_NAMES.forEach(decode); }
+  function ensure(){
+    if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
+      master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
+      echo=ctx.createDelay(1); echo.delayTime.value=.17;
+      const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
+      echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master);
+      decodeAll(); }
+    if(ctx.state==="suspended") ctx.resume();
+  }
+  function play(name,{vol=1,rate=1,when=0,lp=null}={}){
+    if(muted) return false; ensure();
+    const b=buffers[name]; if(!b) return false;
+    const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
+    src.buffer=b; src.playbackRate.value=rate;
+    g.gain.value=vol;
+    if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
+    else src.connect(g);
+    g.connect(master); src.start(t);
+    return true;
+  }
+  function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
+    const variants=[base,base+"_hi",base+"_lo"].filter(n=>buffers[n]);
+    if(!variants.length) return play(base,opts);
+    return play(variants[Math.floor(Math.random()*variants.length)],opts);
+  }
+  function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false}={}){
+    if(muted) return; ensure();
+    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
+    o.type=type; o.frequency.setValueAtTime(freq,t);
+    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(g); g.connect(master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
+  }
+  function noise(dur,{vol=.5,when=0,lp=null}={}){
+    if(muted) return; ensure();
+    const t=ctx.currentTime+when, len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*(1-i/len);
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const g=ctx.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    let node=src; if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); node=f; }
+    node.connect(g).connect(master); src.start(t);
+  }
+  return {
+    ensure, play, playV,
+    tick(d){ if(playV("fuse_tick",{vol:.09+d*.2,rate:1+d*.3})) return; tone(700+d*900,.04,{type:"square",vol:.06+d*.08}); },
+    heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
+    correct(streak=1){
+      const alt = streak>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
+      if(play(alt,{vol:.4})){ if(streak>=3) play("streak_bonus",{vol:.22,when:.28}); return; }
+      const s=Math.min(streak,8), base=1+(s-1)*.06;
+      [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.14,when:i*.055,wet:true}));
+      tone(1568*base,.32,{type:"sine",vol:.08,when:.26,wet:true}); noise(.14,{vol:.05,lp:7000,when:.04});
+      if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.07,when:.32+i*.05,wet:true}));
+      if(s>=5) tone(2637*base,.4,{type:"sine",vol:.06,when:.5,wet:true}); },
+    wrong(){ if(play("word_failed",{vol:.42})) return;
+      tone(220,.3,{type:"sawtooth",vol:.16,slide:95}); tone(160,.45,{type:"square",vol:.1,slide:60,when:.08}); },
+    deny(){ if(play("ui_error",{vol:.38})) return; tone(220,.25,{type:"square",vol:.12,slide:120}); },
+    crack(){ noise(.12,{vol:.35,lp:1800}); tone(180,.15,{type:"square",vol:.2,slide:80}); },
+    explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
+      noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
+      tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
+    roundStart(){ if(play("new_round",{vol:.32})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.12,when:i*.09,wet:true})); },
+    whoosh(){ noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
+    duel(){ if(play("final_two",{vol:.45})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.13,when:i*.2})); },
+    spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
+    pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
+    key(m=1){ if(playV("type_tick",{vol:.2,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07}); },
+    setMuted(m){ muted=m; },
+    setVolume(v){ volume=Math.max(0,Math.min(1.35,Number(v)||1)); if(master) master.gain.value=volume; },
+    getVolume(){ return volume; }
+  };
+})();
+let MUTED = localStorage.getItem("spellbomb_muted")==="1";
+window.VOICE_VOLUME = Math.max(0.3,Math.min(1,Number(localStorage.getItem("spellbomb_voice_vol")??"0.95")));
+if(!Number.isFinite(window.VOICE_VOLUME)) window.VOICE_VOLUME=0.95;
+let MASTER_VOLUME = Math.max(0,Math.min(1.1,Number(localStorage.getItem("spellbomb_volume")||"0.8")));
+if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=0.8;
+AudioFX.setVolume(MASTER_VOLUME);
+AudioFX.setMuted(MUTED);
+$("volumeSlider").value=String(MASTER_VOLUME);
+$("muteBtn").textContent = MUTED ? "🔇" : "🔊";
+$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.1,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
+$("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
+  if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
+document.addEventListener("click",e=>{ const b=e.target.closest("button"); if(b && b.id!=="menuBtn") AudioFX.pop(); },true);
+document.addEventListener("keydown",e=>{
+  const el=e.target;
+  if(el.tagName==="INPUT"&&el.type==="text"){
+    if(e.key==="Backspace") AudioFX.key(.7);
+    else if(e.key==="Enter") AudioFX.key(1.4);
+    else if(e.key.length===1) AudioFX.key(1+Math.min(14,el.value.length)*.035);
+  }
+},true);
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape") return;
+  if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  navOpen(!$("navSheet").classList.contains("open"));
+});
+let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
+function pickEnglishVoice(){
+  try{
+    const vs=speechSynthesis.getVoices()||[];
+    return vs.find(v=>/^en[-_]/i.test(v.lang)&&v.default) || vs.find(v=>/^en[-_]/i.test(v.lang)) || null;
+  }catch(e){ return null; }
+}
+if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{ speechSynthesis.getVoices(); };
+function showTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.add("show"); }
+function hideTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.remove("show"); }
+function speak(word,{volume=1,robot=false}={}){
+  if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
+  speechSynthesis.cancel();
+  AudioFX.play("word_incoming",{vol:.06,lp:5000});
+  const u=new SpeechSynthesisUtterance(word);
+  // Phones default to the DEVICE language voice — a Spanish-locale phone would read
+  // English words with Spanish pronunciation. Pin an English voice explicitly.
+  const v=pickEnglishVoice(); if(v) u.voice=v;
+  u.lang=(v&&v.lang)||"en-US";
+  u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*(window.VOICE_VOLUME??1.15))); u.pitch = robot?0.1:1;
+  u.onstart=()=>{ TTS_OK=true; hideTtsWarn(); };
+  setTimeout(()=>speechSynthesis.speak(u), 240);
+  // Watchdog: if nothing is audibly speaking shortly after, the voice engine is
+  // blocked/broken on this device — tell the player instead of letting them lose
+  // hearts wondering why the bomb is silent.
+  clearTimeout(speak._watch);
+  speak._watch=setTimeout(()=>{
+    try{
+      if(TTS_OK!==true && !speechSynthesis.speaking && CURRENT_SCREEN==="game"){ TTS_OK=false; showTtsWarn(); }
+    }catch(e){}
+  }, 1700);
+}
+function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"],target=null){
+  const layer=$("fxLayer"), b=target||$("bombWrap"), r=b.getBoundingClientRect();
+  const cx=r.left+r.width/2, cy=r.top+r.height/2;
+  for(let i=0;i<n;i++){ const s=document.createElement("span"); s.className="fx"; s.textContent=rand(ems);
+    s.style.left=cx+"px"; s.style.top=cy+"px";
+    s.style.setProperty("--dx",rrange(-150,150)+"px"); s.style.setProperty("--dy",rrange(-190,40)+"px");
+    s.style.setProperty("--rot",rrange(-180,180)+"deg"); layer.appendChild(s); setTimeout(()=>s.remove(),950); }
+}
+function comboPop(n){ const d=document.createElement("div"); d.className="combo-pop"; d.textContent=`🔥 COMBO x${n}`;
+  document.body.appendChild(d); setTimeout(()=>d.remove(),900); }
+
+
+/* ---------------- arena + turn visual helpers ---------------- */
+let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0, turnTimerActive=false;
+function setTimerFill(ratio){
+  const clamped=Math.max(0,Math.min(1,ratio));
+  const fill=$("timeFill");
+  if(fill){
+    fill.style.width=(clamped*100).toFixed(1)+"%";
+    fill.style.background = clamped>.55
+      ? "linear-gradient(90deg,#3ddc97,#b8ffca)"
+      : clamped>.30
+        ? "linear-gradient(90deg,#ffb703,#ff7b54)"
+        : "linear-gradient(90deg,#ff4d6d,#ff1744)";
+  }
+
+  // The wick uses the same server-driven remaining ratio as the bar, so it
+  // visibly burns down at the exact same pace as the real bomb timer.
+  const line=$("fuseLine"), spark=$("fuseSpark"), arc=$("fuseRingArc");
+  const mobile=window.innerWidth<=720;
+  const max=mobile?(window.innerWidth<=430?88:98):132;
+  const sparkBase=mobile?14:18;
+  const sparkX=sparkBase + Math.max(2,max*clamped);
+  if(line) line.style.width=Math.max(0,max*clamped).toFixed(1)+"px";
+  if(spark) spark.style.left=sparkX.toFixed(1)+"px";
+  if(arc){
+    const circumference=515.22;
+    arc.style.strokeDashoffset=(circumference*(1-clamped)).toFixed(2);
+    arc.style.stroke = clamped>.55 ? "#3ddc97" : clamped>.30 ? "#ffb703" : "#ff4d6d";
+  }
+}
+function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
+function showArenaLabel(text,kind="pass",ms=1450){
+  const el=$("arenaLabel"); if(!el) return;
+  el.textContent=text; el.className="arena-label show "+kind;
+  clearTimeout(showArenaLabel._h); showArenaLabel._h=setTimeout(()=>{ el.className="arena-label"; el.textContent=""; },ms);
+}
+function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show"); } }
+function clearTurnVisuals({keepTimer=false}={}){
+  turnTimerActive=false;
+  clearTypingBubble();
+  const warn=$("warnText"); if(warn){ warn.style.display="none"; warn.textContent="FUSE UNSTABLE"; }
+  const label=$("arenaLabel"); if(label){ label.className="arena-label"; label.textContent=""; }
+  const bomb=$("bombWrap"); if(bomb) bomb.classList.remove("panic","pass-pop","success-pop","explode-pop");
+  document.body.classList.remove("shaking","hard"); document.body.style.setProperty("--shake","0px");
+  if(!keepTimer){
+    // Fresh turn: full bar, calm bomb, no leftover "BOOM" meter from the last explosion.
+    setTimerFill(1);
+    lastFuseFrac=0;
+    document.body.style.setProperty("--danger","0");
+    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.classList.remove("hot"); }
+    const face=$("bombFace"); if(face) face.textContent="😐";
+  }
+}
+function setTurnCard({name="—", meta="waiting…", you=false, panic=false, idle=false}={}){
+  const card=$("turnCard"), nm=$("turnCardName"), mt=$("turnCardMeta"), kk=$("turnCardKicker");
+  if(!card||!nm||!mt) return;
+  nm.textContent=name; nm.classList.toggle("you",!!you);
+  mt.textContent=meta;
+  if(kk) kk.textContent=you ? "You are holding" : "Current holder";
+  card.classList.toggle("panic",!!panic);
+  card.classList.toggle("idle",!!idle);
+}
+function setTurnZoneActive(active){ const z=document.querySelector(".turn-zone"); if(z) z.classList.toggle("my-turn",!!active); }
+function heartLossFx(playerId, hearts){
+  const card=$("pc-"+playerId); if(!card) return;
+  const r=card.getBoundingClientRect();
+  const h=document.createElement("div"); h.className="heart-pop"; h.innerHTML="💔 <small>-1</small>";
+  h.style.left=(r.left+r.width/2)+"px"; h.style.top=(r.top+18)+"px";
+  document.body.appendChild(h); setTimeout(()=>h.remove(),1100);
+  if(playerId===currentHolderId) showArenaLabel("-1 HEART","damage",1200);
+}
+function setFeedCount(){ const c=$("feedCount"), f=$("feed"); if(c&&f) c.textContent=String(f.children.length); }
+function slotAngles(count){
+  if(count===1) return [-90];
+  if(count===2) return [180,0];
+  if(count===3) return [-90,150,30];
+  if(count===4) return [-90,0,90,180];
+  return Array.from({length:count},(_,i)=>-90+i*(360/count));
+}
+function arrangeArena(state=ROOM){
+  const arena=$("arena"); if(!arena || !state || !state.players) return;
+  const rect=arena.getBoundingClientRect();
+  if(rect.width<20 || rect.height<20){ requestAnimationFrame(()=>arrangeArena(state)); return; }
+  const count=state.players.length, angles=slotAngles(count), small=rect.width<520;
+  const cx=rect.width/2, cy=rect.height/2;
+  const rx=Math.max(small?112:150, rect.width/2 - (small?50:76));
+  const ry=Math.max(small?110:140, rect.height/2 - (small?52:68));
+  state.players.forEach((p,i)=>{
+    const card=$("pc-"+p.id); if(!card) return;
+    const a=(angles[i]??(-90+i*60))*Math.PI/180;
+    const x=cx+Math.cos(a)*rx;
+    const y=cy+Math.sin(a)*ry;
+    card.style.left=x+"px"; card.style.top=y+"px";
+  });
+  updatePassArrow(state.holder);
+  clearTimeout(arrangeArena._h);
+  arrangeArena._h=setTimeout(()=>updatePassArrow(state.holder),120);
+  clearTimeout(arrangeArena._h2);
+  arrangeArena._h2=setTimeout(()=>updatePassArrow(state.holder),460);
+}
+function updatePassArrow(holderId=currentHolderId){
+  const svg=$("passArrowSvg"), body=$("passArrowBody"), flow=$("passArrowFlow"), pulse=$("passArrowPulse"),
+        grad=document.getElementById("arrowGrad"), arena=$("arena"), card=holderId && $("pc-"+holderId);
+  if(!svg || !body || !arena || !card || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
+  const ar=arena.getBoundingClientRect(), cr=card.getBoundingClientRect();
+  if(ar.width<20 || ar.height<20 || cr.width<10){ requestAnimationFrame(()=>updatePassArrow(holderId)); return; }
+  const sx=ar.width/2, sy=ar.height/2;
+  const tx=cr.left-ar.left+cr.width/2, ty=cr.top-ar.top+cr.height/2;
+  const dx=tx-sx, dy=ty-sy, dist=Math.max(1,Math.hypot(dx,dy));
+  const ux=dx/dist, uy=dy/dist, nx=-uy, ny=ux;          // unit direction + normal
+  const small=ar.width<520;
+  const bombClear=small?66:96, cardClear=small?46:62;
+  // Tail sits just off the bomb, tip just off the player's card — always pointing AT them.
+  const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
+  const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
+  const len=Math.max(28,Math.hypot(x2-x1,y2-y1));
+  // Tapered arrow: slim rounded tail widening into the shaft, then a broad clean head.
+  const scale=Math.min(1,len/150);
+  const headLen=(small?20:28)*Math.max(.62,scale);
+  const headW=(small?12:16)*Math.max(.62,scale);       // half-width of the head barbs
+  const shaftW=(small?5.5:7)*Math.max(.7,scale);       // half-width where shaft meets head
+  const tailW=Math.max(1.6,shaftW*.38);                // half-width at the tail (taper)
+  const bx=x2-ux*headLen, by=y2-uy*headLen;            // where the head begins
+  const P=(x,y)=>x.toFixed(1)+","+y.toFixed(1);
+  body.setAttribute("d",
+    `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
+    ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
+    ` L ${P(bx+nx*headW,  by+ny*headW)}`+
+    ` L ${P(x2,           y2)}`+
+    ` L ${P(bx-nx*headW,  by-ny*headW)}`+
+    ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
+    ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
+  // Run the gradient along the arrow so it always fades tail → hot tip.
+  if(grad){ grad.setAttribute("x1",x1); grad.setAttribute("y1",y1); grad.setAttribute("x2",x2); grad.setAttribute("y2",y2); }
+  // Energy dashes flowing toward the player.
+  flow.setAttribute("x1",(x1+ux*6).toFixed(1)); flow.setAttribute("y1",(y1+uy*6).toFixed(1));
+  flow.setAttribute("x2",bx.toFixed(1)); flow.setAttribute("y2",by.toFixed(1));
+  // Soft ping right where the arrow lands.
+  pulse.setAttribute("cx",x2.toFixed(1)); pulse.setAttribute("cy",y2.toFixed(1));
+  svg.classList.add("show");
+}
+function animateBombPass(newHolderId){
+  currentHolderId=newHolderId;
+  requestAnimationFrame(()=>{
+    arrangeArena(ROOM);
+    if(lastHolderId && lastHolderId!==newHolderId) pulseClass($("pc-"+lastHolderId),"pass-out",500);
+    pulseClass($("pc-"+newHolderId),"pass-in",760);
+    pulseClass($("bombWrap"),"pass-pop",650);
+    updatePassArrow(newHolderId);
+    showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
+    if(lastHolderId && lastHolderId!==newHolderId){
+      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.3}) || AudioFX.whoosh();
+        if(navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45); }
+      else { AudioFX.playV("bomb_pass",{vol:.24}) || AudioFX.whoosh(); }
+    }
+    lastHolderId=newHolderId;
+  });
+}
+function showTypingPreview(name,text,playerId){
+  const bubble=$("typingBubble"); if(!bubble) return;
+  const clean=String(text||"").slice(0,24);
+  if(!clean || (currentHolderId && playerId && playerId!==currentHolderId)){ clearTypingBubble(); return; }
+  bubble.textContent=`${playerId===ME?"you":name} is typing: ${clean}${clean.length>=24?"…":""}`;
+  bubble.classList.add("show");
+  if(playerId!==ME) $("turnStatus").textContent=`${name} is typing…`;
+  setTurnCard({name: playerId===ME ? "YOU" : name, meta:`typing: ${clean}${clean.length>=24?"…":""}`, you:playerId===ME, panic:lastFuseFrac>.7});
+}
+function successPassFx(){
+  pulseClass($("bombWrap"),"success-pop",560);
+  showArenaLabel("PASSED!","good",1200);
+}
+function explosionFx(playerId){
+  setTimerFill(0);
+  const fm=$("fuseMeter"); if(fm){ fm.textContent="fuse: BOOM"; fm.classList.add("hot"); }
+  const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
+  pulseClass($("bombWrap"),"explode-pop",720);
+  showArenaLabel("BOOM!","boom",1500);
+  if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
+}
+window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// Orientation flips can settle layout after the resize event fires — recalc again once the new viewport is stable.
+window.addEventListener("orientationchange",()=>{ setTimeout(()=>{ arrangeArena(ROOM); updatePassArrow(currentHolderId); },280); });
+// Mobile keyboards resize the visual viewport without always firing window resize.
+if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+// The arena itself can reflow (feed expanding, banners toggling) without a window resize — observe it directly.
+if("ResizeObserver" in window){
+  const arenaEl=document.getElementById("arena");
+  if(arenaEl){
+    let roRaf=null;
+    new ResizeObserver(()=>{ if(roRaf) return; roRaf=requestAnimationFrame(()=>{ roRaf=null; arrangeArena(ROOM); updatePassArrow(currentHolderId); }); }).observe(arenaEl);
+  }
+}
+
+/* ---------------- socket + state ---------------- */
+const socket = io();
+let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
+let deadline=null, isEveryoneTurn=false, myTurn=false;
+
+socket.on("connect", ()=>{
+  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad");
+  sendProfileHello();
+  // If we hold a seat in a room (page reload, iOS tab refresh, network blip →
+  // socket.io reconnect), reclaim it automatically.
+  const savedRoom=sessionStorage.getItem("spellbomb_room");
+  if(savedRoom) socket.emit("rejoin_room",{code:savedRoom,pid:PID});
+});
+socket.on("disconnect", ()=>{
+  $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad");
+  // Show the reconnect overlay only if we actually have a seat to go back to,
+  // and only after a beat so sub-second blips never flash it.
+  clearTimeout(window._reconnShowT);
+  if(sessionStorage.getItem("spellbomb_room")){
+    window._reconnShowT=setTimeout(()=>{
+      if(!socket.connected && sessionStorage.getItem("spellbomb_room")) $("reconnectOverlay").classList.add("show");
+    },1200);
+  }
+});
+socket.on("rejoin_failed", ()=>{
+  // Seat expired (grace window over) or the room is gone — stop trying.
+  sessionStorage.removeItem("spellbomb_room");
+  clearTimeout(window._reconnShowT);
+  const ov=$("reconnectOverlay");
+  if(ov.classList.contains("show")){
+    ov.classList.remove("show");
+    toast("Couldn't get you back in — the room moved on. Join again with the code.");
+    showScreen("home");
+  }
+});
+socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
+
+/* ---- home ---- */
+const params=new URLSearchParams(location.search);
+if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
+
+const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"];
+let selectedAvatar = localStorage.getItem("spellbombAvatar") || AVATARS[0];
+if(!AVATARS.includes(selectedAvatar)) selectedAvatar = AVATARS[0];
+function availableAvatars(){
+  if(!PROFILE) return AVATARS.slice();
+  const owned=(PROFILE.owned&&PROFILE.owned.avatars||[]).map(id=>{const it=findShopItem(id);return it&&it.emoji;}).filter(Boolean);
+  return [...AVATARS, ...owned.filter(e=>!AVATARS.includes(e))];
+}
+function renderAvatarPicker(){
+  const picker=$("avatarPicker"); if(!picker) return;
+  picker.innerHTML = availableAvatars().map(a=>`<button type="button" class="avatar-choice ${a===selectedAvatar?"on":""}" data-avatar="${a}" aria-label="Choose avatar ${a}" aria-pressed="${a===selectedAvatar?"true":"false"}">${a}</button>`).join("");
+  picker.querySelectorAll(".avatar-choice").forEach(btn=>btn.addEventListener("click",()=>{
+    selectedAvatar = btn.dataset.avatar;
+    localStorage.setItem("spellbombAvatar", selectedAvatar);
+    if(PROFILE) socket.emit("equip",{type:"avatar",value:selectedAvatar});
+    renderAvatarPicker();
+  }));
+}
+renderAvatarPicker();
+const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
+$("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name",$("nameInput").value.trim()));
+$("createBtn").addEventListener("click",()=>{
+  unlockAudio();
+  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID});
+});
+$("joinBtn").addEventListener("click",()=>{
+  unlockAudio();
+  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
+  socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID});
+});
+socket.on("joined", ({code,you,spectator,host,rejoined})=>{
+  ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
+  clearTimeout(window._reconnShowT); $("reconnectOverlay").classList.remove("show");
+  if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
+  if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
+  AudioFX.play(host?"room_create":"room_join",{vol:.7});
+  const link=`${location.origin}${location.pathname}?room=${code}`;
+  $("shareLink").value=link;
+  history.replaceState(null,"",`?room=${code}`);
+  showScreen("lobby");
+  if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
+});
+$("copyBtn").addEventListener("click",()=>{
+  AudioFX.play("room_copy_code",{vol:.25});
+  navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
+});
+$("backHomeBtn").addEventListener("click",()=>{ sessionStorage.removeItem("spellbomb_room"); location.reload(); });
+
+/* ---- lobby / settings ---- */
+const SETTING_DEFS = [
+  {key:"hearts", label:"Hearts", type:"stepper", min:1, max:5},
+  {key:"turnStyle", label:"Turn style", type:"seg", opts:[["passed","Passed Bomb"],["everyone","Everyone Spells"],["hotseat","Hot Seat"]]},
+  {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
+  {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
+  {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
+  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
+  {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
+  {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
+];
+function renderSettings(settings){
+  $("settingsPanel").innerHTML = SETTING_DEFS.map(def=>{
+    let ctrl="";
+    if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1">＋</button></div>`;
+    else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
+    return `<div class="setting"><label>${def.label}</label>${ctrl}</div>`;
+  }).join("") + `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`;
+  if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
+  $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
+    const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
+    const v=Math.min(def.max,Math.max(def.min,settings[def.key]+ +b.dataset.d));
+    socket.emit("update_settings",{[def.key]:v});
+  }));
+  $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
+    const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
+    socket.emit("update_settings",{[key]:v});
+  }));
+}
+$("startBtn").addEventListener("click",()=>socket.emit("start_game"));
+
+let lastPlayersForCards=[];
+socket.on("room_update", state=>{
+  const prev=ROOM;
+  ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
+  soundDiff(prev,state);
+  $("roomCode").textContent=state.code;
+  $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
+  $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
+  $("lobbyList").innerHTML = state.players.map(p=>`
+    <div class="lobby-item ${p.connected===false?"dc":""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+      ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
+      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
+      ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}</div>`).join("");
+  applyHolderCosmetics(state);
+  updateReturnChip();
+  updateMusic();
+  renderSettings(state.settings);
+  updateSpectatorUI(state);
+  lastPlayersForCards=state.players;
+  renderPlayers(state);
+  updateHUD(state);
+  if(state.running && state.holder){
+    const hp=state.players.find(p=>p.id===state.holder);
+    if(hp && !currentTurnName) setTurnCard({name: hp.id===ME ? "YOU" : hp.name, meta:"current holder", you:hp.id===ME, panic:lastFuseFrac>.7});
+  }
+  if(state.running && document.querySelector(".screen.active").id==="screen-lobby") showScreen("game");
+  if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
+});
+
+
+function updateSpectatorUI(state){
+  const note=$("spectatorNote"); if(note) note.classList.toggle("show",!!IS_SPECTATOR);
+  const watchers=(state.spectators||[]).map(s=>escapeHtml(s.name)).join(", ");
+  const list=$("lobbyList");
+  if(list && state.spectatorCount){
+    const existing=$("spectatorLobbyRow"); if(existing) existing.remove();
+    const row=document.createElement("div"); row.className="lobby-item"; row.id="spectatorLobbyRow";
+    row.innerHTML=`<span class="dot" style="background:#4cc9f0"></span>👀 ${state.spectatorCount} watching ${watchers?`<span class="hint" style="margin:0">${watchers}</span>`:""}`;
+    list.appendChild(row);
+  }
+}
+function updateStreamBanner(state=ROOM){
+  if(!state) return;
+  const banner=$("streamBanner"), holder=$("streamHolder"), meta=$("streamMeta"), watching=$("streamWatching");
+  if(!banner||!holder||!meta||!watching) return;
+  const hp=state.players.find(p=>p.id===state.holder);
+  holder.textContent = hp ? `💣 ${hp.name} has the bomb` : (state.running ? "bomb is choosing…" : "waiting for start");
+  meta.textContent = `Round ${state.round} · ${state.tier}`;
+  watching.textContent = `👀 ${state.spectatorCount||0} watching`;
+  const showStreamBanner = !!(state.settings&&state.settings.streamerMode) || !!IS_SPECTATOR;
+  banner.classList.toggle("show",showStreamBanner);
+}
+function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLeft=null}={}){
+  const card=$("clipCard"); if(!card) return;
+  const isClutch=type==="clutch";
+  const fullMoment = document.body.classList.contains("streamer-mode") || document.body.classList.contains("spectating");
+  const compact = !fullMoment;
+  const title = isClutch ? "CLUTCH PASS" : (type==="timeout" ? "TIME OUT" : (compact ? "BOOM!" : "SPELLING CRIME"));
+  const kicker = isClutch ? "stream moment" : "explosion reveal";
+  const safeName=escapeHtml(name), safeGuess=escapeHtml(guess||""), safeWord=escapeHtml(word||""), safeRoast=escapeHtml(roast||"");
+  card.className="clip-card show "+(isClutch?"clutch ":"")+(compact?"compact":"");
+  card.innerHTML = isClutch
+    ? `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} passed with ${msLeft!=null?(msLeft/1000).toFixed(1):"<1"}s left</div><div class="clip-sub">${compact?"clutch save":"Screenshot-worthy save"}</div>`
+    : `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} exploded</div><div class="clip-words"><div class="clip-word bad"><b>${type==="timeout"?"typed":"wrote"}</b><span>${safeGuess}</span></div><div class="clip-word good"><b>correct</b><span>${safeWord}</span></div></div><div class="clip-roast">${safeRoast}</div><div class="clip-sub">-1 heart</div>`;
+  const duration = compact ? 2250 : 3500;
+  clearTimeout(showClipCard._h); showClipCard._h=setTimeout(()=>{ card.className="clip-card"; card.innerHTML=""; },duration);
+}
+
+/* ---- feed ---- */
+function feed(text,cls){
+  const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=text;
+  const f=$("feed"), shell=$("feedShell"); if(!f) return;
+  f.prepend(d); while(f.children.length>6) f.removeChild(f.lastChild);
+  setFeedCount();
+  if(shell){ shell.classList.add("has-new"); clearTimeout(feed._h); feed._h=setTimeout(()=>shell.classList.remove("has-new"),900); }
+}
+socket.on("feed", ({text,cls})=>feed(text,cls));
+$("feedToggle")?.addEventListener("click",()=>{
+  const shell=$("feedShell"); if(!shell) return;
+  const open=shell.classList.toggle("open");
+  shell.classList.toggle("collapsed",!open && window.innerWidth>760);
+  $("feedToggle").setAttribute("aria-expanded",open?"true":"false");
+});
+
+/* ---- player cards ---- */
+function renderPlayers(state){
+  const holder=state.holder;
+  $("playerCards").innerHTML=state.players.map(p=>`
+    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""} ${p.connected===false?"dc":""}" id="pc-${p.id}" data-player="${p.id}">
+      <div class="avatar ${frameClass(p.frame)}" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
+      <div class="nm">${escapeHtml(p.name)}</div>
+      <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
+    </div>`).join("");
+  const ghosts=state.players.filter(p=>p.ghost);
+  $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
+  requestAnimationFrame(()=>arrangeArena(state));
+}
+function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
+function updateHUD(state){
+  $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
+  $("hudAlive").textContent=state.players.filter(p=>p.alive).length;
+  const w=$("hudWatchers"); if(w) w.textContent=String(state.spectatorCount||0);
+  updateStreamBanner(state);
+}
+
+/* ---- turn / typing ---- */
+socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,boss})=>{
+  isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
+  if(ROOM) applyHolderCosmetics(ROOM, playerId);
+  clearTurnVisuals();
+  $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
+  $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
+  $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
+  setTurnZoneActive(myTurn);
+  setTurnCard({name: myTurn ? "YOU" : name, meta: boss ? `👑 BOSS · ${wordLength} letters` : `${tier} · ${wordLength} letters`, you:myTurn});
+  $("answerInput").value=""; typingOpen=false; updateAnswerUI();
+  $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
+  const bb=$("bossBanner");
+  bb.classList.remove("show"); void bb.offsetWidth;
+  if(boss){ bb.classList.add("show"); AudioFX.play("boss_word",{vol:.4}); }
+  const noRepeat = !!(chaos && String(chaos).includes("NO REPEAT"));
+  $("repeatBtn").disabled = !myTurn || noRepeat;
+  $("repeatBtn").textContent = noRepeat ? "🔇 No repeats this turn" : "🔁 Repeat word (1 left)";
+  updateStreamBanner(ROOM);
+  window._turnTimeMs = (turnTime||8)*1000;
+  animateBombPass(playerId);
+});
+socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
+socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
+socket.on("speak_word", ({word,volume,robot})=>{ window.CURRENT_WORD=word; speak(word,{volume,robot}); });
+socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
+  deadline=dl; isEveryoneTurn=!!everyone;
+  if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
+  if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
+    $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
+    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Repeats off in this mode"; clearTypingBubble(); }
+  else {
+    $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
+    setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn});
+  }
+  setTurnZoneActive(myTurn);
+  typingOpen=true; updateAnswerUI();
+  if(myTurn||isEveryoneTurn) focusAnswer();
+});
+socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
+socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
+  $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+  setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
+});
+socket.on("es_reveal", ({word,results})=>{
+  feed(`📣 The word was "${word}"`,"boom");
+  results.forEach(r=>flashCard && null);
+});
+
+socket.on("typing_preview", ({playerId,name,text})=>{
+  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn, panic:lastFuseFrac>.7}); return; }
+  showTypingPreview(name,text,playerId);
+});
+
+function submitAnswer(){
+  if(!typingOpen || (!myTurn && !isEveryoneTurn) || IS_SPECTATOR) return;
+  const v=$("answerInput").value.trim(); if(!v) return;
+  socket.emit("typing_preview",{text:""});
+  clearTypingBubble();
+  socket.emit("submit_answer",{text:v});
+  turnTimerActive=false;
+  typingOpen=false; $("answerInput").value=""; updateAnswerUI();
+  // deliberately NOT blurring — the keyboard stays open for the next turn
+}
+$("submitBtn").addEventListener("click",submitAnswer);
+// Tapping GO / Repeat must never steal focus from the input — that would close
+// the mobile keyboard mid-game. pointerdown preventDefault keeps focus put.
+["submitBtn","repeatBtn","dailyGoBtn","dailyRepeatBtn"].forEach(id=>{
+  const el=$(id); if(el) el.addEventListener("pointerdown",e=>e.preventDefault());
+});
+$("answerInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitAnswer(); });
+$("answerInput").addEventListener("input",()=>{
+  if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:$("answerInput").value.slice(0,24)});
+});
+$("repeatBtn").addEventListener("click",()=>{
+  socket.emit("request_repeat");
+  $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔁 Repeat used";
+});
+
+/* ---- fuse / bomb pressure ---- */
+socket.on("fuse", ({frac,seconds,label,warn})=>{
+  const f=Math.max(0,Math.min(1,Number(frac)||0));
+  if(f>=1){
+    // Authoritative force-empty (wrong answer / timeout). Always honored,
+    // even if the turn was already resolved locally.
+    turnTimerActive=false;
+    lastFuseFrac=1;
+    document.body.style.setProperty("--danger","1");
+    setTimerFill(0);
+    const fmBoom=$("fuseMeter"); if(fmBoom){ fmBoom.textContent="fuse: BOOM"; fmBoom.classList.add("hot"); }
+    return;
+  }
+  // Normal burn ticks only render while the server has this turn open
+  // (typing_open → turn_result/boom/typing_close). A late tick can never
+  // repaint a bar that boom/wrong/timeout already forced to empty.
+  if(!turnTimerActive) return;
+  lastFuseFrac=f;
+  document.body.style.setProperty("--danger",f.toFixed(3));
+  $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
+  const remaining=1-f;
+  setTimerFill(remaining);
+  const fm=$("fuseMeter");
+  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",f>.7); }
+  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",f>.7); }
+  else fm.textContent=f>.7 ? "fuse: LOW" : "";
+  const panic=f>.7;
+  $("bombWrap").classList.toggle("panic",panic);
+  setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
+  const tickGap = f>.88 ? 170 : f>.7 ? 260 : f>.35 ? 420 : 620;
+  const tNow=performance.now();
+  if(f>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(f); socket._lastTickAt=tNow; }
+  // one-shot escalation stingers at fuse thresholds (reset when a new turn brings f back down)
+  if(f<.3 && socket._fuseStage>0) socket._fuseStage=0;
+  const stage = f>=.93?4 : f>=.85?3 : f>=.72?2 : f>=.5?1 : 0;
+  if(stage>(socket._fuseStage||0)){
+    socket._fuseStage=stage;
+    if(stage===1) AudioFX.play("bomb_half",{vol:.3});
+    else if(stage===2) AudioFX.play("bomb_low",{vol:.22});
+    else if(stage===3) AudioFX.play("bomb_critical",{vol:.26});
+    else if(stage===4) AudioFX.play("bomb_final",{vol:.3});
+  }
+  if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
+  if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
+  else { $("warnText").style.display="none"; }
+});
+socket.on("boom", ({playerId,fake,lethal}={})=>{
+  if(fake){
+    showArenaLabel("FAKE BOOM!","pass",1100);
+    pulseClass($("bombWrap"),"explode-pop",520);
+    return;
+  }
+  turnTimerActive=false;
+  setTimerFill(0);
+  explosionFx(playerId || currentHolderId);
+  const fl=$("boomFlash");
+  fl.classList.remove("go","mega"); void fl.offsetWidth;
+  fl.classList.add("go"); if(lethal) fl.classList.add("mega");
+  const shakeOk = !matchMedia("(prefers-reduced-motion: reduce)").matches && window.SHAKE_ON!==false;
+  if(shakeOk){
+    // Every boom costs a heart, so the base hit lands harder now — and a LETHAL boom
+    // (someone's last heart) rocks the whole screen.
+    document.body.classList.add("shaking");
+    document.body.classList.toggle("hard", !!lethal);
+    document.body.style.setProperty("--shake", lethal ? "17px" : "9px");
+  }
+  if(lethal){
+    showArenaLabel("💀 ELIMINATED!","damage",1600);
+    AudioFX.play("bomb_final",{vol:.4,when:.05});
+    if(navigator.vibrate && shakeOk) navigator.vibrate([90,50,140]);
+  } else if(navigator.vibrate && shakeOk) navigator.vibrate(60);
+  setTimeout(()=>{ document.body.classList.remove("shaking","hard"); document.body.style.setProperty("--shake","0px"); $("bombWrap").classList.remove("panic"); }, lethal?1150:720);
+});
+socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s"; setTimeout(()=>w.style.animationDuration="",1200); });
+
+socket.on("turn_result", ({type,playerId,msLeft})=>{
+  turnTimerActive=false;
+  if(type==="correct"){
+    successPassFx();
+    const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
+    if(msLeft!=null && msLeft<=1000 && p) showClipCard({type:"clutch",name:p.name,msLeft});
+  } else {
+    setTimerFill(0);
+    showArenaLabel(type==="timeout" ? "TIME OUT!" : "WRONG SPELLING!", "damage", 950);
+    if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
+  }
+});
+socket.on("explosion_reveal", data=>showClipCard(data));
+
+/* ---- sfx dispatcher + streak juice ---- */
+let myStreak=0;
+socket.on("sfx", ({name,streak})=>{
+  if(name==="correct"){ AudioFX.correct(streak||1); burstFX(8+Math.min((streak||1)*2,12));
+    if(lastFuseFrac>.9) AudioFX.play("pass_clutch",{vol:.35,when:.15});
+    else if(lastFuseFrac>.75) AudioFX.play("pass_near_miss",{vol:.28,when:.12});
+    if((streak||1)>=3) comboPop(streak); }
+  else if(AudioFX[name]) AudioFX[name]();
+});
+socket.on("hit", ({playerId,hearts})=>{ flashCard(playerId); heartLossFx(playerId,hearts); });
+socket.on("heart_gain", ({playerId,hearts,name})=>{
+  const c=$("pc-"+playerId);
+  if(c){ c.classList.remove("heal"); void c.offsetWidth; c.classList.add("heal");
+    const r=c.getBoundingClientRect(), h=document.createElement("div");
+    h.className="heart-pop gain"; h.innerHTML="💖 <small>+1</small>";
+    h.style.left=(r.left+r.width/2)+"px"; h.style.top=(r.top-6)+"px";
+    document.body.appendChild(h); setTimeout(()=>h.remove(),1200);
+  }
+  AudioFX.play("streak_bonus",{vol:.4})||AudioFX.play("chest_open",{vol:.35});
+  burstFX(12,["💖","👑","✨","⭐"]);
+});
+
+/* ---- timer rendering ----
+   Passed Bomb / Hot Seat timer visuals are driven by the server's fuse.frac,
+   not local Date.now() guesses. Everyone Spells has no fuse broadcasts, so it
+   still uses the local deadline only for that separate mode. */
+function loop(){
+  // Normal Passed Bomb / Hot Seat timer visuals are updated ONLY by
+  // server fuse events. This avoids the bar drifting from the actual
+  // authoritative explosion deadline. Everyone Spells is separate and
+  // still uses its local deadline because it does not receive fuse ticks.
+  if(deadline && isEveryoneTurn && document.querySelector(".screen.active").id==="screen-game"){
+    const left = deadline - Date.now();
+    const total = window._turnTimeMs || 8000;
+    setTimerFill(Math.max(0,Math.min(1,left/total)));
+  }
+  requestAnimationFrame(loop);
+}
+socket.on("turn_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
+socket.on("es_round_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
+requestAnimationFrame(loop);
+
+/* ---- ghost powers ---- */
+$("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
+  socket.emit("ghost_power",{type:b.dataset.g}); });
+
+/* ---- game over ---- */
+socket.on("game_over", ({winnerName,standings})=>{
+  clearTurnVisuals({keepTimer:true});
+  const rc=$("rewardsCard"); if(rc){ rc.style.display="none"; rc.innerHTML=""; }
+  $("winnerName").textContent=winnerName;
+  $("standings").innerHTML=standings.map((p,i)=>`
+    <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
+    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${p.name}</div>`).join("");
+  const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
+  if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
+    AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
+  }
+  setTimeout(()=>showScreen("over"),800);
+  // Host controls the rematch; everyone else waits for the auto-return.
+  $("againBtn").style.display = IS_HOST ? "" : "none";
+  $("lobbyBtn").textContent = IS_HOST ? "⚙️ Back to lobby" : "⚙️ Back to lobby (just me)";
+  stopLobbyCountdown();
+  let left=15;
+  const tick=()=>{ if(!ROOM){ stopLobbyCountdown(); return; }
+    $("lobbyCountdown").textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
+    if(left--<=0) stopLobbyCountdown(); };
+  tick(); lobbyCountdownIv=setInterval(tick,1000);
+});
+let lobbyCountdownIv=null;
+function stopLobbyCountdown(){ clearInterval(lobbyCountdownIv); lobbyCountdownIv=null; const el=$("lobbyCountdown"); if(el) el.textContent=""; }
+$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+$("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+socket.on("back_to_lobby",()=>{
+  stopLobbyCountdown();
+  if(!ROOM) return;
+  const active=document.querySelector(".screen.active");
+  if(active && (active.id==="screen-over"||active.id==="screen-game")) showScreen("lobby");
+});
+
+/* ================= PROGRESSION / META ================= */
+/* (state declared at top of script) */
+
+function sendProfileHello(){
+  socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
+}
+/* ---- profile transfer: the PID itself is the transfer code, no server change needed ---- */
+function linkProfile(code){
+  const clean=String(code||"").trim();
+  if(!/^[A-Za-z0-9_-]{6,64}$/.test(clean)){ AudioFX.deny(); toast("That doesn't look like a valid transfer code."); return; }
+  if(clean===PID){ toast("That's already this device's profile."); return; }
+  if(!window.confirm("This replaces the profile on this device with the one from that code. Your current local coins, LP, and cosmetics on this device will no longer be shown here (they aren't deleted — you can always link back with this device's code first). Continue?")) return;
+  if(dailyState) abandonDailyRun();
+  PID=clean; localStorage.setItem("spellbomb_pid",PID);
+  localStorage.removeItem("spellbomb_name"); // this device's old name belongs to the old profile — don't carry it over
+  PROFILE=null; // clear stale UI until the new profile arrives
+  socket.emit("profile_hello",{pid:PID}); // no name/avatar override — load the linked profile exactly as it is
+  toast("Linking profile…");
+}
+function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
+function findShopItem(id){
+  if(!CATALOG) return null;
+  for(const k of ["avatars","frames","bombs","arrows"]){ const hit=(CATALOG[k]||[]).find(i=>i.id===id); if(hit) return hit; }
+  return null;
+}
+function ownsItem(it){
+  if(!PROFILE||!it) return false;
+  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
+  return (PROFILE.owned[key]||[]).includes(it.id);
+}
+function applyHolderCosmetics(state, holderId){
+  const hid = holderId || (state&&state.holder); if(!state) return;
+  const hp = state.players.find(p=>p.id===hid);
+  const bw=$("bombWrap"), svg=$("passArrowSvg");
+  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(hp && BOMB_KEYS.includes(hp.bombSkin)) bw.classList.add("bombskin-"+hp.bombSkin); }
+  if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
+}
+
+/* ---- header ---- */
+function renderHeader(){
+  if(!PROFILE) return;
+  const c=$("headerCoinsVal"), l=$("headerLpVal");
+  const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
+  c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp);
+  if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
+  if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
+}
+function bumpPill(el){ el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+function coinFly(anchor, text){
+  const r=anchor.getBoundingClientRect(), s=document.createElement("div");
+  s.className="coin-fly"; s.textContent=text;
+  s.style.left=(r.left+r.width/2)+"px"; s.style.top=(r.bottom+6)+"px";
+  document.body.appendChild(s); setTimeout(()=>s.remove(),1300);
+}
+function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
+  const t0=performance.now(); let lastTick=0;
+  if(tick==="lp") AudioFX.play("leader_points",{vol:.3});
+  function step(t){
+    const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
+    el.textContent=prefix+v+suffix;
+    if(tick==="coin" && v!==lastTick && v%3===0){ AudioFX.playV("coin",{vol:.2})||AudioFX.pop(); lastTick=v; }
+    if(k<1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+/* ---- nav ---- */
+function navOpen(open){
+  const wasOpen=$("navSheet").classList.contains("open");
+  $("navSheet").classList.toggle("open",open);
+  $("navVeil").classList.toggle("show",open);
+  $("menuBtn").setAttribute("aria-expanded",open?"true":"false");
+  if(open!==wasOpen) AudioFX.play(open?"ui_dropdown_open":"ui_dropdown_close",{vol:.22,lp:4200});
+}
+$("menuBtn").addEventListener("click",()=>navOpen(!$("navSheet").classList.contains("open")));
+$("navVeil").addEventListener("click",()=>navOpen(false));
+$("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); });
+$("headerCoins").addEventListener("click",()=>goNav("shop"));
+$("headerLp").addEventListener("click",()=>goNav("profile"));
+document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
+function goNav(name){
+  navOpen(false);
+  if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
+  // Never yank the player out of a live match by accident — Daily needs an explicit yes.
+  if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM && ROOM.running){
+    if(!window.confirm("Leave current game and open Daily Challenge?")) return; // cancel = stay in the game
+  }
+  showScreen(name);
+}
+$("returnChip").addEventListener("click",()=>goNav("rooms"));
+function updateReturnChip(){
+  const active=document.querySelector(".screen.active"); if(!active) return;
+  const name=active.id.replace("screen-","");
+  const show = !!ROOM && NAV_SCREENS.includes(name);
+  $("returnChip").classList.toggle("show",show);
+  if(show) $("returnChip").textContent = ROOM.running ? "💣 Return to game" : "🎮 Return to lobby";
+}
+function onScreenShown(name){
+  navOpen(false);
+  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
+  updateReturnChip();
+  updateMusic();
+  if(window._screenSeen){ // no sound on first paint
+    if(name==="profile") AudioFX.play("profile_open",{vol:.3});
+    else if(name==="daily") AudioFX.play("daily_open",{vol:.09,lp:3200});
+    else AudioFX.play("ui_page_open",{vol:.22});
+  }
+  window._screenSeen=true;
+  if(name==="leaderboard") loadLeaderboard();
+  if(name==="daily") socket.emit("daily_get");
+  if(name==="shop") renderShop();
+  if(name==="profile") renderProfile();
+  if(name==="words") loadWords();
+}
+
+/* ---- music (looping tracks, crossfaded per scene) ---- */
+const Music=(()=>{
+  const TRACKS={menu:"/audio/menu.mp3",lobby:"/audio/lobby.mp3",game:"/audio/game.mp3",hard:"/audio/game_hard.mp3",duel:"/audio/duel.mp3",daily:"/audio/daily.mp3"};
+  const pool={}; let cur=null, curKey=null, wantKey="menu", fadeIv=null, unlocked=false;
+  let musicOn=localStorage.getItem("spellbomb_music_on")!=="off";
+  let musicVol=parseFloat(localStorage.getItem("spellbomb_music_vol")??"0.16");
+  if(!Number.isFinite(musicVol)) musicVol=0.16; musicVol=Math.max(0,Math.min(0.55,musicVol));
+  function target(){ return (musicOn && !MUTED) ? musicVol : 0; }
+  function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key]); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
+  function crossfade(next){
+    const old=cur; cur=next; curKey=next?next._k:null;
+    clearInterval(fadeIv);
+    if(next){ next.volume=0; next.play().catch(()=>{}); }
+    let t=0;
+    fadeIv=setInterval(()=>{
+      t+=80; const k=Math.min(1,t/700);
+      if(next) next.volume=target()*k;
+      if(old && old!==next) old.volume=Math.max(0,target()*(1-k));
+      if(k>=1){ clearInterval(fadeIv); if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) next.volume=target(); }
+    },80);
+  }
+  function set(key){
+    wantKey=key;
+    if(!unlocked) return;
+    if(!musicOn || MUTED){ if(cur) crossfade(null); return; }
+    if(curKey===key && cur && !cur.paused){ cur.volume=target(); return; }
+    crossfade(el(key));
+  }
+  function refresh(){ if(!unlocked) return; if(!musicOn||MUTED){ if(cur) crossfade(null); } else set(wantKey); }
+  function unlock(){ if(unlocked) return; unlocked=true; set(wantKey); }
+  return { set, refresh, unlock,
+    isOn:()=>musicOn, setOn(v){ musicOn=v; localStorage.setItem("spellbomb_music_on",v?"on":"off"); refresh(); },
+    vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(0.55,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur) cur.volume=target(); } };
+})();
+function updateMusic(){
+  const active=document.querySelector(".screen.active"); if(!active) return;
+  const name=active.id.replace("screen-","");
+  let key="menu";
+  if(typeof dailyState!=="undefined" && dailyState) key="daily";
+  else if(name==="lobby") key="lobby";
+  else if(name==="game" && ROOM){
+    const alive=ROOM.players.filter(p=>p.alive).length;
+    if(ROOM.players.length>2 && alive===2) key="duel";           // final showdown
+    else if(ROOM.tier==="Hard"||ROOM.tier==="Evil") key="hard";  // difficulty ramp
+    else key="game";
+  }
+  Music.set(key);
+}
+document.addEventListener("click",()=>Music.unlock(),{once:true,capture:true});
+/* ---- state-diff sounds: lobby joins, game start, rounds, tiers, duels, eliminations ---- */
+const TIER_ORDER={Easy:0,Medium:1,Hard:2,Evil:3};
+let finalTwoPlayed=false;
+function soundDiff(prev,state){
+  if(!prev || prev.code!==state.code) return;
+  // lobby fills and empties
+  if(!state.running && !prev.running){
+    if(state.players.length>prev.players.length) AudioFX.playV("lobby_player_join",{vol:.26});
+    else if(state.players.length<prev.players.length) AudioFX.play("lobby_player_leave",{vol:.22});
+  }
+  // game starts
+  if(state.running && !prev.running){ finalTwoPlayed=false; AudioFX.play("game_start",{vol:.42}); }
+  if(state.running && prev.running){
+    // new round
+    if(state.round>prev.round) AudioFX.play("new_round",{vol:.22});
+    // difficulty shifts
+    const pt=TIER_ORDER[prev.tier]??0, nt=TIER_ORDER[state.tier]??0;
+    if(nt>pt) AudioFX.play("difficulty_up",{vol:.26});
+    else if(nt<pt) AudioFX.play("difficulty_down",{vol:.2});
+    // final two standoff
+    const alive=state.players.filter(p=>p.alive).length, prevAlive=prev.players.filter(p=>p.alive).length;
+    if(!finalTwoPlayed && state.players.length>2 && alive===2 && prevAlive>2){ finalTwoPlayed=true; AudioFX.play("final_two",{vol:.35,when:.4}); }
+    // my elimination / my survival of someone else's boom
+    const meNow=state.players.find(p=>p.id===ME), mePrev=prev.players.find(p=>p.id===ME);
+    if(mePrev && meNow && mePrev.alive && !meNow.alive) AudioFX.play("player_eliminated",{vol:.35,when:.9});
+    else if(meNow && meNow.alive && prevAlive>alive) AudioFX.play("player_survive",{vol:.25,when:1.1});
+  }
+}
+function equipSound(type){
+  const m={avatar:"equip_avatar",arrow:"equip_arrow",bomb:"equip_bomb_skin",frame:"ui_success"};
+  AudioFX.play(m[type]||"ui_success",{vol:.65});
+}
+/* ---- per-letter micro feedback while spelling (client knows the word for TTS) ---- */
+["answerInput","dailyInput"].forEach(id=>{
+  const el=$(id); if(!el) return;
+  el.addEventListener("input",()=>{
+    const target=window.CURRENT_WORD; if(!target) return;
+    if(el.id==="answerInput" && !myTurn && !isEveryoneTurn) return;
+    const v=el.value.trim().toLowerCase(); if(!v) return;
+    if(target.toLowerCase().startsWith(v)) AudioFX.playV("letter_correct",{vol:.16});
+    else AudioFX.play("letter_wrong",{vol:.16});
+  });
+});
+/* ---- soft hover blips on desktop pointers ---- */
+if(matchMedia("(hover: hover) and (pointer: fine)").matches){
+  let lastHover=0;
+  document.addEventListener("mouseover",e=>{
+    if(!e.target.closest("button")) return;
+    const n=performance.now(); if(n-lastHover<90) return; lastHover=n;
+    AudioFX.play("ui_hover",{vol:.1});
+  },true);
+}
+$("muteBtn").addEventListener("click",()=>Music.refresh());
+$("volumeSlider").addEventListener("input",()=>Music.refresh());
+
+/* ---- profile data ---- */
+socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
+  PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
+  if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
+  renderHeader(); renderAvatarPicker(); updateDailyDot();
+  const active=document.querySelector(".screen.active");
+  if(active){ const n=active.id.replace("screen-","");
+    if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
+});
+socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker();
+  const active=document.querySelector(".screen.active");
+  if(active){ const n=active.id.replace("screen-","");
+    if(n==="shop") renderShop(); if(n==="profile") renderProfile(); }
+});
+function updateDailyDot(){ $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday); }
+
+/* ---- shop ---- */
+let shopTab="avatars";
+$("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ shopTab=b.dataset.tab;
+  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
+function shopPreview(it){
+  if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
+  if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
+  if(it.type==="bomb") return `<div class="si-preview"><span class="mini-bomb bs-${it.key}"></span></div>`;
+  return `<div class="si-preview"><span class="arrow-swatch as-${it.key}">➤</span></div>`;
+}
+function renderShop(){
+  if(!CATALOG||!PROFILE){ $("shopGrid").innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
+  $("shopCoins").textContent="🪙 "+PROFILE.coins;
+  const eq=PROFILE.equipped;
+  $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
+    const owned=ownsItem(it);
+    const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
+    const action = equipped ? '<span class="si-action" style="background:#1f3b2e;color:var(--good)">✔ Equipped</span>'
+      : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
+      : `<button class="btn primary si-action" data-buy="1">🪙 ${it.price}</button>`;
+    return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
+  }).join("") || '<div class="empty-note">Nothing here yet.</div>';
+  $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
+    const it=findShopItem(card.dataset.id);
+    const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
+    if(buy) buy.addEventListener("click",()=>{ AudioFX.ensure();
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      socket.emit("shop_buy",{itemId:it.id});
+    });
+    if(eqb) eqb.addEventListener("click",()=>{ AudioFX.ensure();
+      equipSound(it.type);
+      socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
+    });
+  });
+}
+socket.on("shop_result", res=>{
+  if(res.ok){
+    PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker();
+    if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
+    if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.42,when:.35});
+    const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
+    burstFX(10,["✨","🛍️","⭐","🎉"], card||$("shopGrid"));
+    toast("Unlocked & equipped: "+res.item.name+"!");
+  } else toast(res.error||"Couldn't buy that.");
+});
+
+/* ---- profile page ---- */
+function renderProfile(){
+  if(!PROFILE){ $("profileStats").innerHTML='<div class="empty-note">Connecting…</div>'; return; }
+  const pa=$("profileAvatar");
+  pa.textContent=PROFILE.equipped.avatar||"🧙";
+  pa.className="profile-avatar "+frameClass(PROFILE.equipped.frame);
+  if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
+  const s=PROFILE;
+  $("profileStats").innerHTML=`
+    <div class="stat-tile"><b>${s.wins}</b><small>Wins</small></div>
+    <div class="stat-tile"><b>${s.gamesPlayed}</b><small>Games</small></div>
+    <div class="stat-tile"><b>${s.bestStreak}</b><small>Best streak</small></div>
+    <div class="stat-tile"><b>${s.totalCorrect}</b><small>Words spelled</small></div>
+    <div class="stat-tile blue"><b>⭐ ${s.lp}</b><small>Leader Points</small></div>
+    <div class="stat-tile gold"><b>🪙 ${s.coins}</b><small>Coins</small></div>`;
+  const eq=PROFILE.equipped;
+  const groups=[
+    {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},
+    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="${frameClass(k)}" style="display:inline-flex;width:100%;height:100%;border-radius:12px;align-items:center;justify-content:center">🧙</span>`, on:eq.frame===k}))]},
+    {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
+    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]}
+  ];
+  $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
+    g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${i.v}">${i.html}</button>`).join("")
+  }</div></div>`).join("");
+  $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
+    AudioFX.ensure(); equipSound(b.dataset.type);
+    socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
+    if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  }));
+  if($("transferCode")) $("transferCode").value=PID;
+}
+$("profileNameSave").addEventListener("click",()=>{
+  const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
+  localStorage.setItem("spellbomb_name",n); $("nameInput").value=n;
+  socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
+  AudioFX.play("ui_success",{vol:.26});
+  toast("Name saved!");
+});
+$("transferCopyBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  navigator.clipboard?.writeText($("transferCode").value).then(()=>{ AudioFX.play("ui_success",{vol:.26}); toast("Transfer code copied!"); })
+    .catch(()=>{ $("transferCode").select(); toast("Select the code above and copy it manually."); });
+});
+$("linkCodeBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  linkProfile($("linkCodeInput").value);
+  $("linkCodeInput").value="";
+});
+
+/* ---- leaderboard ---- */
+let lbTab="alltime";
+function fmtSolveTime(ms){
+  if(ms==null) return "—";
+  const s=ms/1000;
+  if(s<60) return s.toFixed(1)+"s";
+  const m=Math.floor(s/60), rem=Math.round(s%60);
+  return m+"m "+String(rem).padStart(2,"0")+"s";
+}
+function loadLeaderboard(){
+  $("lbList").innerHTML='<div class="empty-note">Loading rankings…</div>';
+  socket.emit(lbTab==="daily" ? "daily_leaderboard_get" : "leaderboard_get");
+}
+$("lbTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+  lbTab=b.dataset.lb;
+  $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  loadLeaderboard();
+}));
+socket.on("leaderboard_data", ({rows,myRank})=>{
+  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
+  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">No spellers ranked yet — win games to earn ⭐ Leader Points!</div>'; return; }
+  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
+  $("lbList").innerHTML=rows.map(r=>`
+    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
+      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
+      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
+      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}</span>
+      <span class="lb-wins">${r.wins}W</span>
+      <span class="lb-lp">⭐ ${r.lp}</span>
+    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
+});
+socket.on("daily_leaderboard_data", ({rows,myRank})=>{
+  if(lbTab!=="daily") return;
+  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">Nobody\'s finished today\'s daily yet — be the first! ⚡ Ties are broken by speed.</div>'; return; }
+  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
+  $("lbList").innerHTML=rows.map(r=>`
+    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
+      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
+      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
+      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}${r.streak>1?` <small style="opacity:.7">🔥${r.streak}</small>`:""}</span>
+      <span class="lb-wins">${r.correct}/5</span>
+      <span class="lb-lp" title="Solve time (tie-breaker)">⚡ ${fmtSolveTime(r.ms)}</span>
+    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} today — keep at it!</div>`:"");
+});
+
+/* ---- daily challenge (untimed, accuracy-focused, resumable) ---- */
+let dailyState=null, dailyCountdownTimer=null;
+function msToNextUtcMidnight(){ const n=new Date(); return Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+1)-n.getTime(); }
+function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
+socket.on("daily_data", d=>{ DAILY=d; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
+function renderDailyIntro(){
+  if(!DAILY || dailyState) return; // never repaint the intro over an active run
+  $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
+  $("dailyStreak").textContent = DAILY.streak>0 ? `🔥 ${DAILY.streak} day streak` : "🔥 Start a streak today";
+  const done=DAILY.completedToday;
+  $("dailyStartBtn").style.display=done?"none":"";
+  $("dailyStartBtn").textContent = DAILY.inProgress
+    ? `▶️ Resume today's challenge (${DAILY.progressCount||0}/7 done)`
+    : "▶️ Play today's challenge";
+  $("dailyDoneBox").style.display=done?"":"none";
+  clearInterval(dailyCountdownTimer);
+  if(done){
+    const tick=()=>$("dailyCountdown").textContent="Next challenge in "+fmtHMS(msToNextUtcMidnight());
+    tick(); dailyCountdownTimer=setInterval(tick,1000);
+  }
+}
+$("dailyStartBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  if(dailyState) return; // run already in progress
+  if(MUTED || MASTER_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
+  AudioFX.play("daily_start",{vol:.1,lp:3200});
+  socket.emit("daily_start");
+});
+socket.on("daily_words", ({date,words,resume,activeMs})=>{
+  clearInterval(dailyCountdownTimer);
+  // Rebuild any saved progress from earlier today (words are seeded per day, so grading locally is safe).
+  const prior=(Array.isArray(resume)?resume:[]).slice(0,words.length)
+    .map((g,i)=>{ const guess=String(g||""); return {guess, ok:guess.trim().toLowerCase()===words[i].toLowerCase()}; });
+  dailyState={words, idx:prior.length, answers:prior, repeatsLeft:1, locked:true,
+              activeMs:Math.max(0,Number(activeMs)||0), wordShownAt:0};
+  $("dailyIntro").style.display="none"; $("dailyResult").style.display="none"; $("dailyPlay").style.display="";
+  showScreen("daily"); updateMusic();
+  $("dailyDots").innerHTML=dailyState.words.map(()=>"<i></i>").join("");
+  $("dailyInput").value=""; $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
+  if(dailyState.idx>=dailyState.words.length){
+    // Edge case: every word was answered but the final submit never landed — finish it now.
+    socket.emit("daily_submit",{answers:dailyState.answers.map(a=>a.guess), activeMs:Math.round(dailyState.activeMs)});
+    $("dailyWordHint").textContent="Checking your run…"; renderDailyDots();
+    return;
+  }
+  if(dailyState.idx>0){
+    // Resuming mid-run — no need for the full countdown, just a beat to get oriented.
+    renderDailyDots();
+    $("dailyWordHint").textContent=`Welcome back — resuming at word ${dailyState.idx+1} of ${dailyState.words.length}…`;
+    setTimeout(()=>{ if(dailyState) startDailyWord(); },900);
+    return;
+  }
+  // Fresh run: 3‑2‑1 focus countdown, then the first word
+  let n=3;
+  const cd=()=>{
+    if(!dailyState) return;
+    if(n>0){
+      $("dailyWordHint").textContent="Get ready… "+n;
+      AudioFX.play("countdown_"+n,{vol:.1,lp:3200});
+      n--; setTimeout(cd,800);
+    } else startDailyWord();
+  };
+  cd();
+});
+function renderDailyDots(){
+  $("dailyDots").innerHTML=dailyState.words.map((_,i)=>{
+    let cls=""; if(i<dailyState.idx) cls=dailyState.answers[i].ok?"good":"bad"; else if(i===dailyState.idx) cls="now";
+    return `<i class="${cls}"></i>`;
+  }).join("");
+}
+function startDailyWord(){
+  const w=dailyState.words[dailyState.idx];
+  window.CURRENT_WORD=w;
+  dailyState.repeatsLeft=1; dailyState.locked=false; renderDailyDots();
+  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.words.length} · ${w.length} letters · take your time`;
+  $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
+  setTimeout(()=>{ $("dailyInput").focus(); },50);
+  speak(w);
+  // No fuse here — the daily is about accuracy, not speed. We only note when the word
+  // appeared so active spelling time can be summed for leaderboard tie-breaks.
+  dailyState.wordShownAt=performance.now();
+}
+function submitDailyWord(){
+  if(!dailyState || dailyState.locked) return; // one submission per word — blocks Enter+GO double-fires
+  dailyState.locked=true;
+  if(dailyState.wordShownAt) dailyState.activeMs+=Math.max(0,performance.now()-dailyState.wordShownAt);
+  dailyState.wordShownAt=0;
+  const w=dailyState.words[dailyState.idx];
+  const guess=$("dailyInput").value.trim().toLowerCase();
+  const ok=guess===w.toLowerCase();
+  dailyState.answers.push({guess,ok});
+  const card=$("dailyPlay");
+  card.classList.remove("flash-good","flash-bad"); void card.offsetWidth;
+  card.classList.add(ok?"flash-good":"flash-bad");
+  if(ok){ AudioFX.correct&&AudioFX.correct(1); } else { AudioFX.wrong&&AudioFX.wrong(); }
+  $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
+  dailyState.idx++;
+  const payload={answers:dailyState.answers.map(a=>a.guess), activeMs:Math.round(dailyState.activeMs)};
+  // Save after EVERY word (even the last) — if the player bails before the final submit lands,
+  // the resume path sees a fully-answered run and auto-submits it.
+  socket.emit("daily_progress",payload);
+  setTimeout(()=>{
+    if(!dailyState) return; // player left the daily during the flash — progress is already saved
+    if(dailyState.idx>=dailyState.words.length){
+      socket.emit("daily_submit",payload);
+      $("dailyWordHint").textContent="Checking your run…";
+    } else startDailyWord();
+  }, 700);
+}
+$("dailyGoBtn").addEventListener("click",()=>submitDailyWord());
+$("dailyInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitDailyWord(); });
+$("dailyRepeatBtn").addEventListener("click",()=>{
+  if(!dailyState||dailyState.repeatsLeft<=0){ AudioFX.deny(); return toast("No repeats left for this word!"); }
+  AudioFX.play("word_repeat",{vol:.1,lp:3200});
+  dailyState.repeatsLeft--; speak(dailyState.words[dailyState.idx]);
+});
+socket.on("daily_result", res=>{
+  dailyState=null; window.CURRENT_WORD=null; updateMusic();
+  if(res.perfect || res.correct>=4){
+    AudioFX.play("daily_complete",{vol:.07,lp:2600});
+    if(res.streak>1) AudioFX.play("daily_streak",{vol:.05,when:.7,lp:2400});
+  } else AudioFX.play("daily_failed",{vol:.05,lp:2200});
+  PROFILE=res.profile; renderHeader();
+  DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
+  $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
+  const box=$("dailyResult"); box.style.display="";
+  box.innerHTML=`
+    <div class="daily-result-num">${res.perfect?"🌟":"📅"} ${res.correct}/${res.outOf}</div>
+    <div class="daily-result-sub">${res.perfect?"PERFECT RUN!":res.correct>=4?"Nice spelling!":"Tomorrow's a new day."}${res.elapsedMs!=null?` · ⚡ ${fmtSolveTime(res.elapsedMs)}`:""}</div>
+    <div class="reward-lines">
+      <div class="reward-line">🪙 Word coins <b id="drCoins">0</b></div>
+      ${res.streakCoins?`<div class="reward-line">🔥 Streak bonus (${res.streak} days) <b>+${res.streakCoins} 🪙</b></div>`:""}
+      ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
+    </div>
+    <div class="daily-word-review">${res.results.map(r=>`<div>${r.correct?"✅":"❌"} <b>${escapeHtml(r.word)}</b>${!r.correct&&r.guess?` — you typed “${escapeHtml(r.guess)}”`:""}</div>`).join("")}</div>
+    <button class="btn primary" id="dailyBackBtn" style="margin-top:12px">Done</button>
+    <button class="btn ghosty" id="dailyLbBtn" style="margin-top:8px">🏆 See today's rankings</button>`;
+  animateCount($("drCoins"),0,res.coins,900,"+"," 🪙");
+  if(res.correct>0) burstFX(res.perfect?14:8, res.perfect?["🌟","🎉","⭐","✨"]:["✨","⭐"], box);
+  $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
+  $("dailyLbBtn").addEventListener("click",()=>{ lbTab="daily"; $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.lb==="daily")); showScreen("leaderboard"); });
+});
+
+/* ---- post-game rewards ---- */
+socket.on("rewards", r=>{
+  LAST_REWARDS=r;
+  const prevBest=PROFILE?PROFILE.bestStreak:0;
+  PROFILE=r.profile;
+  if(PROFILE.bestStreak>prevBest && prevBest>0) AudioFX.play("personal_best",{vol:.32,when:1.6});
+  setTimeout(()=>{
+    renderHeader();
+    const rc=$("rewardsCard"); if(!rc) return;
+    const b=r.breakdown;
+    rc.innerHTML=`
+      <div class="rewards-title">${r.isWin?"🏆 Victory rewards":"🎁 Rewards"}</div>
+      <div class="reward-lines">
+        <div class="reward-line">✏️ ${b.correctWords} words spelled <b>+${b.correctCoins} 🪙</b></div>
+        <div class="reward-line">🛡️ ${b.roundsSurvived} rounds survived <b>+${b.survivalCoins} 🪙</b></div>
+        ${b.winCoins?`<div class="reward-line">👑 Win bonus <b>+${b.winCoins} 🪙</b></div>`:""}
+      </div>
+      <div class="rewards-totals">
+        <div class="rewards-total"><small>Coins earned</small><b id="rwCoins">0</b></div>
+        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Solo practice</small><b>no ⭐</b></div>`}
+      </div>`;
+    rc.style.display="";
+    animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
+    if(r.multi) animateCount($("rwLp"),0,r.lp,1000,"+"," ⭐","lp");
+    if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
+  }, 1000);
+});
+
+/* ---- words page ---- */
+let wordsLoaded=false;
+function loadWords(){
+  if(wordsLoaded) return;
+  fetch("/api/words").then(r=>r.json()).then(({tiers,categories})=>{
+    wordsLoaded=true;
+    const catNames={normal:"📗 Normal",meme:"😂 Meme / Internet",school:"🏫 School",medical:"🩺 Medical",animals:"🐾 Animals & Nature",food:"🍔 Food",tech:"💻 Tech",gaming:"🕹️ Gaming",names:"🧑 Names",overwatch:"🎮 Overwatch"};
+    $("wordsList").innerHTML=Object.entries(categories).map(([cat,tiersArr])=>`
+      <div class="word-cat"><h2>${catNames[cat]||cat}</h2>${
+        tiersArr.map((list,i)=>!list.length?"":`<div class="word-tier"><h3>${tiers[i]||("Tier "+(i+1))} · ${list.length} words</h3>
+          <div class="word-chips">${list.map(w=>`<span class="word-chip">${escapeHtml(w)}</span>`).join("")}</div></div>`).join("")
+      }</div>`).join("");
+  }).catch(()=>{ $("wordsList").innerHTML='<div class="empty-note">Couldn\'t load words — is the server running?</div>'; });
+}
+
+/* ---- settings ---- */
+(function initSettings(){
+  const vol=$("setVolume"); vol.value=String(MASTER_VOLUME);
+  vol.addEventListener("input",()=>{ const v=parseFloat(vol.value); if($("volumeSlider")){ $("volumeSlider").value=vol.value; $("volumeSlider").dispatchEvent(new Event("input")); } else { window.MASTER_VOLUME=v; } });
+  const voiceSlider=$("setVoiceVol"); voiceSlider.value=String(window.VOICE_VOLUME);
+  voiceSlider.addEventListener("input",()=>{ window.VOICE_VOLUME=Math.max(0.3,Math.min(1,parseFloat(voiceSlider.value)||0.95)); localStorage.setItem("spellbomb_voice_vol",String(window.VOICE_VOLUME)); });
+  voiceSlider.addEventListener("change",()=>speak("spelling"));
+  function segInit(id, current, onPick){
+    const seg=$(id);
+    seg.querySelectorAll("button").forEach(b=>{
+      b.classList.toggle("on", b.dataset.v===current);
+      b.addEventListener("click",()=>{ seg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); onPick(b.dataset.v); });
+    });
+  }
+  segInit("setMute", (typeof MUTED!=="undefined"&&MUTED)?"off":"on", v=>{ const want=(v==="off"); if(typeof MUTED!=="undefined" && MUTED!==want && $("muteBtn")) $("muteBtn").click(); });
+  segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
+  segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
+  const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
+  mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
+  segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
+})();
+
+/* ================= MOBILE RUNTIME ================= */
+/* --- always-live answer bar --- */
+let typingOpen=false;
+function myAliveInRoom(){ return !!(ROOM && ROOM.players && ROOM.players.some(p=>p.id===ME && p.alive)); }
+function updateAnswerUI(){
+  const inp=$("answerInput"), btn=$("submitBtn"); if(!inp||!btn) return;
+  const dead = ROOM && ROOM.running && !myAliveInRoom() && !IS_SPECTATOR;
+  const can = typingOpen && (myTurn || isEveryoneTurn) && !IS_SPECTATOR && !dead;
+  inp.placeholder = IS_SPECTATOR ? "spectating — watch the chaos" : dead ? "you're a ghost 👻" : can ? "type the word…" : "wait for your turn…";
+  btn.classList.toggle("armed", can);
+  // Inputs stay ENABLED for players so the phone keyboard never closes between
+  // turns; submits are gated in submitAnswer() instead.
+  const lock = !!IS_SPECTATOR || !!dead;
+  inp.disabled = lock; btn.disabled = lock;
+}
+function focusAnswer(){
+  const inp=$("answerInput"); if(!inp||inp.disabled) return;
+  try{ inp.focus({preventScroll:true}); }catch(e){ try{ inp.focus(); }catch(_){} }
+  setTimeout(()=>{
+    if(document.activeElement===inp){ try{ inp.scrollIntoView({block:"center",behavior:"smooth"}); }catch(e){} }
+    else if(myTurn){ inp.placeholder="👆 tap here to type!"; }
+  },90);
+}
+
+/* --- audio + voice unlock gate (mobile browsers require one gesture) --- */
+let AUDIO_UNLOCKED=false;
+function unlockAudio(){
+  AudioFX.ensure(); AUDIO_UNLOCKED=true;
+  try{
+    if(window.speechSynthesis){
+      // A silent utterance inside the gesture unlocks TTS for the whole session on iOS.
+      const u=new SpeechSynthesisUtterance(" "); u.volume=0; speechSynthesis.speak(u);
+      speechSynthesis.getVoices();
+    }
+  }catch(e){}
+  $("soundGate").classList.remove("show");
+}
+$("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); });
+$("soundGateSkip").addEventListener("click",()=>{ AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show"); showTtsWarn(); });
+function maybeShowSoundGate(){
+  if(CURRENT_SCREEN==="game" && !AUDIO_UNLOCKED && !MUTED && !IS_SPECTATOR) $("soundGate").classList.add("show");
+}
+
+/* --- screen wake lock: a sleeping screen is a dropped socket --- */
+let wakeLock=null;
+async function keepAwake(){
+  try{
+    if(navigator.wakeLock && document.visibilityState==="visible" && CURRENT_SCREEN==="game"){
+      wakeLock=await navigator.wakeLock.request("screen");
+    }
+  }catch(e){}
+}
+function releaseWake(){ try{ if(wakeLock){ wakeLock.release(); wakeLock=null; } }catch(e){} }
+
+/* --- hook screen changes: gate + wake lock --- */
+const _showScreenMobile=showScreen;
+showScreen=function(name){
+  _showScreenMobile(name);
+  if(name==="game"){ maybeShowSoundGate(); keepAwake(); }
+  else { releaseWake(); document.body.classList.remove("kb-open"); }
+};
+
+/* --- returning from background: resume audio, wake lock, and let socket.io reconnect --- */
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible") return;
+  if(AUDIO_UNLOCKED) AudioFX.ensure();     // resumes a suspended AudioContext
+  keepAwake();                              // wake locks auto-release on hide — re-request
+  if(!socket.connected) socket.connect();   // nudge an immediate reconnect attempt
+});
+
+/* --- on-screen keyboard detection: compact the arena so bomb + input fit together ---
+   Hybrid detector: "a text input is focused on a touch device" (works everywhere,
+   including Android where interactive-widget resizes window.innerHeight too) crossed
+   with visualViewport shrinkage (catches iOS's hide-keyboard button, which hides the
+   keyboard WITHOUT blurring the input). */
+(function(){
+  if(!(window.matchMedia && matchMedia("(pointer:coarse)").matches)) return; // touch devices only
+  const vv=window.visualViewport;
+  let maxH=vv?vv.height:window.innerHeight, focused=false;
+  const isTextInput=el=>el && el.tagName==="INPUT" && !el.readOnly && el.type!=="range";
+  function refresh(){
+    if(vv) maxH=Math.max(maxH,vv.height);
+    const shrunk = vv ? (maxH - vv.height) > 130 : true; // no visualViewport API → trust focus alone
+    const want = CURRENT_SCREEN==="game" && focused && shrunk;
+    if(want!==document.body.classList.contains("kb-open")){
+      document.body.classList.toggle("kb-open",want);
+      requestAnimationFrame(()=>arrangeArena(ROOM));
+      if(want) setTimeout(()=>{ try{ $("answerInput").scrollIntoView({block:"center"}); }catch(e){} },60);
+    }
+  }
+  document.addEventListener("focusin",e=>{ if(isTextInput(e.target)){ focused=true; setTimeout(refresh,250); } });
+  document.addEventListener("focusout",e=>{ if(isTextInput(e.target)){ focused=false; setTimeout(refresh,100); } });
+  if(vv){ vv.addEventListener("resize",refresh); vv.addEventListener("scroll",refresh); }
+  window.addEventListener("orientationchange",()=>{ maxH=0; setTimeout(refresh,350); });
+})();
+
+CURRENT_SCREEN="home";
+onScreenShown("home");
+updateAnswerUI();
+if(window.speechSynthesis) speechSynthesis.getVoices();

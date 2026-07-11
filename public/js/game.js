@@ -225,19 +225,18 @@ function setTimerFill(ratio){
   }
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
-/* fuse status gauge: one shared stage scale for the timer, meter and ring */
+/* fuse status gauge: one compact chip under the bomb carries the countdown
+   AND the color-coded stage — nothing sits above the bomb covering player cards */
 function fuseStage(f){ return f>=.88?"crit":f>=.7?"low":f>=.5?"warm":"ok"; }
-const FUSE_STAGE_TEXT={ok:"FUSE · STABLE",warm:"FUSE · WARM",low:"FUSE · LOW",crit:"FUSE · CRITICAL"};
-function setFuseGauge(f,{boom=false}={}){
+const FUSE_STAGE_WORD={ok:"STABLE",warm:"WARM",low:"LOW",crit:"CRITICAL"};
+function setFuseGauge(f,{boom=false,timer=null,label=null}={}){
   const fm=$("fuseMeter"); if(!fm) return;
   const st=boom?"crit":fuseStage(f);
-  fm.textContent=boom?"FUSE · BOOM":FUSE_STAGE_TEXT[st];
+  fm.textContent = boom ? "BOOM"
+    : timer!=null ? `${timer} · ${FUSE_STAGE_WORD[st]}`   // visible-timer mode
+    : label ? String(label).toUpperCase()                  // "mostly hidden" mode: server's word
+    : FUSE_STAGE_WORD[st];                                 // hidden mode: stage only (ring leaks it anyway)
   fm.className="fuse-meter fg-"+st+(st==="low"||st==="crit"?" hot":"");
-}
-function setBombTimer(text,f,{boom=false}={}){
-  const bt=$("bombTimer"); if(!bt) return;
-  bt.textContent=text||"";
-  bt.className="bomb-timer "+(boom?"crit":fuseStage(f))+(text?" show":"");
 }
 function fmtCountdown(s){ return s>=10 ? Math.ceil(s)+"s" : s.toFixed(1)+"s"; }
 function showArenaLabel(text,kind="pass",ms=1450){
@@ -259,7 +258,7 @@ function clearTurnVisuals({keepTimer=false}={}){
     lastFuseFrac=0;
     document.body.style.setProperty("--danger","0");
     const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.className="fuse-meter"; }
-    setBombTimer("",0);
+
     const face=$("bombFace"); if(face) face.textContent="😐";
   }
 }
@@ -384,7 +383,7 @@ function successPassFx(){
 function explosionFx(playerId){
   setTimerFill(0);
   setFuseGauge(1,{boom:true});
-  setBombTimer("💥",1,{boom:true});
+
   const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
   pulseClass($("bombWrap"),"explode-pop",720);
   showArenaLabel("BOOM!","boom",1500);
@@ -641,10 +640,14 @@ function renderPlayers(state){
 }
 function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
 function updateHUD(state){
+  const alive=state.players.filter(p=>p.alive).length;
   $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
-  const hr=$("headerRoundVal"); if(hr) hr.textContent=String(state.round);
-  $("hudAlive").textContent=state.players.filter(p=>p.alive).length;
+  $("hudAlive").textContent=alive;
   const w=$("hudWatchers"); if(w) w.textContent=String(state.spectatorCount||0);
+  // The old in-arena HUD row is hidden; these header pills are the live copy.
+  const set=(id,v)=>{ const el=$(id); if(el) el.textContent=String(v); };
+  set("headerRoundVal",state.round); set("headerTierVal",state.tier);
+  set("headerAliveVal",alive); set("headerWatchVal",state.spectatorCount||0);
   updateStreamBanner(state);
 }
 
@@ -665,7 +668,7 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   if(boss){ bb.classList.add("show"); AudioFX.play("boss_word",{vol:.4}); }
   const noRepeat = !!(chaos && String(chaos).includes("NO REPEAT"));
   $("repeatBtn").disabled = !myTurn || noRepeat;
-  $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this turn" : "🔁 Re-listen (1 left)";
+  $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this turn" : "🔁 Re-listen";
   updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
   animateBombPass(playerId);
@@ -718,14 +721,25 @@ $("submitBtn").addEventListener("click",submitAnswer);
 ["submitBtn","repeatBtn","dailyGoBtn","dailyRepeatBtn"].forEach(id=>{
   const el=$(id); if(el) el.addEventListener("pointerdown",e=>e.preventDefault());
 });
-$("answerInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitAnswer(); });
+function requestRelisten(){
+  if(!myTurn || IS_SPECTATOR || isEveryoneTurn || $("repeatBtn").disabled) return;
+  socket.emit("request_repeat");
+  // Re-listens are unlimited — this brief disable is only a debounce so a
+  // double-tap can't stack two utterances on top of each other.
+  const b=$("repeatBtn"); b.disabled=true;
+  clearTimeout(requestRelisten._h);
+  requestRelisten._h=setTimeout(()=>{ if(myTurn && !isEveryoneTurn) b.disabled=false; },800);
+}
+$("answerInput").addEventListener("keydown",e=>{
+  if(e.key!=="Enter") return;
+  // Enter with an empty box = "say it again"; Enter with text = submit.
+  if(!$("answerInput").value.trim() && myTurn && !isEveryoneTurn && typingOpen){ e.preventDefault(); requestRelisten(); return; }
+  submitAnswer();
+});
 $("answerInput").addEventListener("input",()=>{
   if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:$("answerInput").value.slice(0,24)});
 });
-$("repeatBtn").addEventListener("click",()=>{
-  socket.emit("request_repeat");
-  $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔁 Re-listen used";
-});
+$("repeatBtn").addEventListener("click",requestRelisten);
 
 /* ---- fuse / bomb pressure ---- */
 socket.on("fuse", ({frac,seconds,label,warn})=>{
@@ -738,7 +752,7 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     document.body.style.setProperty("--danger","1");
     setTimerFill(0);
     const fmBoom=$("fuseMeter"); if(fmBoom) setFuseGauge(1,{boom:true});
-    setBombTimer("💥",1,{boom:true});
+  
     return;
   }
   // Normal burn ticks only render while the server has this turn open
@@ -750,12 +764,9 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
   const remaining=1-f;
   setTimerFill(remaining);
-  setFuseGauge(f);
-  // Centralized countdown above the bomb: numeric when the room's timer mode is
-  // "visible", the server's status word when "mostly hidden", nothing when hidden.
-  if(seconds!=null) setBombTimer(fmtCountdown(Math.max(0,seconds)),f);
-  else if(label) setBombTimer(String(label).toUpperCase(),f);
-  else setBombTimer("",f);
+  // One chip under the bomb: countdown (visible mode) or the server's status
+  // word (mostly-hidden mode), color-coded by stage.
+  setFuseGauge(f,{ timer: seconds!=null ? fmtCountdown(Math.max(0,seconds)) : null, label });
   const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
   setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
@@ -1400,11 +1411,19 @@ function submitDailyWord(){
   }, 700);
 }
 $("dailyGoBtn").addEventListener("click",()=>submitDailyWord());
-$("dailyInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitDailyWord(); });
+$("dailyInput").addEventListener("keydown",e=>{
+  if(e.key!=="Enter") return;
+  if(!$("dailyInput").value.trim()){ e.preventDefault(); $("dailyRepeatBtn").click(); return; }
+  submitDailyWord();
+});
 $("dailyRepeatBtn").addEventListener("click",()=>{
-  if(!dailyState||dailyState.repeatsLeft<=0){ AudioFX.deny(); return toast("No repeats left for this word!"); }
+  if(!dailyState) return;
+  // Unlimited re-listens in the daily too — brief debounce so taps don't stack utterances.
+  const now=Date.now();
+  if($("dailyRepeatBtn")._lastAt && now-$("dailyRepeatBtn")._lastAt<800) return;
+  $("dailyRepeatBtn")._lastAt=now;
   AudioFX.play("word_repeat",{vol:.1,lp:3200});
-  dailyState.repeatsLeft--; speak(dailyState.words[dailyState.idx]);
+  speak(dailyState.words[dailyState.idx]);
 });
 socket.on("daily_result", res=>{
   dailyState=null; window.CURRENT_WORD=null; updateMusic();

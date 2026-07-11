@@ -19,7 +19,10 @@
   <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
   <div class="conn-flag" id="connFlag" title="Connection status">…</div>
   <div class="header-spacer"></div>
-  <div class="currency-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
+  <div class="currency-pill game-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
+  <div class="currency-pill game-pill tier" id="headerTier" aria-label="Current difficulty">🎯 <b id="headerTierVal">Easy</b></div>
+  <div class="currency-pill game-pill alive" id="headerAlive" aria-label="Players alive">❤️ <b id="headerAliveVal">0</b></div>
+  <div class="currency-pill game-pill watch" id="headerWatch" aria-label="Spectators watching">👀 <b id="headerWatchVal">0</b></div>
   <button class="currency-pill rank" id="headerRank" aria-label="Your leaderboard rank — open leaderboard">🏆 <b id="headerRankVal">—</b></button>
   <button class="currency-pill coins" id="headerCoins" aria-label="Your coins — open profile">🪙 <b id="headerCoinsVal">0</b></button>
   <button class="currency-pill lp" id="headerLp" aria-label="Your Leader Points — open profile">⭐ <b id="headerLpVal">0</b></button>
@@ -153,7 +156,6 @@
       <div class="bomb-center" id="bombCenter">
         <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
         <div class="typing-bubble" id="typingBubble" aria-live="polite"></div>
-        <div class="bomb-timer" id="bombTimer" aria-live="off"></div>
         <div class="bomb-wrap" id="bombWrap">
           <svg class="fuse-ring" id="fuseRing" viewBox="0 0 190 190" aria-hidden="true">
             <circle class="fuse-ring-bg" cx="95" cy="95" r="82"></circle>
@@ -233,7 +235,7 @@
       <input id="dailyInput" aria-label="Type the daily word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go">
       <button class="btn good" id="dailyGoBtn" type="button">GO</button>
     </div>
-    <div class="repeat-row"><button class="btn ghosty" id="dailyRepeatBtn" type="button">🔁 Repeat word</button></div>
+    <div class="repeat-row"><button class="btn ghosty action-btn" id="dailyRepeatBtn" type="button">🔁 Re-listen</button></div>
   </div>
   <div class="card" id="dailyResult" style="display:none"></div>
 </section>

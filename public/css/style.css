@@ -748,7 +748,7 @@ body.spectating .stream-banner.show{
 .screen{padding-top:68px}
 @media(max-width:720px){#screen-game{padding-top:62px}}
 .audio-control{top:62px}
-body:not(.scr-game) .audio-control{display:none}
+body:not(.scr-game):not(.scr-lobby) .audio-control{display:none}
 .page{max-width:720px}
 .page-head{margin-bottom:14px}
 .page-head h1{font-size:1.45rem;font-weight:1000}
@@ -1041,39 +1041,33 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
    Sits after the typography layer; wins the cascade.
    ============================================================ */
 
-/* ---- global nav header: Coins · LP · Round · Rank always visible ---- */
-.currency-pill.round{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
+/* ---- global nav header: Coins · LP · Rank, plus Round · Difficulty · Alive ·
+   Watching during a game (the old in-arena HUD row moved up here) ---- */
 .currency-pill.rank{color:var(--fuse);border-color:rgba(255,183,3,.45)}
-body:not(.scr-game) .currency-pill.round{display:none} /* round only means something mid-game */
+.currency-pill.game-pill{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
+.currency-pill.game-pill.tier{color:var(--fuse);border-color:rgba(255,183,3,.4)}
+.currency-pill.game-pill.alive{color:#ff8fab;border-color:rgba(255,77,109,.45)}
+.currency-pill.game-pill.watch{color:#9fe8ff;border-color:rgba(76,201,240,.45)}
+body:not(.scr-game) .currency-pill.game-pill{display:none} /* game stats only mean something mid-game */
+.hud{display:none !important} /* replaced by the header pills — frees vertical room for the arena */
+@media(max-width:720px){
+  /* mid-game on a phone, the game stats win the header space; coins/LP/rank
+     come back the moment the game screen closes */
+  body.scr-game .currency-pill.coins,
+  body.scr-game .currency-pill.lp,
+  body.scr-game .currency-pill.rank{display:none}
+  .currency-pill.game-pill{padding:4px 8px;font-size:.72rem;gap:3px}
+}
 @media(max-width:430px){
-  /* four pills don't fit a small phone header — keep coins + LP, game HUD still shows round */
-  .currency-pill.round,.currency-pill.rank{display:none}
+  body:not(.scr-game) .currency-pill.rank{display:none} /* coins+LP only on tiny headers */
+  .currency-pill.game-pill{padding:4px 6px;font-size:.68rem}
 }
 
-/* ---- centralized countdown: directly above the bomb ---- */
-.bomb-timer{
-  height:34px;                              /* fixed slot so the bomb never jumps */
-  display:flex;align-items:center;justify-content:center;
-  font-family:var(--font-display);
-  font-weight:800;
-  font-size:1.5rem;
-  letter-spacing:.02em;
-  font-variant-numeric:tabular-nums;
-  line-height:1;
-  color:#fff;
-  text-shadow:0 2px 0 rgba(0,0,0,.45),0 0 18px rgba(0,0,0,.6);
-  opacity:0;transition:opacity .15s,color .18s;
-  margin-bottom:2px;
-}
-.bomb-timer.show{opacity:1}
-.bomb-timer.ok{color:#d6ffe9}
-.bomb-timer.warm{color:var(--fuse)}
-.bomb-timer.low{color:#ff9457;text-shadow:0 2px 0 rgba(0,0,0,.45),0 0 20px rgba(255,123,46,.55)}
-.bomb-timer.crit{color:var(--hot);text-shadow:0 2px 0 rgba(0,0,0,.45),var(--glow-hot);animation:timerThrob .45s ease-in-out infinite alternate}
-@keyframes timerThrob{from{transform:scale(1)}to{transform:scale(1.12)}}
-@media(max-width:720px){.bomb-timer{height:28px;font-size:1.25rem}}
-body.kb-open .bomb-timer{height:22px;font-size:1.05rem;margin-bottom:0}
-@media(prefers-reduced-motion:reduce){.bomb-timer.crit{animation:none}}
+/* ---- more room for the bomb: the arena grows into the space the HUD freed.
+   Mobile keeps the dvh caps so the turn zone still fits above the keyboard fold. ---- */
+.arena{height:clamp(360px,55vw,510px)}
+@media(max-width:720px){.arena{height:min(385px,53dvh);min-height:310px}}
+@media(max-width:430px){.arena{height:min(355px,51dvh);min-height:296px}}
 
 /* ---- fuse status gauge: color-coded stage chip under the bomb ---- */
 .fuse-meter{

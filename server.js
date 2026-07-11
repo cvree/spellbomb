@@ -1092,9 +1092,11 @@ io.on("connection", socket => {
   });
 
   socket.on("request_repeat", () => {
+    // Re-listens are unlimited — if a player needs to hear it again, they hear it
+    // again. tooFast only stops button-mashing from spamming the lobby's audio.
+    if (tooFast("request_repeat", 700)) return;
     const room = rooms.get(roomCodeRef); const t = room && room.turn;
-    if (!t || t.playerId !== socket.id || t.repeatUsed || !t.started || t.chaos === "norepeat") return;
-    t.repeatUsed = true;
+    if (!t || t.playerId !== socket.id || !t.started || t.chaos === "norepeat") return;
     // Repeat is also lobby-wide so the group stays involved.
     io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
   });

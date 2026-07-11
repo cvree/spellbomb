@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#120d1d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>SpellBomb — play live with friends</title>
 <style>
 :root{
@@ -865,6 +869,48 @@ body:not(.scr-game) .audio-control{display:none}
   .page-head h1{font-size:1.25rem}
 }
 @media(prefers-reduced-motion:reduce){.frame-fire,.frame-rainbow,.bombskin-disco .bomb-body,.mini-bomb.bs-disco{animation:none !important}}
+
+/* ================= MOBILE REVAMP ================= */
+html{-webkit-text-size-adjust:100%}
+*{-webkit-tap-highlight-color:transparent}
+button,.btn,input,.seg button,.nav-item,.stepper button,.avatar-choice{touch-action:manipulation}
+@media(max-width:720px){
+  /* iOS zooms the whole page when focusing an input under 16px — never let that happen */
+  input,select,textarea{font-size:max(16px,1em)}
+  .btn{min-height:44px}
+  .stepper button,.seg button{min-height:38px}
+  /* notch / home-indicator safe areas */
+  .app-header{padding-top:env(safe-area-inset-top);height:calc(54px + env(safe-area-inset-top))}
+  .screen{padding-top:calc(68px + env(safe-area-inset-top));padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));padding-bottom:calc(30px + env(safe-area-inset-bottom))}
+  #screen-game{padding-top:calc(62px + env(safe-area-inset-top))}
+  .audio-control{top:calc(62px + env(safe-area-inset-top))}
+  .nav-sheet{padding-top:calc(14px + env(safe-area-inset-top))}
+}
+/* on-screen keyboard open: compact the game so the bomb, timer and input share the visible strip */
+body.kb-open .feed-shell,body.kb-open .ghost-bar,body.kb-open .hud,body.kb-open .stream-banner,body.kb-open .app-header,body.kb-open .audio-control,body.kb-open .chaos-banner{display:none !important}
+body.kb-open #screen-game{padding-top:6px;padding-bottom:6px}
+body.kb-open .arena{height:min(222px,32dvh);min-height:172px;margin-bottom:6px}
+body.kb-open .turn-zone{margin-bottom:0;padding:8px}
+body.kb-open .repeat-row{margin-top:5px}
+/* players who dropped and are inside the reconnect grace window */
+.pcard.dc,.lobby-item.dc{opacity:.45;filter:saturate(.35)}
+.pcard.dc .nm::after{content:" 📵"}
+.lobby-item .dc-tag{margin-left:auto;font-size:.66rem;font-weight:900;color:#ffb703;letter-spacing:.05em}
+/* answer bar: always-live input so the mobile keyboard never closes between turns */
+.answer-row .btn:not(.armed){opacity:.5}
+.answer-row input::placeholder{font-weight:700}
+/* blocking overlays: sound unlock + reconnecting */
+.block-overlay{position:fixed;inset:0;z-index:140;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:26px;background:rgba(10,5,20,.93);backdrop-filter:blur(7px)}
+.block-overlay.show{display:flex}
+.block-overlay .bo-ico{font-size:3.2rem}
+.block-overlay h2{font-size:1.32rem;font-weight:1000}
+.block-overlay p{color:var(--dim);font-weight:700;max-width:430px;font-size:.92rem;line-height:1.45}
+.block-overlay .btn{font-size:1.08rem;padding:16px 30px;min-height:54px}
+.block-overlay .spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(180,130,255,.25);border-top-color:var(--fuse);animation:boSpin .8s linear infinite}
+@keyframes boSpin{to{transform:rotate(360deg)}}
+/* voice-unavailable warning banner */
+.tts-warn{position:fixed;left:50%;transform:translateX(-50%);top:calc(60px + env(safe-area-inset-top));z-index:98;display:none;padding:9px 14px;border-radius:12px;background:#3a1220;border:1px solid rgba(255,77,109,.6);color:#ffc7d2;font-weight:800;font-size:.78rem;max-width:92vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.tts-warn.show{display:block}
 </style>
 </head>
 <body>
@@ -900,6 +946,19 @@ body:not(.scr-game) .audio-control{display:none}
 <div class="boom-flash" id="boomFlash"></div>
 <div class="fx-layer" id="fxLayer"></div>
 <div class="toast" id="toast"></div>
+<div class="block-overlay" id="soundGate">
+  <div class="bo-ico">🔊</div>
+  <h2>Tap to arm the sound</h2>
+  <p>SpellBomb speaks each word out loud. Phones need one tap before the browser is allowed to play audio — this is that tap.</p>
+  <button class="btn primary" id="soundGateBtn" type="button">🔊 Enable sound &amp; voice</button>
+  <button class="btn ghosty" id="soundGateSkip" type="button">Play muted (word lengths only)</button>
+</div>
+<div class="block-overlay" id="reconnectOverlay">
+  <div class="spin"></div>
+  <h2>Reconnecting…</h2>
+  <p>Getting you back into the game. Your seat, hearts and streak are safe for 75 seconds.</p>
+</div>
+<div class="tts-warn" id="ttsWarn">⚠️ Word voice isn't working on this device — check the silent switch &amp; volume. You'll only see word lengths until it does.</div>
 
 <!-- HOME -->
 <section class="screen active" id="screen-home">
@@ -1015,7 +1074,7 @@ body:not(.scr-game) .audio-control{display:none}
     <div class="turn-status" id="turnStatus">get ready…</div>
     <div class="word-hint" id="wordHint"></div>
     <div class="answer-row">
-      <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
+      <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" disabled>
       <button class="btn good" id="submitBtn" type="button" disabled>GO</button>
     </div>
     <div class="repeat-row"><button class="btn ghosty" id="repeatBtn" type="button">🔁 Repeat word</button></div>
@@ -1068,7 +1127,7 @@ body:not(.scr-game) .audio-control{display:none}
     <div class="daily-dots" id="dailyDots"></div>
     <div class="daily-word-hint" id="dailyWordHint"></div>
     <div class="answer-row">
-      <input id="dailyInput" aria-label="Type the daily word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <input id="dailyInput" aria-label="Type the daily word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go">
       <button class="btn good" id="dailyGoBtn" type="button">GO</button>
     </div>
     <div class="repeat-row"><button class="btn ghosty" id="dailyRepeatBtn" type="button">🔁 Repeat word</button></div>
@@ -1321,13 +1380,37 @@ document.addEventListener("keydown",e=>{
   if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
   navOpen(!$("navSheet").classList.contains("open"));
 });
+let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
+function pickEnglishVoice(){
+  try{
+    const vs=speechSynthesis.getVoices()||[];
+    return vs.find(v=>/^en[-_]/i.test(v.lang)&&v.default) || vs.find(v=>/^en[-_]/i.test(v.lang)) || null;
+  }catch(e){ return null; }
+}
+if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{ speechSynthesis.getVoices(); };
+function showTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.add("show"); }
+function hideTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.remove("show"); }
 function speak(word,{volume=1,robot=false}={}){
-  if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis) return;
+  if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
   const u=new SpeechSynthesisUtterance(word);
+  // Phones default to the DEVICE language voice — a Spanish-locale phone would read
+  // English words with Spanish pronunciation. Pin an English voice explicitly.
+  const v=pickEnglishVoice(); if(v) u.voice=v;
+  u.lang=(v&&v.lang)||"en-US";
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*(window.VOICE_VOLUME??1.15))); u.pitch = robot?0.1:1;
+  u.onstart=()=>{ TTS_OK=true; hideTtsWarn(); };
   setTimeout(()=>speechSynthesis.speak(u), 240);
+  // Watchdog: if nothing is audibly speaking shortly after, the voice engine is
+  // blocked/broken on this device — tell the player instead of letting them lose
+  // hearts wondering why the bomb is silent.
+  clearTimeout(speak._watch);
+  speak._watch=setTimeout(()=>{
+    try{
+      if(TTS_OK!==true && !speechSynthesis.speaking && CURRENT_SCREEN==="game"){ TTS_OK=false; showTtsWarn(); }
+    }catch(e){}
+  }, 1700);
 }
 function burstFX(n=10,ems=["✨","⭐","💥","🎉","🔥"],target=null){
   const layer=$("fxLayer"), b=target||$("bombWrap"), r=b.getBoundingClientRect();
@@ -1538,8 +1621,36 @@ const socket = io();
 let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
 let deadline=null, isEveryoneTurn=false, myTurn=false;
 
-socket.on("connect", ()=>{ $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); sendProfileHello(); });
-socket.on("disconnect", ()=>{ $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad"); });
+socket.on("connect", ()=>{
+  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad");
+  sendProfileHello();
+  // If we hold a seat in a room (page reload, iOS tab refresh, network blip →
+  // socket.io reconnect), reclaim it automatically.
+  const savedRoom=sessionStorage.getItem("spellbomb_room");
+  if(savedRoom) socket.emit("rejoin_room",{code:savedRoom,pid:PID});
+});
+socket.on("disconnect", ()=>{
+  $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad");
+  // Show the reconnect overlay only if we actually have a seat to go back to,
+  // and only after a beat so sub-second blips never flash it.
+  clearTimeout(window._reconnShowT);
+  if(sessionStorage.getItem("spellbomb_room")){
+    window._reconnShowT=setTimeout(()=>{
+      if(!socket.connected && sessionStorage.getItem("spellbomb_room")) $("reconnectOverlay").classList.add("show");
+    },1200);
+  }
+});
+socket.on("rejoin_failed", ()=>{
+  // Seat expired (grace window over) or the room is gone — stop trying.
+  sessionStorage.removeItem("spellbomb_room");
+  clearTimeout(window._reconnShowT);
+  const ov=$("reconnectOverlay");
+  if(ov.classList.contains("show")){
+    ov.classList.remove("show");
+    toast("Couldn't get you back in — the room moved on. Join again with the code.");
+    showScreen("home");
+  }
+});
 socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
 
 /* ---- home ---- */
@@ -1568,18 +1679,21 @@ renderAvatarPicker();
 const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
 $("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name",$("nameInput").value.trim()));
 $("createBtn").addEventListener("click",()=>{
-  AudioFX.ensure();
+  unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID});
 });
 $("joinBtn").addEventListener("click",()=>{
-  AudioFX.ensure();
+  unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID});
 });
-socket.on("joined", ({code,you,spectator,host})=>{
+socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
+  clearTimeout(window._reconnShowT); $("reconnectOverlay").classList.remove("show");
+  if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
+  if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
   AudioFX.play(host?"room_create":"room_join",{vol:.7});
   const link=`${location.origin}${location.pathname}?room=${code}`;
   $("shareLink").value=link;
@@ -1591,7 +1705,7 @@ $("copyBtn").addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
   navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
 });
-$("backHomeBtn").addEventListener("click",()=>location.reload());
+$("backHomeBtn").addEventListener("click",()=>{ sessionStorage.removeItem("spellbomb_room"); location.reload(); });
 
 /* ---- lobby / settings ---- */
 const SETTING_DEFS = [
@@ -1633,9 +1747,10 @@ socket.on("room_update", state=>{
   $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
   $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+    <div class="lobby-item ${p.connected===false?"dc":""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
-      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
+      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
+      ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}</div>`).join("");
   applyHolderCosmetics(state);
   updateReturnChip();
   updateMusic();
@@ -1711,7 +1826,7 @@ $("feedToggle")?.addEventListener("click",()=>{
 function renderPlayers(state){
   const holder=state.holder;
   $("playerCards").innerHTML=state.players.map(p=>`
-    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""}" id="pc-${p.id}" data-player="${p.id}">
+    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""} ${p.connected===false?"dc":""}" id="pc-${p.id}" data-player="${p.id}">
       <div class="avatar ${frameClass(p.frame)}" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
       <div class="nm">${escapeHtml(p.name)}</div>
       <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
@@ -1738,7 +1853,7 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
   setTurnZoneActive(myTurn);
   setTurnCard({name: myTurn ? "YOU" : name, meta: boss ? `👑 BOSS · ${wordLength} letters` : `${tier} · ${wordLength} letters`, you:myTurn});
-  $("answerInput").value=""; $("answerInput").disabled=true; $("submitBtn").disabled=true;
+  $("answerInput").value=""; typingOpen=false; updateAnswerUI();
   $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
   const bb=$("bossBanner");
   bb.classList.remove("show"); void bb.offsetWidth;
@@ -1764,10 +1879,10 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
     setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn});
   }
   setTurnZoneActive(myTurn);
-  $("answerInput").disabled = !myTurn; $("submitBtn").disabled = !myTurn;
-  if(myTurn) $("answerInput").focus();
+  typingOpen=true; updateAnswerUI();
+  if(myTurn||isEveryoneTurn) focusAnswer();
 });
-socket.on("typing_close", ()=>{ $("answerInput").disabled=true; $("submitBtn").disabled=true; deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
+socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
   setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
@@ -1783,14 +1898,21 @@ socket.on("typing_preview", ({playerId,name,text})=>{
 });
 
 function submitAnswer(){
+  if(!typingOpen || (!myTurn && !isEveryoneTurn) || IS_SPECTATOR) return;
   const v=$("answerInput").value.trim(); if(!v) return;
   socket.emit("typing_preview",{text:""});
   clearTypingBubble();
   socket.emit("submit_answer",{text:v});
   turnTimerActive=false;
-  $("answerInput").disabled=true; $("submitBtn").disabled=true;
+  typingOpen=false; $("answerInput").value=""; updateAnswerUI();
+  // deliberately NOT blurring — the keyboard stays open for the next turn
 }
 $("submitBtn").addEventListener("click",submitAnswer);
+// Tapping GO / Repeat must never steal focus from the input — that would close
+// the mobile keyboard mid-game. pointerdown preventDefault keeps focus put.
+["submitBtn","repeatBtn","dailyGoBtn","dailyRepeatBtn"].forEach(id=>{
+  const el=$(id); if(el) el.addEventListener("pointerdown",e=>e.preventDefault());
+});
 $("answerInput").addEventListener("keydown",e=>{ if(e.key==="Enter") submitAnswer(); });
 $("answerInput").addEventListener("input",()=>{
   if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:$("answerInput").value.slice(0,24)});
@@ -2554,8 +2676,105 @@ function loadWords(){
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
 })();
 
+/* ================= MOBILE RUNTIME ================= */
+/* --- always-live answer bar --- */
+let typingOpen=false;
+function myAliveInRoom(){ return !!(ROOM && ROOM.players && ROOM.players.some(p=>p.id===ME && p.alive)); }
+function updateAnswerUI(){
+  const inp=$("answerInput"), btn=$("submitBtn"); if(!inp||!btn) return;
+  const dead = ROOM && ROOM.running && !myAliveInRoom() && !IS_SPECTATOR;
+  const can = typingOpen && (myTurn || isEveryoneTurn) && !IS_SPECTATOR && !dead;
+  inp.placeholder = IS_SPECTATOR ? "spectating — watch the chaos" : dead ? "you're a ghost 👻" : can ? "type the word…" : "wait for your turn…";
+  btn.classList.toggle("armed", can);
+  // Inputs stay ENABLED for players so the phone keyboard never closes between
+  // turns; submits are gated in submitAnswer() instead.
+  const lock = !!IS_SPECTATOR || !!dead;
+  inp.disabled = lock; btn.disabled = lock;
+}
+function focusAnswer(){
+  const inp=$("answerInput"); if(!inp||inp.disabled) return;
+  try{ inp.focus({preventScroll:true}); }catch(e){ try{ inp.focus(); }catch(_){} }
+  setTimeout(()=>{
+    if(document.activeElement===inp){ try{ inp.scrollIntoView({block:"center",behavior:"smooth"}); }catch(e){} }
+    else if(myTurn){ inp.placeholder="👆 tap here to type!"; }
+  },90);
+}
+
+/* --- audio + voice unlock gate (mobile browsers require one gesture) --- */
+let AUDIO_UNLOCKED=false;
+function unlockAudio(){
+  AudioFX.ensure(); AUDIO_UNLOCKED=true;
+  try{
+    if(window.speechSynthesis){
+      // A silent utterance inside the gesture unlocks TTS for the whole session on iOS.
+      const u=new SpeechSynthesisUtterance(" "); u.volume=0; speechSynthesis.speak(u);
+      speechSynthesis.getVoices();
+    }
+  }catch(e){}
+  $("soundGate").classList.remove("show");
+}
+$("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); });
+$("soundGateSkip").addEventListener("click",()=>{ AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show"); showTtsWarn(); });
+function maybeShowSoundGate(){
+  if(CURRENT_SCREEN==="game" && !AUDIO_UNLOCKED && !MUTED && !IS_SPECTATOR) $("soundGate").classList.add("show");
+}
+
+/* --- screen wake lock: a sleeping screen is a dropped socket --- */
+let wakeLock=null;
+async function keepAwake(){
+  try{
+    if(navigator.wakeLock && document.visibilityState==="visible" && CURRENT_SCREEN==="game"){
+      wakeLock=await navigator.wakeLock.request("screen");
+    }
+  }catch(e){}
+}
+function releaseWake(){ try{ if(wakeLock){ wakeLock.release(); wakeLock=null; } }catch(e){} }
+
+/* --- hook screen changes: gate + wake lock --- */
+const _showScreenMobile=showScreen;
+showScreen=function(name){
+  _showScreenMobile(name);
+  if(name==="game"){ maybeShowSoundGate(); keepAwake(); }
+  else { releaseWake(); document.body.classList.remove("kb-open"); }
+};
+
+/* --- returning from background: resume audio, wake lock, and let socket.io reconnect --- */
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible") return;
+  if(AUDIO_UNLOCKED) AudioFX.ensure();     // resumes a suspended AudioContext
+  keepAwake();                              // wake locks auto-release on hide — re-request
+  if(!socket.connected) socket.connect();   // nudge an immediate reconnect attempt
+});
+
+/* --- on-screen keyboard detection: compact the arena so bomb + input fit together ---
+   Hybrid detector: "a text input is focused on a touch device" (works everywhere,
+   including Android where interactive-widget resizes window.innerHeight too) crossed
+   with visualViewport shrinkage (catches iOS's hide-keyboard button, which hides the
+   keyboard WITHOUT blurring the input). */
+(function(){
+  if(!(window.matchMedia && matchMedia("(pointer:coarse)").matches)) return; // touch devices only
+  const vv=window.visualViewport;
+  let maxH=vv?vv.height:window.innerHeight, focused=false;
+  const isTextInput=el=>el && el.tagName==="INPUT" && !el.readOnly && el.type!=="range";
+  function refresh(){
+    if(vv) maxH=Math.max(maxH,vv.height);
+    const shrunk = vv ? (maxH - vv.height) > 130 : true; // no visualViewport API → trust focus alone
+    const want = CURRENT_SCREEN==="game" && focused && shrunk;
+    if(want!==document.body.classList.contains("kb-open")){
+      document.body.classList.toggle("kb-open",want);
+      requestAnimationFrame(()=>arrangeArena(ROOM));
+      if(want) setTimeout(()=>{ try{ $("answerInput").scrollIntoView({block:"center"}); }catch(e){} },60);
+    }
+  }
+  document.addEventListener("focusin",e=>{ if(isTextInput(e.target)){ focused=true; setTimeout(refresh,250); } });
+  document.addEventListener("focusout",e=>{ if(isTextInput(e.target)){ focused=false; setTimeout(refresh,100); } });
+  if(vv){ vv.addEventListener("resize",refresh); vv.addEventListener("scroll",refresh); }
+  window.addEventListener("orientationchange",()=>{ maxH=0; setTimeout(refresh,350); });
+})();
+
 CURRENT_SCREEN="home";
 onScreenShown("home");
+updateAnswerUI();
 if(window.speechSynthesis) speechSynthesis.getVoices();
 </script>
 </body>

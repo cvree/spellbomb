@@ -501,6 +501,7 @@ function pub(room) {
     settings: room.settings, round: room.round, tier: TIERS[room.tier],
     holder: room.holder, players: room.players.map(p => ({
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
+      connected: p.connected !== false,
       frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic"
     })),
     spectatorCount: room.spectators.length,
@@ -520,14 +521,21 @@ function clearTypingPreview(room) {
   io.to(room.code).emit("typing_preview", { playerId: null, name: "", text: "" });
 }
 function alivePlayers(room) { return room.players.filter(p => p.alive); }
+/* Reconnect-aware pools: a player whose socket dropped keeps their seat for a
+   grace window (see the disconnect handler). Turn selection prefers players
+   who are actually connected so the bomb never sits in a locked phone's hands. */
+function connectedAlive(room) { return room.players.filter(p => p.alive && p.connected !== false); }
 function nextAlive(room, fromId) {
   const ids = room.players.map(p => p.id);
   const from = ids.indexOf(fromId);
+  let fallback = null;
   for (let s = 1; s <= ids.length; s++) {
     const p = room.players[(from + s) % ids.length];
-    if (p.alive) return p.id;
+    if (!p.alive) continue;
+    if (p.connected !== false) return p.id;
+    if (!fallback) fallback = p.id;
   }
-  return fromId;
+  return fallback || fromId;
 }
 function playerById(room, id) { return room.players.find(p => p.id === id); }
 
@@ -711,8 +719,19 @@ function punishMistake(room, exploded = false) {
    ===================================================================== */
 function startTurn(room, playerId, turnMsOverride) {
   if (!room.running) return;
-  const p = playerById(room, playerId);
-  if (!p || !p.alive) return;
+  let p = playerById(room, playerId);
+  if (!p || !p.alive || p.connected === false) {
+    // Intended holder is gone or mid-reconnect — hand the bomb to someone present.
+    const pool = connectedAlive(room);
+    if (!pool.length) {
+      room.turn = null; room.resumePending = true;
+      sys(room, "⏸️ Everyone lost connection — the bomb is waiting for someone to return…", "bad");
+      broadcastRoom(room);
+      return;
+    }
+    p = pool.includes(p) ? p : rand(pool);
+    playerId = p.id;
+  }
   room.holder = playerId;
   // Boss Word check — a rare hype reward for a hot lobby, never a random ambush.
   let boss = false;
@@ -840,7 +859,8 @@ function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.co
 /* pick who the bomb goes to next, per turn style (Passed Bomb / Hot Seat) */
 function pickNextHolder(room) {
   if (room.settings.turnStyle === "hotseat") {
-    const alive = alivePlayers(room);
+    const conn = connectedAlive(room);
+    const alive = conn.length ? conn : alivePlayers(room);
     const pool = alive.length > 1 ? alive.filter(p => p.id !== room.holder) : alive;
     const next = rand(pool).id;
     sys(room, `🎲 The bomb spins… and picks ${playerById(room, next).name}!`, "boom");
@@ -902,7 +922,8 @@ function explodeBomb(room, message) {
   room.roundPasses = 0;                          // fresh round: timer pressure resets to base
   sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
   const alive = alivePlayers(room);
-  const nextP = rand(alive);
+  const pool = connectedAlive(room);
+  const nextP = rand(pool.length ? pool : alive);
   sys(room, `💣 Round ${room.round}! The bomb lands on ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
   setTimeout(() => startTurn(room, nextP.id), 1200);
@@ -931,6 +952,12 @@ function gameOver(room) {
    ===================================================================== */
 function startEveryoneRound(room) {
   if (!room.running) return;
+  if (!connectedAlive(room).length) {
+    room.es = null; room.resumePending = true;
+    sys(room, "⏸️ Everyone lost connection — waiting for someone to return…", "bad");
+    broadcastRoom(room);
+    return;
+  }
   clearTypingPreview(room);
   const chaos = maybeChaos(room);
   const word = pickWords(room, 1)[0];
@@ -954,7 +981,7 @@ function resolveEveryoneRound(room) {
   if (!room.es || !room.running) return;
   const { word } = room.es;
   const results = [];
-  alivePlayers(room).forEach(p => {
+  alivePlayers(room).filter(p => p.connected !== false).forEach(p => {
     const guess = room.es.answers.get(p.id);
     const correct = guess === word.toLowerCase();
     results.push({ name: p.name, guess: guess || "(no answer)", correct });
@@ -993,6 +1020,24 @@ function startTicker(room) {
 }
 function stopTicker(room) { if (room.tickHandle) clearInterval(room.tickHandle); room.tickHandle = null; }
 
+/* Final removal after the reconnect grace window expires (or for players
+   with no rejoin identity). Mirrors the old immediate-removal behavior. */
+function removePlayerNow(room, p) {
+  clearTimeout(p.dcTimer); p.dcTimer = null;
+  const idx = room.players.indexOf(p);
+  if (idx === -1) return;
+  room.players.splice(idx, 1);
+  sys(room, `👋 ${p.name} left.`);
+  if (room.hostId === p.id) {
+    const next = room.players.find(pl => pl.connected !== false) || room.players[0];
+    room.hostId = next ? next.id : null;
+  }
+  if (room.players.length === 0) { stopTicker(room); clearTimeout(room.lobbyTimer); rooms.delete(room.code); return; }
+  if (room.running && room.turn && room.turn.playerId === p.id) passBomb(room);
+  if (room.running && p.alive && alivePlayers(room).length <= 1) { broadcastRoom(room); gameOver(room); return; }
+  broadcastRoom(room);
+}
+
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 /* =====================================================================
@@ -1018,6 +1063,11 @@ io.on("connection", socket => {
   socket.on("join_room", ({ code, name, avatar, pid }) => {
     const room = rooms.get((code || "").toUpperCase());
     if (!room) return socket.emit("error_msg", "Room not found. Check the code and try again.");
+    // Same person coming back (page reload, new tab, iOS re-opened the site)?
+    // Resume their held seat instead of rejecting them or making them spectate.
+    if (pid && room.players.some(pl => pl.profileId === pid && pl.connected === false)) {
+      return resumeSeat(socket, room, pid);
+    }
     if (room.running) return joinSpectator(socket, room, name);   // late arrivals watch live instead of bouncing
     if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
     if (room.players.some(p => p.name.toLowerCase() === (name || "").trim().toLowerCase()))
@@ -1029,6 +1079,7 @@ io.on("connection", socket => {
     roomCodeRef = room.code; socket.join(room.code);
     const prof = getProfile(pid, name, avatar);
     const player = { id: socket.id, name: (name || "Player").trim().slice(0, 12) || "Player",
+      connected: true, dcTimer: null,
       avatar: allowedAvatar(prof, avatar),
       color: COLORS[room.players.length % COLORS.length], hearts: room.settings.hearts,
       alive: true, ghost: false, streak: 0, best: 0,
@@ -1051,6 +1102,49 @@ io.on("connection", socket => {
     socket.emit("joined", { code: room.code, you: socket.id, spectator: true });
     broadcastRoom(room);
     sys(room, `👀 ${spec.name} is watching.`);
+  }
+
+  /* ---------------- reconnect: resume a held seat ---------------- */
+  socket.on("rejoin_room", ({ code, pid } = {}) => {
+    const room = rooms.get((code || "").toUpperCase());
+    if (!room || !pid) return socket.emit("rejoin_failed");
+    if (!room.players.some(pl => pl.profileId === pid && pl.connected === false)) return socket.emit("rejoin_failed");
+    resumeSeat(socket, room, pid);
+  });
+
+  function resumeSeat(socket, room, pid) {
+    const p = room.players.find(pl => pl.profileId === pid && pl.connected === false);
+    if (!p) return socket.emit("rejoin_failed");
+    clearTimeout(p.dcTimer); p.dcTimer = null;
+    const oldId = p.id;
+    p.id = socket.id; p.connected = true;
+    // Re-point every reference that used the old socket id.
+    if (room.hostId === oldId) room.hostId = socket.id;
+    if (room.holder === oldId) room.holder = socket.id;
+    room.eliminationOrder = room.eliminationOrder.map(id => (id === oldId ? socket.id : id));
+    if (room.es && room.es.answers.has(oldId)) { room.es.answers.set(socket.id, room.es.answers.get(oldId)); room.es.answers.delete(oldId); }
+    roomCodeRef = room.code; socket.join(room.code);
+    socket.emit("joined", { code: room.code, you: socket.id, host: room.hostId === socket.id, rejoined: true });
+    sys(room, `🔌 ${p.name} reconnected.`);
+    broadcastRoom(room);
+    // Catch the rejoiner up on a live turn so their screen isn't blank.
+    if (room.running && room.turn) {
+      const t = room.turn;
+      const hp = playerById(room, t.playerId);
+      socket.emit("turn_start", {
+        playerId: t.playerId, name: hp ? hp.name : "?",
+        wordLength: (t.words[t.wordIdx] || "").length,
+        tier: TIERS[room.tier], round: room.round,
+        chaos: null, turnTime: t.totalMs / 1000, boss: !!t.boss, resync: true
+      });
+      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+    }
+    // If the whole lobby had dropped and the game paused, this player restarts it.
+    if (room.running && room.resumePending) {
+      room.resumePending = false;
+      if (room.settings.turnStyle === "everyone") setTimeout(() => startEveryoneRound(room), 900);
+      else setTimeout(() => startTurn(room, p.id), 900);
+    }
   }
 
   socket.on("update_settings", settings => {
@@ -1077,7 +1171,8 @@ io.on("connection", socket => {
       broadcastRoom(room);
       setTimeout(() => startEveryoneRound(room), 900);
     } else {
-      const first = rand(alivePlayers(room)).id;
+      const firstPool = connectedAlive(room);
+      const first = rand(firstPool.length ? firstPool : alivePlayers(room)).id;
       if (room.settings.turnStyle === "hotseat") sys(room, "🎲 HOT SEAT — the bomb picks a random victim every time.", "boom");
       sys(room, `💣 Round 1! The bomb lands on ${playerById(room, first).name}…`, "boom");
       broadcastRoom(room);
@@ -1316,14 +1411,26 @@ io.on("connection", socket => {
       broadcastRoom(room);
       return;
     }
-    const idx = room.players.findIndex(p => p.id === socket.id);
-    if (idx === -1) return;
-    const [left] = room.players.splice(idx, 1);
-    sys(room, `👋 ${left.name} left.`);
-    if (room.hostId === socket.id) room.hostId = room.players[0] ? room.players[0].id : null;
-    if (room.players.length === 0) { stopTicker(room); clearTimeout(room.lobbyTimer); rooms.delete(room.code); return; }
+    const p = room.players.find(pl => pl.id === socket.id);
+    if (!p) return;
+    // No rejoin identity → old behavior: remove immediately.
+    if (!p.profileId) { removePlayerNow(room, p); return; }
+    // MOBILE GRACE: locked screens, backgrounded tabs, and network blips all
+    // drop the socket. Hold the seat and let the same profile reclaim it.
+    p.connected = false;
+    sys(room, `📵 ${p.name} lost connection — holding their seat…`);
+    if (room.hostId === socket.id) {
+      const other = room.players.find(pl => pl.connected !== false);
+      if (other) room.hostId = other.id;   // lobby stays controllable while they're away
+    }
     if (room.running && room.turn && room.turn.playerId === socket.id) passBomb(room);
     broadcastRoom(room);
+    clearTimeout(p.dcTimer);
+    p.dcTimer = setTimeout(() => {
+      const r = rooms.get(room.code);
+      if (!r || p.connected) return;
+      removePlayerNow(r, p);
+    }, room.running ? 75000 : 30000);
   });
 });
 

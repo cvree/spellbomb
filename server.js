@@ -1176,6 +1176,22 @@ io.on("connection", socket => {
     socket.emit("profile_update", { profile: publicProfile(prof) });
   });
 
+  /* global-leaderboard rank for the header pill: full ranking (not just top 50),
+     computed on demand and rate-limited per socket */
+  socket.on("my_rank_get", () => {
+    if (tooFast("my_rank_get", 1500)) return;
+    const me = myPid ? profiles.get(myPid) : null;
+    if (!me || !((me.lp || 0) > 0)) return socket.emit("my_rank", { rank: 0 });
+    let rank = 1;
+    for (const p of profiles.values()) {
+      if (p.id === me.id) continue;
+      if ((p.lp || 0) > (me.lp || 0) ||
+        ((p.lp || 0) === (me.lp || 0) && ((p.wins || 0) > (me.wins || 0) ||
+          ((p.wins || 0) === (me.wins || 0) && (p.totalCorrect || 0) > (me.totalCorrect || 0))))) rank++;
+    }
+    socket.emit("my_rank", { rank });
+  });
+
   socket.on("leaderboard_get", () => {
     if (tooFast("leaderboard_get", 800)) return;
     const rows = [...profiles.values()]

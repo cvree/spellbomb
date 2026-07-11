@@ -225,6 +225,21 @@ function setTimerFill(ratio){
   }
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
+/* fuse status gauge: one shared stage scale for the timer, meter and ring */
+function fuseStage(f){ return f>=.88?"crit":f>=.7?"low":f>=.5?"warm":"ok"; }
+const FUSE_STAGE_TEXT={ok:"FUSE · STABLE",warm:"FUSE · WARM",low:"FUSE · LOW",crit:"FUSE · CRITICAL"};
+function setFuseGauge(f,{boom=false}={}){
+  const fm=$("fuseMeter"); if(!fm) return;
+  const st=boom?"crit":fuseStage(f);
+  fm.textContent=boom?"FUSE · BOOM":FUSE_STAGE_TEXT[st];
+  fm.className="fuse-meter fg-"+st+(st==="low"||st==="crit"?" hot":"");
+}
+function setBombTimer(text,f,{boom=false}={}){
+  const bt=$("bombTimer"); if(!bt) return;
+  bt.textContent=text||"";
+  bt.className="bomb-timer "+(boom?"crit":fuseStage(f))+(text?" show":"");
+}
+function fmtCountdown(s){ return s>=10 ? Math.ceil(s)+"s" : s.toFixed(1)+"s"; }
 function showArenaLabel(text,kind="pass",ms=1450){
   const el=$("arenaLabel"); if(!el) return;
   el.textContent=text; el.className="arena-label show "+kind;
@@ -243,7 +258,8 @@ function clearTurnVisuals({keepTimer=false}={}){
     setTimerFill(1);
     lastFuseFrac=0;
     document.body.style.setProperty("--danger","0");
-    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.classList.remove("hot"); }
+    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.className="fuse-meter"; }
+    setBombTimer("",0);
     const face=$("bombFace"); if(face) face.textContent="😐";
   }
 }
@@ -367,7 +383,8 @@ function successPassFx(){
 }
 function explosionFx(playerId){
   setTimerFill(0);
-  const fm=$("fuseMeter"); if(fm){ fm.textContent="fuse: BOOM"; fm.classList.add("hot"); }
+  setFuseGauge(1,{boom:true});
+  setBombTimer("💥",1,{boom:true});
   const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
   pulseClass($("bombWrap"),"explode-pop",720);
   showArenaLabel("BOOM!","boom",1500);
@@ -578,8 +595,24 @@ function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLe
 }
 
 /* ---- feed ---- */
+const FEED_BADGES={good:"PASS",bad:"BOOM",boom:"BOOM",ghost:"GHOST","":"PLAY"};
+function feedBadgeFor(text,cls){
+  // Refine the generic buckets so the badge parses at a glance:
+  // server sends cls ∈ good/bad/boom/ghost/"" — split "bad" into MISS vs BOOM by content.
+  if(cls==="good") return /clutch/i.test(text)?"CLUTCH":"PASS";
+  if(cls==="boom") return "BOOM";
+  if(cls==="bad") return /💥|boom|explod|out of time|misspell/i.test(text)?"BOOM":"MISS";
+  if(cls==="ghost") return "GHOST";
+  if(/joined|welcome/i.test(text)) return "JOIN";
+  if(/left|disconnect/i.test(text)) return "LEFT";
+  if(/round/i.test(text)) return "ROUND";
+  return "PLAY";
+}
 function feed(text,cls){
-  const d=document.createElement("div"); d.className="msg "+(cls||""); d.textContent=text;
+  const d=document.createElement("div"); d.className="msg "+(cls||"");
+  const b=document.createElement("span"); b.className="feed-badge fb-"+(cls||"info"); b.textContent=feedBadgeFor(text,cls);
+  const t=document.createElement("span"); t.className="msg-text"; t.textContent=text;
+  d.append(b,t);
   const f=$("feed"), shell=$("feedShell"); if(!f) return;
   f.prepend(d); while(f.children.length>6) f.removeChild(f.lastChild);
   setFeedCount();
@@ -609,6 +642,7 @@ function renderPlayers(state){
 function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
 function updateHUD(state){
   $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
+  const hr=$("headerRoundVal"); if(hr) hr.textContent=String(state.round);
   $("hudAlive").textContent=state.players.filter(p=>p.alive).length;
   const w=$("hudWatchers"); if(w) w.textContent=String(state.spectatorCount||0);
   updateStreamBanner(state);
@@ -631,7 +665,7 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   if(boss){ bb.classList.add("show"); AudioFX.play("boss_word",{vol:.4}); }
   const noRepeat = !!(chaos && String(chaos).includes("NO REPEAT"));
   $("repeatBtn").disabled = !myTurn || noRepeat;
-  $("repeatBtn").textContent = noRepeat ? "🔇 No repeats this turn" : "🔁 Repeat word (1 left)";
+  $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this turn" : "🔁 Re-listen (1 left)";
   updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
   animateBombPass(playerId);
@@ -644,7 +678,7 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
   if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
     $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
-    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Repeats off in this mode"; clearTypingBubble(); }
+    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble(); }
   else {
     $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
     setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn});
@@ -690,7 +724,7 @@ $("answerInput").addEventListener("input",()=>{
 });
 $("repeatBtn").addEventListener("click",()=>{
   socket.emit("request_repeat");
-  $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔁 Repeat used";
+  $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔁 Re-listen used";
 });
 
 /* ---- fuse / bomb pressure ---- */
@@ -703,7 +737,8 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     lastFuseFrac=1;
     document.body.style.setProperty("--danger","1");
     setTimerFill(0);
-    const fmBoom=$("fuseMeter"); if(fmBoom){ fmBoom.textContent="fuse: BOOM"; fmBoom.classList.add("hot"); }
+    const fmBoom=$("fuseMeter"); if(fmBoom) setFuseGauge(1,{boom:true});
+    setBombTimer("💥",1,{boom:true});
     return;
   }
   // Normal burn ticks only render while the server has this turn open
@@ -715,10 +750,12 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
   const remaining=1-f;
   setTimerFill(remaining);
-  const fm=$("fuseMeter");
-  if(seconds!=null){ fm.textContent=`fuse: ${seconds.toFixed(1)}s`; fm.classList.toggle("hot",f>.7); }
-  else if(label){ fm.textContent=`fuse: ${label}`; fm.classList.toggle("hot",f>.7); }
-  else fm.textContent=f>.7 ? "fuse: LOW" : "";
+  setFuseGauge(f);
+  // Centralized countdown above the bomb: numeric when the room's timer mode is
+  // "visible", the server's status word when "mostly hidden", nothing when hidden.
+  if(seconds!=null) setBombTimer(fmtCountdown(Math.max(0,seconds)),f);
+  else if(label) setBombTimer(String(label).toUpperCase(),f);
+  else setBombTimer("",f);
   const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
   setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
@@ -910,6 +947,20 @@ function renderHeader(){
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
 }
 function bumpPill(el){ el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+/* global leaderboard rank pill — refreshed when profile data changes, throttled */
+function requestRank(){
+  const now=Date.now();
+  if(requestRank._at && now-requestRank._at<2000) return;
+  requestRank._at=now;
+  socket.emit("my_rank_get");
+}
+socket.on("my_rank",({rank})=>{
+  const el=$("headerRankVal"); if(!el) return;
+  const prev=el.textContent;
+  el.textContent = rank>0 ? "#"+rank : "—";
+  if(prev!==el.textContent && prev!=="—") bumpPill($("headerRank"));
+});
+$("headerRank")?.addEventListener("click",()=>showScreen("leaderboard"));
 function coinFly(anchor, text){
   const r=anchor.getBoundingClientRect(), s=document.createElement("div");
   s.className="coin-fly"; s.textContent=text;
@@ -1086,12 +1137,12 @@ socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
-  renderHeader(); renderAvatarPicker(); updateDailyDot();
+  renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
 });
-socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker();
+socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); }

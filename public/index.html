@@ -19,6 +19,8 @@
   <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
   <div class="conn-flag" id="connFlag" title="Connection status">…</div>
   <div class="header-spacer"></div>
+  <div class="currency-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
+  <button class="currency-pill rank" id="headerRank" aria-label="Your leaderboard rank — open leaderboard">🏆 <b id="headerRankVal">—</b></button>
   <button class="currency-pill coins" id="headerCoins" aria-label="Your coins — open profile">🪙 <b id="headerCoinsVal">0</b></button>
   <button class="currency-pill lp" id="headerLp" aria-label="Your Leader Points — open profile">⭐ <b id="headerLpVal">0</b></button>
 </header>
@@ -151,6 +153,7 @@
       <div class="bomb-center" id="bombCenter">
         <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
         <div class="typing-bubble" id="typingBubble" aria-live="polite"></div>
+        <div class="bomb-timer" id="bombTimer" aria-live="off"></div>
         <div class="bomb-wrap" id="bombWrap">
           <svg class="fuse-ring" id="fuseRing" viewBox="0 0 190 190" aria-hidden="true">
             <circle class="fuse-ring-bg" cx="95" cy="95" r="82"></circle>
@@ -175,9 +178,9 @@
     <div class="word-hint" id="wordHint"></div>
     <div class="answer-row">
       <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" disabled>
-      <button class="btn good" id="submitBtn" type="button" disabled>GO</button>
+      <button class="btn good action-btn" id="submitBtn" type="button" disabled>GO</button>
     </div>
-    <div class="repeat-row"><button class="btn ghosty" id="repeatBtn" type="button">🔁 Repeat word</button></div>
+    <div class="repeat-row"><button class="btn ghosty action-btn" id="repeatBtn" type="button">🔁 Re-listen</button></div>
   </div>
   <div class="ghost-bar" id="ghostBar">
     <div class="who" id="ghostWho">👻 Ghost powers</div>

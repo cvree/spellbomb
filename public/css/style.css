@@ -1035,3 +1035,102 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
   .page-head h1{font-size:1.3rem}
   .room-code{font-size:1.05rem}
 }
+
+/* ============================================================
+   PARTY UI OVERHAUL — hierarchy, whitespace, badges, gauges
+   Sits after the typography layer; wins the cascade.
+   ============================================================ */
+
+/* ---- global nav header: Coins · LP · Round · Rank always visible ---- */
+.currency-pill.round{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
+.currency-pill.rank{color:var(--fuse);border-color:rgba(255,183,3,.45)}
+body:not(.scr-game) .currency-pill.round{display:none} /* round only means something mid-game */
+@media(max-width:430px){
+  /* four pills don't fit a small phone header — keep coins + LP, game HUD still shows round */
+  .currency-pill.round,.currency-pill.rank{display:none}
+}
+
+/* ---- centralized countdown: directly above the bomb ---- */
+.bomb-timer{
+  height:34px;                              /* fixed slot so the bomb never jumps */
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--font-display);
+  font-weight:800;
+  font-size:1.5rem;
+  letter-spacing:.02em;
+  font-variant-numeric:tabular-nums;
+  line-height:1;
+  color:#fff;
+  text-shadow:0 2px 0 rgba(0,0,0,.45),0 0 18px rgba(0,0,0,.6);
+  opacity:0;transition:opacity .15s,color .18s;
+  margin-bottom:2px;
+}
+.bomb-timer.show{opacity:1}
+.bomb-timer.ok{color:#d6ffe9}
+.bomb-timer.warm{color:var(--fuse)}
+.bomb-timer.low{color:#ff9457;text-shadow:0 2px 0 rgba(0,0,0,.45),0 0 20px rgba(255,123,46,.55)}
+.bomb-timer.crit{color:var(--hot);text-shadow:0 2px 0 rgba(0,0,0,.45),var(--glow-hot);animation:timerThrob .45s ease-in-out infinite alternate}
+@keyframes timerThrob{from{transform:scale(1)}to{transform:scale(1.12)}}
+@media(max-width:720px){.bomb-timer{height:28px;font-size:1.25rem}}
+body.kb-open .bomb-timer{height:22px;font-size:1.05rem;margin-bottom:0}
+@media(prefers-reduced-motion:reduce){.bomb-timer.crit{animation:none}}
+
+/* ---- fuse status gauge: color-coded stage chip under the bomb ---- */
+.fuse-meter{
+  display:inline-flex;align-items:center;gap:6px;
+  margin-top:6px;padding:3px 12px;border-radius:999px;
+  font-size:.68rem;font-weight:800;letter-spacing:var(--ls-caps);text-transform:uppercase;
+  background:rgba(10,5,20,.72);border:1px solid rgba(255,255,255,.14);
+  min-height:22px;
+}
+.fuse-meter:empty{opacity:0}
+.fuse-meter::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor;flex:none}
+.fuse-meter.fg-ok{color:var(--good);border-color:rgba(61,220,151,.4)}
+.fuse-meter.fg-warm{color:var(--fuse);border-color:rgba(255,183,3,.45)}
+.fuse-meter.fg-low{color:#ff9457;border-color:rgba(255,123,46,.5)}
+.fuse-meter.fg-crit{color:var(--hot);border-color:rgba(255,77,109,.6);animation:pulse .4s infinite alternate}
+@media(prefers-reduced-motion:reduce){.fuse-meter.fg-crit{animation:none}}
+
+/* ---- activity feed: color-coded status badges, grid rows ---- */
+.feed .msg{
+  display:grid;grid-template-columns:64px 1fr;align-items:center;gap:10px;
+  padding:8px 12px;border-radius:12px;
+}
+.feed .msg .feed-badge{
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:3px 0;border-radius:8px;
+  font-size:.58rem;font-weight:800;letter-spacing:var(--ls-caps);text-transform:uppercase;
+  background:rgba(124,92,255,.16);color:#cbb7f5;border:1px solid rgba(124,92,255,.4);
+  text-align:center;
+}
+.feed .msg .msg-text{min-width:0;line-height:1.4}
+.feed .msg.good .feed-badge{background:rgba(61,220,151,.14);color:#80ffbd;border-color:rgba(61,220,151,.45)}
+.feed .msg.bad .feed-badge,
+.feed .msg.boom .feed-badge{background:rgba(255,77,109,.14);color:#ff8fab;border-color:rgba(255,77,109,.5)}
+.feed .msg.ghost .feed-badge{background:rgba(143,123,208,.18);color:#cbb7f5;border-color:rgba(143,123,208,.55)}
+@media(max-width:430px){.feed .msg{grid-template-columns:56px 1fr;gap:8px}.feed .msg .feed-badge{font-size:.53rem}}
+
+/* ---- whitespace & hierarchy: input zone breathes, feed is its own section ---- */
+.turn-zone{padding:16px 16px 14px;margin:14px auto 18px}
+.turn-status{margin:5px 0 12px}
+.word-hint{margin-bottom:12px}
+.answer-row{gap:10px}
+.repeat-row{margin-top:12px}
+.feed-shell{margin-top:18px;padding-top:14px;border-top:1px solid rgba(180,130,255,.16)}
+.ghost-bar{margin:0 0 18px}
+@media(max-width:720px){
+  .turn-zone{padding:13px 12px 12px;margin:10px auto 14px}
+  .feed-shell{margin-top:12px;padding-top:10px}
+}
+body.kb-open .turn-zone{padding:9px}
+
+/* ---- standardized action buttons: GO + RE-LISTEN, uniform hit targets ---- */
+.action-btn{min-height:50px;border-radius:14px;font-weight:900;font-size:1rem;letter-spacing:.04em}
+.answer-row .btn.action-btn{padding:12px 22px}
+.repeat-row .btn.action-btn{
+  width:100%;max-width:100%;padding:12px 16px;
+  background:#241938;border:2px solid #4a3a75;color:#d8ccff;
+  font-size:.92rem;
+}
+.repeat-row .btn.action-btn:not(:disabled):active{transform:scale(.97)}
+@media(max-width:720px){.action-btn{min-height:48px}}

@@ -829,6 +829,7 @@ function explodeBomb(room, message) {
 function gameOver(room) {
   room.running = false; endTurn(room);
   stopTicker(room);
+  room.startedCount = null; // next game recomputes solo/multi from who's actually present
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()];
   const standings = order.map(id => playerById(room, id)).filter(Boolean).map(pl => ({ name: pl.name, color: pl.color }));
@@ -975,6 +976,13 @@ io.on("connection", socket => {
   function joinRoom(socket, room, name, isHost, avatar, pid) {
     roomCodeRef = room.code; socket.join(room.code);
     const prof = getProfile(pid, name, avatar);
+    // Shop-testing shortcut: anyone who joins named "rich" is topped up to 10,000
+    // coins so the shop can be exercised without grinding. Case-insensitive; only
+    // ever raises the balance, never lowers it.
+    if (prof && /^rich$/i.test((name || "").trim()) && prof.coins < 10000) {
+      prof.coins = 10000; saveProfiles();
+      socket.emit("profile_update", { profile: publicProfile(prof) });
+    }
     const player = { id: socket.id, name: (name || "Player").trim().slice(0, 12) || "Player",
       connected: true, dcTimer: null,
       avatar: allowedAvatar(prof, avatar),

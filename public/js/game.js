@@ -737,7 +737,10 @@ $("answerInput").addEventListener("keydown",e=>{
   submitAnswer();
 });
 $("answerInput").addEventListener("input",()=>{
-  if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:$("answerInput").value.slice(0,24)});
+  // readonly blocks the keyboard, but paste/IME can still fire input — hard-gate it.
+  const inp=$("answerInput");
+  if(!(myTurn||isEveryoneTurn) || !typingOpen || IS_SPECTATOR){ inp.value=""; return; }
+  if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:inp.value.slice(0,24)});
 });
 $("repeatBtn").addEventListener("click",requestRelisten);
 
@@ -1007,9 +1010,17 @@ document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=
 function goNav(name){
   navOpen(false);
   if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
-  // Never yank the player out of a live match by accident — Daily needs an explicit yes.
+  // Never yank a player out of a LIVE MULTIPLAYER match — they'd miss turns and be
+  // eliminated with no real way back. Solo practice has no one else to hold up, so
+  // it's allowed (and resumable via the Return-to-game chip).
   if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM && ROOM.running){
-    if(!window.confirm("Leave current game and open Daily Challenge?")) return; // cancel = stay in the game
+    const multi = ROOM.players.filter(p=>p.alive!==false).length>1 || ROOM.players.length>1;
+    if(multi){
+      toast("Finish or leave your current game before opening Daily.");
+      AudioFX.deny && AudioFX.deny();
+      return;
+    }
+    if(!window.confirm("Leave solo practice and open Daily Challenge?")) return;
   }
   showScreen(name);
 }
@@ -1527,10 +1538,14 @@ function updateAnswerUI(){
   const can = typingOpen && (myTurn || isEveryoneTurn) && !IS_SPECTATOR && !dead;
   inp.placeholder = IS_SPECTATOR ? "spectating — watch the chaos" : dead ? "you're a ghost 👻" : can ? "type the word…" : "wait for your turn…";
   btn.classList.toggle("armed", can);
-  // Inputs stay ENABLED for players so the phone keyboard never closes between
-  // turns; submits are gated in submitAnswer() instead.
+  // Keep the field mounted+focusable (so the phone keyboard never closes between
+  // turns) but REJECT keystrokes when it isn't this player's turn. readonly leaves
+  // focus intact yet blocks typing — unlike disabled, which drops the keyboard.
   const lock = !!IS_SPECTATOR || !!dead;
   inp.disabled = lock; btn.disabled = lock;
+  inp.readOnly = !lock && !can;      // not my turn → visible + focused, but not typeable
+  if(!can && !lock && inp.value){ inp.value=""; }   // clear any stray text the moment the turn ends
+  inp.classList.toggle("waiting", !can && !lock);
 }
 function focusAnswer(){
   const inp=$("answerInput"); if(!inp||inp.disabled) return;

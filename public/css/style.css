@@ -362,6 +362,7 @@ select:-webkit-autofill{
   .bomb-center{width:156px;max-width:50vw}
   .bomb-wrap{width:132px;height:150px}
   .bomb-body{width:102px;height:102px;bottom:7px}
+  .fuse-ring{width:138px;height:138px;bottom:-6px}   /* smaller bomb here → smaller ring, re-centered */
   .bomb-cap{bottom:102px;width:28px;height:16px}
   .bomb-face{bottom:47px;font-size:22px}
   .bomb-fuse{bottom:120px;width:106px;height:40px;transform:translateX(-15px) rotate(-24deg)}
@@ -664,11 +665,21 @@ body.spectating .stream-banner.show{
 .audio-control{position:fixed;top:12px;right:12px;z-index:82;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
 .audio-control .mute-btn{position:static;width:38px;height:38px;border-radius:50%;font-size:18px;background:#120a22;border:1px solid rgba(180,130,255,.45);flex:none}
 .volume-wrap{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.72);font-size:.62rem;font-weight:1000;letter-spacing:.09em;user-select:none}
-.volume-wrap input[type="range"]{width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
-.volume-wrap input[type="range"]::-webkit-slider-runnable-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
+.volume-wrap input[type="range"]{-webkit-appearance:none;-moz-appearance:none;appearance:none;width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
+.volume-wrap input[type="range"]:focus{outline:none}
+.volume-wrap input[type="range"]::-webkit-slider-runnable-track{-webkit-appearance:none;appearance:none;height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
 .volume-wrap input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-5.5px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
 .volume-wrap input[type="range"]::-moz-range-track{height:7px;border-radius:999px;background:linear-gradient(90deg,#7c5cff,#ffb703,#ff4d6d);box-shadow:0 0 11px rgba(255,183,3,.28)}
 .volume-wrap input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #ffb703;box-shadow:0 0 13px rgba(255,183,3,.75)}
+/* settings-screen sliders: same appearance reset so Opera/Chromium don't fall back
+   to a native black box; accent-color still tints the fill per-input */
+.setting input[type="range"]{-webkit-appearance:none;-moz-appearance:none;appearance:none;height:22px;background:transparent;cursor:pointer;vertical-align:middle}
+.setting input[type="range"]:focus{outline:none}
+.setting input[type="range"]::-webkit-slider-runnable-track{-webkit-appearance:none;appearance:none;height:6px;border-radius:999px;background:rgba(255,255,255,.16)}
+.setting input[type="range"]::-moz-range-track{height:6px;border-radius:999px;background:rgba(255,255,255,.16)}
+.setting input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-5px;border-radius:50%;background:#fff;border:3px solid currentColor;box-shadow:0 0 10px rgba(0,0,0,.4)}
+.setting input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid currentColor;box-shadow:0 0 10px rgba(0,0,0,.4)}
+#setVolume{color:#ffb703}#setVoiceVol{color:#3ddc97}#setMusicVol{color:#7c5cff}
 
 /* Desktop: no green timer ring behind the bomb. Desktop uses the bar/wick. */
 .fuse-ring{display:none !important;position:absolute;inset:-8px;width:190px;height:190px;z-index:0;overflow:visible;transform:rotate(-90deg);pointer-events:none}
@@ -695,8 +706,11 @@ body.spectating .stream-banner.show{
   .audio-control .mute-btn{width:34px;height:34px;font-size:16px}
   .volume-wrap span{display:none}
   .volume-wrap input[type="range"]{width:82px}
-  /* Mobile uses the ring as the compact timer indicator. Hide the bar to save space. */
-  .fuse-ring{display:block !important;left:50%;top:50%;inset:auto;width:154px;height:154px;transform:translate(-50%,-50%) rotate(-90deg)}
+  /* Mobile uses the ring as the compact timer indicator. Hide the bar to save space.
+     Center it on the BOMB BODY (which is bottom-anchored), so a narrowed desktop tab
+     never drops the ring above the bomb. Body center ≈ 68px up from wrap bottom;
+     ring is 154px, so bottom:-9px puts the ring's center on the body's center. */
+  .fuse-ring{display:block !important;inset:auto;left:50%;bottom:-9px;top:auto;width:154px;height:154px;transform:translateX(-50%) rotate(-90deg);transform-origin:center}
   .arena-timebar{display:none !important}
   .bomb-fuse{display:none !important}
   .pass-arrow-flow{stroke-width:2.6}
@@ -1041,8 +1055,10 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
    Sits after the typography layer; wins the cascade.
    ============================================================ */
 
-/* ---- global nav header: Coins · LP · Rank, plus Round · Difficulty · Alive ·
-   Watching during a game (the old in-arena HUD row moved up here) ---- */
+/* input when it isn't your turn: focusable (keeps the mobile keyboard from
+   flapping) but visibly dimmed and not typeable */
+.answer-row input.waiting{opacity:.55;cursor:not-allowed;border-color:rgba(180,130,255,.18)}
+.answer-row input.waiting::placeholder{color:var(--dim)}
 .currency-pill.rank{color:var(--fuse);border-color:rgba(255,183,3,.45)}
 .currency-pill.game-pill{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
 .currency-pill.game-pill.tier{color:var(--fuse);border-color:rgba(255,183,3,.4)}

@@ -11,6 +11,12 @@ const http = require("http");
 const path = require("path");
 const fs = require("fs");
 const { Server } = require("socket.io");
+const {
+  cleanName, sanitizeSettings,
+  todayKey, yesterdayKey, msToNextDailyReset,
+  nextStreak, PER_WORD_MS_CAP, perWordMs,
+  RESTORE_CAPS, clampNum
+} = require("./lib/rules");
 
 const app = express();
 const server = http.createServer(app);
@@ -27,6 +33,35 @@ app.get("/api/words", (req, res) => {
   });
 });
 const PORT = process.env.PORT || 3000;
+// Test-only cheats (the "rich" name top-up) are OFF unless explicitly enabled.
+const ALLOW_TEST_CHEATS = process.env.ALLOW_TEST_CHEATS === "1";
+
+/* ---------------- growth measurement ----------------
+   Where do players come from? Counted per join so Pass-4 decisions run on
+   data instead of vibes. "link" = arrived via a shared ?room= URL,
+   "daily" = via a shared ?ref=daily result, "typed" = entered a code by
+   hand, "created" = started their own room, "rejoin" = reconnect resume. */
+const joinStats = { link: 0, typed: 0, created: 0, daily: 0, rejoin: 0 };
+function countJoin(src) {
+  const key = joinStats.hasOwnProperty(src) ? src : "typed";
+  joinStats[key]++;
+  console.log(`[join-source] ${key} · totals ${JSON.stringify(joinStats)}`);
+}
+
+/* ---------------- global LP leaderboard cache ----------------
+   leaderboard_get / my_rank_get used to scan every profile per request.
+   The full sorted board is now cached and invalidated whenever LP, wins,
+   or totalCorrect change (game rewards, daily rewards, backup restores). */
+let lpBoardCache = null;
+const invalidateLpBoard = () => { lpBoardCache = null; };
+function lpBoard() {
+  if (!lpBoardCache) {
+    lpBoardCache = [...profiles.values()]
+      .filter(p => (p.lp || 0) > 0)
+      .sort((a, b) => (b.lp - a.lp) || ((b.wins || 0) - (a.wins || 0)) || ((b.totalCorrect || 0) - (a.totalCorrect || 0)));
+  }
+  return lpBoardCache;
+}
 
 /* ---------------- word data ----------------
    Every category is shelved by OBSCURITY, the fairness axis of the scaling system:
@@ -182,12 +217,7 @@ function flushProfiles() {
   catch (e) { console.error("Could not save profiles:", e.message); }
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
-const NAME_BLOCKLIST = ["fuck","shit","bitch","cunt","nigg","faggot","rape","nazi","hitler","cock","penis","vagin","whore","slut"];
-const cleanName = n => {
-  const name = String(n || "Player").trim().slice(0, 12) || "Player";
-  const low = name.toLowerCase();
-  return NAME_BLOCKLIST.some(b => low.includes(b)) ? "Speller" : name;
-};
+/* cleanName + the blocklist live in lib/rules.js so the test suite covers them. */
 function newProfile(pid, name, avatar) {
   return {
     v: 2,
@@ -202,7 +232,7 @@ function newProfile(pid, name, avatar) {
     },
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
              bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null,
-             progress: null } // { date, answers: [guesses so far], activeMs } — mid-run save
+             progress: null } // { date, results:[{guess,correct}], activeMs, wordAt } — mid-run save, server-graded
   };
 }
 function getProfile(pid, name, avatar) {
@@ -253,7 +283,8 @@ function dailySummary(prof) {
     streak: prof.daily.streak || 0,
     total: prof.daily.total || 0,
     inProgress,
-    progressCount: inProgress ? (prog.answers || []).length : 0
+    progressCount: inProgress ? (prog.results || prog.answers || []).length : 0,
+    resetInMs: msToNextDailyReset() // the client counts down from this — one clock, the server's
   };
 }
 function publicProfile(prof) {
@@ -276,13 +307,15 @@ function bestBombKey(prof) {
    Everything is validated: numbers clamped, owned ids filtered against the catalog. */
 function restoreFromBackup(prof, backup) {
   if (!backup || typeof backup !== "object") return false;
-  const num = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
-  prof.coins = num(backup.coins, 10_000_000);
-  prof.lp = num(backup.lp, 10_000_000);
-  prof.wins = num(backup.wins, 1_000_000);
-  prof.gamesPlayed = num(backup.gamesPlayed, 10_000_000);
-  prof.bestStreak = num(backup.bestStreak, 100_000);
-  prof.totalCorrect = num(backup.totalCorrect, 100_000_000);
+  const num = clampNum;
+  // Caps are deliberately modest (see RESTORE_CAPS in lib/rules.js): a forged
+  // backup on a wiped server should never mint more than a week of honest play.
+  prof.coins = num(backup.coins, RESTORE_CAPS.coins);
+  prof.lp = num(backup.lp, RESTORE_CAPS.lp);
+  prof.wins = num(backup.wins, RESTORE_CAPS.wins);
+  prof.gamesPlayed = num(backup.gamesPlayed, RESTORE_CAPS.gamesPlayed);
+  prof.bestStreak = num(backup.bestStreak, RESTORE_CAPS.bestStreak);
+  prof.totalCorrect = num(backup.totalCorrect, RESTORE_CAPS.totalCorrect);
   const o = backup.owned || {};
   const ids = list => new Set(list.map(it => it.id));
   prof.owned.avatars = Array.isArray(o.avatars) ? [...new Set(o.avatars)].filter(id => ids(SHOP.avatars).has(id)) : [];
@@ -295,15 +328,19 @@ function restoreFromBackup(prof, backup) {
     if (typeof eq[t] === "string" && (eq[t] === (t === "frame" ? "none" : "classic") || ownsKey(prof, t, eq[t]))) prof.equipped[t] = eq[t];
   }
   const d = backup.daily || {};
-  prof.daily.streak = num(d.streak, 3650);
-  prof.daily.total = num(d.total, 100000);
+  prof.daily.streak = num(d.streak, RESTORE_CAPS.dailyStreak);
+  prof.daily.total = num(d.total, RESTORE_CAPS.dailyTotal);
   prof.daily.bestCorrect = num(d.bestCorrect, 7);
   if (typeof d.lastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.lastDate)) prof.daily.lastDate = d.lastDate;
+  // Every restore is logged so a wave of forged backups is visible in the server logs.
+  console.log(`[restore] pid=${prof.id} coins=${prof.coins} lp=${prof.lp} wins=${prof.wins} streak=${prof.daily.streak}`);
+  invalidateLpBoard();
   return true;
 }
 
 /* ---------------- daily spelling challenge (seeded per calendar day) ---------------- */
-function todayKey() { return new Date().toISOString().slice(0, 10); }
+/* todayKey / yesterdayKey now come from lib/rules.js and roll over at a fixed
+   UTC-8 boundary (midnight PST) instead of UTC midnight — see rules.js for why. */
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 /* Curated finale pool for daily words 6–7: rare, interesting, tricky — but every one is a
@@ -370,6 +407,7 @@ function grantGameRewards(room) {
       profile: publicProfile(prof)
     });
   });
+  invalidateLpBoard();
   saveProfiles();
 }
 
@@ -915,8 +953,11 @@ function startEveryoneRound(room) {
 }
 function esSubmit(room, socketId, guess) {
   if (!room.es) return;
+  if (now() > room.es.deadline) return; // the bomb already went off — no post-deadline edits
   const p = playerById(room, socketId); if (!p || !p.alive) return;
-  if (!room.es.answers.has(socketId)) room.es.answers.set(socketId, (guess || "").trim().toLowerCase());
+  // Answers can be OVERWRITTEN until the deadline — a typo submitted early is no
+  // longer a locked-in death sentence. Last write before the bomb wins.
+  room.es.answers.set(socketId, (guess || "").trim().toLowerCase());
 }
 function resolveEveryoneRound(room) {
   if (!room.es || !room.running) return;
@@ -994,39 +1035,44 @@ io.on("connection", socket => {
     lastAt[key] = now; return false;
   }
 
-  socket.on("create_room", ({ name, avatar, pid }) => {
+  socket.on("create_room", ({ name, avatar, pid, src }) => {
     if (tooFast("create_room", 1500)) return;
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
+    countJoin(typeof src === "string" && src === "daily" ? "daily" : "created");
     joinRoom(socket, room, name, true, avatar, pid);
   });
 
-  socket.on("join_room", ({ code, name, avatar, pid }) => {
+  socket.on("join_room", ({ code, name, avatar, pid, src }) => {
     const room = rooms.get((code || "").toUpperCase());
     if (!room) return socket.emit("error_msg", "Room not found. Check the code and try again.");
     // Same person coming back (page reload, new tab, iOS re-opened the site)?
     // Resume their held seat instead of rejecting them or making them spectate.
     if (pid && room.players.some(pl => pl.profileId === pid && pl.connected === false)) {
+      countJoin("rejoin");
       return resumeSeat(socket, room, pid);
     }
-    if (room.running) return joinSpectator(socket, room, name);   // late arrivals watch live instead of bouncing
+    if (room.running) { countJoin(typeof src === "string" ? src : "typed"); return joinSpectator(socket, room, name); } // late arrivals watch live instead of bouncing
     if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
-    if (room.players.some(p => p.name.toLowerCase() === (name || "").trim().toLowerCase()))
+    if (room.players.some(p => p.name.toLowerCase() === cleanName(name).toLowerCase()))
       return socket.emit("error_msg", "That name is taken in this room.");
+    countJoin(typeof src === "string" ? src : "typed");
     joinRoom(socket, room, name, false, avatar, pid);
   });
 
   function joinRoom(socket, room, name, isHost, avatar, pid) {
     roomCodeRef = room.code; socket.join(room.code);
     const prof = getProfile(pid, name, avatar);
-    // Shop-testing shortcut: anyone who joins named "rich" is topped up to 10,000
-    // coins so the shop can be exercised without grinding. Case-insensitive; only
-    // ever raises the balance, never lowers it.
-    if (prof && /^rich$/i.test((name || "").trim()) && prof.coins < 10000) {
+    // Shop-testing shortcut: joining named "rich" tops the balance up to 10,000
+    // coins. DEV ONLY — it exists so the shop can be exercised without grinding,
+    // and is dead in production unless ALLOW_TEST_CHEATS=1 is set in the env.
+    if (ALLOW_TEST_CHEATS && prof && /^rich$/i.test((name || "").trim()) && prof.coins < 10000) {
       prof.coins = 10000; saveProfiles();
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
-    const player = { id: socket.id, name: (name || "Player").trim().slice(0, 12) || "Player",
+    // Display names go through the same profanity filter as profile names —
+    // previously raw input skipped cleanName and blocklisted words showed in the lobby.
+    const player = { id: socket.id, name: cleanName(name),
       connected: true, dcTimer: null,
       avatar: allowedAvatar(prof, avatar),
       color: COLORS[room.players.length % COLORS.length], hearts: room.settings.hearts,
@@ -1045,7 +1091,7 @@ io.on("connection", socket => {
   function joinSpectator(socket, room, name) {
     if (room.spectators.length >= 20) return socket.emit("error_msg", "Spectator seats are full for this room.");
     roomCodeRef = room.code; socket.join(room.code);
-    const spec = { id: socket.id, name: (name || "Guest").trim().slice(0, 12) || "Guest" };
+    const spec = { id: socket.id, name: (name || "").trim() ? cleanName(name) : "Guest" };
     room.spectators.push(spec);
     socket.emit("joined", { code: room.code, you: socket.id, spectator: true });
     broadcastRoom(room);
@@ -1097,7 +1143,11 @@ io.on("connection", socket => {
 
   socket.on("update_settings", settings => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
-    Object.assign(room.settings, settings);
+    // Every key is whitelisted and every value clamped/validated in lib/rules.js —
+    // hearts:9999, hearts:"banana", unknown keys, and bogus enums all degrade to a no-op.
+    const clean = sanitizeSettings(settings);
+    if (!Object.keys(clean).length) return;
+    Object.assign(room.settings, clean);
     room.players.forEach(p => p.hearts = room.settings.hearts);
     broadcastRoom(room);
   });
@@ -1239,21 +1289,13 @@ io.on("connection", socket => {
     if (tooFast("my_rank_get", 1500)) return;
     const me = myPid ? profiles.get(myPid) : null;
     if (!me || !((me.lp || 0) > 0)) return socket.emit("my_rank", { rank: 0 });
-    let rank = 1;
-    for (const p of profiles.values()) {
-      if (p.id === me.id) continue;
-      if ((p.lp || 0) > (me.lp || 0) ||
-        ((p.lp || 0) === (me.lp || 0) && ((p.wins || 0) > (me.wins || 0) ||
-          ((p.wins || 0) === (me.wins || 0) && (p.totalCorrect || 0) > (me.totalCorrect || 0))))) rank++;
-    }
-    socket.emit("my_rank", { rank });
+    const rank = lpBoard().findIndex(p => p.id === me.id) + 1; // cached, O(1) amortized
+    socket.emit("my_rank", { rank: rank || 0 });
   });
 
   socket.on("leaderboard_get", () => {
     if (tooFast("leaderboard_get", 800)) return;
-    const rows = [...profiles.values()]
-      .filter(p => (p.lp || 0) > 0)
-      .sort((a, b) => (b.lp - a.lp) || (b.wins - a.wins) || (b.totalCorrect - a.totalCorrect))
+    const rows = lpBoard()
       .slice(0, 50)
       .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame, lp: p.lp, wins: p.wins }));
     const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
@@ -1285,71 +1327,45 @@ io.on("connection", socket => {
     socket.emit("daily_data", dailySummary(prof));
   });
 
-  socket.on("daily_start", () => {
-    if (tooFast("daily_start", 1000)) return;
-    const prof = myProfile();
-    if (!prof) return socket.emit("error_msg", "No profile loaded.");
-    const today = todayKey();
-    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
-    const words = dailyWords(today);
-    // Resume a saved run from earlier today instead of restarting from zero.
+  /* ============ DAILY CHALLENGE — served one word at a time ============
+     The old flow shipped all 7 words to the client upfront and trusted a
+     client-supplied activeMs for the leaderboard tie-break — a perfect run
+     in 0.1s was a copy-paste away. Now:
+       · the client only ever holds the CURRENT word (needed for TTS),
+       · every answer is graded server-side,
+       · every word is timed server-side (Date.now() deltas, per-word cap),
+       · the next word is only released after the current one is answered.
+     Resume is simpler too — the server already knows which word you're on. */
+
+  function issueDailyWord(prof, words, { fresh = false } = {}) {
     const prog = prof.daily.progress;
-    if (prof.daily.startedDate === today && prog && prog.date === today) {
-      return socket.emit("daily_words", {
-        date: today, words,
-        resume: (prog.answers || []).slice(0, words.length),
-        activeMs: Math.max(0, Number(prog.activeMs) || 0)
-      });
-    }
-    prof.daily.startedDate = today; prof.daily.startedAt = Date.now();
-    prof.daily.progress = { date: today, answers: [], activeMs: 0 };
+    const idx = prog.results.length;
+    // Per-word clock starts when the word is ISSUED. A fresh run gets a grace
+    // window for the client's 3-2-1 countdown so word 1 isn't taxed ~2.5s.
+    prog.wordAt = Date.now() + (fresh ? 2600 : 0);
     saveProfiles();
-    socket.emit("daily_words", { date: today, words });
-  });
+    socket.emit("daily_word", {
+      date: prog.date, index: idx, total: words.length,
+      word: words[idx], fresh,
+      dots: prog.results.map(r => !!r.correct) // lets a resumed client repaint its progress dots
+    });
+  }
 
-  /* Mid-run progress save — called after every answered word so leaving the page,
-     switching tabs, or closing the app never loses the day's run. */
-  socket.on("daily_progress", ({ answers, activeMs } = {}) => {
-    const prof = myProfile();
-    if (!prof) return;
+  function finishDaily(prof, words) {
     const today = todayKey();
-    if (prof.daily.lastDate === today) return;                 // already completed today
-    if (prof.daily.startedDate !== today) return;              // no run started today
-    const words = dailyWords(today);
-    const clean = (Array.isArray(answers) ? answers : [])
-      .slice(0, words.length)
-      .map(a => String(a || "").slice(0, 64));
-    const prev = prof.daily.progress && prof.daily.progress.date === today ? prof.daily.progress : { answers: [] };
-    if (clean.length < (prev.answers || []).length) return;    // never let a stale client rewind progress
-    prof.daily.progress = { date: today, answers: clean, activeMs: Math.max(0, Math.min(Number(activeMs) || 0, 36e5)) };
-    saveProfiles();
-  });
-
-  socket.on("daily_submit", ({ answers, activeMs } = {}) => {
-    const prof = myProfile();
-    if (!prof) return socket.emit("error_msg", "No profile loaded.");
-    const today = todayKey();
-    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
-    if (prof.daily.startedDate !== today) return socket.emit("error_msg", "Start today's challenge first.");
-    const words = dailyWords(today);
-    const given = Array.isArray(answers) ? answers : [];
+    const prog = prof.daily.progress;
     const results = words.map((w, i) => {
-      const guess = String(given[i] || "").trim().toLowerCase();
-      return { word: w, guess, correct: guess === w.toLowerCase() };
+      const r = (prog.results || [])[i] || { guess: "", correct: false };
+      return { word: w, guess: r.guess, correct: !!r.correct };
     });
     const correct = results.filter(r => r.correct).length;
     const perfect = correct === words.length;
-    // The daily is untimed and resumable, so wall-clock time since daily_start can span hours.
-    // For the "fastest run" tie-break we use active spelling time (summed while a word was on
-    // screen), capped by the server-measured wall clock and a sanity ceiling of 1 hour.
+    // Tie-break time is entirely server-measured: the sum of capped per-word
+    // deltas, additionally capped by wall clock and a 1-hour sanity ceiling.
     const wallMs = prof.daily.startedAt ? Math.max(0, Date.now() - prof.daily.startedAt) : null;
-    let elapsedMs = Math.max(0, Math.min(Number(activeMs) || 0, 36e5));
+    let elapsedMs = Math.max(0, Math.min(Number(prog.activeMs) || 0, 36e5));
     if (wallMs != null) elapsedMs = Math.min(elapsedMs, wallMs);
-    if (!elapsedMs) elapsedMs = wallMs;
-    // streak: continues only if you also completed yesterday (4+ of 7 keeps it alive)
-    const yest = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-    if (correct >= 4) prof.daily.streak = (prof.daily.lastDate === yest ? (prof.daily.streak || 0) : 0) + 1;
-    else prof.daily.streak = 0;
+    prof.daily.streak = nextStreak(prof.daily.streak, prof.daily.lastDate, correct);
     const streakCoins = Math.min(prof.daily.streak, DAILY_STREAK_CAP) * DAILY_STREAK_COIN_STEP;
     const coins = correct * DAILY_COINS_PER_CORRECT + (perfect ? DAILY_PERFECT_COINS : 0) + streakCoins;
     const lp = perfect ? DAILY_PERFECT_LP : (correct >= 4 ? DAILY_GOOD_LP : 0);
@@ -1366,11 +1382,61 @@ io.on("connection", socket => {
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.coins += coins; prof.lp += lp;
     prof.daily.startedAt = 0;
+    invalidateLpBoard();
     saveProfiles();
     socket.emit("daily_result", {
-      correct, outOf: words.length, perfect, coins, lp, streakCoins,
+      date: today, correct, outOf: words.length, perfect, coins, lp, streakCoins,
       streak: prof.daily.streak, elapsedMs, results, profile: publicProfile(prof)
     });
+  }
+
+  socket.on("daily_start", () => {
+    if (tooFast("daily_start", 1000)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    const today = todayKey();
+    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
+    const words = dailyWords(today);
+    let prog = prof.daily.progress;
+    // Migrate a pre-hardening save ({answers:[strings]}) into the graded shape once.
+    if (prog && prog.date === today && Array.isArray(prog.answers) && !Array.isArray(prog.results)) {
+      prog.results = prog.answers.slice(0, words.length).map((g, i) => {
+        const guess = String(g || "").trim().toLowerCase();
+        return { guess, correct: guess === words[i].toLowerCase() };
+      });
+      delete prog.answers;
+      prog.activeMs = Math.max(0, Math.min(Number(prog.activeMs) || 0, 36e5));
+    }
+    // Resume a saved run from earlier today instead of restarting from zero.
+    if (prof.daily.startedDate === today && prog && prog.date === today && Array.isArray(prog.results)) {
+      if (prog.results.length >= words.length) return finishDaily(prof, words); // answered everything, result never landed
+      return issueDailyWord(prof, words, { fresh: false });
+    }
+    prof.daily.startedDate = today; prof.daily.startedAt = Date.now();
+    prof.daily.progress = { date: today, results: [], activeMs: 0, wordAt: 0 };
+    issueDailyWord(prof, words, { fresh: true });
+  });
+
+  /* One answer per event. The server grades it, banks the server-measured
+     time for that word, then either releases the next word or finalizes. */
+  socket.on("daily_answer", ({ guess } = {}) => {
+    if (tooFast("daily_answer", 250)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    const today = todayKey();
+    if (prof.daily.lastDate === today) return socket.emit("daily_data", dailySummary(prof));
+    if (prof.daily.startedDate !== today) return socket.emit("error_msg", "Start today's challenge first.");
+    const prog = prof.daily.progress;
+    if (!prog || prog.date !== today || !Array.isArray(prog.results)) return socket.emit("error_msg", "Start today's challenge first.");
+    const words = dailyWords(today);
+    const idx = prog.results.length;
+    if (idx >= words.length) return finishDaily(prof, words);
+    prog.activeMs = (prog.activeMs || 0) + perWordMs(Date.now(), prog.wordAt);
+    prog.wordAt = 0;
+    const g = String(guess || "").trim().toLowerCase().slice(0, 64);
+    prog.results.push({ guess: g, correct: g === words[idx].toLowerCase() });
+    if (prog.results.length >= words.length) return finishDaily(prof, words);
+    issueDailyWord(prof, words, { fresh: false });
   });
 
   // Explicit leave (e.g. opening the Daily Challenge). Unlike a socket drop,

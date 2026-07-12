@@ -27,10 +27,10 @@ function onScreenLeaving(prevName,nextName){
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
   clearInterval(dailyCountdownTimer); dailyCountdownTimer=null;
-  const done=dailyState.answers.length;
-  dailyState=null; window.CURRENT_WORD=null;
-  // Every answered word was already synced to the server via daily_progress, so pausing
-  // costs nothing — the next visit to Daily resumes exactly where they left off today.
+  const done=dailyState.dots.length;
+  dailyState=null;
+  // Every answered word is graded and saved server-side the moment it's submitted,
+  // so pausing costs nothing — the next visit to Daily resumes exactly where they left off today.
   if(done>0) toast(`Daily paused at ${done}/7 — progress saved. Come back anytime today!`);
   else toast("Daily paused — come back anytime today!");
 }
@@ -443,6 +443,9 @@ socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
 /* ---- home ---- */
 const params=new URLSearchParams(location.search);
 if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
+// Growth measurement: how did this player arrive? A shared room link, a shared
+// daily result, or on their own? Sent with create/join so the server can log the ratio.
+const ARRIVED_VIA = params.get("room") ? "link" : (params.get("ref")==="daily" ? "daily" : null);
 
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"];
 let selectedAvatar = localStorage.getItem("spellbombAvatar") || AVATARS[0];
@@ -468,13 +471,13 @@ $("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name
 $("createBtn").addEventListener("click",()=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
-  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID});
+  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
 });
 $("joinBtn").addEventListener("click",()=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
-  socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID});
+  socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"typed"});
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
@@ -683,7 +686,7 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
   if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
-    $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — answers are secret until reveal";
+    $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — you can change your answer until the bomb";
     $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble(); }
   else {
     $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
@@ -695,6 +698,9 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
 });
 socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
+  // Submitting no longer clears the box (answers are editable until the bomb),
+  // so each new round starts with a clean input instead of last round's word.
+  $("answerInput").value="";
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
   setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
 });
@@ -714,6 +720,12 @@ function submitAnswer(){
   socket.emit("typing_preview",{text:""});
   clearTypingBubble();
   socket.emit("submit_answer",{text:v});
+  if(isEveryoneTurn){
+    // Everyone Spells: the server now takes the LAST answer before the deadline,
+    // so a typo isn't a locked-in death sentence. Keep the input live and say so.
+    $("turnStatus").textContent="✅ answer saved — retype & GO to change it before the bomb";
+    return; // typingOpen stays true; the value stays in the box for quick edits
+  }
   turnTimerActive=false;
   typingOpen=false; $("answerInput").value=""; updateAnswerUI();
   // deliberately NOT blurring — the keyboard stays open for the next turn
@@ -908,6 +920,19 @@ socket.on("game_over", ({winnerName,standings})=>{
 let lobbyCountdownIv=null;
 function stopLobbyCountdown(){ clearInterval(lobbyCountdownIv); lobbyCountdownIv=null; const el=$("lobbyCountdown"); if(el) el.textContent=""; }
 $("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+/* One-tap outbound share: the room stays open after game over, so the winner's
+   gloat message doubles as the invite to the next lobby. */
+$("challengeBtn").addEventListener("click",()=>{
+  if(!ROOM) return;
+  const link=`${location.origin}${location.pathname}?room=${ROOM.code}`;
+  const me=ROOM.players.find(p=>p.id===ME);
+  const won=!!(me&&me.alive);
+  const text=(won?`🏆 I just survived ${ROOM.round||"?"} rounds of SpellBomb — think you can beat me?`:
+                  `💣 We're playing SpellBomb — jump in before the next game starts!`)+`\n${link}`;
+  if(navigator.share){ navigator.share({text}).catch(()=>{}); }
+  else if(navigator.clipboard){ navigator.clipboard.writeText(text).then(()=>toast("📋 Challenge copied — send it!")); }
+  else toast("Copy this: "+link);
+});
 $("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
 socket.on("back_to_lobby",()=>{
   stopLobbyCountdown();
@@ -1176,7 +1201,10 @@ function equipSound(type){
 ["answerInput","dailyInput"].forEach(id=>{
   const el=$(id); if(!el) return;
   el.addEventListener("input",()=>{
-    const target=window.CURRENT_WORD; if(!target) return;
+    // The daily keeps its word scoped inside dailyState (never on window);
+    // multiplayer still uses window.CURRENT_WORD, which is holder-only now.
+    const target = el.id==="dailyInput" ? (dailyState && dailyState.word) : window.CURRENT_WORD;
+    if(!target) return;
     if(el.id==="answerInput" && !myTurn && !isEveryoneTurn) return;
     const v=el.value.trim().toLowerCase(); if(!v) return;
     if(target.toLowerCase().startsWith(v)) AudioFX.playV("letter_correct",{vol:.16});
@@ -1440,9 +1468,18 @@ socket.on("daily_leaderboard_data", ({rows,myRank,total})=>{
 
 /* ---- daily challenge (untimed, accuracy-focused, resumable) ---- */
 let dailyState=null, dailyCountdownTimer=null;
-function msToNextUtcMidnight(){ const n=new Date(); return Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+1)-n.getTime(); }
+/* The reset countdown is anchored to the SERVER's clock: daily_data carries
+   resetInMs (time to the next daily boundary) and we tick down locally from
+   the moment it arrived. One clock — the server's — so the countdown can
+   never disagree with when the words actually change. */
+function msToNextDailyReset(){
+  if(DAILY && DAILY.resetInMs!=null && DAILY._at) return Math.max(0, DAILY.resetInMs-(Date.now()-DAILY._at));
+  // fallback (server predates resetInMs): fixed UTC-8 boundary, mirrors lib/rules.js
+  const s=Date.now()-8*36e5, d=new Date(s);
+  return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()+1)-s;
+}
 function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
-socket.on("daily_data", d=>{ DAILY=d; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
+socket.on("daily_data", d=>{ DAILY={...d,_at:Date.now()}; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
 function renderDailyIntro(){
   if(!DAILY || dailyState) return; // never repaint the intro over an active run
   $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
@@ -1454,98 +1491,103 @@ function renderDailyIntro(){
     : "▶️ Play today's challenge";
   $("dailyDoneBox").style.display=done?"":"none";
   clearInterval(dailyCountdownTimer);
-  if(done){
-    const tick=()=>$("dailyCountdown").textContent="Next challenge in "+fmtHMS(msToNextUtcMidnight());
-    tick(); dailyCountdownTimer=setInterval(tick,1000);
-  }
+  // The countdown is now ALWAYS visible (not just after completing) so nobody
+  // is surprised by the reset boundary or feels robbed of a streak.
+  const hint=$("dailyResetHint");
+  const tick=()=>{
+    const t="⏳ New words in "+fmtHMS(msToNextDailyReset());
+    if(done) $("dailyCountdown").textContent=t;
+    if(hint) hint.textContent=done?"":t;
+  };
+  tick(); dailyCountdownTimer=setInterval(tick,1000);
 }
 $("dailyStartBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   if(dailyState) return; // run already in progress
   if(MUTED || MASTER_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
   AudioFX.play("daily_start",{vol:.1,lp:3200});
+  window._dailyAwait=true; // the next daily_word is one WE asked for
   socket.emit("daily_start");
 });
-socket.on("daily_words", ({date,words,resume,activeMs})=>{
+/* One word at a time, straight from the server. The client never holds the
+   full word list anymore (devtools can't read ahead), never reports its own
+   timing (the server measures each word itself), and never touches
+   window.CURRENT_WORD — the current word lives only in dailyState. */
+socket.on("daily_word", ({date,index,total,word,fresh,dots})=>{
+  // If the player paused (dailyState cleared) and this is a stray in-flight word
+  // they didn't just ask for, ignore it — the resume path re-issues it next visit.
+  if(!dailyState && !window._dailyAwait) return;
+  window._dailyAwait=false;
   clearInterval(dailyCountdownTimer);
-  // Rebuild any saved progress from earlier today (words are seeded per day, so grading locally is safe).
-  const prior=(Array.isArray(resume)?resume:[]).slice(0,words.length)
-    .map((g,i)=>{ const guess=String(g||""); return {guess, ok:guess.trim().toLowerCase()===words[i].toLowerCase()}; });
-  dailyState={words, idx:prior.length, answers:prior, repeatsLeft:1, locked:true,
-              activeMs:Math.max(0,Number(activeMs)||0), wordShownAt:0};
-  $("dailyIntro").style.display="none"; $("dailyResult").style.display="none"; $("dailyPlay").style.display="";
-  showScreen("daily"); updateMusic();
-  $("dailyDots").innerHTML=dailyState.words.map(()=>"<i></i>").join("");
-  $("dailyInput").value=""; $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
-  if(dailyState.idx>=dailyState.words.length){
-    // Edge case: every word was answered but the final submit never landed — finish it now.
-    socket.emit("daily_submit",{answers:dailyState.answers.map(a=>a.guess), activeMs:Math.round(dailyState.activeMs)});
-    $("dailyWordHint").textContent="Checking your run…"; renderDailyDots();
+  const first = !dailyState; // first word of this visit (fresh run OR resume)
+  if(first){
+    dailyState={word:null, idx:index, total, dots:(dots||[]).slice(), locked:true, submitAt:0};
+    $("dailyIntro").style.display="none"; $("dailyResult").style.display="none"; $("dailyPlay").style.display="";
+    showScreen("daily"); updateMusic();
+    $("dailyInput").value=""; $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
+  }
+  dailyState.word=word; dailyState.idx=index; dailyState.total=total; dailyState.dots=(dots||dailyState.dots).slice();
+  if(first && fresh){
+    // Fresh run: 3‑2‑1 focus countdown, then the first word
+    renderDailyDots();
+    let n=3;
+    const cd=()=>{
+      if(!dailyState) return;
+      if(n>0){
+        $("dailyWordHint").textContent="Get ready… "+n;
+        AudioFX.play("countdown_"+n,{vol:.1,lp:3200});
+        n--; setTimeout(cd,800);
+      } else startDailyWord();
+    };
+    cd();
     return;
   }
-  if(dailyState.idx>0){
-    // Resuming mid-run — no need for the full countdown, just a beat to get oriented.
+  if(first){
+    // Resuming mid-run — no countdown, just a beat to get oriented.
     renderDailyDots();
-    $("dailyWordHint").textContent=`Welcome back — resuming at word ${dailyState.idx+1} of ${dailyState.words.length}…`;
+    $("dailyWordHint").textContent=`Welcome back — resuming at word ${index+1} of ${total}…`;
     setTimeout(()=>{ if(dailyState) startDailyWord(); },900);
     return;
   }
-  // Fresh run: 3‑2‑1 focus countdown, then the first word
-  let n=3;
-  const cd=()=>{
-    if(!dailyState) return;
-    if(n>0){
-      $("dailyWordHint").textContent="Get ready… "+n;
-      AudioFX.play("countdown_"+n,{vol:.1,lp:3200});
-      n--; setTimeout(cd,800);
-    } else startDailyWord();
-  };
-  cd();
+  // Mid-run: the next word arrived right after our answer. Hold the result
+  // flash for its full 700ms beat before speaking the new word.
+  const wait=Math.max(0, 700-(Date.now()-(dailyState.submitAt||0)));
+  setTimeout(()=>{ if(dailyState) startDailyWord(); }, wait);
 });
 function renderDailyDots(){
-  $("dailyDots").innerHTML=dailyState.words.map((_,i)=>{
-    let cls=""; if(i<dailyState.idx) cls=dailyState.answers[i].ok?"good":"bad"; else if(i===dailyState.idx) cls="now";
+  $("dailyDots").innerHTML=Array.from({length:dailyState.total},(_,i)=>{
+    let cls=""; if(i<dailyState.dots.length) cls=dailyState.dots[i]?"good":"bad"; else if(i===dailyState.idx) cls="now";
     return `<i class="${cls}"></i>`;
   }).join("");
 }
 function startDailyWord(){
-  const w=dailyState.words[dailyState.idx];
-  window.CURRENT_WORD=w;
-  dailyState.repeatsLeft=1; dailyState.locked=false; renderDailyDots();
-  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.words.length} · ${w.length} letters · take your time`;
+  const w=dailyState.word;
+  dailyState.locked=false; renderDailyDots();
+  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.total} · ${w.length} letters · take your time`;
   $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
   setTimeout(()=>{ $("dailyInput").focus(); },50);
   speak(w);
-  // No fuse here — the daily is about accuracy, not speed. We only note when the word
-  // appeared so active spelling time can be summed for leaderboard tie-breaks.
-  dailyState.wordShownAt=performance.now();
 }
 function submitDailyWord(){
   if(!dailyState || dailyState.locked) return; // one submission per word — blocks Enter+GO double-fires
   dailyState.locked=true;
-  if(dailyState.wordShownAt) dailyState.activeMs+=Math.max(0,performance.now()-dailyState.wordShownAt);
-  dailyState.wordShownAt=0;
-  const w=dailyState.words[dailyState.idx];
+  const w=dailyState.word;
   const guess=$("dailyInput").value.trim().toLowerCase();
+  // Local grade for the INSTANT flash only — the server grades authoritatively
+  // (same word, same compare, so they always agree) and controls all timing.
   const ok=guess===w.toLowerCase();
-  dailyState.answers.push({guess,ok});
+  dailyState.dots.push(ok);
   const card=$("dailyPlay");
   card.classList.remove("flash-good","flash-bad"); void card.offsetWidth;
   card.classList.add(ok?"flash-good":"flash-bad");
   if(ok){ AudioFX.correct&&AudioFX.correct(1); } else { AudioFX.wrong&&AudioFX.wrong(); }
   $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
-  dailyState.idx++;
-  const payload={answers:dailyState.answers.map(a=>a.guess), activeMs:Math.round(dailyState.activeMs)};
-  // Save after EVERY word (even the last) — if the player bails before the final submit lands,
-  // the resume path sees a fully-answered run and auto-submits it.
-  socket.emit("daily_progress",payload);
-  setTimeout(()=>{
-    if(!dailyState) return; // player left the daily during the flash — progress is already saved
-    if(dailyState.idx>=dailyState.words.length){
-      socket.emit("daily_submit",payload);
-      $("dailyWordHint").textContent="Checking your run…";
-    } else startDailyWord();
-  }, 700);
+  dailyState.submitAt=Date.now();
+  renderDailyDots();
+  // The server grades, banks the time for this word, saves progress, and
+  // replies with either the next daily_word or the final daily_result.
+  socket.emit("daily_answer",{guess});
+  if(dailyState.idx+1>=dailyState.total) $("dailyWordHint").textContent="Checking your run…";
 }
 $("dailyGoBtn").addEventListener("click",()=>submitDailyWord());
 $("dailyInput").addEventListener("keydown",e=>{
@@ -1554,13 +1596,13 @@ $("dailyInput").addEventListener("keydown",e=>{
   submitDailyWord();
 });
 $("dailyRepeatBtn").addEventListener("click",()=>{
-  if(!dailyState) return;
+  if(!dailyState || !dailyState.word) return;
   // Unlimited re-listens in the daily too — brief debounce so taps don't stack utterances.
   const now=Date.now();
   if($("dailyRepeatBtn")._lastAt && now-$("dailyRepeatBtn")._lastAt<800) return;
   $("dailyRepeatBtn")._lastAt=now;
   AudioFX.play("word_repeat",{vol:.1,lp:3200});
-  speak(dailyState.words[dailyState.idx]);
+  speak(dailyState.word);
 });
 socket.on("daily_result", res=>{
   dailyState=null; window.CURRENT_WORD=null; updateMusic();
@@ -1581,10 +1623,24 @@ socket.on("daily_result", res=>{
       ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
     </div>
     <div class="daily-word-review">${res.results.map(r=>`<div>${r.correct?"✅":"❌"} <b>${escapeHtml(r.word)}</b>${!r.correct&&r.guess?` — you typed “${escapeHtml(r.guess)}”`:""}</div>`).join("")}</div>
-    <button class="btn primary" id="dailyBackBtn" style="margin-top:12px">Done</button>
+    <button class="btn primary" id="dailyShareBtn" style="margin-top:12px">📣 Share result</button>
+    <button class="btn" id="dailyBackBtn" style="margin-top:8px">Done</button>
     <button class="btn ghosty" id="dailyLbBtn" style="margin-top:8px">🏆 See today's rankings</button>`;
   animateCount($("drCoins"),0,res.coins,900,"+"," 🪙");
   if(res.correct>0) burstFX(res.perfect?14:8, res.perfect?["🌟","🎉","⭐","✨"]:["✨","⭐"], box);
+  // Wordle-style shareable line. The miss positions are included ON PURPOSE —
+  // near-misses provoke "which word got you?" replies, and that conversation
+  // is the growth loop. ?ref=daily tags arrivals so growth is measurable.
+  $("dailyShareBtn").addEventListener("click",()=>{
+    const grid=res.results.map(r=>r.correct?"✅":"💥").join("");
+    const dateLabel=new Date().toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    const text=`SpellBomb Daily · ${dateLabel} — ${grid} ${res.correct}/${res.outOf}`+
+      (res.streak>1?` · 🔥 ${res.streak}-day streak`:"")+
+      `\n${location.origin}${location.pathname}?ref=daily`;
+    if(navigator.share){ navigator.share({text}).catch(()=>{}); }
+    else if(navigator.clipboard){ navigator.clipboard.writeText(text).then(()=>toast("📋 Result copied — paste it to your friends!")); }
+    else toast("Copy this: "+text);
+  });
   $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
   $("dailyLbBtn").addEventListener("click",()=>{ lbTab="daily"; $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.lb==="daily")); showScreen("leaderboard"); });
 });

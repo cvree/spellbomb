@@ -4,7 +4,8 @@
   "description": "SpellBomb - live multiplayer spelling party game",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node test/rules.test.js && node test/server.integration.js"
   },
   "engines": {
     "node": ">=18"

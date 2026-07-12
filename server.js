@@ -916,6 +916,7 @@ function gameOver(room) {
   const standings = order.map(id => playerById(room, id)).filter(Boolean).map(pl => ({ name: pl.name, color: pl.color }));
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings });
   grantGameRewards(room);
+  promoteSpectators(room); // late arrivals get a real seat for the next game
   broadcastRoom(room);
   // After the results linger for a bit, pull everyone back to the lobby together.
   clearTimeout(room.lobbyTimer);
@@ -1020,6 +1021,40 @@ function removePlayerNow(room, p) {
   broadcastRoom(room);
 }
 
+/* Seat every waiting spectator as a real lobby player (up to the 8-seat cap).
+   Called when a game ends / the room returns to the lobby, so late arrivals
+   are auto-filled into the next game instead of being stuck "watching". */
+function promoteSpectators(room) {
+  if (!room.spectators.length) return false;
+  let changed = false;
+  const keep = [];
+  while (room.spectators.length) {
+    const s = room.spectators.shift();
+    const sock = io.sockets.sockets.get(s.id);
+    if (!sock || !sock.connected) { changed = true; continue; } // seat only live sockets; drop dead ones
+    if (room.players.length >= 8) { keep.push(s); continue; }   // room full — they stay watching
+    // De-dupe the display name against players already seated.
+    const base = cleanName(s.name || "Guest") || "Guest"; let nm = base, n = 2;
+    while (room.players.some(p => p.name.toLowerCase() === nm.toLowerCase())) nm = `${base} ${n++}`;
+    const prof = getProfile(s.pid, nm, s.avatar);
+    const player = { id: s.id, name: nm,
+      connected: true, dcTimer: null,
+      avatar: allowedAvatar(prof, s.avatar),
+      color: COLORS[room.players.length % COLORS.length], hearts: room.settings.hearts,
+      alive: true, ghost: false, streak: 0, best: 0,
+      profileId: prof ? prof.id : null, correct: 0, outRound: null,
+      frame: prof ? prof.equipped.frame : "none",
+      bombSkin: bestBombKey(prof),
+      arrowSkin: prof ? prof.equipped.arrow : "classic" };
+    room.players.push(player);
+    sock.emit("promoted", { name: nm });
+    sys(room, `🎟️ ${nm} left the spectator seats and joined the lobby.`);
+    changed = true;
+  }
+  room.spectators = keep;
+  return changed;
+}
+
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 /* =====================================================================
@@ -1052,7 +1087,7 @@ io.on("connection", socket => {
       countJoin("rejoin");
       return resumeSeat(socket, room, pid);
     }
-    if (room.running) { countJoin(typeof src === "string" ? src : "typed"); return joinSpectator(socket, room, name); } // late arrivals watch live instead of bouncing
+    if (room.running) { countJoin(typeof src === "string" ? src : "typed"); return joinSpectator(socket, room, name, avatar, pid); } // late arrivals watch live instead of bouncing
     if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
     if (room.players.some(p => p.name.toLowerCase() === cleanName(name).toLowerCase()))
       return socket.emit("error_msg", "That name is taken in this room.");
@@ -1088,15 +1123,35 @@ io.on("connection", socket => {
     sys(room, `👋 ${player.name} joined the lobby.`);
   }
 
-  function joinSpectator(socket, room, name) {
+  function joinSpectator(socket, room, name, avatar, pid) {
     if (room.spectators.length >= 20) return socket.emit("error_msg", "Spectator seats are full for this room.");
     roomCodeRef = room.code; socket.join(room.code);
-    const spec = { id: socket.id, name: (name || "").trim() ? cleanName(name) : "Guest" };
+    // avatar + pid are kept so the spectator can be seated as a full player when the game ends
+    const spec = { id: socket.id, name: (name || "").trim() ? cleanName(name) : "Guest", avatar, pid: pid || null };
     room.spectators.push(spec);
     socket.emit("joined", { code: room.code, you: socket.id, spectator: true });
     broadcastRoom(room);
     sys(room, `👀 ${spec.name} is watching.`);
+    // Catch the spectator up on the live turn so their game screen isn't blank
+    // (previously only reconnecting players got this resync — spectators saw nothing).
+    if (room.running && room.turn) {
+      const t = room.turn;
+      const hp = playerById(room, t.playerId);
+      socket.emit("turn_start", {
+        playerId: t.playerId, name: hp ? hp.name : "?",
+        wordLength: (t.words[t.wordIdx] || "").length,
+        tier: TIERS[room.tier], round: room.round,
+        chaos: null, turnTime: t.totalMs / 1000, boss: !!t.boss, resync: true
+      });
+      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+    }
+    if (room.running && room.es) {
+      socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
+      socket.emit("typing_open", { deadline: room.es.deadline, everyone: true });
+    }
   }
+
+
 
   /* ---------------- reconnect: resume a held seat ---------------- */
   socket.on("rejoin_room", ({ code, pid } = {}) => {
@@ -1155,6 +1210,7 @@ io.on("connection", socket => {
   socket.on("start_game", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     clearTimeout(room.lobbyTimer);
+    promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
     if (room.players.length < 1) return;
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
     room.startedCount = room.players.length;
@@ -1211,10 +1267,35 @@ io.on("connection", socket => {
     else if (type === "emoji") sys(room, `${p.name} reacts: ${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}`, "ghost");
   });
 
+  /* Host-only: remove a player (or spectator) from the room. */
+  socket.on("kick_player", ({ id } = {}) => {
+    if (tooFast("kick_player", 400)) return;
+    const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id) return;
+    if (!id || id === socket.id) return; // host can't kick themself
+    const target = room.players.find(pl => pl.id === id);
+    if (target) {
+      const sock = io.sockets.sockets.get(id);
+      sys(room, `🥾 ${target.name} was removed by the host.`, "bad");
+      removePlayerNow(room, target);
+      if (sock) { sock.emit("kicked"); sock.leave(room.code); }
+      return;
+    }
+    const sIdx = room.spectators.findIndex(s => s.id === id);
+    if (sIdx !== -1) {
+      const [gone] = room.spectators.splice(sIdx, 1);
+      const sock = io.sockets.sockets.get(id);
+      sys(room, `🥾 ${gone.name} was removed by the host.`, "bad");
+      if (sock) { sock.emit("kicked"); sock.leave(room.code); }
+      broadcastRoom(room);
+    }
+  });
+
   socket.on("play_again", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id) return;
     clearTimeout(room.lobbyTimer);
-    room.running = false; broadcastRoom(room);
+    room.running = false;
+    promoteSpectators(room); // anyone still watching gets seated before the rematch
+    broadcastRoom(room);
     io.to(room.code).emit("back_to_lobby");
   });
 

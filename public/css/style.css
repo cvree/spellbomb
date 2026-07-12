@@ -74,6 +74,10 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
 .lobby-list{display:flex;flex-direction:column;gap:8px}
 .lobby-item{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:700}
 .lobby-item .dot{width:14px;height:14px;border-radius:50%;flex:none}
+.lobby-item .kick-x{margin-left:auto;flex:none;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,77,109,.45);background:rgba(255,77,109,.12);color:#ff8fab;font-size:.95rem;font-weight:900;line-height:1;cursor:pointer;transition:background .15s,transform .12s;padding:0}
+.lobby-item .kick-x:hover{background:rgba(255,77,109,.32);color:#fff;transform:scale(1.08)}
+.lobby-item .kick-x:active{transform:scale(.94)}
+.lobby-item .dc-tag + .kick-x{margin-left:8px}
 .setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .setting:last-child{border-bottom:none}
 .setting label{font-weight:700;font-size:.92rem}

@@ -371,10 +371,11 @@ function showTypingPreview(name,text,playerId){
   const bubble=$("typingBubble"); if(!bubble) return;
   const clean=String(text||"").slice(0,24);
   if(!clean || (currentHolderId && playerId && playerId!==currentHolderId)){ clearTypingBubble(); return; }
-  bubble.textContent=`${playerId===ME?"you":name} is typing: ${clean}${clean.length>=24?"…":""}`;
+  const shown=`${clean}${clean.length>=24?"…":""}`;
+  bubble.textContent=shown;                         // just the live text — no "x is typing:" prefix
   bubble.classList.add("show");
-  if(playerId!==ME) $("turnStatus").textContent=`${name} is typing…`;
-  setTurnCard({name: playerId===ME ? "YOU" : name, meta:`typing: ${clean}${clean.length>=24?"…":""}`, you:playerId===ME, panic:lastFuseFrac>.7});
+  if(playerId!==ME) $("turnStatus").textContent=shown;
+  setTurnCard({name: playerId===ME ? "YOU" : name, meta:shown, you:playerId===ME, panic:lastFuseFrac>.7});
 }
 function successPassFx(){
   pulseClass($("bombWrap"),"success-pop",560);
@@ -489,7 +490,7 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   $("shareLink").value=link;
   history.replaceState(null,"",`?room=${code}`);
   showScreen("lobby");
-  if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
+  if(IS_SPECTATOR) toast("👀 Watching live — you'll be seated for the next game.");
 });
 $("copyBtn").addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
@@ -532,9 +533,17 @@ let lastPlayersForCards=[];
 socket.on("room_update", state=>{
   // After an explicit leave (Daily), a broadcast can still be in flight — if we're
   // no longer in the player or spectator list, this update isn't for us anymore.
-  if(!ROOM && ME && state && Array.isArray(state.players) && !state.players.some(p=>p.id===ME)) return;
+  // Spectators are NEVER in state.players, so IS_SPECTATOR must bypass this guard,
+  // otherwise a watcher's very first update gets dropped and the game never renders.
+  if(!ROOM && ME && !IS_SPECTATOR && state && Array.isArray(state.players) && !state.players.some(p=>p.id===ME)) return;
   const prev=ROOM;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
+  // Screen sync FIRST so a spectator (or anyone) joining a running game can't get
+  // stranded on the lobby screen if anything below hiccups.
+  {
+    const active=document.querySelector(".screen.active");
+    if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen("game");
+  }
   soundDiff(prev,state);
   $("roomCode").textContent=state.code;
   $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
@@ -543,7 +552,8 @@ socket.on("room_update", state=>{
     <div class="lobby-item ${p.connected===false?"dc":""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
-      ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}</div>`).join("");
+      ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
+      ${IS_HOST && p.id!==ME ? `<button type="button" class="kick-x" data-kick="${p.id}" title="Remove ${escapeHtml(p.name)} from the room" aria-label="Remove ${escapeHtml(p.name)} from the room">✕</button>`:""}</div>`).join("");
   applyHolderCosmetics(state);
   updateReturnChip();
   updateMusic();
@@ -556,10 +566,34 @@ socket.on("room_update", state=>{
     const hp=state.players.find(p=>p.id===state.holder);
     if(hp && !currentTurnName) setTurnCard({name: hp.id===ME ? "YOU" : hp.name, meta:"current holder", you:hp.id===ME, panic:lastFuseFrac>.7});
   }
-  if(state.running && document.querySelector(".screen.active").id==="screen-lobby") showScreen("game");
   if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
 });
 
+
+/* Host kick: one delegated listener survives every lobbyList re-render */
+$("lobbyList").addEventListener("click",e=>{
+  const b=e.target.closest("[data-kick]"); if(!b || !IS_HOST) return;
+  AudioFX.play("ui_click",{vol:.3});
+  socket.emit("kick_player",{id:b.dataset.kick});
+});
+socket.on("kicked",()=>{
+  ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
+  currentHolderId=null; deadline=null; turnTimerActive=false;
+  document.body.classList.remove("spectating");
+  sessionStorage.removeItem("spellbomb_room");
+  stopLobbyCountdown();
+  clearTurnVisuals();
+  history.replaceState(null,"",location.pathname); // drop ?room= so a refresh won't rejoin
+  showScreen("home");
+  toast("You were removed from the room by the host.");
+});
+/* Spectator → player: the server seats waiting spectators when the game ends */
+socket.on("promoted",()=>{
+  IS_SPECTATOR=false;
+  document.body.classList.remove("spectating");
+  const note=$("spectatorNote"); if(note) note.classList.remove("show");
+  toast("🎟️ You're in! You'll play in the next game.");
+});
 
 function updateSpectatorUI(state){
   const note=$("spectatorNote"); if(note) note.classList.toggle("show",!!IS_SPECTATOR);
@@ -681,7 +715,7 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,bos
 });
 socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
 socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
-socket.on("speak_word", ({word,volume,robot})=>{ window.CURRENT_WORD=word; speak(word,{volume,robot}); });
+socket.on("speak_word", ({word,volume,robot,audioOnly})=>{ if(!audioOnly) window.CURRENT_WORD=word; speak(word,{volume,robot}); });
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }

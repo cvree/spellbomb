@@ -749,9 +749,12 @@ function startTurn(room, playerId, turnMsOverride) {
 function speakToHolder(room) {
   const t = room.turn; if (!t) return;
   const word = t.words[t.wordIdx];
-  // The word is spoken ONCE, on the holder's device only. Everyone else gets the
-  // length hint. (Also closes the old cheat where every client received the word.)
+  // The word is READ ALOUD to the whole room (it's a party game — everyone hears
+  // the caller), but the actual word STRING is sent only to the holder's device.
+  // Everyone else gets audioOnly:true, so their client speaks it without ever
+  // storing the letters — preserving the "no peeking / no autofill" guard.
   io.to(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
+  io.to(room.code).except(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot", audioOnly: true });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
@@ -1144,10 +1147,13 @@ io.on("connection", socket => {
         chaos: null, turnTime: t.totalMs / 1000, boss: !!t.boss, resync: true
       });
       if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+      // Let them hear the word that's currently in play (audio only — no letters stored).
+      if (t.started) socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true });
     }
     if (room.running && room.es) {
       socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
       socket.emit("typing_open", { deadline: room.es.deadline, everyone: true });
+      socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
     }
   }
 

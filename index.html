@@ -55,9 +55,6 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
 .lobby-list{display:flex;flex-direction:column;gap:8px}
 .lobby-item{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:700}
 .lobby-item .dot{width:14px;height:14px;border-radius:50%;flex:none}
-.lobby-item .kick-x{margin-left:auto;flex:none;width:30px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid rgba(255,77,109,.45);background:rgba(255,77,109,.12);color:#ff8fab;font-size:.95rem;font-weight:900;line-height:1;cursor:pointer;transition:background .15s,transform .12s}
-.lobby-item .kick-x:hover{background:rgba(255,77,109,.32);color:#fff;transform:scale(1.08)}
-.lobby-item .kick-x:active{transform:scale(.94)}
 .setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .setting:last-child{border-bottom:none}
 .setting label{font-weight:700;font-size:.92rem}
@@ -944,7 +941,7 @@ body:not(.scr-game) .audio-control{display:none}
     <div class="card">
       <h2>Players</h2>
       <div class="lobby-list" id="lobbyList"></div>
-      <div class="spectator-note" id="spectatorNote">👀 You joined mid-game as a spectator. Watch this round — you'll automatically get a seat and play in the next game.</div>
+      <div class="spectator-note" id="spectatorNote">👀 You joined as a spectator. You can watch this round, but you will not receive the word or submit answers.</div>
       <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
     </div>
     <div class="card">
@@ -1505,11 +1502,10 @@ function showTypingPreview(name,text,playerId){
   const bubble=$("typingBubble"); if(!bubble) return;
   const clean=String(text||"").slice(0,24);
   if(!clean || (currentHolderId && playerId && playerId!==currentHolderId)){ clearTypingBubble(); return; }
-  const shown=`${clean}${clean.length>=24?"…":""}`;
-  bubble.textContent=shown;                       // just the live text — no "x is typing:" prefix
+  bubble.textContent=`${playerId===ME?"you":name} is typing: ${clean}${clean.length>=24?"…":""}`;
   bubble.classList.add("show");
-  if(playerId!==ME) $("turnStatus").textContent=shown;
-  setTurnCard({name: playerId===ME ? "YOU" : name, meta:shown, you:playerId===ME, panic:lastFuseFrac>.7});
+  if(playerId!==ME) $("turnStatus").textContent=`${name} is typing…`;
+  setTurnCard({name: playerId===ME ? "YOU" : name, meta:`typing: ${clean}${clean.length>=24?"…":""}`, you:playerId===ME, panic:lastFuseFrac>.7});
 }
 function successPassFx(){
   pulseClass($("bombWrap"),"success-pop",560);
@@ -1589,7 +1585,7 @@ socket.on("joined", ({code,you,spectator,host})=>{
   $("shareLink").value=link;
   history.replaceState(null,"",`?room=${code}`);
   showScreen("lobby");
-  if(IS_SPECTATOR) toast("👀 Watching live — you'll be seated for the next game.");
+  if(IS_SPECTATOR) toast("Joined as spectator — watching live.");
 });
 $("copyBtn").addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
@@ -1632,12 +1628,6 @@ let lastPlayersForCards=[];
 socket.on("room_update", state=>{
   const prev=ROOM;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
-  // Screen sync FIRST so nobody (especially spectators joining mid-game) can get
-  // stranded on the lobby screen if anything below hiccups.
-  {
-    const active=document.querySelector(".screen.active");
-    if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen("game");
-  }
   soundDiff(prev,state);
   $("roomCode").textContent=state.code;
   $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
@@ -1645,8 +1635,7 @@ socket.on("room_update", state=>{
   $("lobbyList").innerHTML = state.players.map(p=>`
     <div class="lobby-item"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
-      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
-      ${IS_HOST && p.id!==ME ? `<button type="button" class="kick-x" data-kick="${p.id}" title="Remove ${escapeHtml(p.name)} from the room" aria-label="Remove ${escapeHtml(p.name)} from the room">✕</button>`:""}</div>`).join("");
+      ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}</div>`).join("");
   applyHolderCosmetics(state);
   updateReturnChip();
   updateMusic();
@@ -1659,31 +1648,10 @@ socket.on("room_update", state=>{
     const hp=state.players.find(p=>p.id===state.holder);
     if(hp && !currentTurnName) setTurnCard({name: hp.id===ME ? "YOU" : hp.name, meta:"current holder", you:hp.id===ME, panic:lastFuseFrac>.7});
   }
+  if(state.running && document.querySelector(".screen.active").id==="screen-lobby") showScreen("game");
   if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
 });
 
-
-/* Host kick: one delegated listener survives every lobbyList re-render */
-$("lobbyList").addEventListener("click",e=>{
-  const b=e.target.closest("[data-kick]"); if(!b || !IS_HOST) return;
-  AudioFX.play("ui_click",{vol:.3});
-  socket.emit("kick_player",{id:b.dataset.kick});
-});
-socket.on("kicked",()=>{
-  ROOM=null; IS_SPECTATOR=false; IS_HOST=false;
-  document.body.classList.remove("spectating");
-  stopLobbyCountdown();
-  history.replaceState(null,"",location.pathname); // drop ?room= so refresh doesn't rejoin
-  showScreen("home");
-  toast("You were removed from the room by the host.");
-});
-/* Spectator → player: the server seats waiting spectators when a game ends */
-socket.on("promoted",()=>{
-  IS_SPECTATOR=false;
-  document.body.classList.remove("spectating");
-  const note=$("spectatorNote"); if(note) note.classList.remove("show");
-  toast("🎟️ You're in! You'll play in the next game.");
-});
 
 function updateSpectatorUI(state){
   const note=$("spectatorNote"); if(note) note.classList.toggle("show",!!IS_SPECTATOR);

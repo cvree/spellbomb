@@ -527,6 +527,9 @@ $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
 
 let lastPlayersForCards=[];
 socket.on("room_update", state=>{
+  // After an explicit leave (Daily), a broadcast can still be in flight — if we're
+  // no longer in the player or spectator list, this update isn't for us anymore.
+  if(!ROOM && ME && state && Array.isArray(state.players) && !state.players.some(p=>p.id===ME)) return;
   const prev=ROOM;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
   soundDiff(prev,state);
@@ -916,8 +919,28 @@ socket.on("back_to_lobby",()=>{
 /* ================= PROGRESSION / META ================= */
 /* (state declared at top of script) */
 
+/* ---- browser-side profile memory: everything that matters (coins, LP/stars,
+   wins, items, daily streak) is snapshotted to localStorage on every change.
+   If the server ever comes back with no record of this pid, the snapshot is
+   sent with hello and restored — same browser, same stuff. ---- */
+function saveProfileBackup(){
+  if(!PROFILE) return;
+  try{
+    localStorage.setItem("spellbomb_profile_backup", JSON.stringify({
+      v:1, at:Date.now(),
+      coins:PROFILE.coins, lp:PROFILE.lp, wins:PROFILE.wins,
+      gamesPlayed:PROFILE.gamesPlayed, bestStreak:PROFILE.bestStreak, totalCorrect:PROFILE.totalCorrect,
+      owned:PROFILE.owned, equipped:PROFILE.equipped,
+      daily:{streak:PROFILE.daily&&PROFILE.daily.streak, total:PROFILE.daily&&PROFILE.daily.total,
+             bestCorrect:PROFILE.daily&&PROFILE.daily.bestCorrect, lastDate:PROFILE.daily&&PROFILE.daily.lastDate}
+    }));
+  }catch(e){}
+}
+function loadProfileBackup(){
+  try{ return JSON.parse(localStorage.getItem("spellbomb_profile_backup")||"null"); }catch(e){ return null; }
+}
 function sendProfileHello(){
-  socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar});
+  socket.emit("profile_hello",{pid:PID, name:(localStorage.getItem("spellbomb_name")||$("nameInput").value||"").trim(), avatar:selectedAvatar, backup:loadProfileBackup()});
 }
 /* ---- profile transfer: the PID itself is the transfer code, no server change needed ---- */
 function linkProfile(code){
@@ -943,11 +966,25 @@ function ownsItem(it){
   const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
+function roomFlexBombSkin(state){
+  // The bomb everyone sees is the MOST EXPENSIVE bomb skin in the lobby — each
+  // player's bombSkin already arrives as their priciest owned (server-decided).
+  if(!state || !Array.isArray(state.players)) return null;
+  let best=null, bp=-1;
+  const priceOf=k=>{ const it=CATALOG&&CATALOG.bombs&&CATALOG.bombs.find(b=>b.key===k); return it?it.price:0; };
+  state.players.forEach(p=>{
+    if(p.bombSkin && p.bombSkin!=="classic" && BOMB_KEYS.includes(p.bombSkin)){
+      const pr=priceOf(p.bombSkin); if(pr>bp){ bp=pr; best=p.bombSkin; }
+    }
+  });
+  return best;
+}
 function applyHolderCosmetics(state, holderId){
   const hid = holderId || (state&&state.holder); if(!state) return;
   const hp = state.players.find(p=>p.id===hid);
   const bw=$("bombWrap"), svg=$("passArrowSvg");
-  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(hp && BOMB_KEYS.includes(hp.bombSkin)) bw.classList.add("bombskin-"+hp.bombSkin); }
+  const flex=roomFlexBombSkin(state);
+  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(flex) bw.classList.add("bombskin-"+flex); }
   if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
 }
 
@@ -1007,20 +1044,24 @@ $("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); }
 $("headerCoins").addEventListener("click",()=>goNav("shop"));
 $("headerLp").addEventListener("click",()=>goNav("profile"));
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
+function leaveRoomForDaily(){
+  socket.emit("leave_room");
+  // Local teardown mirrors what a fresh page would look like: no room, no seat.
+  ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
+  currentHolderId=null; deadline=null; turnTimerActive=false;
+  sessionStorage.removeItem("spellbomb_room");
+  document.body.classList.remove("spectating");
+  clearTurnVisuals();
+  updateReturnChip();
+}
 function goNav(name){
   navOpen(false);
   if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
-  // Never yank a player out of a LIVE MULTIPLAYER match — they'd miss turns and be
-  // eliminated with no real way back. Solo practice has no one else to hold up, so
-  // it's allowed (and resumable via the Return-to-game chip).
-  if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM && ROOM.running){
-    const multi = ROOM.players.filter(p=>p.alive!==false).length>1 || ROOM.players.length>1;
-    if(multi){
-      toast("Finish or leave your current game before opening Daily.");
-      AudioFX.deny && AudioFX.deny();
-      return;
-    }
-    if(!window.confirm("Leave solo practice and open Daily Challenge?")) return;
+  // Daily is a solo mode: opening it LEAVES your current room entirely (your seat
+  // is released so the game isn't held up waiting on you). Live games get a confirm.
+  if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM){
+    if(ROOM.running && !window.confirm("Opening Daily Challenge will LEAVE your current game — your seat is given up. Continue?")) return;
+    leaveRoomForDaily();
   }
   showScreen(name);
 }
@@ -1159,12 +1200,12 @@ socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
-  renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank();
+  renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
 });
-socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank();
+socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); }
@@ -1188,31 +1229,115 @@ function renderShop(){
   $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
     const owned=ownsItem(it);
     const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
-    const action = equipped ? '<span class="si-action" style="background:#1f3b2e;color:var(--good)">✔ Equipped</span>'
+    const action = equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
       : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
-      : `<button class="btn primary si-action" data-buy="1">🪙 ${it.price}</button>`;
+      : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`;
     return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
   }).join("") || '<div class="empty-note">Nothing here yet.</div>';
+  const deselectAll=()=>$("shopGrid").querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
   $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
     const it=findShopItem(card.dataset.id);
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
-    if(buy) buy.addEventListener("click",()=>{ AudioFX.ensure();
+    const doEquip=()=>{ AudioFX.ensure(); equipSound(it.type); socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key}); };
+    // Click = select (arms the glowing BUY / highlights Equip). Click again on
+    // the armed BUY to purchase. Clicking another card moves the selection.
+    card.addEventListener("click",e=>{
+      if(card.classList.contains("equipped")) return;
+      if(!card.classList.contains("selected")){
+        AudioFX.ensure(); AudioFX.play("ui_click",{vol:.2});
+        deselectAll(); card.classList.add("selected");
+        // first click only arms — never buys/equips — even if it landed on the button
+        e.stopPropagation();
+      }
+    }, true); // capture: runs before the button handlers below
+    if(buy) buy.addEventListener("click",()=>{
+      if(!card.classList.contains("selected")) return; // not armed yet — the capture handler just armed it
+      AudioFX.ensure();
       if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
     });
-    if(eqb) eqb.addEventListener("click",()=>{ AudioFX.ensure();
-      equipSound(it.type);
-      socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
+    if(eqb) eqb.addEventListener("click",()=>{ if(card.classList.contains("selected")) doEquip(); });
+    // Double-click ANY item: owned → equip instantly, unowned → buy instantly.
+    if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
+      AudioFX.ensure();
+      if(ownsItem(it)){ doEquip(); return; }
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      socket.emit("shop_buy",{itemId:it.id});
+    });
+    // subtle hover tick (throttled globally so a fast sweep isn't a machine gun)
+    card.addEventListener("mouseenter",()=>{
+      const now=Date.now();
+      if(renderShop._hoverAt && now-renderShop._hoverAt<90) return;
+      renderShop._hoverAt=now;
+      AudioFX.play("ui_hover",{vol:.07});
     });
   });
 }
+// tap/click anywhere outside the grid clears the armed selection
+document.addEventListener("click",e=>{
+  const grid=$("shopGrid"); if(!grid || grid.contains(e.target)) return;
+  grid.querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
+});
+
+/* ---- shop juice: tilt, mouse lighting, magnetic buttons, parallax ----
+   One delegated pointermove on the grid (survives re-renders), rAF-throttled,
+   transform/opacity only. Skipped entirely on touch or reduced-motion. */
+(function initShopJuice(){
+  const fancy = window.matchMedia && matchMedia("(pointer:fine)").matches
+             && !(window.matchMedia && matchMedia("(prefers-reduced-motion:reduce)").matches);
+  if(!fancy) return;
+  const grid=$("shopGrid"), scr=$("screen-shop"), px=$("shopParallax");
+  if(!grid||!scr) return;
+  let raf=0, lastEv=null, lastCard=null;
+  const apply=()=>{
+    raf=0; const e=lastEv; if(!e) return;
+    const card=e.target.closest ? e.target.closest(".shop-item") : null;
+    if(lastCard && lastCard!==card) resetCard(lastCard);
+    if(card && grid.contains(card)){
+      const r=card.getBoundingClientRect();
+      const nx=(e.clientX-r.left)/r.width, ny=(e.clientY-r.top)/r.height; // 0..1
+      // card tilt: rotate toward the cursor, capped small so text stays readable
+      card.style.setProperty("--rx", ((ny-.5)*-9).toFixed(2)+"deg");
+      card.style.setProperty("--ry", ((nx-.5)*11).toFixed(2)+"deg");
+      // mouse-reactive light spot
+      card.style.setProperty("--mx", (nx*100).toFixed(1)+"%");
+      card.style.setProperty("--my", (ny*100).toFixed(1)+"%");
+      card.classList.add("lit");
+      // magnetic action button: leans toward the cursor when it's near
+      const btn=card.querySelector(".si-action");
+      if(btn){
+        const br=btn.getBoundingClientRect();
+        const dx=e.clientX-(br.left+br.width/2), dy=e.clientY-(br.top+br.height/2);
+        const dist=Math.hypot(dx,dy), pull=Math.max(0,1-dist/150);
+        btn.style.transform=`translate(${(dx*pull*.18).toFixed(1)}px,${(dy*pull*.18).toFixed(1)}px)`;
+      }
+      lastCard=card;
+    }
+    // parallax backdrop drifts opposite the cursor, two depths
+    if(px){
+      const sr=scr.getBoundingClientRect();
+      const gx=(e.clientX-sr.left)/Math.max(1,sr.width)-.5, gy=(e.clientY-sr.top)/Math.max(1,sr.height)-.5;
+      px.style.setProperty("--px", gx.toFixed(3)); px.style.setProperty("--py", gy.toFixed(3));
+    }
+  };
+  const resetCard=c=>{ if(!c) return; c.classList.remove("lit"); c.style.removeProperty("--rx"); c.style.removeProperty("--ry");
+    const b=c.querySelector(".si-action"); if(b) b.style.transform=""; };
+  scr.addEventListener("pointermove",e=>{ lastEv=e; if(!raf) raf=requestAnimationFrame(apply); },{passive:true});
+  grid.addEventListener("pointerleave",()=>{ resetCard(lastCard); lastCard=null; },{passive:true});
+})();
 socket.on("shop_result", res=>{
   if(res.ok){
-    PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker();
+    PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker(); saveProfileBackup();
     if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
     if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.42,when:.35});
     const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
-    burstFX(10,["✨","🛍️","⭐","🎉"], card||$("shopGrid"));
+    // Particles scale with how much was spent: a 60-coin avatar sparkles,
+    // a 250-coin rainbow ring detonates.
+    const price=res.item.price||0;
+    const n=Math.min(46, 12+Math.round(price/8));
+    const ems = price>=180 ? ["💎","🪙","✨","👑","🎉","⭐"] : price>=120 ? ["🪙","✨","🎉","⭐"] : ["✨","🛍️","⭐","🎉"];
+    burstFX(n, ems, card||$("shopGrid"));
+    if(price>=180) setTimeout(()=>burstFX(Math.round(n*.6), ["🪙","💰","✨"], card||$("shopGrid")), 240);
     toast("Unlocked & equipped: "+res.item.name+"!");
   } else toast(res.error||"Couldn't buy that.");
 });
@@ -1231,7 +1356,8 @@ function renderProfile(){
     <div class="stat-tile"><b>${s.bestStreak}</b><small>Best streak</small></div>
     <div class="stat-tile"><b>${s.totalCorrect}</b><small>Words spelled</small></div>
     <div class="stat-tile blue"><b>⭐ ${s.lp}</b><small>Leader Points</small></div>
-    <div class="stat-tile gold"><b>🪙 ${s.coins}</b><small>Coins</small></div>`;
+    <div class="stat-tile gold"><b>🪙 ${s.coins}</b><small>Coins</small></div>
+    <div class="stat-tile gold"><b>💣 ${(CATALOG&&CATALOG.bombs&&(CATALOG.bombs.find(b=>b.key===s.bestBomb)||{}).name)||"Classic"}</b><small>Flex bomb — what the lobby sees</small></div>`;
   const eq=PROFILE.equipped;
   const groups=[
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},
@@ -1442,7 +1568,7 @@ socket.on("daily_result", res=>{
     AudioFX.play("daily_complete",{vol:.07,lp:2600});
     if(res.streak>1) AudioFX.play("daily_streak",{vol:.05,when:.7,lp:2400});
   } else AudioFX.play("daily_failed",{vol:.05,lp:2200});
-  PROFILE=res.profile; renderHeader();
+  PROFILE=res.profile; renderHeader(); saveProfileBackup();
   DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
   const box=$("dailyResult"); box.style.display="";

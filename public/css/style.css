@@ -1144,3 +1144,74 @@ body.kb-open .turn-zone{padding:9px}
 }
 .repeat-row .btn.action-btn:not(:disabled):active{transform:scale(.97)}
 @media(max-width:720px){.action-btn{min-height:48px}}
+
+/* ============================================================
+   SHOP DOPAMINE — tilt, light, glow, magnets, parallax
+   Arcade-market energy: chunky, bouncy, tactile. Not a SaaS page.
+   ============================================================ */
+
+/* parallax backdrop: two emoji drift layers behind everything on the shop page */
+#screen-shop{position:relative;overflow:hidden}
+.shop-parallax{position:absolute;inset:-40px;pointer-events:none;z-index:0;opacity:.5}
+.shop-parallax .spx-layer{
+  position:absolute;inset:0;display:flex;flex-wrap:wrap;gap:64px 88px;align-content:space-between;
+  justify-content:space-between;padding:30px;font-size:26px;filter:blur(1px) saturate(.8);opacity:.18;
+  transform:translate(calc(var(--px,0)*-18px),calc(var(--py,0)*-12px));
+  transition:transform .25s ease-out;
+}
+.shop-parallax .spx-2{font-size:17px;opacity:.12;filter:blur(2px);
+  transform:translate(calc(var(--px,0)*-38px),calc(var(--py,0)*-26px))}
+#screen-shop>*:not(.shop-parallax){position:relative;z-index:1}
+
+/* cards: 3D-ready, springy */
+.shop-item{
+  transform:perspective(700px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));
+  transition:transform .16s ease-out,border-color .15s,box-shadow .2s;
+  will-change:transform;
+}
+.shop-item:hover{border-color:rgba(255,183,3,.5);box-shadow:0 10px 26px rgba(0,0,0,.35),0 0 18px rgba(124,92,255,.14);z-index:2}
+.shop-item:active{transform:perspective(700px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(.965)}
+.shop-item .si-preview{transform:translateZ(26px);transition:transform .18s}
+.shop-item:hover .si-preview{transform:translateZ(34px) scale(1.12)}
+
+/* mouse-reactive light: a soft spot that follows the cursor across the card */
+.shop-item::after{
+  content:"";position:absolute;inset:0;border-radius:14px;pointer-events:none;opacity:0;
+  background:radial-gradient(140px circle at var(--mx,50%) var(--my,50%),rgba(255,220,130,.16),rgba(124,92,255,.07) 45%,transparent 70%);
+  transition:opacity .18s;
+}
+.shop-item.lit::after{opacity:1}
+
+/* magnetic action buttons: JS drives transform; keep it springy on release */
+.shop-item .si-action{transition:transform .22s cubic-bezier(.3,1.6,.4,1),box-shadow .18s,background .18s,color .18s;will-change:transform}
+
+/* ---- select → ARMED, glowing BUY ---- */
+.shop-item .si-buy .si-buy-label{display:none}
+.shop-item.selected{
+  border-color:var(--fuse);
+  box-shadow:0 0 0 2px rgba(255,183,3,.35),0 12px 30px rgba(0,0,0,.4),0 0 26px rgba(255,183,3,.3);
+  transform:perspective(700px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(1.045);
+  z-index:3;
+}
+.shop-item.selected .si-buy{
+  background:linear-gradient(135deg,#ff4d6d,#ffb703);
+  border-color:transparent;color:#1a0c22;
+  font-size:.8rem;padding:9px 16px;
+  box-shadow:0 0 18px rgba(255,183,3,.55),0 4px 0 rgba(0,0,0,.3);
+  animation:buyPulse 1.1s ease-in-out infinite;
+}
+.shop-item.selected .si-buy .si-price{display:none}
+.shop-item.selected .si-buy .si-buy-label{display:inline}
+@keyframes buyPulse{0%,100%{box-shadow:0 0 14px rgba(255,183,3,.45),0 4px 0 rgba(0,0,0,.3)}50%{box-shadow:0 0 26px rgba(255,183,3,.8),0 4px 0 rgba(0,0,0,.3)}}
+.shop-item.selected [data-equip]{
+  background:linear-gradient(135deg,#3ddc97,#4cc9f0);color:#06231a;border-color:transparent;
+  box-shadow:0 0 16px rgba(61,220,151,.5);animation:buyPulse 1.1s ease-in-out infinite;
+}
+.shop-item .equipped-tag{background:#1f3b2e;color:var(--good)}
+
+@media(prefers-reduced-motion:reduce){
+  .shop-item,.shop-item .si-preview,.shop-item .si-action{transition:none;transform:none !important}
+  .shop-item.selected .si-buy,.shop-item.selected [data-equip]{animation:none}
+  .shop-parallax{display:none}
+}
+@media(pointer:coarse){.shop-parallax{opacity:.3}}

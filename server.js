@@ -257,7 +257,49 @@ function dailySummary(prof) {
   };
 }
 function publicProfile(prof) {
-  return prof ? { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned }, equipped: { ...prof.equipped } } : null;
+  return prof ? { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned }, equipped: { ...prof.equipped }, bestBomb: bestBombKey(prof) } : null;
+}
+
+/* The most expensive bomb a player OWNS is their flex — it's what the lobby sees.
+   "classic" (price 0) when they own none. */
+function bestBombKey(prof) {
+  if (!prof || !prof.owned || !Array.isArray(prof.owned.bombs)) return "classic";
+  let best = "classic", bestPrice = -1;
+  for (const it of SHOP.bombs) {
+    if (prof.owned.bombs.includes(it.id) && it.price > bestPrice) { best = it.key; bestPrice = it.price; }
+  }
+  return best;
+}
+
+/* Restore a browser-side backup into a FRESHLY CREATED profile only — covers the
+   "server lost its data" case without letting an existing profile be overwritten.
+   Everything is validated: numbers clamped, owned ids filtered against the catalog. */
+function restoreFromBackup(prof, backup) {
+  if (!backup || typeof backup !== "object") return false;
+  const num = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
+  prof.coins = num(backup.coins, 10_000_000);
+  prof.lp = num(backup.lp, 10_000_000);
+  prof.wins = num(backup.wins, 1_000_000);
+  prof.gamesPlayed = num(backup.gamesPlayed, 10_000_000);
+  prof.bestStreak = num(backup.bestStreak, 100_000);
+  prof.totalCorrect = num(backup.totalCorrect, 100_000_000);
+  const o = backup.owned || {};
+  const ids = list => new Set(list.map(it => it.id));
+  prof.owned.avatars = Array.isArray(o.avatars) ? [...new Set(o.avatars)].filter(id => ids(SHOP.avatars).has(id)) : [];
+  prof.owned.frames  = Array.isArray(o.frames)  ? [...new Set(o.frames)].filter(id => ids(SHOP.frames).has(id))  : [];
+  prof.owned.bombs   = Array.isArray(o.bombs)   ? [...new Set(o.bombs)].filter(id => ids(SHOP.bombs).has(id))   : [];
+  prof.owned.arrows  = Array.isArray(o.arrows)  ? [...new Set(o.arrows)].filter(id => ids(SHOP.arrows).has(id))  : [];
+  const eq = backup.equipped || {};
+  if (typeof eq.avatar === "string" && ownsAvatar(prof, eq.avatar)) prof.equipped.avatar = eq.avatar;
+  for (const t of ["frame", "bomb", "arrow"]) {
+    if (typeof eq[t] === "string" && (eq[t] === (t === "frame" ? "none" : "classic") || ownsKey(prof, t, eq[t]))) prof.equipped[t] = eq[t];
+  }
+  const d = backup.daily || {};
+  prof.daily.streak = num(d.streak, 3650);
+  prof.daily.total = num(d.total, 100000);
+  prof.daily.bestCorrect = num(d.bestCorrect, 7);
+  if (typeof d.lastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.lastDate)) prof.daily.lastDate = d.lastDate;
+  return true;
 }
 
 /* ---------------- daily spelling challenge (seeded per calendar day) ---------------- */
@@ -669,8 +711,9 @@ function startTurn(room, playerId, turnMsOverride) {
 function speakToHolder(room) {
   const t = room.turn; if (!t) return;
   const word = t.words[t.wordIdx];
-  // V3: the spoken prompt is shared with the whole lobby so everyone can react.
-  io.to(room.code).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
+  // The word is spoken ONCE, on the holder's device only. Everyone else gets the
+  // length hint. (Also closes the old cheat where every client received the word.)
+  io.to(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
@@ -990,7 +1033,7 @@ io.on("connection", socket => {
       alive: true, ghost: false, streak: 0, best: 0,
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
-      bombSkin: prof ? prof.equipped.bomb : "classic",
+      bombSkin: bestBombKey(prof), // lobby always shows a player's priciest bomb
       arrowSkin: prof ? prof.equipped.arrow : "classic" };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
@@ -1105,8 +1148,8 @@ io.on("connection", socket => {
     if (tooFast("request_repeat", 700)) return;
     const room = rooms.get(roomCodeRef); const t = room && room.turn;
     if (!t || t.playerId !== socket.id || !t.started || t.chaos === "norepeat") return;
-    // Repeat is also lobby-wide so the group stays involved.
-    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
+    // Replays only for the player who asked — the room hears the word once by default.
+    socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
   });
 
   socket.on("ghost_power", ({ type }) => {
@@ -1128,10 +1171,14 @@ io.on("connection", socket => {
   /* ---------------- progression: profile / shop / equip / leaderboard / daily ---------------- */
   let myPid = null;
 
-  socket.on("profile_hello", ({ pid, name, avatar } = {}) => {
+  socket.on("profile_hello", ({ pid, name, avatar, backup } = {}) => {
     if (tooFast("profile_hello", 500)) return;
+    const existed = validPid(pid) && profiles.has(pid);
     const prof = getProfile(pid, name, avatar);
     if (!prof) return socket.emit("error_msg", "Could not load your profile.");
+    // Same browser, fresh server data (deploy wipe, DB loss): the client carries a
+    // snapshot of coins/LP/wins/items — restore it, but only into a NEW record.
+    if (!existed && backup) { restoreFromBackup(prof, backup); saveProfiles(); }
     myPid = prof.id;
     socket.emit("profile_data", {
       profile: publicProfile(prof),
@@ -1148,7 +1195,7 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room) return;
     const p = room.players.find(pl => pl.id === socket.id); if (!p) return;
     p.avatar = allowedAvatar(prof, prof.equipped.avatar);
-    p.frame = prof.equipped.frame; p.bombSkin = prof.equipped.bomb; p.arrowSkin = prof.equipped.arrow;
+    p.frame = prof.equipped.frame; p.bombSkin = bestBombKey(prof); p.arrowSkin = prof.equipped.arrow;
     broadcastRoom(room);
   }
 
@@ -1324,6 +1371,23 @@ io.on("connection", socket => {
       correct, outOf: words.length, perfect, coins, lp, streakCoins,
       streak: prof.daily.streak, elapsedMs, results, profile: publicProfile(prof)
     });
+  });
+
+  // Explicit leave (e.g. opening the Daily Challenge). Unlike a socket drop,
+  // this is intentional — no reconnect grace, the seat is released immediately.
+  socket.on("leave_room", () => {
+    const room = rooms.get(roomCodeRef); if (!room) return;
+    const sIdx = room.spectators.findIndex(s => s.id === socket.id);
+    if (sIdx !== -1) {
+      const [gone] = room.spectators.splice(sIdx, 1);
+      sys(room, `👀 ${gone.name} stopped watching.`);
+      broadcastRoom(room);
+    } else {
+      const p = room.players.find(pl => pl.id === socket.id);
+      if (p) removePlayerNow(room, p);
+    }
+    socket.leave(room.code);
+    roomCodeRef = null;
   });
 
   socket.on("disconnect", () => {

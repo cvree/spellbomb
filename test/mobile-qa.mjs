@@ -334,6 +334,20 @@ if (section("8. Leaving the game while keyboard open releases the scroll lock"))
   await page.context().close();
 }
 
+if (section("9. Obnoxious in-arena turn card is gone (all platforms)")) {
+  const { page, errors } = await newGame();
+  const exists = await page.evaluate(() => !!document.getElementById("turnCard"));
+  ok("#turnCard element removed from the DOM", !exists);
+  await intoMyTurn(page); // exercises the code paths that used to populate the card
+  await server(page, "turn_start", { playerId: "p2", name: "Bea", wordLength: 5, tier: "Easy", round: 1, turnTime: 8, boss: false });
+  await server(page, "typing_open", { deadline: Date.now() + 8000, playerId: "p2", everyone: false });
+  await sleep(60);
+  ok("no fatal JS errors after turn/typing events with the card removed", errors.length === 0, errors.slice(0, 2).join(" | "));
+  const noStrayText = await page.evaluate(() => !/Current holder|You are holding|type fast, then GO/.test(document.getElementById("screen-game").innerText));
+  ok("none of the removed card phrases render anywhere in the game screen", noStrayText);
+  await page.context().close();
+}
+
 // ============================================================
 await browser.close();
 srv.kill();

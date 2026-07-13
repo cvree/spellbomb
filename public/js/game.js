@@ -963,9 +963,16 @@ $("challengeBtn").addEventListener("click",()=>{
   const won=!!(me&&me.alive);
   const text=(won?`🏆 I just survived ${ROOM.round||"?"} rounds of SpellBomb — think you can beat me?`:
                   `💣 We're playing SpellBomb — jump in before the next game starts!`)+`\n${link}`;
-  if(navigator.share){ navigator.share({text}).catch(()=>{}); }
-  else if(navigator.clipboard){ navigator.clipboard.writeText(text).then(()=>toast("📋 Challenge copied — send it!")); }
-  else toast("Copy this: "+link);
+  const copyFallback=()=>{
+    if(navigator.clipboard){ navigator.clipboard.writeText(text).then(()=>toast("📋 Challenge copied — send it!")).catch(()=>toast("Copy this: "+link)); }
+    else toast("Copy this: "+link);
+  };
+  if(navigator.share){
+    // Some browsers expose navigator.share but reject text-only shares, or the
+    // sheet fails to open — fall back to clipboard on any real error. A user who
+    // deliberately cancels (AbortError) gets left alone, no surprise clipboard write.
+    navigator.share({text}).catch(err=>{ if(!err || err.name!=="AbortError") copyFallback(); });
+  } else copyFallback();
 });
 $("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
 socket.on("back_to_lobby",()=>{
@@ -1765,10 +1772,12 @@ function updateAnswerUI(){
 }
 function focusAnswer(){
   const inp=$("answerInput"); if(!inp||inp.disabled) return;
+  // preventScroll stops the browser's own jump-to-field; the kb-open fixed frame
+  // keeps the input visible above the keyboard, so we deliberately do NOT scrollIntoView
+  // (centering the field is exactly what used to shove the bomb off the top on iOS).
   try{ inp.focus({preventScroll:true}); }catch(e){ try{ inp.focus(); }catch(_){} }
   setTimeout(()=>{
-    if(document.activeElement===inp){ try{ inp.scrollIntoView({block:"center",behavior:"smooth"}); }catch(e){} }
-    else if(myTurn){ inp.placeholder="👆 tap here to type!"; }
+    if(document.activeElement!==inp && myTurn){ inp.placeholder="👆 tap here to type!"; }
   },90);
 }
 
@@ -1807,7 +1816,7 @@ const _showScreenMobile=showScreen;
 showScreen=function(name){
   _showScreenMobile(name);
   if(name==="game"){ maybeShowSoundGate(); keepAwake(); }
-  else { releaseWake(); document.body.classList.remove("kb-open"); }
+  else { releaseWake(); document.body.classList.remove("kb-open"); document.documentElement.classList.remove("kb-open"); }
 };
 
 /* --- returning from background: resume audio, wake lock, and let socket.io reconnect --- */
@@ -1825,23 +1834,42 @@ document.addEventListener("visibilitychange",()=>{
    keyboard WITHOUT blurring the input). */
 (function(){
   if(!(window.matchMedia && matchMedia("(pointer:coarse)").matches)) return; // touch devices only
-  const vv=window.visualViewport;
+  const vv=window.visualViewport, root=document.documentElement;
   let maxH=vv?vv.height:window.innerHeight, focused=false;
   const isTextInput=el=>el && el.tagName==="INPUT" && !el.readOnly && el.type!=="range";
+  // Keep the fixed game frame exactly the size of the *visible* viewport so the
+  // input bar always sits right above the keyboard and the bomb never scrolls away.
+  function syncVars(){
+    if(!vv) return;
+    root.style.setProperty("--kbvh", vv.height+"px");
+    root.style.setProperty("--kbtop", (vv.offsetTop||0)+"px");
+  }
   function refresh(){
     if(vv) maxH=Math.max(maxH,vv.height);
+    syncVars();
     const shrunk = vv ? (maxH - vv.height) > 130 : true; // no visualViewport API → trust focus alone
     const want = CURRENT_SCREEN==="game" && focused && shrunk;
     if(want!==document.body.classList.contains("kb-open")){
       document.body.classList.toggle("kb-open",want);
-      requestAnimationFrame(()=>arrangeArena(ROOM));
-      if(want) setTimeout(()=>{ try{ $("answerInput").scrollIntoView({block:"center"}); }catch(e){} },60);
+      root.classList.toggle("kb-open",want);           // html gets it too → overflow lock
+      if(want){
+        syncVars();
+        // Undo any auto-scroll iOS already did before the fixed frame took over.
+        window.scrollTo(0,0);
+      }
+      requestAnimationFrame(()=>{ syncVars(); arrangeArena(ROOM); });
+    } else if(want){
+      // keyboard already open, height changed (predictive bar, rotation) → keep the frame pinned
+      window.scrollTo(0,0);
     }
   }
-  document.addEventListener("focusin",e=>{ if(isTextInput(e.target)){ focused=true; setTimeout(refresh,250); } });
+  // Run immediately AND after short delays so the frame snaps into place on the
+  // very first tap instead of after a visible jump.
+  document.addEventListener("focusin",e=>{ if(isTextInput(e.target)){ focused=true; refresh(); setTimeout(refresh,120); setTimeout(refresh,320); } });
   document.addEventListener("focusout",e=>{ if(isTextInput(e.target)){ focused=false; setTimeout(refresh,100); } });
   if(vv){ vv.addEventListener("resize",refresh); vv.addEventListener("scroll",refresh); }
   window.addEventListener("orientationchange",()=>{ maxH=0; setTimeout(refresh,350); });
+  syncVars();
 })();
 
 CURRENT_SCREEN="home";

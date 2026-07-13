@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/rules.test.js && node test/server.integration.js"
+    "test": "node test/rules.test.js && node test/server.integration.js",
+    "test:mobile": "node test/mobile-qa.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -15,8 +15,13 @@ const {
   cleanName, sanitizeSettings,
   todayKey, yesterdayKey, msToNextDailyReset,
   nextStreak, PER_WORD_MS_CAP, perWordMs,
-  RESTORE_CAPS, clampNum
+  RESTORE_CAPS, clampNum,
+  BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess
 } = require("./lib/rules");
+
+// All bot randomness routes through this so a test can force a deterministic
+// game (see the SPELLBOMB_TEST hook at the bottom of this file).
+let botRng = Math.random;
 
 const app = express();
 const server = http.createServer(app);
@@ -213,8 +218,15 @@ function flushProfiles() {
     }
     return;
   }
-  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(PROFILE_FILE, JSON.stringify(Object.fromEntries(profiles))); }
-  catch (e) { console.error("Could not save profiles:", e.message); }
+  // Atomic write: serialize to a temp file, then rename it over the live file.
+  // rename() is atomic on a POSIX filesystem, so a crash (or two games finishing
+  // at the same instant) can never leave a half-written, corrupt profiles.json.
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = PROFILE_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(profiles)));
+    fs.renameSync(tmp, PROFILE_FILE);
+  } catch (e) { console.error("Could not save profiles:", e.message); }
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
 /* cleanName + the blocklist live in lib/rules.js so the test suite covers them. */
@@ -222,8 +234,9 @@ function newProfile(pid, name, avatar) {
   return {
     v: 2,
     id: pid, name: cleanName(name),
-    createdAt: Date.now(),
+    createdAt: Date.now(), lastPlayed: 0,
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
+    survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
     owned: { avatars: [], frames: [], bombs: [], arrows: [] },
     equipped: {
@@ -242,6 +255,12 @@ function getProfile(pid, name, avatar) {
   else if (name) { const nm = cleanName(name); if (nm !== p.name) { p.name = nm; saveProfiles(); } }
   // migrate older profiles that predate the daily-leaderboard fields
   if (p && !p.v) p.v = 2;
+  // Add newer memory fields to legacy profiles WITHOUT touching existing data.
+  if (p) {
+    if (p.lastPlayed === undefined) p.lastPlayed = 0;
+    if (p.survivals === undefined) p.survivals = 0;
+    if (p.eliminations === undefined) p.eliminations = 0;
+  }
   if (p && p.daily) {
     const d = p.daily;
     if (d.startedAt === undefined) d.startedAt = 0;
@@ -375,15 +394,21 @@ function dailyWords(dateKey = todayKey()) {
 
 /* ---------------- post-game rewards ---------------- */
 function grantGameRewards(room) {
-  const multi = (room.startedCount || room.players.length) >= 2;
+  // LP and recorded "wins" count only among REAL people — a lobby of one human
+  // plus bots is practice (coins still flow, so cosmetics still progress), which
+  // keeps the all-time leaderboard honest. Two+ humans = a ranked multiplayer game.
+  const humansN = room.players.filter(p => !p.bot).length;
+  const multi = humansN >= 2;
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()]
     .filter(id => playerById(room, id));
   room.players.forEach(p => {
+    if (p.bot) return; // bots have no profile and earn no progression
     const prof = p.profileId ? profiles.get(p.profileId) : null;
     if (!prof) return;
     const place = order.indexOf(p.id); // 0-based, -1 if somehow unplaced
     const isWin = multi && place === 0;
+    const wasEliminated = room.eliminationOrder.includes(p.id) || !p.alive;
     const correct = p.correct || 0;
     const rounds = Math.min(MAX_ROUNDS_PAID, Math.max(0, p.outRound || room.round || 1));
     const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : 0;
@@ -393,6 +418,11 @@ function grantGameRewards(room) {
     const coins = correctCoins + survivalCoins + winCoins;
     prof.gamesPlayed++;
     if (isWin) prof.wins++;
+    // Persistent memory: how often this player survives vs gets blown up, and when
+    // they last played. Counted for every game (practice included) — it's history.
+    if (wasEliminated) prof.eliminations = (prof.eliminations || 0) + 1;
+    else prof.survivals = (prof.survivals || 0) + 1;
+    prof.lastPlayed = Date.now();
     prof.bestStreak = Math.max(prof.bestStreak || 0, p.best || 0);
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.lp += lp;
@@ -479,6 +509,7 @@ function pub(room) {
     holder: room.holder, players: room.players.map(p => ({
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
       connected: p.connected !== false,
+      bot: !!p.bot, botLevel: p.botLevel || null,
       frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic"
     })),
     spectatorCount: room.spectators.length,
@@ -768,6 +799,7 @@ function speakToHolder(room) {
     label: room.settings.bombTimer === "mostly" ? "stable" : null,
     warn: null
   });
+  scheduleBotAnswer(room, t); // no-op for humans; a bot holder now answers itself
 }
 
 function submitAnswer(room, socketId, guess) {
@@ -912,11 +944,12 @@ function explodeBomb(room, message) {
 
 function gameOver(room) {
   room.running = false; endTurn(room);
-  stopTicker(room);
+  stopTicker(room); clearBotTimers(room);
   room.startedCount = null; // next game recomputes solo/multi from who's actually present
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()];
-  const standings = order.map(id => playerById(room, id)).filter(Boolean).map(pl => ({ name: pl.name, color: pl.color }));
+  const standings = order.map(id => playerById(room, id)).filter(Boolean)
+    .map(pl => ({ name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null }));
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings });
   grantGameRewards(room);
   promoteSpectators(room); // late arrivals get a real seat for the next game
@@ -953,6 +986,7 @@ function startEveryoneRound(room) {
   // V3: one shared lobby prompt; everyone hears what is being spelled.
   io.to(room.code).emit("speak_word", { word, volume: 1, robot: chaos === "robot" });
   io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
+  scheduleBotEsAnswers(room); // bots submit their own guesses before the reveal
   setTimeout(() => resolveEveryoneRound(room), totalMs + 50);
 }
 function esSubmit(room, socketId, guess) {
@@ -1014,11 +1048,20 @@ function removePlayerNow(room, p) {
   if (idx === -1) return;
   room.players.splice(idx, 1);
   sys(room, `👋 ${p.name} left.`);
+  // No humans left (room empty, or only bots) → tear the room down. Bots never
+  // play on their own, and an abandoned bot room should not linger in memory.
+  if (humanCount(room) === 0) {
+    room.running = false;
+    stopTicker(room); clearTimeout(room.lobbyTimer); clearBotTimers(room);
+    room.players.forEach(pl => clearTimeout(pl.dcTimer));
+    rooms.delete(room.code);
+    return;
+  }
   if (room.hostId === p.id) {
-    const next = room.players.find(pl => pl.connected !== false) || room.players[0];
+    // Host role only ever passes to a real person.
+    const next = room.players.find(pl => !pl.bot && pl.connected !== false) || room.players.find(pl => !pl.bot);
     room.hostId = next ? next.id : null;
   }
-  if (room.players.length === 0) { stopTicker(room); clearTimeout(room.lobbyTimer); rooms.delete(room.code); return; }
   if (room.running && room.turn && room.turn.playerId === p.id) passBomb(room);
   if (room.running && p.alive && alivePlayers(room).length <= 1) { broadcastRoom(room); gameOver(room); return; }
   broadcastRoom(room);
@@ -1059,6 +1102,72 @@ function promoteSpectators(room) {
 }
 
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+/* =====================================================================
+   PRACTICE BOTS
+   Bots are real entries in room.players (so turn order, bomb passing,
+   animations, elimination, and final standings all treat them exactly
+   like humans) — they simply have no socket and answer themselves on a
+   timer whose speed/accuracy is set by difficulty. See lib/rules.js for
+   the tuned personalities.
+   ===================================================================== */
+function humanCount(room) { return room.players.filter(p => !p.bot).length; }
+
+function makeBot(room, level) {
+  const cfg = BOT_LEVELS[level] || BOT_LEVELS.medium;
+  const taken = new Set(room.players.map(p => p.name.toLowerCase()));
+  const pool = BOT_NAME_POOL[level] || BOT_NAME_POOL.medium;
+  let name = pool.find(n => !taken.has(n.toLowerCase()));
+  if (!name) { let n = 2; const base = cfg.label; do { name = `${base} ${n++}`; } while (taken.has(name.toLowerCase())); }
+  return {
+    id: "bot_" + Math.random().toString(36).slice(2, 10),
+    name, bot: true, botLevel: level,
+    connected: true, dcTimer: null, _actT: null, _esT: null,
+    avatar: cfg.avatar, color: cfg.color,
+    hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
+    profileId: null, correct: 0, outRound: null,
+    frame: "none", bombSkin: "classic", arrowSkin: "classic"
+  };
+}
+
+/* Passed Bomb / Hot Seat: if the current holder is a bot, make it answer
+   itself. Called from speakToHolder (once per word, including the second
+   word of double-word chaos) right after the fuse is lit. */
+function scheduleBotAnswer(room, t) {
+  const bot = playerById(room, t.playerId);
+  if (!bot || !bot.bot) return;
+  clearTimeout(bot._actT); bot._actT = null;
+  const plan = botPlan(bot.botLevel, botRng);
+  if (!plan.answer) return;                         // freeze → the tick loop times the bot out, like a human
+  const window = t.totalMs || 8000;
+  let thinkMs = Math.round(window * plan.thinkFrac);
+  thinkMs = Math.min(thinkMs, Math.max(400, window - 500)); // always beat the buzzer when actually answering
+  const word = t.words[t.wordIdx];
+  const guess = plan.correct ? word : botWrongGuess(word, botRng);
+  bot._actT = setTimeout(() => {
+    // Only act if this exact turn is still live and still the bot's.
+    if (!room.running || room.turn !== t || t.playerId !== bot.id || !t.started) return;
+    submitAnswer(room, bot.id, guess);
+  }, Math.max(350, thinkMs));
+}
+
+/* Everyone Spells: every alive bot submits its own guess before the deadline. */
+function scheduleBotEsAnswers(room) {
+  const es = room.es; if (!es) return;
+  room.players.filter(p => p.alive && p.bot).forEach(bot => {
+    clearTimeout(bot._esT); bot._esT = null;
+    const plan = botPlan(bot.botLevel, botRng);
+    if (!plan.answer) return;                       // no submission → a miss at reveal
+    const window = es.totalMs || 8000;
+    const thinkMs = Math.min(Math.round(window * plan.thinkFrac), Math.max(400, window - 400));
+    const guess = plan.correct ? es.word : botWrongGuess(es.word, botRng);
+    bot._esT = setTimeout(() => { if (room.running && room.es === es) esSubmit(room, bot.id, guess); }, Math.max(300, thinkMs));
+  });
+}
+
+function clearBotTimers(room) {
+  room.players.forEach(p => { if (p.bot) { clearTimeout(p._actT); clearTimeout(p._esT); p._actT = p._esT = null; } });
+}
 
 /* =====================================================================
    SOCKET WIRING
@@ -1217,7 +1326,8 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     clearTimeout(room.lobbyTimer);
     promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
-    if (room.players.length < 1) return;
+    // A lone player can no longer start: they add bots (or wait for a friend).
+    if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
     room.startedCount = room.players.length;
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
@@ -1238,6 +1348,22 @@ io.on("connection", socket => {
       broadcastRoom(room);
       setTimeout(() => startTurn(room, first), 900);
     }
+  });
+
+  /* Host-only: add a practice bot (easy / medium / hard) up to the 8-seat cap.
+     Bots take a real seat so turn order, standings, and every mode treat them
+     like players — they just answer themselves on a difficulty-tuned timer. */
+  socket.on("add_bot", ({ level } = {}) => {
+    if (tooFast("add_bot", 250)) return;
+    const room = rooms.get(roomCodeRef);
+    if (!room || room.hostId !== socket.id || room.running) return;
+    if (!BOT_LEVEL_KEYS.includes(level)) return;
+    if (room.players.length >= 8) return socket.emit("error_msg", "Room is full (8 players max).");
+    const bot = makeBot(room, level);
+    bot.hearts = room.settings.hearts;
+    room.players.push(bot);
+    sys(room, `${bot.avatar} ${bot.name} (${level.toUpperCase()} bot) joined the lobby.`);
+    broadcastRoom(room);
   });
 
   socket.on("submit_answer", ({ text }) => {
@@ -1469,6 +1595,7 @@ io.on("connection", socket => {
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.coins += coins; prof.lp += lp;
     prof.daily.startedAt = 0;
+    prof.lastPlayed = Date.now();
     invalidateLpBoard();
     saveProfiles();
     socket.emit("daily_result", {
@@ -1529,7 +1656,14 @@ io.on("connection", socket => {
   // Explicit leave (e.g. opening the Daily Challenge). Unlike a socket drop,
   // this is intentional — no reconnect grace, the seat is released immediately.
   socket.on("leave_room", () => {
-    const room = rooms.get(roomCodeRef); if (!room) return;
+    const room = rooms.get(roomCodeRef);
+    roomCodeRef = null;
+    if (!room) return;
+    // Leave the broadcast group FIRST. Removing this player can end the game
+    // (e.g. they were the second-to-last alive), and gameOver broadcasts
+    // final standings to io.to(room.code) — a leaver must already be out of
+    // that group so the old room's game-over modal can never reach them.
+    socket.leave(room.code);
     const sIdx = room.spectators.findIndex(s => s.id === socket.id);
     if (sIdx !== -1) {
       const [gone] = room.spectators.splice(sIdx, 1);
@@ -1539,8 +1673,6 @@ io.on("connection", socket => {
       const p = room.players.find(pl => pl.id === socket.id);
       if (p) removePlayerNow(room, p);
     }
-    socket.leave(room.code);
-    roomCodeRef = null;
   });
 
   socket.on("disconnect", () => {
@@ -1561,7 +1693,7 @@ io.on("connection", socket => {
     p.connected = false;
     sys(room, `📵 ${p.name} lost connection — holding their seat…`);
     if (room.hostId === socket.id) {
-      const other = room.players.find(pl => pl.connected !== false);
+      const other = room.players.find(pl => !pl.bot && pl.connected !== false);
       if (other) room.hostId = other.id;   // lobby stays controllable while they're away
     }
     if (room.running && room.turn && room.turn.playerId === socket.id) passBomb(room);
@@ -1574,6 +1706,17 @@ io.on("connection", socket => {
     }, room.running ? 75000 : 30000);
   });
 });
+
+/* Test seam: the integration suite sets SPELLBOMB_TEST=1 so it can force a
+   deterministic bot game (scripted rng) and reach into live room state. Inert
+   in every normal run — the hook object is never created without the flag. */
+if (process.env.SPELLBOMB_TEST === "1") {
+  global.__spellbombTest = {
+    rooms,
+    setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
+    resetBotRng() { botRng = Math.random; }
+  };
+}
 
 initStorage().finally(() => {
   server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));

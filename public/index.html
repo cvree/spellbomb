@@ -105,6 +105,15 @@
     <div class="card">
       <h2>Players</h2>
       <div class="lobby-list" id="lobbyList"></div>
+      <div class="bot-bar" id="botBar" style="display:none">
+        <span class="bot-bar-label">🎯 Practice against bots</span>
+        <div class="bot-btns">
+          <button type="button" class="bot-add easy"   data-bot="easy">🤖 Add Derpy Bot<small>EASY</small></button>
+          <button type="button" class="bot-add medium" data-bot="medium">🦾 Add Nerd Bot<small>MEDIUM</small></button>
+          <button type="button" class="bot-add hard"   data-bot="hard">👾 Add Chad Bot<small>HARD</small></button>
+        </div>
+        <span class="bot-full-hint" id="botFullHint" style="display:none">Room is full (8 max).</span>
+      </div>
       <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
       <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
     </div>

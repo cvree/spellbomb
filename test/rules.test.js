@@ -133,5 +133,44 @@ t("honest values pass through", () => {
   assert.strictEqual(R.clampNum(1234, R.RESTORE_CAPS.coins), 1234);
 });
 
+console.log("\n— practice bots —");
+t("bot levels expose difficulty color + robotic avatar", () => {
+  for (const lvl of R.BOT_LEVEL_KEYS) {
+    const cfg = R.BOT_LEVELS[lvl];
+    assert.ok(/^#/.test(cfg.color), lvl + " has a color");
+    assert.ok(typeof cfg.avatar === "string" && cfg.avatar.length, lvl + " has an avatar");
+  }
+  // difficulty is color-coded: green / amber / red
+  assert.strictEqual(R.BOT_LEVELS.easy.color, "#3ddc97");
+  assert.strictEqual(R.BOT_LEVELS.medium.color, "#ffb703");
+  assert.strictEqual(R.BOT_LEVELS.hard.color, "#ff4d6d");
+});
+t("accuracy is ordered easy < medium < hard, and hard is never perfect", () => {
+  const accOf = lvl => { let a = 0, c = 0; for (let i = 0; i < 40000; i++) { const p = R.botPlan(lvl); if (p.answer) { a++; if (p.correct) c++; } } return c / a; };
+  const e = accOf("easy"), m = accOf("medium"), h = accOf("hard");
+  assert.ok(e < m && m < h, `acc order e=${e.toFixed(2)} m=${m.toFixed(2)} h=${h.toFixed(2)}`);
+  assert.ok(e < 0.6, "easy misses often");
+  assert.ok(h > 0.85 && h < 1, "hard is strong but not perfect");
+});
+t("easy bots think slower than hard bots", () => {
+  const meanThink = lvl => { let s = 0; for (let i = 0; i < 40000; i++) s += R.botPlan(lvl).thinkFrac; return s / 40000; };
+  assert.ok(meanThink("easy") > meanThink("medium"), "easy slower than medium");
+  assert.ok(meanThink("medium") > meanThink("hard"), "medium slower than hard");
+});
+t("botPlan is deterministic under an injected rng", () => {
+  // rng=0.99 → answers (>= timeoutChance), wrong (>= acc), slow (near thinkMax)
+  const p = R.botPlan("easy", () => 0.99);
+  assert.strictEqual(p.answer, true);
+  assert.strictEqual(p.correct, false);
+  // rng=0.0 → freezes (0 < timeoutChance) → no answer
+  assert.strictEqual(R.botPlan("easy", () => 0).answer, false);
+});
+t("botWrongGuess always differs from the real word", () => {
+  const words = ["cat", "serendipity", "a", "ox", "pizza", "xylophone", "queue", "bee"];
+  for (const w of words) for (let i = 0; i < 300; i++) {
+    assert.notStrictEqual(R.botWrongGuess(w), w.toLowerCase(), "wrong guess must differ for " + w);
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

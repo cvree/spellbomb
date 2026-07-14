@@ -16,16 +16,34 @@ const assert = require("assert");
 const path = require("path");
 const Module = require("module");
 
-/* ---- stub express + socket.io before server.js loads ---- */
+/* ---- stub express + socket.io before server.js loads ----
+   The socket.io stub now MODELS room membership: io.to(room).emit delivers to
+   every socket that has join()ed that room (and honors .except() + leave()), so
+   a test can prove that a player who left a room no longer receives its
+   broadcasts (e.g. a stale game_over). io.to(socketId) also works because each
+   socket auto-joins a room named after its own id, mirroring real socket.io. */
 let connectionHandler = null;
-const broadcasts = []; // every io.to(room).emit(...) lands here
+const broadcasts = []; // every io.to(room).emit(...) lands here (global tap)
+const socketRegistry = new Map(); // id -> fakeSocket
+function makeEmitter(targets, excepts) {
+  return {
+    except(id) { return makeEmitter(targets, excepts.concat(id)); },
+    emit(ev, payload) {
+      broadcasts.push({ target: targets[0], ev, payload });
+      for (const s of socketRegistry.values()) {
+        if (excepts.includes(s.id)) continue;
+        if (targets.some(t => s._rooms.has(t))) s.sent.push({ ev, payload });
+      }
+    }
+  };
+}
 const stubs = {
   express: Object.assign(() => ({ use() {}, get() {}, post() {} }), { static: () => (req, res, next) => {} }),
   "socket.io": {
     Server: class {
-      constructor() {}
+      constructor() { this.sockets = { sockets: socketRegistry }; }
       on(ev, cb) { if (ev === "connection") connectionHandler = cb; }
-      to(target) { return { emit(ev, payload) { broadcasts.push({ target, ev, payload }); } }; }
+      to(target) { return makeEmitter([target], []); }
     }
   }
 };
@@ -46,6 +64,7 @@ Module._load = function (request, ...rest) {
 
 /* ---- quiet env: fresh JSON storage every run, no port conflicts, no cheats ---- */
 process.env.PORT = "0";
+process.env.SPELLBOMB_TEST = "1"; // exposes the deterministic-bot test hook
 delete process.env.DATABASE_URL;
 delete process.env.ALLOW_TEST_CHEATS;
 // server.js persists profiles to ./data — wipe it so every test run is hermetic
@@ -61,14 +80,15 @@ assert.ok(connectionHandler, "server registered a connection handler");
 /* ---- fake socket ---- */
 function fakeSocket(id) {
   const s = {
-    id, handlers: {}, sent: [],
+    id, handlers: {}, sent: [], connected: true, _rooms: new Set([id]), // auto-joined to its own id room
     on(ev, cb) { this.handlers[ev] = cb; },
     emit(ev, payload) { this.sent.push({ ev, payload }); },
-    join() {}, leave() {},
+    join(r) { this._rooms.add(r); }, leave(r) { this._rooms.delete(r); },
     fire(ev, payload) { return this.handlers[ev](payload); },
     last(ev) { const m = this.sent.filter(x => x.ev === ev); return m.length ? m[m.length - 1].payload : null; },
     all(ev) { return this.sent.filter(x => x.ev === ev).map(x => x.payload); }
   };
+  socketRegistry.set(id, s);
   connectionHandler(s);
   return s;
 }
@@ -239,6 +259,123 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await t("join sources are being counted", () => {
     assert.ok(logs.some(l => l.includes("[join-source] created")), "created counted");
     assert.ok(logs.some(l => l.includes("[join-source] link")), "link join counted");
+  });
+
+  /* ================= clean room exit (leave to Daily) ================= */
+  console.log("\n— clean room exit —");
+  await t("leaving an active room removes you and never sends you the final standings", async () => {
+    const stayer = fakeSocket("sock-exit-stay");
+    stayer.fire("profile_hello", { pid: "testpid_exit_stay", name: "Stayer", avatar: "🧙" });
+    await sleep(200);
+    stayer.fire("create_room", { name: "Stayer", avatar: "🧙", pid: "testpid_exit_stay" });
+    const code = stayer.last("joined").code;
+    const leaver = fakeSocket("sock-exit-leave");
+    leaver.fire("profile_hello", { pid: "testpid_exit_leave", name: "Leaver", avatar: "🦊" });
+    await sleep(200);
+    leaver.fire("join_room", { code, name: "Leaver", avatar: "🦊", pid: "testpid_exit_leave", src: "typed" });
+    stayer.fire("start_game"); // 2 humans → a real game
+    // The leaver opens Daily → clean exit. This drops the room to 1 alive, ending it.
+    broadcasts.length = 0; leaver.sent.length = 0; stayer.sent.length = 0;
+    leaver.fire("leave_room");
+    const room = lastBroadcast("room_update");
+    assert.ok(!room.players.some(p => p.name === "Leaver"), "leaver is gone from room state");
+    const go = lastBroadcast("game_over");
+    assert.ok(go, "the game ended when the leaver left");
+    assert.ok(!go.standings.some(s => s.name === "Leaver"), "leaver is not in the standings");
+    assert.strictEqual(go.winnerName, "Stayer");
+    // THE fix: the leaver left the socket room first, so game_over never reached them,
+    // while the player who stayed did receive it.
+    assert.strictEqual(leaver.all("game_over").length, 0, "leaver received NO standings broadcast");
+    assert.ok(stayer.all("game_over").length >= 1, "the remaining player did get standings");
+    // And no reconnect/resume seat lingers for the leaver.
+    stayer.fire("leave_room"); // tidy up (tears the room down — no humans left)
+  });
+
+  /* ================= practice bots ================= */
+  console.log("\n— practice bots —");
+  await t("host can add bots up to 8 total; the 9th is refused", async () => {
+    const host = fakeSocket("sock-bot-host");
+    host.fire("profile_hello", { pid: "testpid_bot_host", name: "BotBoss", avatar: "🧙" });
+    await sleep(200);
+    host.fire("create_room", { name: "BotBoss", avatar: "🧙", pid: "testpid_bot_host" });
+    for (let i = 0; i < 7; i++) { host.fire("add_bot", { level: ["easy", "medium", "hard"][i % 3] }); await sleep(300); }
+    let room = lastBroadcast("room_update");
+    assert.strictEqual(room.players.length, 8, "1 human + 7 bots = 8");
+    const bots = room.players.filter(p => p.bot);
+    assert.strictEqual(bots.length, 7);
+    bots.forEach(b => {
+      assert.ok(["easy", "medium", "hard"].includes(b.botLevel), "bot carries its level");
+      assert.ok(typeof b.avatar === "string" && b.avatar.length, "bot has a robotic avatar");
+    });
+    assert.strictEqual(new Set(bots.map(b => b.name)).size, 7, "bot names are all distinct");
+    host.fire("add_bot", { level: "easy" }); // 9th
+    assert.strictEqual(lastBroadcast("room_update").players.length, 8, "cannot exceed 8");
+    assert.ok(/full/i.test(host.last("error_msg") || ""), "got a room-full message");
+  });
+
+  await t("a lone player cannot start; adding a bot makes it startable", async () => {
+    const solo = fakeSocket("sock-bot-solo");
+    solo.fire("profile_hello", { pid: "testpid_bot_solo", name: "Solo", avatar: "🧙" });
+    await sleep(200);
+    solo.fire("create_room", { name: "Solo", avatar: "🧙", pid: "testpid_bot_solo" });
+    solo.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").running, false, "solo start refused");
+    assert.ok(/at least 2/i.test(solo.last("error_msg") || ""), "told to add a bot or friend");
+    await sleep(300);
+    solo.fire("add_bot", { level: "easy" });
+    solo.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").running, true, "1 human + 1 bot starts");
+    solo.fire("leave_room"); // tears down (no humans left) → stops bot timers
+  });
+
+  await t("a bot takes its turn, can be eliminated, and appears in final standings", async () => {
+    const hooks = global.__spellbombTest;
+    assert.ok(hooks && typeof hooks.setBotRng === "function", "deterministic test hook present");
+    // Force the bot to answer, get it wrong, and do so quickly → it booms on its turn.
+    const seq = [0.99, 0.99, 0.0]; let si = 0;
+    hooks.setBotRng(() => seq[(si++) % seq.length]);
+    // Force the bot to be the FIRST holder: firstPool = [human, bot], rand picks
+    // index floor(0.6 * 2) = 1 = the bot.
+    const realRandom = Math.random;
+    Math.random = () => 0.6;
+    try {
+      const gh = fakeSocket("sock-botgame");
+      gh.fire("profile_hello", { pid: "testpid_botgame", name: "HumanH", avatar: "🧙" });
+      gh.fire("create_room", { name: "HumanH", avatar: "🧙", pid: "testpid_botgame" });
+      await sleep(300);
+      gh.fire("add_bot", { level: "hard" });
+      gh.fire("update_settings", { hearts: 1 }); // one boom ends a player
+      gh.fire("start_game");
+    } finally {
+      // startTurn is scheduled (900ms) and reads Math.random for word picks — keep
+      // the override until the bot has acted, then restore.
+      await sleep(3200);
+      Math.random = realRandom;
+      hooks.resetBotRng();
+    }
+    const go = lastBroadcast("game_over");
+    assert.ok(go, "the bot game reached game over");
+    assert.strictEqual(go.winnerName, "HumanH", "the human outlived the bot");
+    assert.strictEqual(go.standings.length, 2, "human + bot both in standings");
+    assert.ok(go.standings.some(s => s.name === "HumanH"), "human present");
+    const botRow = go.standings.find(s => s.bot);
+    assert.ok(botRow, "bot present in standings");
+    assert.strictEqual(botRow.botLevel, "hard", "standings carry the bot's difficulty");
+    assert.strictEqual(go.standings[0].name, "HumanH", "winner listed first");
+    assert.ok(go.standings[1].bot, "the eliminated bot is placed last");
+  });
+
+  /* ================= persistent memory fields ================= */
+  console.log("\n— persistent memory —");
+  await t("profiles gain survivals / eliminations / lastPlayed, preserving old data", async () => {
+    const s = fakeSocket("sock-mem-1");
+    s.fire("profile_hello", { pid: "testpid_mem_001", name: "Memo", avatar: "🧙" });
+    const prof = s.last("profile_data").profile;
+    assert.strictEqual(prof.survivals, 0);
+    assert.strictEqual(prof.eliminations, 0);
+    assert.ok("lastPlayed" in prof, "lastPlayed field present");
+    // existing fields still there (nothing clobbered by the migration)
+    assert.ok("coins" in prof && "wins" in prof && "daily" in prof);
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

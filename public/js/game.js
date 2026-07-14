@@ -11,6 +11,10 @@ const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; /
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 let CURRENT_SCREEN=null;
+/* Coarse pointer OR a mobile UA — used to pick a quieter default music level. */
+const IS_MOBILE = (window.matchMedia && matchMedia("(pointer:coarse)").matches)
+  || /Mobi|Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent||"");
+window.IS_MOBILE = IS_MOBILE;
 function showScreen(name){
   onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
@@ -529,6 +533,22 @@ function renderSettings(settings){
 }
 $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
 
+/* Bot controls: host-only, hidden mid-game and once the room is full (8). Each
+   button is difficulty-colored so the choice reads at a glance. */
+function renderBotBar(state){
+  const bar=$("botBar"); if(!bar) return;
+  const show = IS_HOST && !IS_SPECTATOR && !state.running && state.players.length<8;
+  bar.style.display = show ? "" : "none";
+  const full = state.players.length>=8;
+  bar.querySelectorAll("[data-bot]").forEach(b=>{ b.disabled=full; });
+  const hint=$("botFullHint"); if(hint) hint.style.display = full ? "" : "none";
+}
+$("botBar")?.addEventListener("click",e=>{
+  const b=e.target.closest("[data-bot]"); if(!b || !IS_HOST) return;
+  AudioFX.play("lobby_player_join",{vol:.4});
+  socket.emit("add_bot",{level:b.dataset.bot});
+});
+
 let lastPlayersForCards=[];
 socket.on("room_update", state=>{
   // After an explicit leave (Daily), a broadcast can still be in flight — if we're
@@ -546,10 +566,15 @@ socket.on("room_update", state=>{
   }
   soundDiff(prev,state);
   $("roomCode").textContent=state.code;
-  $("startBtn").style.display = (IS_HOST && !IS_SPECTATOR) ? "" : "none";
-  $("startBtn").textContent = state.players.length===1 ? "🎯 Start solo practice" : "🚀 Start game";
+  const hostView = IS_HOST && !IS_SPECTATOR;
+  $("startBtn").style.display = hostView ? "" : "none";
+  const canStart = state.players.length>=2;
+  $("startBtn").disabled = hostView && !canStart;
+  $("startBtn").textContent = canStart ? "🚀 Start game" : "➕ Add a bot to start";
+  renderBotBar(state);
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item ${p.connected===false?"dc":""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+    <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+      ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:""}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
       ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
@@ -669,9 +694,9 @@ $("feedToggle")?.addEventListener("click",()=>{
 function renderPlayers(state){
   const holder=state.holder;
   $("playerCards").innerHTML=state.players.map(p=>`
-    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""} ${p.connected===false?"dc":""}" id="pc-${p.id}" data-player="${p.id}">
+    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""} ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}" id="pc-${p.id}" data-player="${p.id}">
       <div class="avatar ${frameClass(p.frame)}" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
-      <div class="nm">${escapeHtml(p.name)}</div>
+      <div class="nm">${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>
       <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
     </div>`).join("");
   const ghosts=state.players.filter(p=>p.ghost);
@@ -930,12 +955,16 @@ $("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); 
 
 /* ---- game over ---- */
 socket.on("game_over", ({winnerName,standings})=>{
+  // If we've left this room (e.g. opened Daily), a game_over broadcast can still
+  // be in flight from the moment we were the last to leave — ignore it, exactly
+  // like back_to_lobby does. No stale standings modal over another screen.
+  if(!ROOM) return;
   clearTurnVisuals({keepTimer:true});
   const rc=$("rewardsCard"); if(rc){ rc.style.display="none"; rc.innerHTML=""; }
   $("winnerName").textContent=winnerName;
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
-    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${p.name}</div>`).join("");
+    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>`).join("");
   const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
   if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
@@ -1162,8 +1191,13 @@ const Music=(()=>{
   const TRACKS={menu:"/audio/menu.mp3",lobby:"/audio/lobby.mp3",game:"/audio/game.mp3",hard:"/audio/game_hard.mp3",duel:"/audio/duel.mp3",daily:"/audio/daily.mp3"};
   const pool={}; let cur=null, curKey=null, wantKey="menu", fadeIv=null, unlocked=false;
   let musicOn=localStorage.getItem("spellbomb_music_on")!=="off";
-  let musicVol=parseFloat(localStorage.getItem("spellbomb_music_vol")??"0.16");
-  if(!Number.isFinite(musicVol)) musicVol=0.16; musicVol=Math.max(0,Math.min(0.55,musicVol));
+  // Mobile speakers make the default (0.16) feel loud, so mobile defaults to 0.10
+  // (10%). Desktop keeps 0.16. This ONLY applies when there is no saved value —
+  // a user's own choice is never overwritten. SFX and voice volumes are untouched.
+  const DEFAULT_MUSIC_VOL = IS_MOBILE ? 0.10 : 0.16;
+  const savedMusicVol = localStorage.getItem("spellbomb_music_vol");
+  let musicVol = savedMusicVol!=null ? parseFloat(savedMusicVol) : DEFAULT_MUSIC_VOL;
+  if(!Number.isFinite(musicVol)) musicVol=DEFAULT_MUSIC_VOL; musicVol=Math.max(0,Math.min(0.55,musicVol));
   function target(){ return (musicOn && !MUTED) ? musicVol : 0; }
   function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key]); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
   function crossfade(next){
@@ -1191,6 +1225,7 @@ const Music=(()=>{
     isOn:()=>musicOn, setOn(v){ musicOn=v; localStorage.setItem("spellbomb_music_on",v?"on":"off"); refresh(); },
     vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(0.55,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur) cur.volume=target(); } };
 })();
+window.Music = Music;
 function updateMusic(){
   const active=document.querySelector(".screen.active"); if(!active) return;
   const name=active.id.replace("screen-","");
@@ -1422,6 +1457,8 @@ function renderProfile(){
   $("profileStats").innerHTML=`
     <div class="stat-tile"><b>${s.wins}</b><small>Wins</small></div>
     <div class="stat-tile"><b>${s.gamesPlayed}</b><small>Games</small></div>
+    <div class="stat-tile"><b>${s.survivals||0}</b><small>Survived</small></div>
+    <div class="stat-tile"><b>${s.eliminations||0}</b><small>Blown up</small></div>
     <div class="stat-tile"><b>${s.bestStreak}</b><small>Best streak</small></div>
     <div class="stat-tile"><b>${s.totalCorrect}</b><small>Words spelled</small></div>
     <div class="stat-tile blue"><b>⭐ ${s.lp}</b><small>Leader Points</small></div>
@@ -1705,7 +1742,7 @@ socket.on("rewards", r=>{
       </div>
       <div class="rewards-totals">
         <div class="rewards-total"><small>Coins earned</small><b id="rwCoins">0</b></div>
-        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Solo practice</small><b>no ⭐</b></div>`}
+        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Practice game</small><b>no ⭐</b></div>`}
       </div>`;
     rc.style.display="";
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");

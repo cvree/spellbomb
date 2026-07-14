@@ -1235,3 +1235,37 @@ body.kb-open .turn-zone{padding:9px}
   .shop-parallax{display:none}
 }
 @media(pointer:coarse){.shop-parallax{opacity:.3}}
+
+/* =====================================================================
+   PRACTICE BOTS — lobby controls + difficulty-colored badges
+   Difficulty is conveyed through color: easy=green, medium=amber, hard=red.
+   ===================================================================== */
+.bot-bar{margin-top:12px;padding:12px;border:1px dashed var(--line);border-radius:14px;background:rgba(124,92,255,.06)}
+.bot-bar-label{display:block;font-size:.78rem;font-weight:800;letter-spacing:.04em;color:var(--dim);margin-bottom:8px;text-transform:uppercase}
+.bot-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media(max-width:520px){.bot-btns{grid-template-columns:1fr}}
+.bot-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  padding:11px 8px;border-radius:12px;border:2px solid transparent;font-weight:800;font-size:.92rem;
+  cursor:pointer;color:#fff;transition:transform .12s,box-shadow .15s,filter .15s}
+.bot-add small{font-size:.62rem;letter-spacing:.12em;font-weight:900;opacity:.9}
+.bot-add:active{transform:scale(.95)}
+.bot-add:disabled{opacity:.4;cursor:not-allowed;filter:grayscale(.5)}
+.bot-add.easy{background:linear-gradient(135deg,#1fae74,var(--good));color:#06281a;box-shadow:0 4px 16px rgba(61,220,151,.3)}
+.bot-add.medium{background:linear-gradient(135deg,#e69500,var(--fuse));color:#2a1c00;box-shadow:0 4px 16px rgba(255,183,3,.3)}
+.bot-add.hard{background:linear-gradient(135deg,#d63a58,var(--hot));color:#fff;box-shadow:0 4px 16px rgba(255,77,109,.32)}
+.bot-full-hint{display:block;margin-top:8px;font-size:.74rem;font-weight:700;color:var(--dim)}
+
+/* BOT badge — shown in the lobby list, on arena cards, and in standings. */
+.bot-tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.6rem;font-weight:900;
+  letter-spacing:.08em;text-transform:uppercase;border:1px solid currentColor;vertical-align:middle;margin-left:2px}
+.bot-tag.easy{color:var(--good)}
+.bot-tag.medium{color:var(--fuse)}
+.bot-tag.hard{color:var(--hot)}
+.bot-tag:not(.easy):not(.medium):not(.hard){color:var(--cool)}
+.lobby-item.is-bot{border-style:dashed}
+.lobby-item.is-bot.easy{border-color:rgba(61,220,151,.5)}
+.lobby-item.is-bot.medium{border-color:rgba(255,183,3,.5)}
+.lobby-item.is-bot.hard{border-color:rgba(255,77,109,.5)}
+.lobby-item.is-bot .bot-tag{margin-left:auto}
+.lobby-item.is-bot .bot-tag + .pill{margin-left:6px}
+.pcard.is-bot .nm{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}

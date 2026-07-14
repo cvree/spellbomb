@@ -349,6 +349,82 @@ if (section("9. Obnoxious in-arena turn card is gone (all platforms)")) {
 }
 
 // ============================================================
+if (section("10. Mobile music defaults to 10% (only when unset), SFX/voice untouched")) {
+  // iPhone profile + no saved music vol → music element volume should default to ~0.10.
+  const { page } = await newGame();
+  const info = await page.evaluate(() => ({
+    isMobile: window.IS_MOBILE,
+    musicVol: (window.Music && window.Music.vol) ? window.Music.vol() : null,
+    savedMusic: localStorage.getItem("spellbomb_music_vol"),
+    // voice + master defaults must NOT have been dragged down with music
+    voiceVol: window.VOICE_VOLUME,
+  }));
+  ok("client detects a mobile (coarse-pointer) device", info.isMobile === true);
+  ok("no saved music preference exists on first load", info.savedMusic === null);
+  ok("mobile music default is 0.10 (10%)", Math.abs((info.musicVol ?? -1) - 0.10) < 1e-6, "got " + info.musicVol);
+  ok("voice volume was not reduced by the music default", (info.voiceVol ?? 0) >= 0.9, "voice=" + info.voiceVol);
+
+  // A user's saved preference must be respected, never overwritten by the mobile default.
+  const { page: page2 } = await newGame(BASE + "/#seed");
+  await page2.evaluate(() => localStorage.setItem("spellbomb_music_vol", "0.4"));
+  await page2.reload({ waitUntil: "load" });
+  await sleep(80);
+  const saved = await page2.evaluate(() => (window.Music && window.Music.vol) ? window.Music.vol() : null);
+  ok("a saved music preference is preserved (0.4, not the mobile default)", Math.abs((saved ?? -1) - 0.4) < 1e-6, "got " + saved);
+  await page.context().close();
+  await page2.context().close();
+}
+
+// ============================================================
+if (section("11. Bots replace solo practice: gating, badges, add_bot emit")) {
+  const { page, errors } = await newGame();
+  await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+  const lobbyRoom = (players) => ({
+    code: "ABCD", hostId: "me1", running: false, round: 1, tier: "Easy", holder: -1,
+    settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
+    spectatorCount: 0, spectators: [], players,
+  });
+  const me = { id: "me1", name: "Me", avatar: "\ud83e\uddd9", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false };
+
+  // Alone: start is gated, bot bar is shown.
+  await server(page, "room_update", lobbyRoom([me]));
+  await sleep(40);
+  let ui = await page.evaluate(() => ({
+    startDisabled: document.getElementById("startBtn").disabled,
+    startText: document.getElementById("startBtn").textContent.trim(),
+    botBarShown: getComputedStyle(document.getElementById("botBar")).display !== "none",
+    noSoloText: !/solo practice/i.test(document.getElementById("screen-lobby").innerText),
+  }));
+  ok("start button is disabled with a lone player", ui.startDisabled === true);
+  ok("start button prompts to add a bot", /add a bot/i.test(ui.startText));
+  ok("the 'Start solo practice' label is gone", ui.noSoloText);
+  ok("the add-bot bar is visible to the host", ui.botBarShown);
+
+  // Clicking a difficulty button emits add_bot with that level.
+  await page.evaluate(() => document.querySelector('[data-bot="hard"]').click());
+  await sleep(20);
+  const addEmit = (await emits(page)).filter((e) => e.ev === "add_bot").pop();
+  ok("clicking Chad Bot emits add_bot{level:'hard'}", !!addEmit && addEmit.payload.level === "hard");
+
+  // With a bot present, start becomes enabled and the bot shows a colored BOT badge.
+  const bot = { id: "bot_x", name: "Chad-9000", avatar: "\ud83d\udc7e", color: "#ff4d6d", hearts: 3, alive: true, connected: true, bot: true, botLevel: "hard" };
+  await server(page, "room_update", lobbyRoom([me, bot]));
+  await sleep(40);
+  ui = await page.evaluate(() => ({
+    startDisabled: document.getElementById("startBtn").disabled,
+    startText: document.getElementById("startBtn").textContent.trim(),
+    botTagged: !!document.querySelector("#lobbyList .is-bot .bot-tag"),
+    tagText: (document.querySelector("#lobbyList .bot-tag") || {}).textContent || "",
+  }));
+  ok("start button enables once a bot joins (2 players)", ui.startDisabled === false);
+  ok("start text returns to 'Start game'", /start game/i.test(ui.startText));
+  ok("the bot is visibly badged in the lobby", ui.botTagged);
+  ok("the badge names the difficulty", /HARD/i.test(ui.tagText));
+  ok("no fatal JS errors across the bot lobby flow", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await page.context().close();
+}
+
+// ============================================================
 await browser.close();
 srv.kill();
 console.log("\n" + "=".repeat(48));

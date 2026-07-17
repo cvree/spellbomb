@@ -43,9 +43,12 @@ function abandonDailyRun(){
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
 function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
-/* ---------------- audio (dopamine-tuned, Web Audio, no files) ---------------- */
+/* ---------------- audio (dopamine-tuned, Web Audio + sample pack) ----------------
+   Routing: every effect → master gain (the true Master Volume). Bomb ticks get
+   their own bus under master so speech ducking can dip them without touching
+   UI sounds or explosions. sfx = master × per-effect gain.                    */
 const AudioFX = (() => {
-  let ctx=null, master=null, muted=false, echo=null, volume=.5;
+  let ctx=null, master=null, muted=false, echo=null, volume=.5, tickBus=null;
   /* --- sample engine: real SFX pack, routed through the same master gain --- */
   const SFX_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_dropdown_open","ui_dropdown_close","ui_error","ui_success","ui_toggle_on","ui_toggle_off",
     "room_create","room_join","room_copy_code","lobby_player_join","lobby_player_join_hi","lobby_player_join_lo","lobby_player_leave","lobby_ready","lobby_unready","countdown_start","countdown_1","countdown_2","countdown_3","game_start",
@@ -62,13 +65,14 @@ const AudioFX = (() => {
   function ensure(){
     if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
       master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
+      tickBus=ctx.createGain(); tickBus.gain.value=1; tickBus.connect(master);
       echo=ctx.createDelay(1); echo.delayTime.value=.17;
       const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
       echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master);
       decodeAll(); }
     if(ctx.state==="suspended") ctx.resume();
   }
-  function play(name,{vol=1,rate=1,when=0,lp=null}={}){
+  function play(name,{vol=1,rate=1,when=0,lp=null,bus=null}={}){
     if(muted) return false; ensure();
     const b=buffers[name]; if(!b) return false;
     const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
@@ -76,7 +80,7 @@ const AudioFX = (() => {
     g.gain.value=vol;
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
     else src.connect(g);
-    g.connect(master); src.start(t);
+    g.connect(bus==="tick"?tickBus:master); src.start(t);
     return true;
   }
   function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
@@ -84,13 +88,13 @@ const AudioFX = (() => {
     if(!variants.length) return play(base,opts);
     return play(variants[Math.floor(Math.random()*variants.length)],opts);
   }
-  function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false}={}){
+  function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false,bus=null}={}){
     if(muted) return; ensure();
     const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
     o.type=type; o.frequency.setValueAtTime(freq,t);
     if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
     g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
-    o.connect(g); g.connect(master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
+    o.connect(g); g.connect(bus==="tick"?tickBus:master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
   }
   function noise(dur,{vol=.5,when=0,lp=null}={}){
     if(muted) return; ensure();
@@ -103,7 +107,12 @@ const AudioFX = (() => {
   }
   return {
     ensure, play, playV,
-    tick(d){ if(playV("fuse_tick",{vol:.09+d*.2,rate:1+d*.3})) return; tone(700+d*900,.04,{type:"square",vol:.06+d*.08}); },
+    /* one bomb tick, routed to the duckable tick bus; TickEngine owns the cadence */
+    playTick({vol=.15,rate=1}={}){ if(vol<=0) return; if(playV("fuse_tick",{vol,rate,bus:"tick"})) return; tone(700+rate*600,.04,{type:"square",vol:Math.min(.14,vol*.7),bus:"tick"}); },
+    /* speech ducking for ticks: smooth ramp so the dip never clicks */
+    duckTicks(down,{to=.4,ms=200}={}){ if(!ctx||!tickBus) return; const t=ctx.currentTime;
+      tickBus.gain.cancelScheduledValues(t); tickBus.gain.setValueAtTime(tickBus.gain.value,t);
+      tickBus.gain.linearRampToValueAtTime(down?to:1, t+ms/1000); },
     heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
     correct(streak=1){
       const alt = streak>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
@@ -127,22 +136,56 @@ const AudioFX = (() => {
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
     key(m=1){ if(playV("type_tick",{vol:.2,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07}); },
     setMuted(m){ muted=m; },
-    setVolume(v){ volume=Math.max(0,Math.min(1.35,Number(v)||1)); if(master) master.gain.value=volume; },
+    // NB: not `Number(v)||1` — that turned an explicit 0 into full volume,
+    // so sliding the master to zero silenced music/ticks but NOT effects.
+    setVolume(v){ const n=Number(v); volume=Math.max(0,Math.min(1.35,Number.isFinite(n)?n:1)); if(master) master.gain.value=volume; },
     getVolume(){ return volume; }
   };
 })();
 let MUTED = localStorage.getItem("spellbomb_muted")==="1";
 window.VOICE_VOLUME = Math.max(0.3,Math.min(1,Number(localStorage.getItem("spellbomb_voice_vol")??"0.95")));
 if(!Number.isFinite(window.VOICE_VOLUME)) window.VOICE_VOLUME=0.95;
-let MASTER_VOLUME = Math.max(0,Math.min(1.1,Number(localStorage.getItem("spellbomb_volume")||"0.5")));
-if(!Number.isFinite(MASTER_VOLUME)) MASTER_VOLUME=0.5;
+/* The top-right slider is the TRUE master: it scales SFX (via the Web Audio
+   master gain), music, spoken words, and bomb ticks. The saved Music Volume
+   and Word Voice Volume preferences are their own keys and stay untouched. */
+let MASTER_VOLUME = SBAudioCore.resolveMaster(localStorage.getItem("spellbomb_volume"));
 AudioFX.setVolume(MASTER_VOLUME);
 AudioFX.setMuted(MUTED);
 $("volumeSlider").value=String(MASTER_VOLUME);
 $("muteBtn").textContent = MUTED ? "🔇" : "🔊";
-$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.1,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
+$("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.1,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME<=0 && window.TickEngine) TickEngine.stop(); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
 $("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
-  if(MUTED&&window.speechSynthesis) speechSynthesis.cancel(); $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
+  if(MUTED){ if(window.speechSynthesis) speechSynthesis.cancel(); if(window.TickEngine) TickEngine.stop(); if(window.SpeechDuck) SpeechDuck.release(true); }
+  $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
+
+/* ---------------- bomb tick engine ----------------
+   One scheduler (SBAudioCore.TickScheduler — overlap-proof by design) that
+   runs ONLY while the server has a fuse burning. The server broadcasts fuse
+   fracs every 150ms; the scheduler free-runs between broadcasts using its
+   own accelerating cadence, so ticking is smooth even on a jittery socket.
+   Ticks: follow Master Volume + Sound mute + the Bomb Ticks setting, are
+   independent of Music, get slightly faster/louder toward the explosion,
+   lean harder when YOU hold the bomb, duck under the spoken word, and cut
+   just before impact so the boom lands on clean silence.               */
+const TickEngine=(()=>{
+  let enabled = SBAudioCore.ticksEnabled(localStorage.getItem(SBAudioCore.TICKS_STORAGE_KEY));
+  const sched = new SBAudioCore.TickScheduler({
+    play: ({vol,rate}) => AudioFX.playTick({vol,rate})
+  });
+  function update(frac, holder){
+    sched.update({frac, holder});
+    if(!enabled || MUTED || MASTER_VOLUME<=0 || document.visibilityState==="hidden"){ sched.stop(); return; }
+    if(!sched.active && frac>=SBAudioCore.TICK_MIN_FRAC && frac<SBAudioCore.TICK_CUTOFF_FRAC) sched.start();
+  }
+  function stop(){ sched.stop(); }
+  function setOn(v){
+    enabled=!!v;
+    localStorage.setItem(SBAudioCore.TICKS_STORAGE_KEY, enabled?"on":"off");
+    if(!enabled) stop();
+  }
+  return { update, stop, setOn, isOn:()=>enabled, isTicking:()=>sched.active };
+})();
+window.TickEngine=TickEngine;
 document.addEventListener("click",e=>{ const b=e.target.closest("button"); if(b && b.id!=="menuBtn") AudioFX.pop(); },true);
 document.addEventListener("keydown",e=>{
   const el=e.target;
@@ -167,17 +210,43 @@ function pickEnglishVoice(){
 if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{ speechSynthesis.getVoices(); };
 function showTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.add("show"); }
 function hideTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.remove("show"); }
+/* ---- speech ducking: music + ticks dip while a word is spoken, then recover ----
+   Reference-counted with a failsafe: an utterance that never fires onend (a real
+   mobile Safari failure mode) can never leave the mix stuck at duck level. */
+const SpeechDuck=(()=>{
+  let active=false, failsafe=null;
+  function begin(){
+    clearTimeout(failsafe);
+    if(!active){ active=true; Music.setDuck(SBAudioCore.DUCK.music); AudioFX.duckTicks(true,{to:SBAudioCore.DUCK.ticks,ms:SBAudioCore.DUCK.attackMs}); }
+    failsafe=setTimeout(()=>release(true), 9000);
+  }
+  function release(force){
+    if(!active && !force) return;
+    clearTimeout(failsafe); failsafe=null; active=false;
+    Music.setDuck(1); AudioFX.duckTicks(false,{ms:SBAudioCore.DUCK.releaseMs});
+  }
+  return { begin, release, isActive:()=>active };
+})();
+window.SpeechDuck=SpeechDuck;
 function speak(word,{volume=1,robot=false}={}){
+  // Master at zero means SILENCE everywhere — no voice, and no misleading warning.
+  if(MASTER_VOLUME<=0) return;
   if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
+  SpeechDuck.begin(); // duck music + ticks under the spoken word
   const u=new SpeechSynthesisUtterance(word);
   // Phones default to the DEVICE language voice — a Spanish-locale phone would read
   // English words with Spanish pronunciation. Pin an English voice explicitly.
   const v=pickEnglishVoice(); if(v) u.voice=v;
   u.lang=(v&&v.lang)||"en-US";
-  u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1); u.volume=Math.max(.05,Math.min(1,volume*(window.VOICE_VOLUME??1.15))); u.pitch = robot?0.1:1;
+  u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1);
+  // voice = master × word-voice volume (× per-word emphasis from the server)
+  u.volume = SBAudioCore.voiceVolume({master:MASTER_VOLUME, voiceVol:window.VOICE_VOLUME??0.95, base:volume});
+  u.pitch = robot?0.1:1;
   u.onstart=()=>{ TTS_OK=true; hideTtsWarn(); };
+  u.onend=()=>SpeechDuck.release();
+  u.onerror=()=>SpeechDuck.release();
   setTimeout(()=>speechSynthesis.speak(u), 240);
   // Watchdog: if nothing is audibly speaking shortly after, the voice engine is
   // blocked/broken on this device — tell the player instead of letting them lose
@@ -185,7 +254,7 @@ function speak(word,{volume=1,robot=false}={}){
   clearTimeout(speak._watch);
   speak._watch=setTimeout(()=>{
     try{
-      if(TTS_OK!==true && !speechSynthesis.speaking && CURRENT_SCREEN==="game"){ TTS_OK=false; showTtsWarn(); }
+      if(TTS_OK!==true && !speechSynthesis.speaking && CURRENT_SCREEN==="game"){ TTS_OK=false; showTtsWarn(); SpeechDuck.release(true); }
     }catch(e){}
   }, 1700);
 }
@@ -441,6 +510,9 @@ socket.on("connect", ()=>{
 });
 socket.on("disconnect", ()=>{
   $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad");
+  // No server fuse → no authoritative turn. Kill the tick loop and un-duck;
+  // a reconnect's fresh fuse broadcasts will restart ticking cleanly.
+  TickEngine.stop(); SpeechDuck.release(true);
   // Show the reconnect overlay only if we actually have a seat to go back to,
   // and only after a beat so sub-second blips never flash it.
   clearTimeout(window._reconnShowT);
@@ -506,6 +578,7 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
   clearTimeout(window._reconnShowT); $("reconnectOverlay").classList.remove("show");
   if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
+  markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
   if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
   AudioFX.play(host?"room_create":"room_join",{vol:.7});
   const link=`${location.origin}${location.pathname}?room=${code}`;
@@ -631,6 +704,7 @@ $("lobbyList").addEventListener("click",e=>{
 socket.on("kicked",()=>{
   ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
+  TickEngine.stop();
   document.body.classList.remove("spectating");
   sessionStorage.removeItem("spellbomb_room");
   stopLobbyCountdown();
@@ -860,7 +934,7 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   typingOpen=true; updateAnswerUI();
   if(myTurn||isEveryoneTurn) focusAnswer();
 });
-socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; clearTypingBubble(); setTurnZoneActive(false); });
+socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; TickEngine.stop(); clearTypingBubble(); setTurnZoneActive(false); });
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // Submitting no longer clears the box (answers are editable until the bomb),
   // so each new round starts with a clean input instead of last round's word.
@@ -930,6 +1004,7 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     // Authoritative force-empty (wrong answer / timeout). Always honored,
     // even if the turn was already resolved locally.
     turnTimerActive=false;
+    TickEngine.stop();      // impact imminent — the boom lands on silence
     lastFuseFrac=1;
     document.body.style.setProperty("--danger","1");
     setTimerFill(0);
@@ -940,7 +1015,7 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   // Normal burn ticks only render while the server has this turn open
   // (typing_open → turn_result/boom/typing_close). A late tick can never
   // repaint a bar that boom/wrong/timeout already forced to empty.
-  if(!turnTimerActive) return;
+  if(!turnTimerActive){ TickEngine.stop(); return; }
   lastFuseFrac=f;
   document.body.style.setProperty("--danger",f.toFixed(3));
   $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
@@ -952,9 +1027,10 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
   setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
-  const tickGap = f>.88 ? 170 : f>.7 ? 260 : f>.35 ? 420 : 620;
+  // Bomb ticks: the engine free-runs its own accelerating clock; fuse
+  // broadcasts just keep it fed with the authoritative frac + holder.
+  TickEngine.update(f, myTurn);
   const tNow=performance.now();
-  if(f>.02 && (!socket._lastTickAt || tNow-socket._lastTickAt>tickGap)){ AudioFX.tick(f); socket._lastTickAt=tNow; }
   // one-shot escalation stingers at fuse thresholds (reset when a new turn brings f back down)
   if(f<.3 && socket._fuseStage>0) socket._fuseStage=0;
   const stage = f>=.93?4 : f>=.85?3 : f>=.72?2 : f>=.5?1 : 0;
@@ -976,6 +1052,7 @@ socket.on("boom", ({playerId,fake,lethal}={})=>{
     return;
   }
   turnTimerActive=false;
+  TickEngine.stop();   // cut ticking so the explosion hits clean
   setTimerFill(0);
   explosionFx(playerId || currentHolderId);
   const fl=$("boomFlash");
@@ -1000,6 +1077,7 @@ socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s
 
 socket.on("turn_result", ({type,playerId,msLeft})=>{
   turnTimerActive=false;
+  TickEngine.stop();   // turn resolved (pass, wrong, or timeout) — the fuse clock dies with it
   if(type==="correct"){
     successPassFx();
     const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
@@ -1072,6 +1150,8 @@ socket.on("game_over", ({winnerName,standings})=>{
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
     <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>`).join("");
   const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
+  LAST_GAME_WON=meWon;              // picks victory vs results music on the over screen
+  TickEngine.stop();                // the fuse is history — no stray tick loop into the standings
   if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
   }
@@ -1257,6 +1337,7 @@ function leaveRoomForDaily(){
   // Local teardown mirrors what a fresh page would look like: no room, no seat.
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
+  TickEngine.stop();
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
   clearTurnVisuals();
@@ -1303,59 +1384,94 @@ function onScreenShown(name){
   }
 }
 
-/* ---- music (looping tracks, crossfaded per scene) ---- */
+/* ---- music (looping tracks, crossfaded per scene) ----
+   Track map + per-track normalization gains + the state machine live in
+   audio-core.js (SBAudioCore) so tests pin every number. This manager only
+   owns the HTMLAudio pool, crossfades, ducking ramps, and mobile resume.
+   music = master × musicVol × trackGain × duck — always beneath the voice. */
 const Music=(()=>{
-  const TRACKS={menu:"/audio/menu.mp3",lobby:"/audio/lobby.mp3",game:"/audio/game.mp3",hard:"/audio/game_hard.mp3",duel:"/audio/duel.mp3",daily:"/audio/daily.mp3"};
-  const pool={}; let cur=null, curKey=null, wantKey="menu", fadeIv=null, unlocked=false;
+  const CORE=window.SBAudioCore;
+  const TRACKS=CORE.MUSIC_TRACKS;
+  const pool={}; let cur=null, curKey=null, wantKey="menu", fadeIv=null, duckIv=null, unlocked=false;
   let musicOn=localStorage.getItem("spellbomb_music_on")!=="off";
-  // Mobile speakers make the default (0.16) feel loud, so mobile defaults to 0.10
-  // (10%). Desktop keeps 0.16. This ONLY applies when there is no saved value —
-  // a user's own choice is never overwritten. SFX and voice volumes are untouched.
-  const DEFAULT_MUSIC_VOL = IS_MOBILE ? 0.10 : 0.16;
-  const savedMusicVol = localStorage.getItem("spellbomb_music_vol");
-  let musicVol = savedMusicVol!=null ? parseFloat(savedMusicVol) : DEFAULT_MUSIC_VOL;
-  if(!Number.isFinite(musicVol)) musicVol=DEFAULT_MUSIC_VOL; musicVol=Math.max(0,Math.min(0.55,musicVol));
-  function target(){ return (musicOn && !MUTED) ? musicVol : 0; }
-  function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key]); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
+  // Default is ~22% of the music slider's range (0.12 of 0–0.55) — the old flat
+  // 0.16 sat on top of the spoken words. ONLY applies when there is no saved
+  // value: a user's own choice (including an explicit 0) is never overwritten.
+  let musicVol = CORE.resolveMusicVol(localStorage.getItem("spellbomb_music_vol"));
+  let duck=1, duckGoal=1;
+  function targetFor(key){
+    if(!key || !TRACKS[key]) return 0;
+    return CORE.musicTarget({master:MASTER_VOLUME, musicVol, trackGain:TRACKS[key].gain, musicOn, muted:MUTED, duck});
+  }
+  function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key].src); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
   function crossfade(next){
     const old=cur; cur=next; curKey=next?next._k:null;
-    clearInterval(fadeIv);
-    if(next){ next.volume=0; next.play().catch(()=>{}); }
+    clearInterval(fadeIv); fadeIv=null;
+    if(next && next.paused){ next.volume=0; next.play().catch(()=>{}); }
+    const oldKey=old?old._k:null;
     let t=0;
     fadeIv=setInterval(()=>{
       t+=80; const k=Math.min(1,t/700);
-      if(next) next.volume=target()*k;
-      if(old && old!==next) old.volume=Math.max(0,target()*(1-k));
-      if(k>=1){ clearInterval(fadeIv); if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) next.volume=target(); }
+      if(next) next.volume=targetFor(curKey)*k;
+      if(old && old!==next) old.volume=Math.max(0,targetFor(oldKey)*(1-k));
+      if(k>=1){ clearInterval(fadeIv); fadeIv=null; if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) next.volume=targetFor(curKey); }
     },80);
   }
   function set(key){
     wantKey=key;
     if(!unlocked) return;
     if(!musicOn || MUTED){ if(cur) crossfade(null); return; }
-    if(curKey===key && cur && !cur.paused){ cur.volume=target(); return; }
+    // Same key already playing → just retune the volume. NEVER restart or
+    // duplicate the element — routine bomb passes and state broadcasts land here.
+    if(curKey===key && cur && !cur.paused){ if(!fadeIv) cur.volume=targetFor(curKey); return; }
     crossfade(el(key));
   }
   function refresh(){ if(!unlocked) return; if(!musicOn||MUTED){ if(cur) crossfade(null); } else set(wantKey); }
   function unlock(){ if(unlocked) return; unlocked=true; set(wantKey); }
-  return { set, refresh, unlock,
+  /* Speech ducking: glide the duck factor so the dip and recovery are smooth. */
+  function setDuck(goal){
+    duckGoal=Math.max(0,Math.min(1,goal));
+    clearInterval(duckIv); duckIv=null;
+    const ms = duckGoal<duck ? CORE.DUCK.attackMs : CORE.DUCK.releaseMs;
+    const from=duck, delta=duckGoal-from;
+    if(Math.abs(delta)<.001){ duck=duckGoal; if(cur&&!fadeIv) cur.volume=targetFor(curKey); return; }
+    let t=0;
+    duckIv=setInterval(()=>{
+      t+=50; const k=Math.min(1,t/ms);
+      duck=from+delta*k;
+      if(cur&&!fadeIv) cur.volume=targetFor(curKey);
+      if(k>=1){ clearInterval(duckIv); duckIv=null; duck=duckGoal; }
+    },50);
+  }
+  /* Mobile background/foreground: browsers pause HTMLAudio on backgrounding
+     and won't always resume it — restart the wanted track explicitly. */
+  function resume(){
+    if(!unlocked || !musicOn || MUTED) return;
+    if(cur && cur.paused && targetFor(curKey)>0){ cur.volume=targetFor(curKey); cur.play().catch(()=>{}); }
+    else refresh();
+  }
+  return { set, refresh, unlock, setDuck, resume,
     isOn:()=>musicOn, setOn(v){ musicOn=v; localStorage.setItem("spellbomb_music_on",v?"on":"off"); refresh(); },
-    vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(0.55,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur) cur.volume=target(); } };
+    current:()=>curKey, wanted:()=>wantKey, duckLevel:()=>duck,
+    level:()=>cur?cur.volume:0, // actual playing element volume — read-only, for QA/diagnostics
+    vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(CORE.MUSIC_VOL_MAX,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur&&!fadeIv) cur.volume=targetFor(curKey); } };
 })();
 window.Music = Music;
+/* First-ever visit hears the tutorial track on home; once you've been in a
+   room the home screen switches to the regular menu theme for good. */
+let SEEN_LOBBY = localStorage.getItem("spellbomb_played")==="1";
+function markPlayed(){ if(!SEEN_LOBBY){ SEEN_LOBBY=true; localStorage.setItem("spellbomb_played","1"); } }
+let LAST_GAME_WON=false;
 function updateMusic(){
   const active=document.querySelector(".screen.active"); if(!active) return;
   const name=active.id.replace("screen-","");
-  let key="menu";
-  if(typeof dailyState!=="undefined" && dailyState) key="daily";
-  else if(name==="lobby") key="lobby";
-  else if(name==="game" && ROOM){
-    const alive=ROOM.players.filter(p=>p.alive).length;
-    if(ROOM.players.length>2 && alive===2) key="duel";           // final showdown
-    else if(ROOM.tier==="Hard"||ROOM.tier==="Evil") key="hard";  // difficulty ramp
-    else key="game";
-  }
-  Music.set(key);
+  Music.set(SBAudioCore.pickMusicKey({
+    screen:name,
+    dailyActive: typeof dailyState!=="undefined" && !!dailyState,
+    room: ROOM ? {running:!!ROOM.running, tier:ROOM.tier, alive:ROOM.players.filter(p=>p.alive).length, total:ROOM.players.length} : null,
+    meWon: LAST_GAME_WON,
+    newPlayer: !SEEN_LOBBY
+  }));
 }
 document.addEventListener("click",()=>Music.unlock(),{once:true,capture:true});
 /* ---- state-diff sounds: lobby joins, game start, rounds, tiers, duels, eliminations ---- */
@@ -2064,6 +2180,9 @@ function loadWords(){
   segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
   mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
+  // Bomb ticks: persistent, default On, follows Master Volume + Sound mute,
+  // fully independent of the Music setting.
+  if($("setTicks")) segInit("setTicks", TickEngine.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); TickEngine.setOn(v==="on"); });
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
   // The toggle reflects the player's SAVED preference, not whether the fog is
   // actually running right now (FXE.backdropOn() is the latter — it's also
@@ -2155,6 +2274,7 @@ function focusAnswer(){
 let AUDIO_UNLOCKED=false;
 function unlockAudio(){
   AudioFX.ensure(); AUDIO_UNLOCKED=true;
+  Music.unlock();   // same gesture also satisfies HTMLAudio autoplay rules
   try{
     if(window.speechSynthesis){
       // A silent utterance inside the gesture unlocks TTS for the whole session on iOS.
@@ -2186,15 +2306,26 @@ const _showScreenMobile=showScreen;
 showScreen=function(name){
   _showScreenMobile(name);
   if(name==="game"){ maybeShowSoundGate(); keepAwake(); }
-  else { releaseWake(); document.body.classList.remove("kb-open"); document.documentElement.classList.remove("kb-open"); }
+  else { releaseWake(); document.body.classList.remove("kb-open"); document.documentElement.classList.remove("kb-open");
+    TickEngine.stop(); }   // leaving the arena (lobby, over, daily, nav pages) always kills the fuse clock
 };
 
-/* --- returning from background: resume audio, wake lock, and let socket.io reconnect --- */
+/* --- tab suspension / returning from background --- */
 document.addEventListener("visibilitychange",()=>{
-  if(document.visibilityState!=="visible") return;
+  if(document.visibilityState!=="visible"){
+    // Backgrounded: stop the tick loop (it would drift or pile up against a
+    // throttled timer), drop any half-spoken word, and un-duck the mix so
+    // nothing comes back to the foreground stuck quiet.
+    TickEngine.stop();
+    if(window.speechSynthesis) try{ speechSynthesis.cancel(); }catch(e){}
+    SpeechDuck.release(true);
+    return;
+  }
   if(AUDIO_UNLOCKED) AudioFX.ensure();     // resumes a suspended AudioContext
+  Music.resume();                           // browsers pause HTMLAudio on hide — restart the wanted track
   keepAwake();                              // wake locks auto-release on hide — re-request
   if(!socket.connected) socket.connect();   // nudge an immediate reconnect attempt
+  // Ticks self-heal: the next server fuse broadcast (150ms cadence) restarts them.
 });
 
 /* --- on-screen keyboard detection: compact the arena so bomb + input fit together ---

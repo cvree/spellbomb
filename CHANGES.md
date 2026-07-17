@@ -1,3 +1,60 @@
+# SpellBomb V6.3 — audio overhaul: real soundtrack, true master volume, bomb ticks
+
+The audio layer had four structural problems:
+1. **The "VOL" slider wasn't a master.** It only drove the Web Audio SFX
+   gain — music had its own flat volume that ignored it entirely, and the
+   spoken word's volume ignored it too. Worse, `setVolume(0)` ran
+   `Number(v)||1`, so sliding to ZERO silenced music but left every effect
+   at FULL volume.
+2. **Music was too loud and all one placeholder.** The six old tracks were
+   six differently-named copies of near-identical loops at a flat 0.16
+   volume that sat on top of the word voice — the one sound that decides
+   whether you live.
+3. **Bomb ticks were network-driven.** Each server fuse broadcast maybe
+   played a tick if enough time had passed — cadence was socket jitter, not
+   tension. Nothing ducked under the spoken word, and nothing owned cleanup.
+4. **Backgrounding a phone stopped music forever** (browsers pause
+   HTMLAudio on hide and nothing resumed it).
+
+## What changed
+- **`public/js/audio-core.js`** — new, dependency-free module holding the
+  entire mix as pure logic (mixing formulas, track map + loudness
+  normalization gains, tick curves, duck constants, music state machine,
+  overlap-proof `TickScheduler`). Loaded before `game.js` in the browser and
+  `require()`d directly by the new `test/audio.test.js` (45 assertions), so
+  every number a player hears is a number a test pins.
+- **True master volume:** `music = master × musicVol × trackGain`,
+  `voice = master × voiceVol`, `sfx = master × effect gain`,
+  `ticks = master × tick curve`. The saved Music Volume and Word Voice
+  Volume keys are untouched. Master 0 = actual silence everywhere.
+- **Nine real tracks** (all supplied MP3s, one role each, loudness-measured
+  with ffmpeg and gain-normalized to the quietest at −12.1 LUFS):
+  menu, tutorial (first-ever visit), lobby, early game, rising tension
+  (Hard/Evil), finals (last two), victory, results, and Daily. Crossfaded
+  per state; a routine bomb pass can never restart or duplicate a track.
+  Default music volume for new/missing prefs dropped to 0.12 (~22% of the
+  slider) — saved values, including an explicit 0, are preserved.
+- **Bomb tick engine:** self-running accelerating clock (750→150ms,
+  0.10→0.26 volume, slight pitch climb, +25% urgency for the actual
+  holder), fed by server fuse broadcasts, routed through a duckable tick
+  bus. Ticks duck (with music) while the word is spoken, cut at 96.5% fuse
+  so the boom lands on silence, and stop on pass, boom, elimination,
+  reconnect, tab hide, lobby/room exit, game over, and mute/zero-master.
+  New persistent **Bomb ticks On/Off** setting (`spellbomb_ticks`, default
+  On, independent of Music).
+- **Mobile:** slider changes land on the playing track immediately,
+  foregrounding resumes music explicitly (`Music.resume()`), backgrounding
+  cancels half-spoken words and un-ducks, and tick loops self-heal from the
+  next fuse broadcast. One AudioContext, one element per track, one
+  scheduler — by construction.
+
+Verified with the full node suite (185 checks green) plus Playwright
+runs on desktop and 375×812 mobile viewports covering a full bot match:
+explosion, elimination, finals music, victory music, rematch return,
+socket reconnect, simulated tab suspension, and zero-volume silence.
+
+---
+
 # SpellBomb V6.2 — routine passes stopped feeling like new rounds
 
 Every correct answer used to trigger the SAME full-size treatment as a

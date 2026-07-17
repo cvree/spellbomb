@@ -1,0 +1,404 @@
+"use strict";
+/* =====================================================================
+   SPELLBOMB — audio overhaul regression tests
+   Run: node test/audio.test.js
+
+   Pins the entire audio mix in numbers: the master-volume mixing model,
+   the quieter music default, track roles + loudness normalization, the
+   bomb-tick speed/loudness curves (holder urgency included), speech
+   ducking levels, the Bomb Ticks persistence contract, the music state
+   map for every game state, and the TickScheduler's overlap-proofing.
+
+   Everything here exercises public/js/audio-core.js — the exact file the
+   browser runs — so a green run means the numbers players hear.
+   ===================================================================== */
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const core = require("../public/js/audio-core.js");
+
+let passed = 0, failed = 0;
+function t(name, fn) {
+  try { fn(); console.log("  ✅ " + name); passed++; }
+  catch (e) { console.log("  ❌ " + name + "\n     " + e.message); failed++; }
+}
+const close = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
+
+/* ---------------- master / category mixing ---------------- */
+console.log("\n— mixing model: master × category × track —");
+
+t("music = master × musicVol × trackGain (the exact formula)", () => {
+  const v = core.musicTarget({ master: 0.5, musicVol: 0.12, trackGain: 0.87 });
+  assert.ok(close(v, 0.5 * 0.12 * 0.87), "got " + v);
+});
+
+t("master volume scales music without touching the saved musicVol input", () => {
+  const lo = core.musicTarget({ master: 0.25, musicVol: 0.2, trackGain: 1 });
+  const hi = core.musicTarget({ master: 1.0, musicVol: 0.2, trackGain: 1 });
+  assert.ok(close(hi / lo, 4), "doubling+doubling the master exactly quadruples music");
+});
+
+t("voice = master × voiceVol, capped at 1", () => {
+  assert.ok(close(core.voiceVolume({ master: 0.5, voiceVol: 0.8 }), 0.4));
+  assert.strictEqual(core.voiceVolume({ master: 1.1, voiceVol: 1, base: 1 }), 1, "utterance volume caps at 1");
+});
+
+t("sfx gain IS the master (per-effect gain is applied at play time)", () => {
+  assert.strictEqual(core.sfxGain({ master: 0.7 }), 0.7);
+  assert.strictEqual(core.sfxGain({ master: 2 }), core.MASTER_MAX, "clamped to the slider's real max");
+});
+
+t("zero master = total silence in every category (no voice floor leak)", () => {
+  assert.strictEqual(core.musicTarget({ master: 0, musicVol: 0.55, trackGain: 1 }), 0);
+  assert.strictEqual(core.voiceVolume({ master: 0, voiceVol: 1 }), 0, "no 0.05 floor when the mix is silent");
+  assert.strictEqual(core.sfxGain({ master: 0 }), 0);
+  assert.strictEqual(core.tickVolume({ frac: 0.9, holder: true, intensity: 0 }), 0);
+});
+
+t("mute wins over every slider", () => {
+  assert.strictEqual(core.musicTarget({ master: 1, musicVol: 0.5, trackGain: 1, muted: true }), 0);
+  assert.strictEqual(core.voiceVolume({ master: 1, voiceVol: 1, muted: true }), 0);
+  assert.strictEqual(core.sfxGain({ master: 1, muted: true }), 0);
+});
+
+t("music-off zeroes music only, independent of everything else", () => {
+  assert.strictEqual(core.musicTarget({ master: 1, musicVol: 0.5, trackGain: 1, musicOn: false }), 0);
+  assert.ok(core.voiceVolume({ master: 1, voiceVol: 1 }) > 0, "voice unaffected by the music toggle");
+});
+
+t("audible voice keeps its 0.05 floor (soft server words stay hearable)", () => {
+  assert.strictEqual(core.voiceVolume({ master: 0.1, voiceVol: 0.3, base: 0.5 }), 0.05);
+});
+
+/* ---------------- lower music default ---------------- */
+console.log("\n— music default: quieter, saved values preserved —");
+
+t("missing preference → ~22% of the music slider range (0.12 of 0–0.55)", () => {
+  assert.strictEqual(core.resolveMusicVol(null), 0.12);
+  assert.strictEqual(core.resolveMusicVol(""), 0.12);
+  assert.ok(close(core.DEFAULT_MUSIC_VOL / core.MUSIC_VOL_MAX, 0.2181818, 1e-3), "≈22% of full scale");
+});
+
+t("the new default is QUIETER than the old 0.16 flat default", () => {
+  assert.ok(core.DEFAULT_MUSIC_VOL < 0.16);
+});
+
+t("a saved value is preserved exactly — including an explicit zero", () => {
+  assert.strictEqual(core.resolveMusicVol("0.3"), 0.3);
+  assert.strictEqual(core.resolveMusicVol("0"), 0, "a user who chose silence keeps silence");
+});
+
+t("garbage and out-of-range saves are made safe, not amplified", () => {
+  assert.strictEqual(core.resolveMusicVol("banana"), core.DEFAULT_MUSIC_VOL);
+  assert.strictEqual(core.resolveMusicVol("9"), core.MUSIC_VOL_MAX);
+  assert.strictEqual(core.resolveMusicVol("-1"), 0);
+});
+
+t("master resolves the same way (default 0.5, saved preserved, clamped)", () => {
+  assert.strictEqual(core.resolveMaster(null), 0.5);
+  assert.strictEqual(core.resolveMaster("0.85"), 0.85);
+  assert.strictEqual(core.resolveMaster("junk"), 0.5);
+  assert.strictEqual(core.resolveMaster("5"), core.MASTER_MAX);
+});
+
+t("default mix keeps music beneath the spoken word", () => {
+  const music = core.musicTarget({ master: 0.5, musicVol: core.DEFAULT_MUSIC_VOL, trackGain: 1 });
+  const voice = core.voiceVolume({ master: 0.5, voiceVol: 0.95 });
+  assert.ok(music < voice / 4, `music ${music} sits well under voice ${voice}`);
+});
+
+/* ---------------- track switching + normalization ---------------- */
+console.log("\n— track map + loudness normalization —");
+
+t("all nine supplied MP3s are mapped, one role each, files on disk", () => {
+  const keys = Object.keys(core.MUSIC_TRACKS);
+  assert.strictEqual(keys.length, 9, "exactly nine roles");
+  const sources = new Set(), origins = new Set();
+  for (const k of keys) {
+    const tr = core.MUSIC_TRACKS[k];
+    sources.add(tr.src); origins.add(tr.from);
+    const p = path.join(__dirname, "..", "public", tr.src.replace(/^\//, ""));
+    assert.ok(fs.existsSync(p), `served file exists: ${tr.src}`);
+    assert.ok(fs.statSync(p).size > 100000, `${tr.src} is a real track, not a stub`);
+  }
+  assert.strictEqual(sources.size, 9, "no duplicate served files");
+  assert.strictEqual(origins.size, 9, "each supplied MP3 used exactly once");
+});
+
+t("normalization gains follow measured loudness: louder master ⇒ smaller gain", () => {
+  const list = Object.values(core.MUSIC_TRACKS);
+  for (const tr of list) {
+    assert.ok(tr.gain > 0 && tr.gain <= 1, `${tr.from} gain in (0,1] (HTMLAudio can't exceed 1)`);
+    // gain ≈ 10^((quietest − LUFS)/20), quietest = −12.1 → within rounding of spec
+    const expected = Math.pow(10, (-12.1 - tr.lufs) / 20);
+    assert.ok(Math.abs(tr.gain - expected) < 0.011, `${tr.from}: gain ${tr.gain} ≈ ${expected.toFixed(3)}`);
+  }
+  // the loudest supplied track (the GRAND lobby, −9.8 LUFS) is pulled down the most
+  const minGain = Math.min(...list.map(x => x.gain));
+  assert.strictEqual(core.MUSIC_TRACKS.lobby.gain, minGain);
+});
+
+t("normalized playback level is equal across tracks at the same sliders", () => {
+  const at = k => core.musicTarget({ master: 0.5, musicVol: 0.12, trackGain: core.MUSIC_TRACKS[k].gain })
+      * Math.pow(10, core.MUSIC_TRACKS[k].lufs / 20); // gain × source loudness (linear)
+  const levels = Object.keys(core.MUSIC_TRACKS).map(at);
+  const spread = Math.max(...levels) / Math.min(...levels);
+  assert.ok(spread < 1.03, "perceived level spread under 3% after normalization, was " + spread.toFixed(3));
+});
+
+/* ---------------- music state map ---------------- */
+console.log("\n— music state map (no restarts is the manager's job; WHAT plays is pinned here) —");
+
+const room = (over = {}) => ({ running: true, tier: "Easy", alive: 4, total: 4, ...over });
+
+t("home: brand-new player hears the tutorial track, veterans the menu", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "home", newPlayer: true }), "tutorial");
+  assert.strictEqual(core.pickMusicKey({ screen: "home", newPlayer: false }), "menu");
+});
+
+t("lobby plays the lobby track", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "lobby", room: room({ running: false }) }), "lobby");
+});
+
+t("early game (Easy/Medium) plays the flowing early-game track", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room() }), "game");
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ tier: "Medium" }) }), "game");
+});
+
+t("rising tension: Hard and Evil tiers switch to the dramatic track", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ tier: "Hard" }) }), "tension");
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ tier: "Evil" }) }), "tension");
+});
+
+t("finals: two left from a bigger game outranks the tier", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ tier: "Evil", alive: 2, total: 5 }) }), "finals");
+  // a 1v1 room was never "finals" music before and still isn't — it IS the whole game
+  assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ alive: 2, total: 2 }) }), "game");
+});
+
+t("game over: victory for the winner, upbeat results for everyone else", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "over", meWon: true }), "victory");
+  assert.strictEqual(core.pickMusicKey({ screen: "over", meWon: false }), "results");
+});
+
+t("an active Daily run plays the daily climb wherever you are", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "daily", dailyActive: true }), "daily");
+  assert.strictEqual(core.pickMusicKey({ screen: "daily", dailyActive: false, newPlayer: false }), "menu", "the daily intro page is still menu territory");
+});
+
+t("nav pages (shop, settings, profile…) fall back to menu, never silence", () => {
+  for (const s of ["shop", "settings", "profile", "leaderboard", "about"])
+    assert.strictEqual(core.pickMusicKey({ screen: s, newPlayer: false }), "menu");
+});
+
+t("bomb passes cannot change the key (same state in → same key out)", () => {
+  const a = core.pickMusicKey({ screen: "game", room: room() });
+  const b = core.pickMusicKey({ screen: "game", room: room() }); // holder changed, nothing else
+  assert.strictEqual(a, b);
+});
+
+/* ---------------- tick curves ---------------- */
+console.log("\n— bomb-tick speed / loudness curves —");
+
+t("ticks accelerate smoothly and monotonically toward the explosion", () => {
+  let prev = Infinity;
+  for (let f = 0; f <= 1.0001; f += 0.05) {
+    const iv = core.tickInterval(f);
+    assert.ok(iv <= prev, `interval never rises (f=${f.toFixed(2)}: ${iv} > ${prev})`);
+    prev = iv;
+  }
+  assert.strictEqual(core.tickInterval(0), 750, "calm start: 750ms between ticks");
+  assert.strictEqual(core.tickInterval(1), 150, "panic end: 150ms between ticks");
+});
+
+t("ticks get slightly louder near the explosion — but stay subtle", () => {
+  let prev = -1;
+  for (let f = 0; f <= 1.0001; f += 0.05) {
+    const v = core.tickVolume({ frac: f });
+    assert.ok(v >= prev, "volume never dips as the fuse burns");
+    prev = v;
+  }
+  assert.ok(close(core.tickVolume({ frac: 0 }), 0.10), "quiet start");
+  assert.ok(close(core.tickVolume({ frac: 1 }), 0.26), "still subtle at the end");
+  assert.ok(core.tickVolume({ frac: 1, holder: true }) < 0.35, "even the holder's peak stays under explosion/voice territory");
+});
+
+t("the actual bomb holder feels more urgency at every fuse level", () => {
+  for (let f = 0; f <= 1.0001; f += 0.1) {
+    const held = core.tickVolume({ frac: f, holder: true });
+    const watching = core.tickVolume({ frac: f, holder: false });
+    assert.ok(close(held, watching * 1.25), `+25% at f=${f.toFixed(1)}`);
+  }
+});
+
+t("tick pitch climbs a little with the pressure", () => {
+  assert.strictEqual(core.tickRate(0), 1);
+  assert.ok(core.tickRate(1) > core.tickRate(0.5) && core.tickRate(0.5) > core.tickRate(0));
+});
+
+t("ticks cut just before impact, and never start before the fuse is lit", () => {
+  assert.ok(core.TICK_CUTOFF_FRAC < 1 && core.TICK_CUTOFF_FRAC >= 0.95, "a beat of silence before the boom");
+  assert.ok(core.TICK_MIN_FRAC > 0, "no phantom tick on an unlit fuse");
+});
+
+/* ---------------- speech ducking ---------------- */
+console.log("\n— voice ducking —");
+
+t("while a word is spoken, music and ticks duck well under it and recover gently", () => {
+  assert.ok(core.DUCK.music <= 0.5 && core.DUCK.music > 0, "music dips to a fraction, not to silence");
+  assert.ok(core.DUCK.ticks <= 0.5 && core.DUCK.ticks > 0, "ticks dip too");
+  assert.ok(core.DUCK.attackMs < core.DUCK.releaseMs, "fast dip, gentle recovery");
+});
+
+t("ducked music target is the plain target × duck factor", () => {
+  const plain = core.musicTarget({ master: 0.5, musicVol: 0.2, trackGain: 0.9 });
+  const ducked = core.musicTarget({ master: 0.5, musicVol: 0.2, trackGain: 0.9, duck: core.DUCK.music });
+  assert.ok(close(ducked, plain * core.DUCK.music));
+});
+
+/* ---------------- Bomb Ticks setting persistence ---------------- */
+console.log("\n— Bomb Ticks setting —");
+
+t("defaults ON for new players and any unrecognized saved value", () => {
+  assert.strictEqual(core.ticksEnabled(null), true);
+  assert.strictEqual(core.ticksEnabled(undefined), true);
+  assert.strictEqual(core.ticksEnabled("on"), true);
+  assert.strictEqual(core.ticksEnabled("weird"), true);
+});
+
+t('persists under "spellbomb_ticks" and only "off" disables', () => {
+  assert.strictEqual(core.TICKS_STORAGE_KEY, "spellbomb_ticks");
+  assert.strictEqual(core.ticksEnabled("off"), false);
+});
+
+/* ---------------- TickScheduler: overlap-proof lifecycle ---------------- */
+console.log("\n— TickScheduler lifecycle (fake timers) —");
+
+function makeFakeClock() {
+  let nextId = 1, now = 0;
+  const timers = new Map();
+  return {
+    st: (fn, ms) => { const id = nextId++; timers.set(id, { fn, at: now + ms }); return id; },
+    ct: id => timers.delete(id),
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        let next = null;
+        for (const [id, tm] of timers) if (tm.at <= end && (!next || tm.at < next.tm.at)) next = { id, tm };
+        if (!next) break;
+        timers.delete(next.id); now = next.tm.at; next.tm.fn();
+      }
+      now = end;
+    },
+    pending: () => timers.size
+  };
+}
+function makeSched(clock, plays) {
+  return new core.TickScheduler({
+    play: info => plays.push(info),
+    setTimeout: clock.st,
+    clearTimeout: clock.ct
+  });
+}
+
+t("start() ticks immediately, then keeps its own accelerating cadence", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.1 });
+  s.start();
+  assert.strictEqual(plays.length, 1, "first tick lands at once");
+  clock.advance(3000);
+  assert.ok(plays.length >= 4, "loop self-schedules between server fuse broadcasts");
+});
+
+t("double start() NEVER doubles the loop (one pending timer, one cadence)", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.5 });
+  s.start(); s.start(); s.start();
+  assert.strictEqual(plays.length, 1, "extra start() calls play nothing");
+  assert.strictEqual(clock.pending(), 1, "exactly one scheduled timer");
+  const before = plays.length; clock.advance(core.tickInterval(0.5) + 5);
+  assert.strictEqual(plays.length, before + 1, "one interval → exactly one more tick");
+});
+
+t("stop() cleans up: no pending timer, no late tick ever fires", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.3 }); s.start();
+  s.stop();
+  assert.strictEqual(clock.pending(), 0, "pending timer cleared on stop");
+  const n = plays.length; clock.advance(10000);
+  assert.strictEqual(plays.length, n, "silence after stop — cleanup is total");
+  assert.strictEqual(s.active, false);
+});
+
+t("stop() then start() = a fresh loop (bomb pass → next turn works)", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.8 }); s.start(); s.stop();
+  s.update({ frac: 0.05 }); s.start();
+  clock.advance(800);
+  assert.ok(plays.length >= 2 && s.active, "restart is clean");
+  assert.ok(close(plays[plays.length - 1].vol, core.tickVolume({ frac: 0.05 })), "fresh turn ticks at fresh-fuse volume");
+});
+
+t("crossing the cutoff frac silences ticking before the explosion lands", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.9 }); s.start();
+  s.update({ frac: 0.97 });                       // server fuse crosses the cutoff
+  assert.strictEqual(s.active, false, "scheduler stopped itself");
+  const n = plays.length; clock.advance(5000);
+  assert.strictEqual(plays.length, n, "no tick bleeds into the boom");
+});
+
+t("start() at/past the cutoff refuses to start at all", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.99 }); s.start();
+  assert.strictEqual(s.active, false);
+  assert.strictEqual(plays.length, 0);
+});
+
+t("holder urgency and fuse frac flow through to every scheduled tick", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.2, holder: false }); s.start();
+  s.update({ frac: 0.6, holder: true });          // the bomb just landed on ME
+  clock.advance(core.tickInterval(0.2) + 5);
+  const last = plays[plays.length - 1];
+  assert.ok(close(last.vol, core.tickVolume({ frac: 0.6, holder: true })), "louder, holder-weighted tick");
+  assert.ok(close(last.rate, core.tickRate(0.6)), "pitch follows the fuse");
+});
+
+t("zero intensity mutes tick volume without breaking the loop contract", () => {
+  const clock = makeFakeClock(), plays = [];
+  const s = makeSched(clock, plays);
+  s.update({ frac: 0.5, intensity: 0 }); s.start();
+  assert.strictEqual(plays[0].vol, 0, "silent tick payload at zero intensity");
+});
+
+/* ---------------- served-page wiring sanity ---------------- */
+console.log("\n— served page wiring —");
+
+t("index.html loads audio-core.js before game.js and has the Bomb ticks setting", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  const coreAt = html.indexOf("/js/audio-core.js");
+  const gameAt = html.indexOf("/js/game.js");
+  assert.ok(coreAt > -1 && gameAt > -1 && coreAt < gameAt, "script order: core first");
+  assert.ok(html.includes('id="setTicks"'), "Bomb ticks toggle present in Settings");
+  assert.ok(/Master volume/.test(html), "the slider is labeled as the master it now is");
+});
+
+t("game.js uses the core for master, voice, music and ticks (no stale paths)", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  assert.ok(!js.includes("/audio/menu.mp3") && !js.includes("game_hard.mp3"), "old placeholder track paths are gone");
+  assert.ok(js.includes("SBAudioCore.resolveMaster"), "master resolved through the core");
+  assert.ok(js.includes("SBAudioCore.voiceVolume"), "voice mixed through the core");
+  assert.ok(js.includes("SBAudioCore.TickScheduler"), "tick engine built on the overlap-proof scheduler");
+  assert.ok(js.includes("SpeechDuck.begin"), "speaking a word ducks the mix");
+});
+
+console.log(`\n${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);

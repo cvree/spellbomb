@@ -20,6 +20,7 @@
   <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
   <div class="conn-flag" id="connFlag" title="Connection status">…</div>
   <div class="header-spacer"></div>
+  <div class="currency-pill room-timer" id="roomTimerPill" aria-label="Time in this room" style="display:none">⏱ <b id="roomTimerVal">0:00</b></div>
   <div class="currency-pill game-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
   <div class="currency-pill game-pill tier" id="headerTier" aria-label="Current difficulty">🎯 <b id="headerTierVal">Easy</b></div>
   <div class="currency-pill game-pill alive" id="headerAlive" aria-label="Players alive">❤️ <b id="headerAliveVal">0</b></div>
@@ -42,7 +43,6 @@
     <button class="nav-item" data-nav="settings"><span class="ni-ico">⚙️</span>Settings</button>
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
-  <div class="nav-foot">Coins buy looks only — never advantages.</div>
 </nav>
 <button class="return-chip" id="returnChip">💣 Return to game</button>
 <div class="audio-control" id="audioControl" aria-label="Audio controls">
@@ -71,7 +71,7 @@
   <div class="home-wrap">
     <div class="home-bomb">💣</div>
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
-    <p class="tagline">Spell the word. Pass the bomb. Don't explode.</p>
+    <p class="tagline">Spell the word. Pass the bomb.</p>
     <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
     <div class="avatar-picker" id="avatarPicker" aria-label="Choose your avatar"></div>
     <div class="home-actions">
@@ -156,11 +156,6 @@
         <circle id="passArrowPulse" class="pass-arrow-pulse" cx="-99" cy="-99" r="6"></circle>
       </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
-      <div class="turn-card" id="turnCard" aria-live="polite">
-        <div class="turn-card-kicker" id="turnCardKicker">Current holder</div>
-        <div class="turn-card-name" id="turnCardName">—</div>
-        <div class="turn-card-meta" id="turnCardMeta">waiting…</div>
-      </div>
       <div class="clip-card" id="clipCard" aria-live="polite"></div>
       <div class="players arena-players" id="playerCards"></div>
       <div class="bomb-center" id="bombCenter">
@@ -179,7 +174,6 @@
           <div class="bomb-body"></div>
           <div class="bomb-face" id="bombFace">😐</div>
         </div>
-        <div class="fuse-meter" id="fuseMeter"></div>
         <div class="timebar arena-timebar"><i id="timeFill"></i></div>
       </div>
     </div>
@@ -234,7 +228,7 @@
   <div class="card daily-hero" id="dailyIntro">
     <div class="dh-ico">🎧</div>
     <div><span class="daily-streak" id="dailyStreak">🔥 0 day streak</span></div>
-    <p class="daily-desc">Listen to each word, then spell it at your own pace — no timer, no fuse. The words get harder as you go, and your progress saves if you leave.</p>
+    <p class="daily-desc">Listen to each word, then spell it at your own pace — no timer, no fuse.</p>
     <p class="daily-reward-hint">🪙 8 per correct word · ✨ perfect run = +20 coins & +10 ⭐</p>
     <button class="btn primary" id="dailyStartBtn">▶️ Play today's challenge</button>
     <div class="daily-countdown" id="dailyResetHint" style="margin-top:8px"></div>
@@ -258,7 +252,7 @@
 
 <!-- LEADERBOARD -->
 <section class="screen page" id="screen-leaderboard">
-  <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">Compete for the top spot — all-time glory or today's fastest daily run.</p></div>
+  <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">See who's on top.</p></div>
   <div class="shop-tabs" id="lbTabs">
     <button data-lb="alltime" class="on">⭐ All-time</button>
     <button data-lb="daily">📅 Today's Daily</button>
@@ -272,7 +266,7 @@
     <div class="spx-layer spx-1">🪙 ⭐ 💣 ✨ 🛍️ 💎</div>
     <div class="spx-layer spx-2">✨ 🪙 🎉 ⭐ 💣 🪙</div>
   </div>
-  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Cosmetics only — style points, never gameplay advantages.</p></div>
+  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Customize your look.</p></div>
   <div class="shop-balance">
     <div class="bal"><small>Your coins</small><span id="shopCoins">🪙 0</span></div>
     <div class="shop-note">Earn coins from correct words, surviving rounds, wins, and the Daily.</div>
@@ -329,7 +323,7 @@
 
 <!-- SETTINGS -->
 <section class="screen page" id="screen-settings">
-  <div class="page-head"><h1>⚙️ Settings</h1><p class="page-sub">Sound and comfort. Game rules live in the room lobby.</p></div>
+  <div class="page-head"><h1>⚙️ Settings</h1><p class="page-sub">Sound and comfort.</p></div>
   <div class="card">
     <div class="setting"><label>Master volume</label><input id="setVolume" type="range" min="0" max="1.1" step="0.05" style="width:140px;accent-color:#ffb703"></div>
     <div class="setting"><label>Word voice volume</label><input id="setVoiceVol" type="range" min="0.3" max="1" step="0.05" style="width:140px;accent-color:#3ddc97"></div>
@@ -375,8 +369,8 @@
 <section class="screen page" id="screen-about">
   <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">SpellBomb — the live multiplayer spelling party game.</p></div>
   <div class="card stack">
-    <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. Don't explode. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Spell words, survive rounds, and finish the Daily Challenge to earn 🪙 coins — then spend them on avatars, frames, bomb skins, and arrow skins in the Shop. Coins never buy gameplay power.</p>
+    <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Spell words, survive rounds, and finish the Daily Challenge to earn 🪙 coins — then spend them on avatars, frames, bomb skins, and arrow skins in the Shop.</p>
     <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb, Everyone Spells, and Hot Seat — plus chaos events, ghost powers, and spectator seats. Set hearts, difficulty, and word packs in the room lobby.</p>
   </div>
 </section>

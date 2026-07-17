@@ -520,6 +520,7 @@ const rooms = new Map(); // code -> room
 function newRoom(code) {
   return {
     code, hostId: null,
+    createdAt: Date.now(),  // room clock epoch — survives rounds, booms, and rematches; only a NEW room resets it
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", chaos: "normal", category: "normal", ghosts: true, streamerMode: false },
@@ -540,6 +541,7 @@ function pub(room) {
   // player-safe snapshot (never leak the current word to non-holders)
   return {
     code: room.code, hostId: room.hostId, running: room.running,
+    ageMs: Date.now() - room.createdAt,   // server-authoritative room age; clients tick locally between broadcasts
     settings: room.settings, round: room.round, tier: TIERS[room.tier],
     holder: room.holder, players: room.players.map(p => ({
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,

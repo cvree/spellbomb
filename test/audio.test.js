@@ -379,6 +379,83 @@ t("zero intensity mutes tick volume without breaking the loop contract", () => {
   assert.strictEqual(plays[0].vol, 0, "silent tick payload at zero intensity");
 });
 
+/* ---------------- mobile volume path ---------------- */
+console.log("\n— mobile volume: gain-node routing (iOS ignores el.volume) —");
+
+t("applyMusicLevel prefers the Web Audio gain node and reports it", () => {
+  const gain = { gain: { value: -1 } };   // GainNode shape: node.gain.value
+  const el = { volume: 1 };
+  const used = core.applyMusicLevel({ gain, el }, 0.07);
+  assert.strictEqual(used, "gain");
+  assert.strictEqual(gain.gain.value, 0.07, "gain carries the level");
+  assert.strictEqual(el.volume, 1, "element volume untouched when gain rules");
+});
+
+t("a read-only element volume (real iOS behavior) cannot break the gain path", () => {
+  const gain = { gain: { value: 0 } };
+  const el = {};
+  Object.defineProperty(el, "volume", { get: () => 1, set: () => { throw new Error("read-only, like iOS"); } });
+  const used = core.applyMusicLevel({ gain, el }, 0.5);
+  assert.strictEqual(used, "gain");
+  assert.strictEqual(gain.gain.value, 0.5);
+});
+
+t("without an AudioContext it falls back to element volume — and survives a throwing setter", () => {
+  const el = { volume: 1 };
+  assert.strictEqual(core.applyMusicLevel({ gain: null, el }, 0.3), "element");
+  assert.strictEqual(el.volume, 0.3);
+  const locked = {};
+  Object.defineProperty(locked, "volume", { get: () => 1, set: () => { throw new Error("nope"); } });
+  assert.strictEqual(core.applyMusicLevel({ gain: null, el: locked }, 0.3), "element", "no crash on iOS-style elements");
+  assert.strictEqual(core.applyMusicLevel(null, 0.3), "none");
+});
+
+t("levels are clamped to [0,1] on either path — explicit zero stays zero", () => {
+  const gain = { gain: { value: 1 } };
+  core.applyMusicLevel({ gain }, 7);
+  assert.strictEqual(gain.gain.value, 1);
+  core.applyMusicLevel({ gain }, 0);
+  assert.strictEqual(gain.gain.value, 0, "zero means silence, not a default");
+  core.applyMusicLevel({ gain }, "garbage");
+  assert.strictEqual(gain.gain.value, 0);
+});
+
+/* ---------------- room timer sync math ---------------- */
+console.log("\n— room timer: server-synced elapsed clock —");
+
+t("elapsed = server ageMs + local time since the broadcast", () => {
+  const base = { ageMs: 60000, atLocalMs: 1000 };
+  assert.strictEqual(core.roomTimerElapsed(base, 1000), 60000, "at sync instant: exactly the server age");
+  assert.strictEqual(core.roomTimerElapsed(base, 6000), 65000, "ticks locally between broadcasts");
+});
+
+t("a resync (new broadcast, e.g. after reconnect) replaces the baseline — no drift accumulates", () => {
+  const stale = { ageMs: 60000, atLocalMs: 0 };
+  const fresh = { ageMs: 90000, atLocalMs: 100000 };   // server says 90s, whatever we guessed
+  assert.strictEqual(core.roomTimerElapsed(fresh, 100000), 90000);
+  assert.ok(core.roomTimerElapsed(stale, 100000) !== core.roomTimerElapsed(fresh, 100000), "fresh baseline wins");
+});
+
+t("suspension-proof: a big local time gap (tab slept) still yields the right total", () => {
+  const base = { ageMs: 10000, atLocalMs: 0 };
+  assert.strictEqual(core.roomTimerElapsed(base, 600000), 610000, "10 minutes asleep = 10 minutes older");
+});
+
+t("no baseline (not in a room) → null; garbage → null; clock skew clamps at 0", () => {
+  assert.strictEqual(core.roomTimerElapsed(null, 5), null);
+  assert.strictEqual(core.roomTimerElapsed({ ageMs: NaN, atLocalMs: 1 }, 5), null);
+  assert.strictEqual(core.roomTimerElapsed({ ageMs: 0, atLocalMs: 100 }, 50), 0, "never negative");
+});
+
+t("formatElapsed: m:ss under an hour, h:mm:ss above, garbage-safe", () => {
+  assert.strictEqual(core.formatElapsed(0), "0:00");
+  assert.strictEqual(core.formatElapsed(61000), "1:01");
+  assert.strictEqual(core.formatElapsed(600000), "10:00");
+  assert.strictEqual(core.formatElapsed(3661000), "1:01:01");
+  assert.strictEqual(core.formatElapsed(-5), "0:00");
+  assert.strictEqual(core.formatElapsed(NaN), "0:00");
+});
+
 /* ---------------- served-page wiring sanity ---------------- */
 console.log("\n— served page wiring —");
 

@@ -1,3 +1,57 @@
+# SpellBomb V6.4 — mobile volume fixed for real, leaner arena, room clock
+
+## Mobile volume: the sliders finally work on phones
+Root cause: iOS Safari makes `HTMLMediaElement.volume` **read-only** — every
+slider write to `el.volume` was silently ignored, so Master and Music Volume
+"moved but did nothing" while music played. Two smaller compounders: some
+touch interactions only fire `change` (not `input`), and mid-crossfade
+slider moves waited for the fade to finish.
+- Every music element now routes through a Web Audio **GainNode**
+  (`AudioFX.wireMedia`, wired exactly once per element — a second
+  `createMediaElementSource` would throw), and all level changes go through
+  `SBAudioCore.applyMusicLevel`, which prefers the gain and falls back to
+  element volume only when no AudioContext exists.
+- All volume sliders (top-right master, Settings master, Music, Voice)
+  handle **`change` as well as `input`**, so touch-lift slides land.
+- Saved values — including an explicit `0` — are preserved; zero is real
+  silence. Foregrounding resumes the same element on the same gain (no
+  duplicate tracks, contexts, listeners, or tick loops; verified by a
+  re-unlock/refresh storm in Playwright).
+
+## Leaner arena
+- The separate **"Current holder" card is removed** (page, JS, CSS). The
+  bomb's position, the pass arrow, the glowing current card, and
+  holder-weighted ticking already carry ownership. Arena geometry untouched.
+- The **STABLE/WARM/HOT/CRITICAL status chip** under the bomb is removed,
+  wrapper space and CSS included — the fuse ring, timebar, and bomb face
+  tell the same story. Explosion/elimination/streak/new-round/victory
+  feedback all untouched.
+- A small static **YOU** badge sits under the local player's own card
+  (absolutely positioned — zero layout shift).
+
+## Room clock
+- Compact **server-synced room timer** (⏱ header pill) in lobby and game.
+  The server stamps every `room_update` with authoritative `ageMs`
+  (`room.createdAt`); the client ticks locally on Date.now() between
+  broadcasts and resyncs on every broadcast — so it survives rounds, booms,
+  rematches, reconnects, reloads, and tab suspension, and resets only for a
+  brand-new room.
+
+## Leaner copy
+Home "Spell the word. Pass the bomb." · Settings "Sound and comfort." ·
+Shop "Customize your look." · Leaderboard "See who's on top." Removed the
+duplicated coin/cosmetics disclaimers (nav footer, shop, About), "Game
+rules live in the room lobby," "Don't explode," and the Daily page's
+doubled description. Functional copy (lobby rule chips, coin sources,
+transfer-code warning) stays.
+
+Tests: 211 checks green (new: gain-path routing incl. a read-only-volume
+iOS simulation, change-event wiring, room-timer math + live server ageMs,
+removed-UI and copy pins). Playwright-verified on desktop and 375×812
+through a full match, reconnect, suspension, rematch, and reload.
+
+---
+
 # SpellBomb V6.3 — audio overhaul: real soundtrack, true master volume, bomb ticks
 
 The audio layer had four structural problems:

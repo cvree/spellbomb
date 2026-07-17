@@ -672,6 +672,34 @@ const RULES = require("../lib/rules");
     assert.ok("coins" in prof && "wins" in prof && "daily" in prof);
   });
 
+  /* ================= room timer: server-authoritative ageMs ================= */
+  console.log("\n— room timer —");
+  await t("every room_update carries ageMs that grows and survives a game start (only a new room resets)", async () => {
+    const host = fakeSocket("sock-timer-1");
+    host.fire("profile_hello", { pid: "testpid_timer_01", name: "Timer", avatar: "🧙" });
+    await sleep(1600); // create_room throttle
+    host.fire("create_room", { name: "Timer", avatar: "🧙", pid: "testpid_timer_01" });
+    const first = host.last("room_update");
+    assert.ok(first && Number.isFinite(first.ageMs), "room_update includes numeric ageMs");
+    assert.ok(first.ageMs >= 0 && first.ageMs < 2000, "a fresh room starts near zero: " + first.ageMs);
+    await sleep(700);
+    host.fire("add_bot", { level: "easy" });
+    const later = host.last("room_update");
+    assert.ok(later.ageMs >= first.ageMs + 600, `age grows with real time (${first.ageMs} → ${later.ageMs})`);
+    // starting the game must NOT reset the room clock
+    host.fire("start_game");
+    await sleep(300);
+    const running = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+    assert.ok(running.ageMs >= later.ageMs, "game start continues the same clock");
+    host.fire("leave_room");
+    // a brand-new room starts a brand-new clock
+    await sleep(1600);
+    host.fire("create_room", { name: "Timer", avatar: "🧙", pid: "testpid_timer_01" });
+    const fresh = host.last("room_update");
+    assert.ok(fresh.code !== first.code && fresh.ageMs < 2000, "new room, new near-zero clock");
+    host.fire("leave_room");
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

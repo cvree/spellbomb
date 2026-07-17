@@ -190,6 +190,38 @@
     }
   }
 
+  /* ---- music level sink ----
+     iOS Safari makes HTMLMediaElement.volume READ-ONLY (it silently ignores
+     writes), which is why the volume sliders "moved but did nothing" on
+     phones. The fix routes each music element through a Web Audio GainNode;
+     this helper is the single place that decides which knob to turn. It
+     prefers the gain node and only falls back to element volume when no
+     AudioContext is available. Returns which path was used so tests (and
+     QA) can prove the gain path wins. */
+  function applyMusicLevel(sink, target) {
+    const v = clamp01(target);
+    if (sink && sink.gain && sink.gain.gain) { sink.gain.gain.value = v; return "gain"; }
+    if (sink && sink.el) { try { sink.el.volume = v; } catch (e) {} return "element"; }
+    return "none";
+  }
+
+  /* ---- room timer ----
+     The server stamps every room_update with ageMs (authoritative). The
+     client keeps {ageMs, atLocalMs} and ticks locally between broadcasts —
+     resyncing on every broadcast and reconnect, so suspension/reload can
+     never drift it. Pure math here so tests pin it. */
+  function roomTimerElapsed(base, nowLocalMs) {
+    if (!base || !Number.isFinite(base.ageMs) || !Number.isFinite(base.atLocalMs)) return null;
+    return Math.max(0, base.ageMs + (nowLocalMs - base.atLocalMs));
+  }
+  function formatElapsed(ms) {
+    if (!Number.isFinite(ms) || ms < 0) ms = 0;
+    const s = Math.floor(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+    return (h > 0 ? h + ":" + mm : mm) + ":" + String(sec).padStart(2, "0");
+  }
+
   return {
     MASTER_MAX, MUSIC_VOL_MAX, DEFAULT_MASTER, DEFAULT_MUSIC_VOL,
     resolveMusicVol, resolveMaster,
@@ -197,6 +229,7 @@
     musicTarget, voiceVolume, sfxGain,
     TICKS_STORAGE_KEY, TICK_CUTOFF_FRAC, TICK_MIN_FRAC,
     ticksEnabled, tickInterval, tickVolume, tickRate,
-    DUCK, pickMusicKey, TickScheduler, clamp01
+    DUCK, pickMusicKey, TickScheduler, clamp01,
+    applyMusicLevel, roomTimerElapsed, formatElapsed
   };
 });

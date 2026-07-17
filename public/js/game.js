@@ -139,6 +139,26 @@ const AudioFX = (() => {
     // NB: not `Number(v)||1` — that turned an explicit 0 into full volume,
     // so sliding the master to zero silenced music/ticks but NOT effects.
     setVolume(v){ const n=Number(v); volume=Math.max(0,Math.min(1.35,Number.isFinite(n)?n:1)); if(master) master.gain.value=volume; },
+    /* Route a music HTMLAudio element through a Web Audio GainNode. iOS
+       ignores writes to el.volume — a gain node is the only volume control
+       that actually works there. Wired exactly once per element (a second
+       createMediaElementSource on the same element throws); the gain feeds
+       ctx.destination directly because the music mix formula already
+       includes the master. */
+    wireMedia(el){
+      if(!ctx || !el) return null;
+      if(!el._sbGain && !el._sbWireFailed){
+        try{
+          const src=ctx.createMediaElementSource(el);
+          const g=ctx.createGain(); g.gain.value=0;
+          src.connect(g); g.connect(ctx.destination);
+          el._sbSrc=src; el._sbGain=g;
+          try{ el.volume=1; }catch(e){}   // gain owns loudness now — no double attenuation
+        }catch(e){ el._sbWireFailed=true; }
+      }
+      return el._sbGain||null;
+    },
+    hasCtx(){ return !!ctx; },
     getVolume(){ return volume; }
   };
 })();
@@ -301,20 +321,8 @@ function setTimerFill(ratio){
   }
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
-/* fuse status gauge: one compact chip under the bomb carries the countdown
-   AND the color-coded stage — nothing sits above the bomb covering player cards */
-function fuseStage(f){ return f>=.88?"crit":f>=.7?"low":f>=.5?"warm":"ok"; }
-const FUSE_STAGE_WORD={ok:"STABLE",warm:"WARM",low:"LOW",crit:"CRITICAL"};
-function setFuseGauge(f,{boom=false,timer=null,label=null}={}){
-  const fm=$("fuseMeter"); if(!fm) return;
-  const st=boom?"crit":fuseStage(f);
-  fm.textContent = boom ? "BOOM"
-    : timer!=null ? `${timer} · ${FUSE_STAGE_WORD[st]}`   // visible-timer mode
-    : label ? String(label).toUpperCase()                  // "mostly hidden" mode: server's word
-    : FUSE_STAGE_WORD[st];                                 // hidden mode: stage only (ring leaks it anyway)
-  fm.className="fuse-meter fg-"+st+(st==="low"||st==="crit"?" hot":"");
-}
-function fmtCountdown(s){ return s>=10 ? Math.ceil(s)+"s" : s.toFixed(1)+"s"; }
+/* The old STABLE/WARM/HOT fuse-status chip is gone: the fuse ring, timebar,
+   bomb face, and ticking already tell the same story without a word. */
 function showArenaLabel(text,kind="pass",ms=1450){
   const el=$("arenaLabel"); if(!el) return;
   el.textContent=text; el.className="arena-label show "+kind;
@@ -329,24 +337,16 @@ function clearTurnVisuals({keepTimer=false}={}){
   const bomb=$("bombWrap"); if(bomb) bomb.classList.remove("panic","pass-pop","success-pop","explode-pop");
   document.body.classList.remove("shaking","hard"); document.body.style.setProperty("--shake","0px");
   if(!keepTimer){
-    // Fresh turn: full bar, calm bomb, no leftover "BOOM" meter from the last explosion.
+    // Fresh turn: full bar, calm bomb.
     setTimerFill(1);
     lastFuseFrac=0;
     document.body.style.setProperty("--danger","0");
-    const fm=$("fuseMeter"); if(fm){ fm.textContent=""; fm.className="fuse-meter"; }
-
     const face=$("bombFace"); if(face) face.textContent="😐";
   }
 }
-function setTurnCard({name="—", meta="waiting…", you=false, panic=false, idle=false}={}){
-  const card=$("turnCard"), nm=$("turnCardName"), mt=$("turnCardMeta"), kk=$("turnCardKicker");
-  if(!card||!nm||!mt) return;
-  nm.textContent=name; nm.classList.toggle("you",!!you);
-  mt.textContent=meta;
-  if(kk) kk.textContent=you ? "You are holding" : "Current holder";
-  card.classList.toggle("panic",!!panic);
-  card.classList.toggle("idle",!!idle);
-}
+/* The separate holder panel is gone: the bomb's position, the pass arrow,
+   the glowing .current card, and holder-weighted ticking already say who
+   owns the bomb. */
 function setTurnZoneActive(active){ const z=document.querySelector(".turn-zone"); if(z) z.classList.toggle("my-turn",!!active); }
 function heartLossFx(playerId, hearts){
   const card=$("pc-"+playerId); if(!card) return;
@@ -461,7 +461,6 @@ function showTypingPreview(name,text,playerId){
   bubble.textContent=shown;                         // just the live text — no "x is typing:" prefix
   bubble.classList.add("show");
   if(playerId!==ME) $("turnStatus").textContent=shown;
-  setTurnCard({name: playerId===ME ? "YOU" : name, meta:shown, you:playerId===ME, panic:lastFuseFrac>.7});
 }
 function successPassFx(){
   // Fires on EVERY correct answer — and a correct answer never starts a new
@@ -473,8 +472,6 @@ function successPassFx(){
 }
 function explosionFx(playerId){
   setTimerFill(0);
-  setFuseGauge(1,{boom:true});
-
   const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
   if(window.FXE) FXE.explosion($("bombWrap"));
   pulseClass($("bombWrap"),"explode-pop",720);
@@ -525,6 +522,7 @@ socket.on("disconnect", ()=>{
 socket.on("rejoin_failed", ()=>{
   // Seat expired (grace window over) or the room is gone — stop trying.
   sessionStorage.removeItem("spellbomb_room");
+  clearRoomTimer();
   clearTimeout(window._reconnShowT);
   const ov=$("reconnectOverlay");
   if(ov.classList.contains("show")){
@@ -641,6 +639,27 @@ $("botBar")?.addEventListener("click",e=>{
 });
 
 let lastPlayersForCards=[];
+/* ---- room timer: compact server-synced elapsed clock ----
+   The server stamps every room_update with its authoritative ageMs; the
+   client stores {ageMs, at:Date.now()} and ticks locally between
+   broadcasts. Every broadcast (including the one that follows a reconnect)
+   resyncs the baseline, and Date.now() keeps counting through tab
+   suspension — so rounds, booms, rematches, reconnects, and backgrounding
+   never reset it. Only joining a NEW room does. */
+let roomTimerBase=null, roomTimerIv=null;
+function syncRoomTimer(ageMs){
+  if(!Number.isFinite(ageMs)) return;
+  roomTimerBase={ageMs, atLocalMs:Date.now()};
+  if(!roomTimerIv) roomTimerIv=setInterval(renderRoomTimer,1000);
+  renderRoomTimer();
+}
+function clearRoomTimer(){ roomTimerBase=null; renderRoomTimer(); }
+function renderRoomTimer(){
+  const pill=$("roomTimerPill"), val=$("roomTimerVal"); if(!pill||!val) return;
+  const show = !!ROOM && !!roomTimerBase && (CURRENT_SCREEN==="lobby"||CURRENT_SCREEN==="game");
+  pill.style.display = show ? "" : "none";
+  if(show) val.textContent = SBAudioCore.formatElapsed(SBAudioCore.roomTimerElapsed(roomTimerBase, Date.now()));
+}
 socket.on("room_update", state=>{
   // After an explicit leave (Daily), a broadcast can still be in flight — if we're
   // no longer in the player or spectator list, this update isn't for us anymore.
@@ -680,6 +699,7 @@ socket.on("room_update", state=>{
   if(window.FXE && window._lobbyN!==state.players.length && CURRENT_SCREEN==="lobby") FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
   applyHolderCosmetics(state);
+  syncRoomTimer(state.ageMs);
   updateReturnChip();
   updateMusic();
   renderSettings(state.settings);
@@ -687,10 +707,6 @@ socket.on("room_update", state=>{
   lastPlayersForCards=state.players;
   renderPlayers(state);
   updateHUD(state);
-  if(state.running && state.holder){
-    const hp=state.players.find(p=>p.id===state.holder);
-    if(hp && !currentTurnName) setTurnCard({name: hp.id===ME ? "YOU" : hp.name, meta:"current holder", you:hp.id===ME, panic:lastFuseFrac>.7});
-  }
   if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
 });
 
@@ -705,6 +721,7 @@ socket.on("kicked",()=>{
   ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   TickEngine.stop();
+  clearRoomTimer();
   document.body.classList.remove("spectating");
   sessionStorage.removeItem("spellbomb_room");
   stopLobbyCountdown();
@@ -810,7 +827,10 @@ function buildPlayerCard(p){
   card.innerHTML=
     `<div class="avatar" data-role="avatar"></div>`+
     `<div class="nm" data-role="name"></div>`+
-    `<div class="hearts" data-role="hearts"></div>`;
+    `<div class="hearts" data-role="hearts"></div>`+
+    // Static "YOU" marker under the local player's own card — replaces the
+    // removed Current Holder panel as the only who-am-I anchor in the arena.
+    (p.id===ME ? `<div class="pc-you" aria-hidden="true">YOU</div>` : "");
   return card;
 }
 function patchPlayerCard(card,p,holder){
@@ -899,7 +919,6 @@ function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   clearTurnVisuals();
   updateWordInPlace({name,boss,wordLength,tier});
   setTurnZoneActive(myTurn);
-  setTurnCard({name: myTurn ? "YOU" : name, meta: boss ? `👑 BOSS · ${wordLength} letters` : `${tier} · ${wordLength} letters`, you:myTurn});
   $("answerInput").value=""; typingOpen=false; updateAnswerUI();
   $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
   const bb=$("bossBanner");
@@ -928,7 +947,6 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
     $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble(); }
   else {
     $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
-    setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn});
   }
   setTurnZoneActive(myTurn);
   typingOpen=true; updateAnswerUI();
@@ -940,7 +958,6 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // so each new round starts with a clean input instead of last round's word.
   $("answerInput").value="";
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
-  setTurnCard({name:"EVERYONE", meta:`${tier} · secret answers`, idle:false});
 });
 socket.on("es_reveal", ({word,results})=>{
   feed(`📣 The word was "${word}"`,"boom");
@@ -948,7 +965,7 @@ socket.on("es_reveal", ({word,results})=>{
 });
 
 socket.on("typing_preview", ({playerId,name,text})=>{
-  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: myTurn ? "type fast, then GO" : "waiting…", you:myTurn, panic:lastFuseFrac>.7}); return; }
+  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; return; }
   showTypingPreview(name,text,playerId);
 });
 
@@ -1008,8 +1025,6 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     lastFuseFrac=1;
     document.body.style.setProperty("--danger","1");
     setTimerFill(0);
-    const fmBoom=$("fuseMeter"); if(fmBoom) setFuseGauge(1,{boom:true});
-  
     return;
   }
   // Normal burn ticks only render while the server has this turn open
@@ -1021,12 +1036,8 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
   const remaining=1-f;
   setTimerFill(remaining);
-  // One chip under the bomb: countdown (visible mode) or the server's status
-  // word (mostly-hidden mode), color-coded by stage.
-  setFuseGauge(f,{ timer: seconds!=null ? fmtCountdown(Math.max(0,seconds)) : null, label });
   const panic=f>.7;
   $("bombWrap").classList.toggle("panic",panic);
-  setTurnCard({name: myTurn ? "YOU" : (currentTurnName || "—"), meta: panic ? (myTurn ? "PASS IT NOW" : "fuse low") : (myTurn ? "type fast, then GO" : "waiting…"), you:myTurn, panic});
   // Bomb ticks: the engine free-runs its own accelerating clock; fuse
   // broadcasts just keep it fed with the authoritative frac + holder.
   TickEngine.update(f, myTurn);
@@ -1338,6 +1349,7 @@ function leaveRoomForDaily(){
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   TickEngine.stop();
+  clearRoomTimer();
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
   clearTurnVisuals();
@@ -1366,6 +1378,7 @@ function onScreenShown(name){
   navOpen(false);
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
   updateReturnChip();
+  renderRoomTimer();
   updateMusic();
   if(window._screenSeen){ // no sound on first paint
     if(name==="profile") AudioFX.play("profile_open",{vol:.3});
@@ -1404,17 +1417,25 @@ const Music=(()=>{
     return CORE.musicTarget({master:MASTER_VOLUME, musicVol, trackGain:TRACKS[key].gain, musicOn, muted:MUTED, duck});
   }
   function el(key){ if(!pool[key]){ const a=new Audio(TRACKS[key].src); a.loop=true; a.preload="auto"; a._k=key; pool[key]=a; } return pool[key]; }
+  /* Set an element's audible level through the working knob for this device:
+     Web Audio gain when a context exists (the only knob iOS honors — element
+     volume is read-only there), element volume otherwise. */
+  function applyLevel(a,level){
+    if(!a) return;
+    AudioFX.wireMedia(a);
+    SBAudioCore.applyMusicLevel({gain:a._sbGain||null, el:a}, level);
+  }
   function crossfade(next){
     const old=cur; cur=next; curKey=next?next._k:null;
     clearInterval(fadeIv); fadeIv=null;
-    if(next && next.paused){ next.volume=0; next.play().catch(()=>{}); }
+    if(next && next.paused){ applyLevel(next,0); next.play().catch(()=>{}); }
     const oldKey=old?old._k:null;
     let t=0;
     fadeIv=setInterval(()=>{
       t+=80; const k=Math.min(1,t/700);
-      if(next) next.volume=targetFor(curKey)*k;
-      if(old && old!==next) old.volume=Math.max(0,targetFor(oldKey)*(1-k));
-      if(k>=1){ clearInterval(fadeIv); fadeIv=null; if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) next.volume=targetFor(curKey); }
+      if(next) applyLevel(next,targetFor(curKey)*k);
+      if(old && old!==next) applyLevel(old,Math.max(0,targetFor(oldKey)*(1-k)));
+      if(k>=1){ clearInterval(fadeIv); fadeIv=null; if(old&&old!==next){ old.pause(); old.currentTime=0; } if(next) applyLevel(next,targetFor(curKey)); }
     },80);
   }
   function set(key){
@@ -1423,23 +1444,23 @@ const Music=(()=>{
     if(!musicOn || MUTED){ if(cur) crossfade(null); return; }
     // Same key already playing → just retune the volume. NEVER restart or
     // duplicate the element — routine bomb passes and state broadcasts land here.
-    if(curKey===key && cur && !cur.paused){ if(!fadeIv) cur.volume=targetFor(curKey); return; }
+    if(curKey===key && cur && !cur.paused){ if(!fadeIv) applyLevel(cur,targetFor(curKey)); return; }
     crossfade(el(key));
   }
   function refresh(){ if(!unlocked) return; if(!musicOn||MUTED){ if(cur) crossfade(null); } else set(wantKey); }
-  function unlock(){ if(unlocked) return; unlocked=true; set(wantKey); }
+  function unlock(){ if(unlocked) return; unlocked=true; AudioFX.ensure(); set(wantKey); }
   /* Speech ducking: glide the duck factor so the dip and recovery are smooth. */
   function setDuck(goal){
     duckGoal=Math.max(0,Math.min(1,goal));
     clearInterval(duckIv); duckIv=null;
     const ms = duckGoal<duck ? CORE.DUCK.attackMs : CORE.DUCK.releaseMs;
     const from=duck, delta=duckGoal-from;
-    if(Math.abs(delta)<.001){ duck=duckGoal; if(cur&&!fadeIv) cur.volume=targetFor(curKey); return; }
+    if(Math.abs(delta)<.001){ duck=duckGoal; if(cur&&!fadeIv) applyLevel(cur,targetFor(curKey)); return; }
     let t=0;
     duckIv=setInterval(()=>{
       t+=50; const k=Math.min(1,t/ms);
       duck=from+delta*k;
-      if(cur&&!fadeIv) cur.volume=targetFor(curKey);
+      if(cur&&!fadeIv) applyLevel(cur,targetFor(curKey));
       if(k>=1){ clearInterval(duckIv); duckIv=null; duck=duckGoal; }
     },50);
   }
@@ -1447,14 +1468,16 @@ const Music=(()=>{
      and won't always resume it — restart the wanted track explicitly. */
   function resume(){
     if(!unlocked || !musicOn || MUTED) return;
-    if(cur && cur.paused && targetFor(curKey)>0){ cur.volume=targetFor(curKey); cur.play().catch(()=>{}); }
+    if(cur && cur.paused && targetFor(curKey)>0){ applyLevel(cur,targetFor(curKey)); cur.play().catch(()=>{}); }
     else refresh();
   }
   return { set, refresh, unlock, setDuck, resume,
     isOn:()=>musicOn, setOn(v){ musicOn=v; localStorage.setItem("spellbomb_music_on",v?"on":"off"); refresh(); },
     current:()=>curKey, wanted:()=>wantKey, duckLevel:()=>duck,
-    level:()=>cur?cur.volume:0, // actual playing element volume — read-only, for QA/diagnostics
-    vol:()=>musicVol, setVol(v){ musicVol=Math.max(0,Math.min(CORE.MUSIC_VOL_MAX,v)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur&&!fadeIv) cur.volume=targetFor(curKey); } };
+    // Effective playing level (gain node when wired, element volume otherwise) — read-only, for QA/diagnostics.
+    level:()=>cur ? (cur._sbGain ? cur._sbGain.gain.value : cur.volume) : 0,
+    usingGain:()=>!!(cur&&cur._sbGain),
+    vol:()=>musicVol, setVol(v){ const n=parseFloat(v); musicVol=Math.max(0,Math.min(CORE.MUSIC_VOL_MAX,Number.isFinite(n)?n:musicVol)); localStorage.setItem("spellbomb_music_vol",String(musicVol)); if(cur&&!fadeIv) applyLevel(cur,targetFor(curKey)); } };
 })();
 window.Music = Music;
 /* First-ever visit hears the tutorial track on home; once you've been in a
@@ -1531,6 +1554,9 @@ if(matchMedia("(hover: hover) and (pointer: fine)").matches){
 }
 $("muteBtn").addEventListener("click",()=>Music.refresh());
 $("volumeSlider").addEventListener("input",()=>Music.refresh());
+// Mobile browsers fire only "change" (finger lift) for some range interactions —
+// funnel it through the same input path so touch slides always land.
+$("volumeSlider").addEventListener("change",e=>e.target.dispatchEvent(new Event("input")));
 
 /* ---- profile data ---- */
 socket.on("profile_data", ({profile,catalog,freeAvatars,daily,quickResponses})=>{
@@ -2165,6 +2191,7 @@ function loadWords(){
 (function initSettings(){
   const vol=$("setVolume"); vol.value=String(MASTER_VOLUME);
   vol.addEventListener("input",()=>{ const v=parseFloat(vol.value); if($("volumeSlider")){ $("volumeSlider").value=vol.value; $("volumeSlider").dispatchEvent(new Event("input")); } else { window.MASTER_VOLUME=v; } });
+  vol.addEventListener("change",()=>vol.dispatchEvent(new Event("input"))); // touch: change-only slides still apply
   const voiceSlider=$("setVoiceVol"); voiceSlider.value=String(window.VOICE_VOLUME);
   voiceSlider.addEventListener("input",()=>{ window.VOICE_VOLUME=Math.max(0.3,Math.min(1,parseFloat(voiceSlider.value)||0.95)); localStorage.setItem("spellbomb_voice_vol",String(window.VOICE_VOLUME)); });
   voiceSlider.addEventListener("change",()=>speak("spelling"));
@@ -2179,7 +2206,8 @@ function loadWords(){
   segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
   segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
-  mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
+  mvSlider.addEventListener("input",()=>Music.setVol(mvSlider.value));
+  mvSlider.addEventListener("change",()=>Music.setVol(mvSlider.value)); // touch: change-only slides still apply
   // Bomb ticks: persistent, default On, follows Master Volume + Sound mute,
   // fully independent of the Music setting.
   if($("setTicks")) segInit("setTicks", TickEngine.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); TickEngine.setOn(v==="on"); });

@@ -1,3 +1,42 @@
+# SpellBomb V5.4 — the real "Buy does nothing" bug, found and fixed
+
+A user reported: clicking Buy on an emote glows the card and plays a sound,
+but never purchases. This was a real client-side bug, confirmed by an exact
+minimal reproduction (see test/client-ui.test.js) — not a server issue, not
+a misunderstanding, and not something the V5.2 purchase-flow audit could
+have caught, because that audit only exercised the server over raw sockets.
+
+## Root cause
+The shop's "tap to arm, tap again to buy" interaction ran its arming logic
+in the event CAPTURE phase and called `stopPropagation()` on a card's first
+click — including when that click landed directly on the BUY button. Since
+stopPropagation() during the capture phase prevents the event from ever
+reaching the target, the button's OWN click listener (bubble phase) could
+not fire on that first tap, no matter where on the card you clicked. A
+single, direct tap on BUY produced the glow/sound (arming) and zero
+purchases — exactly what was reported. It affected every shop category,
+not just emotes; emotes were simply the newest and most-clicked category
+when this surfaced.
+
+## Fix
+A click that lands on the BUY (or Equip) button now always runs that
+button's own handler immediately, on the first tap — no arming required.
+Tapping elsewhere on the card still gives a lightweight highlight/glow, but
+that's now cosmetic only, never a gate on purchasing. The BUY button also
+now always displays its "BUY · price" label (previously it showed only the
+price until armed, so it didn't even look clickable pre-arm).
+
+## Tests
+New `test/client-ui.test.js` (6 tests, wired into `npm test`) uses a real
+DOM (jsdom) and real dispatched click events to pin the exact bug pattern:
+a single direct click on BUY purchases immediately; a click elsewhere on
+the card only arms it; a click on the button's nested label span still
+counts as a button click; insufficient coins refuses cleanly; owned/equipped
+items render no buy control at all. Full suite: 49 unit / 6 client-UI / 32
+integration, all green.
+
+---
+
 # SpellBomb V5.3 — bots type faster and hit harder
 
 One change: bot pacing and difficulty, tuned again on top of V5.

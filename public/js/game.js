@@ -1358,24 +1358,29 @@ function renderShop(){
     const it=findShopItem(card.dataset.id);
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
     const doEquip=()=>{ AudioFX.ensure(); equipSound(it.type); socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key}); };
-    // Click = select (arms the glowing BUY / highlights Equip). Click again on
-    // the armed BUY to purchase. Clicking another card moves the selection.
+    // A tap DIRECTLY on the Buy/Equip button always acts immediately — one
+    // click, no arming step, no possibility of the click being swallowed.
+    // Tapping elsewhere on the card just highlights it (arms a glow/sound)
+    // as a lightweight "look at this one" cue; it is NOT required to buy or
+    // equip. (Previously the arming click ran in the CAPTURE phase and
+    // called stopPropagation() unconditionally, which meant a tap that
+    // landed on the button itself could never reach the button's own click
+    // handler on that first tap — the button just glowed and did nothing.
+    // That was the real bug: Buy silently required two taps to register.)
     card.addEventListener("click",e=>{
       if(card.classList.contains("equipped")) return;
+      if(e.target.closest("[data-buy],[data-equip]")) return; // let the button's own handler run on THIS click
       if(!card.classList.contains("selected")){
         AudioFX.ensure(); AudioFX.play("ui_click",{vol:.2});
         deselectAll(); card.classList.add("selected");
-        // first click only arms — never buys/equips — even if it landed on the button
-        e.stopPropagation();
       }
-    }, true); // capture: runs before the button handlers below
+    }, true); // capture: still runs first, but now only ever arms — never blocks the button
     if(buy) buy.addEventListener("click",()=>{
-      if(!card.classList.contains("selected")) return; // not armed yet — the capture handler just armed it
       AudioFX.ensure();
       if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
     });
-    if(eqb) eqb.addEventListener("click",()=>{ if(card.classList.contains("selected")) doEquip(); });
+    if(eqb) eqb.addEventListener("click",doEquip);
     // Double-click ANY item: owned → equip instantly, unowned → buy instantly.
     if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
       AudioFX.ensure();

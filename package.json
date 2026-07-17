@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/rules.test.js && node test/server.integration.js",
+    "test": "node test/rules.test.js && node test/client-ui.test.js && node test/server.integration.js",
     "test:mobile": "node test/mobile-qa.mjs"
   },
   "engines": {
@@ -17,6 +17,7 @@
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
+    "jsdom": "^29.1.1",
     "socket.io-client": "^4.8.3"
   }
 }

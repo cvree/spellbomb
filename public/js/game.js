@@ -1325,8 +1325,11 @@ function shopPreview(it){
   if(it.type==="emote"){
     const owned=ownsItem(it);
     const rar=it.rarity||"common";
+    // No animation preview by design — a static icon, a rarity badge, and a
+    // lock/silhouette when unowned. The only motion is the shared CSS hover
+    // pop every shop tile already gets (frontend-design 3D hover tilt).
     return `<div class="si-preview em-preview ${owned?"":"em-locked"}">
-      <span class="emote-animoji ${owned?emoteAnimClass(it.anim):""}">${it.emoji}</span>
+      <span class="em-icon">${it.emoji}</span>
       <b class="em-rarity rar-${rar}">${it.price===0?"FREE":rar.toUpperCase()}</b>
       ${owned?"":'<span class="em-lock">🔒</span>'}</div>`;
   }
@@ -1343,7 +1346,7 @@ function renderShop(){
     const owned=ownsItem(it);
     const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
     const action = it.type==="emote"
-      ? (owned ? '<span class="si-action equipped-tag">✔ Unlocked</span>'
+      ? (owned ? '<span class="si-action equipped-tag">✔ Owned</span>'
                : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`)
       : equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
       : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
@@ -1377,7 +1380,7 @@ function renderShop(){
     if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
       AudioFX.ensure();
       if(it.type==="emote" && ownsItem(it)){ // replay the animation preview — emotes are used, not equipped
-        const a=card.querySelector(".emote-animoji"); if(a){ const c=emoteAnimClass(it.anim); a.classList.remove(c); void a.offsetWidth; a.classList.add(c); }
+        const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } // small pop, no bespoke animation
         return;
       }
       if(ownsItem(it)){ doEquip(); return; }
@@ -1458,7 +1461,7 @@ socket.on("shop_result", res=>{
     const ems = price>=180 ? ["💎","🪙","✨","👑","🎉","⭐"] : price>=120 ? ["🪙","✨","🎉","⭐"] : ["✨","🛍️","⭐","🎉"];
     burstFX(n, ems, card||$("shopGrid"));
     if(price>=180) setTimeout(()=>burstFX(Math.round(n*.6), ["🪙","💰","✨"], card||$("shopGrid")), 240);
-    toast("Unlocked & equipped: "+res.item.name+"!");
+    toast((res.item.type==="emote" ? "Unlocked: " : "Unlocked & equipped: ")+res.item.name+"!");
   } else toast(res.error||"Couldn't buy that.");
 });
 
@@ -1779,17 +1782,16 @@ function usableEmotes(){
   if(!CATALOG || !CATALOG.emotes) return [];
   return CATALOG.emotes.filter(it => it.price === 0 || ownsItem(it));
 }
-function emoteAnimClass(anim){
-  // "anims/emotes/burst.css" → "em-anim-burst" — the path's basename is the animation key
-  const base = String(anim||"").split("/").pop().replace(/\.css$/,"");
-  return /^[a-z]+$/.test(base) ? "em-anim-"+base : "em-anim-pop";
+function emoteFxClass(effect){
+  // Small shared vocabulary only — no per-emote bespoke animation, no assets.
+  return ["pop","bounce","sparkle"].includes(effect) ? "em-fx-"+effect : "em-fx-pop";
 }
 function buildEmoteTray(){
   const tray=$("emoteTray"); if(!tray) return;
   const quicks=(QUICKS||[]).map(q=>
     `<button class="emote-chip" role="menuitem" data-emote="${q.id}">${q.emoji} ${escapeHtml(q.text)}</button>`).join("");
   const ems=usableEmotes().map(it=>
-    `<button class="emote-big ${emoteAnimClass(it.anim)}-btn" role="menuitem" data-emote="${it.id}" title="${escapeHtml(it.name)}">${it.emoji}</button>`).join("");
+    `<button class="emote-big" role="menuitem" data-emote="${it.id}" title="${escapeHtml(it.name)}">${it.emoji}</button>`).join("");
   tray.innerHTML=`
     <div class="emote-row emote-quicks">${quicks}</div>
     <div class="emote-row emote-anims">${ems}<button class="emote-big emote-more" role="menuitem" data-shop="1" title="Unlock more in the shop">➕</button></div>`;
@@ -1827,7 +1829,7 @@ socket.on("emote_denied",({reason}={})=>{
   if(reason==="locked") toast("That emote is locked — unlock it in the shop! 😊");
   // cooldown denials stay silent: the button's cooling state already says it
 });
-socket.on("emote",({playerId,name,kind,text,emoji,anim})=>{
+socket.on("emote",({playerId,name,kind,text,emoji,effect})=>{
   const card=$("pc-"+playerId);
   if(!card){ feed(`${escapeHtml(name)}: ${kind==="quick"?escapeHtml(text):emoji}`,"ghost"); return; } // lobby / no card fallback
   card.querySelector(".emote-pop")?.remove(); // one live reaction per player — newest wins
@@ -1836,15 +1838,12 @@ socket.on("emote",({playerId,name,kind,text,emoji,anim})=>{
     el.className="emote-pop emote-quickbubble";
     el.textContent=`${emoji} ${text}`; // textContent — nothing renders as HTML
   } else {
-    el.className="emote-pop emote-animwrap";
-    const inner=document.createElement("span");
-    inner.className="emote-animoji "+emoteAnimClass(anim);
-    inner.textContent=emoji;
-    el.appendChild(inner);
+    el.className="emote-pop emote-animwrap "+emoteFxClass(effect);
+    el.textContent=emoji; // plain emoji, no wrapper span needed — the effect is one small CSS animation
   }
   card.appendChild(el);
   AudioFX.play("ui_pop",{vol:.14})||AudioFX.play("ui_click",{vol:.12});
-  setTimeout(()=>{ el.classList.add("fade"); setTimeout(()=>el.remove(),260); }, kind==="quick"?2400:2100);
+  setTimeout(()=>{ el.classList.add("fade"); setTimeout(()=>el.remove(),220); }, kind==="quick"?2000:1700);
 });
 
 /* ---- words page ---- */

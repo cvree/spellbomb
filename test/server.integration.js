@@ -51,6 +51,14 @@ function lastBroadcast(ev) {
   const m = broadcasts.filter(b => b.ev === ev);
   return m.length ? m[m.length - 1].payload : null;
 }
+// Profile-audit helpers — read the REAL server's live state, not a copy.
+function profiles() { return global.__spellbombTest.profiles; }
+function profileCoins(pid) { const p = profiles().get(pid); return p ? p.coins : undefined; }
+function ownsEmote(pid, id) { const p = profiles().get(pid); return !!(p && p.owned && p.owned.emotes.includes(id)); }
+function reloadProfilesFromDisk() {
+  global.__spellbombTest.flushProfilesSync();
+  return global.__spellbombTest.reloadProfilesFromDisk();
+}
 const realResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (stubs[request]) return request;
@@ -484,29 +492,150 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     emoteHost.fire("send_emote", { id: "em_wave" }); // free default
     const got = emoteGuest.last("emote");
     assert.ok(got && got.kind === "emote" && got.id === "em_wave", "free default emote broadcast");
-    assert.ok(/anims\/emotes\/wave\.css$/.test(got.anim), "broadcast carries the animation path");
+    assert.strictEqual(got.effect, "pop", "broadcast carries the shared lightweight effect, not an animation file");
+
+    // no legacy animation-file leakage in ANY emote broadcast
+    for (const e of emoteGuest.all("emote")) {
+      assert.ok(!("anim" in e), "no stale anim field in broadcast: " + JSON.stringify(e));
+    }
   });
 
-  await t("buying a shop emote unlocks it for use", async () => {
-    // fresh pid + browser backup = capped coin restore (the legit recovery path)
+  await t("migration: a legacy profile (no emotes field) auto-owns free defaults, paid stays locked, old data untouched", async () => {
+    // Simulate a profile saved before emotes existed — directly seed the
+    // server's real profiles Map with a v1-shaped object, no `owned.emotes`
+    // at all, and some pre-existing stats that must survive untouched.
+    const pid = "testpid_em_legacy1";
+    profiles().set(pid, {
+      v: 2, id: pid, name: "Legacy", createdAt: 1000, lastPlayed: 5000,
+      wins: 7, gamesPlayed: 12, bestStreak: 3, totalCorrect: 88,
+      survivals: 4, eliminations: 8, lp: 40, coins: 233,
+      owned: { avatars: ["av_bee"], frames: [], bombs: [], arrows: [] }, // no .emotes key at all
+      equipped: { avatar: "av_bee", frame: "none", bomb: "classic", arrow: "classic" },
+      daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
+               bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null, progress: null }
+    });
+    const s = fakeSocket("sock-em-legacy");
+    s.fire("profile_hello", { pid, name: "Legacy", avatar: "🐝" }); // triggers getProfile's migration path
+    await sleep(200);
+    const migrated = profiles().get(pid);
+    assert.ok(Array.isArray(migrated.owned.emotes), "emotes array now exists");
+    for (const id of ["em_wave", "em_thumbs", "em_heart"]) {
+      assert.ok(migrated.owned.emotes.includes(id), "auto-granted free default: " + id);
+    }
+    for (const id of ["em_confetti", "em_fire", "em_crown"]) {
+      assert.ok(!migrated.owned.emotes.includes(id), "paid emote stays locked: " + id);
+    }
+    // pre-existing data is byte-identical, migration only ADDS the emotes field
+    assert.strictEqual(migrated.wins, 7); assert.strictEqual(migrated.coins, 233);
+    assert.strictEqual(migrated.lp, 40); assert.strictEqual(migrated.totalCorrect, 88);
+    assert.deepStrictEqual(migrated.owned.avatars, ["av_bee"]);
+    // and the migrated profile can actually use its newly-granted free emote
+    s.fire("create_room", { name: "Legacy", avatar: "🐝", pid });
+    s.fire("send_emote", { id: "em_wave" });
+    assert.ok(s.last("emote"), "migrated profile can send a free default immediately");
+  });
+
+
+  await t("can buy a paid emote with enough currency", async () => {
     const buyer = fakeSocket("sock-em-buyer");
     buyer.fire("profile_hello", { pid: "testpid_em_buyer1", name: "Buyer", avatar: "🧙",
-      backup: { coins: 5000, owned: {}, equipped: {} } });
+      backup: { coins: 5000, owned: {}, equipped: {} } }); // fresh pid + backup = the legit capped-restore path
     await sleep(1600);
+    const before = buyer.last("profile_data").profile.coins;
     buyer.fire("create_room", { name: "Buyer", avatar: "🧙", pid: "testpid_em_buyer1" });
     buyer.fire("shop_buy", { itemId: "em_confetti" });
     const res = buyer.last("shop_result");
     assert.ok(res && res.ok, "purchase succeeded: " + JSON.stringify(res));
+    assert.strictEqual(res.profile.coins, before - 150, "the real coins field was debited by exactly the price");
     assert.ok(res.profile.owned.emotes.includes("em_confetti"), "emote recorded as owned");
-    buyer.fire("send_emote", { id: "em_confetti" });
-    const got = buyer.last("emote");
-    assert.ok(got && got.id === "em_confetti", "owned shop emote now broadcasts");
-    // free defaults can't be "bought"
-    buyer.fire("shop_buy", { itemId: "em_wave" });
-    await sleep(400);
-    buyer.fire("shop_buy", { itemId: "em_wave" });
-    assert.ok(/already own/i.test((buyer.last("shop_result") || {}).error || ""), "free default is already everyone's");
-    buyer.fire("leave_room");
+  });
+
+  await t("cannot buy without enough currency — and nothing is deducted", async () => {
+    const poor = fakeSocket("sock-em-poor");
+    poor.fire("profile_hello", { pid: "testpid_em_poor01", name: "Poor", avatar: "🐸" });
+    await sleep(1600);
+    const before = poor.last("profile_data").profile.coins; // fresh profile: 0 coins
+    poor.fire("create_room", { name: "Poor", avatar: "🐸", pid: "testpid_em_poor01" });
+    poor.fire("shop_buy", { itemId: "em_crown" }); // 400 coins, has 0
+    const res = poor.last("shop_result");
+    assert.strictEqual(res.ok, false, "purchase refused");
+    assert.ok(/enough/i.test(res.error), "clean, human-readable message: " + res.error);
+    assert.strictEqual(profileCoins("testpid_em_poor01"), before, "balance untouched by the failed attempt");
+    assert.ok(!ownsEmote("testpid_em_poor01", "em_crown"), "not granted despite the attempt");
+  });
+
+  await t("cannot buy a free default emote", async () => {
+    const s = fakeSocket("sock-em-free1");
+    s.fire("profile_hello", { pid: "testpid_em_free01", name: "Freeb", avatar: "🐸" });
+    await sleep(1600);
+    s.fire("create_room", { name: "Freeb", avatar: "🐸", pid: "testpid_em_free01" });
+    for (const id of ["em_wave", "em_thumbs", "em_heart"]) {
+      s.fire("shop_buy", { itemId: id });
+      const res = s.last("shop_result");
+      assert.strictEqual(res.ok, false, id + " cannot be bought");
+      assert.ok(/already own/i.test(res.error), id + " message: " + res.error);
+    }
+  });
+
+  await t("cannot buy the same emote twice", async () => {
+    const s = fakeSocket("sock-em-dupe1");
+    s.fire("profile_hello", { pid: "testpid_em_dupe01", name: "Dupe", avatar: "🐸",
+      backup: { coins: 5000, owned: {}, equipped: {} } });
+    await sleep(1600);
+    s.fire("create_room", { name: "Dupe", avatar: "🐸", pid: "testpid_em_dupe01" });
+    s.fire("shop_buy", { itemId: "em_fire" });
+    const first = s.last("shop_result");
+    assert.ok(first.ok, "first purchase succeeds");
+    const coinsAfterFirst = first.profile.coins;
+    await sleep(400); // clear the 300ms anti-spam guard so this is a genuine second REQUEST, not a dropped one
+    s.fire("shop_buy", { itemId: "em_fire" }); // try again
+    const second = s.last("shop_result");
+    assert.strictEqual(second.ok, false, "second purchase refused");
+    assert.ok(/already own/i.test(second.error), second.error);
+    assert.strictEqual(profileCoins("testpid_em_dupe01"), coinsAfterFirst, "no double charge");
+    assert.strictEqual(profiles().get("testpid_em_dupe01").owned.emotes.filter(id => id === "em_fire").length, 1, "no duplicate id in owned list");
+  });
+
+  await t("purchased emote is persisted (survives a save+reload cycle from disk)", async () => {
+    const s = fakeSocket("sock-em-persist");
+    s.fire("profile_hello", { pid: "testpid_em_persist", name: "Persist", avatar: "🐸",
+      backup: { coins: 5000, owned: {}, equipped: {} } });
+    await sleep(1600);
+    s.fire("create_room", { name: "Persist", avatar: "🐸", pid: "testpid_em_persist" });
+    s.fire("shop_buy", { itemId: "em_skull" });
+    assert.ok(s.last("shop_result").ok, "purchase succeeded");
+    await sleep(700); // let the debounced disk write flush
+    const reloaded = reloadProfilesFromDisk();
+    const prof = reloaded.get("testpid_em_persist");
+    assert.ok(prof, "profile is on disk");
+    assert.ok(prof.owned.emotes.includes("em_skull"), "purchase survives a real save→reload cycle, not just in-memory state");
+  });
+
+  await t("purchased emote can be used immediately, without reconnecting", async () => {
+    const s = fakeSocket("sock-em-instant");
+    s.fire("profile_hello", { pid: "testpid_em_instnt", name: "Instant", avatar: "🐸",
+      backup: { coins: 5000, owned: {}, equipped: {} } });
+    await sleep(1600);
+    const watcher = fakeSocket("sock-em-instw");
+    s.fire("create_room", { name: "Instant", avatar: "🐸", pid: "testpid_em_instnt" });
+    const code = s.last("joined").code;
+    watcher.fire("join_room", { code, name: "Watch", avatar: "🦊", pid: "testpid_em_instw2", src: "typed" });
+    s.fire("shop_buy", { itemId: "em_mind" });
+    assert.ok(s.last("shop_result").ok);
+    s.fire("send_emote", { id: "em_mind" }); // same session, same socket, no reconnect
+    const got = watcher.last("emote");
+    assert.ok(got && got.id === "em_mind", "usable in the very next tick after purchase");
+  });
+
+  await t("a locked emote still cannot be used after a failed/no purchase", async () => {
+    const s = fakeSocket("sock-em-stilllk");
+    s.fire("profile_hello", { pid: "testpid_em_stilllk", name: "StillLocked", avatar: "🐸" });
+    await sleep(1600);
+    s.fire("create_room", { name: "StillLocked", avatar: "🐸", pid: "testpid_em_stilllk" });
+    s.fire("shop_buy", { itemId: "em_ghost" }); // 0 coins → fails
+    assert.strictEqual(s.last("shop_result").ok, false);
+    s.fire("send_emote", { id: "em_ghost" });
+    assert.strictEqual((s.last("emote_denied") || {}).reason, "locked", "still refused after the failed purchase attempt");
   });
 
   await t("emotes never touch game state: turn, hearts, round, holder all unchanged", async () => {

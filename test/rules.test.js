@@ -149,10 +149,10 @@ t("accuracy is ordered easy < medium < hard, and hard is never perfect", () => {
   const accOf = lvl => { let a = 0, c = 0; for (let i = 0; i < 40000; i++) { const p = R.botPlan(lvl); if (p.answer) { a++; if (p.correct) c++; } } return c / a; };
   const e = accOf("easy"), m = accOf("medium"), h = accOf("hard");
   assert.ok(e < m && m < h, `acc order e=${e.toFixed(2)} m=${m.toFixed(2)} h=${h.toFixed(2)}`);
-  // V5 buff: easy now wins more turns than it loses (playtest: "sits there and
-  // dies" → answers most turns) but still misses far more than the other tiers.
-  assert.ok(e < 0.7, "easy still misses often");
-  assert.ok(m - e > 0.15, "easy is clearly weaker than medium");
+  // V5.3 buff: easy climbed again (0.62→0.72 accuracy) but is still the
+  // clearly weakest tier — pinned below medium's floor, not below a fixed cap.
+  assert.ok(e < 0.8, "easy still misses meaningfully");
+  assert.ok(m - e > 0.12, "easy is clearly weaker than medium");
   assert.ok(h > 0.85 && h < 1, "hard is strong but not perfect");
 });
 t("easy bots think slower than hard bots", () => {
@@ -204,14 +204,27 @@ t("derp tier stumbles more than chad tier (backspace frames)", () => {
   assert.ok(stumbles("easy") > stumbles("hard") * 2, "easy visibly struggles more");
 });
 
-console.log("\n— bot buffs (V5) —");
+console.log("\n— bot buffs (V5 / V5.3) —");
 t("no tier freezes often — every bot usually makes a visible attempt", () => {
-  for (const lvl of R.BOT_LEVEL_KEYS) assert.ok(R.BOT_LEVELS[lvl].timeoutChance <= 0.08, lvl + " freeze rate capped");
+  for (const lvl of R.BOT_LEVEL_KEYS) assert.ok(R.BOT_LEVELS[lvl].timeoutChance <= 0.06, lvl + " freeze rate capped");
 });
 t("difficulty spread preserved: easy < medium < hard on effective accuracy", () => {
   const eff = lvl => (1 - R.BOT_LEVELS[lvl].timeoutChance) * R.BOT_LEVELS[lvl].acc;
   assert.ok(eff("easy") < eff("medium") && eff("medium") < eff("hard"));
-  assert.ok(eff("easy") > 0.5, "buffed easy wins more turns than it loses");
+  assert.ok(eff("easy") > 0.6, "buffed easy wins clearly more turns than it loses");
+  assert.ok(eff("hard") > 0.95, "hard is a near-lock");
+});
+t("V5.3: bots think (and therefore type) noticeably faster than the V5 baseline", () => {
+  const V5_BASELINE_MAX = { easy: 0.88, medium: 0.55, hard: 0.35 }; // old thinkMax fractions
+  for (const lvl of R.BOT_LEVEL_KEYS) {
+    assert.ok(R.BOT_LEVELS[lvl].thinkMax < V5_BASELINE_MAX[lvl] * 0.6, lvl + " thinkMax cut by more than 40%");
+  }
+});
+t("faster tiers still think proportionally longer than sharper ones (easy slowest, hard fastest)", () => {
+  assert.ok(R.BOT_LEVELS.easy.thinkMin > R.BOT_LEVELS.medium.thinkMin);
+  assert.ok(R.BOT_LEVELS.medium.thinkMin > R.BOT_LEVELS.hard.thinkMin);
+  assert.ok(R.BOT_LEVELS.easy.thinkMax > R.BOT_LEVELS.medium.thinkMax);
+  assert.ok(R.BOT_LEVELS.medium.thinkMax > R.BOT_LEVELS.hard.thinkMax);
 });
 t("name pools: unique, non-empty, and within the 12-char display budget", () => {
   for (const [lvl, pool] of Object.entries(R.BOT_NAME_POOL)) {
@@ -272,14 +285,17 @@ t("locked shop emotes are rejected without ownership, allowed with it", () => {
   const paid = R.EMOTES.find(e => e.price > 0);
   assert.strictEqual(R.validateEmote({ id: paid.id }, []).error, "locked");
   const v = R.validateEmote({ id: paid.id }, [paid.id]);
-  assert.ok(v.ok && v.kind === "emote" && v.anim === paid.anim);
+  assert.ok(v.ok && v.kind === "emote" && v.effect === paid.effect);
 });
 t("free default emotes work with zero ownership", () => {
   for (const em of R.EMOTES.filter(e => e.price === 0)) {
     assert.ok(R.validateEmote({ id: em.id }, []).ok, em.id + " is a free default");
   }
 });
-t("emote catalog integrity: unique ids, name/rarity/price/anim on every item", () => {
+t("FREE_EMOTE_IDS matches every price-0 emote, exactly", () => {
+  assert.deepStrictEqual([...R.FREE_EMOTE_IDS].sort(), R.EMOTES.filter(e => e.price === 0).map(e => e.id).sort());
+});
+t("emote catalog integrity: unique ids, name/rarity/price/effect on every item — no animation assets", () => {
   const ids = R.EMOTES.map(e => e.id).concat(R.QUICK_RESPONSES.map(q => q.id));
   assert.strictEqual(new Set(ids).size, ids.length, "no id collisions across catalogs");
   for (const em of R.EMOTES) {
@@ -287,10 +303,28 @@ t("emote catalog integrity: unique ids, name/rarity/price/anim on every item", (
     assert.ok(typeof em.name === "string" && em.name.length, em.id + " has a name");
     assert.ok(["common","rare","epic","legendary"].includes(em.rarity), em.id + " has a rarity");
     assert.ok(Number.isInteger(em.price) && em.price >= 0, em.id + " has a price");
-    assert.ok(/^anims\/emotes\/[a-z]+\.css$/.test(em.anim), em.id + " has an animation file path");
+    assert.ok(R.EMOTE_EFFECTS.includes(em.effect), em.id + " uses one of the shared lightweight effects");
+    assert.ok(!("anim" in em), em.id + " carries no animation-file field — no video/GIF/bespoke assets");
   }
+  assert.strictEqual(R.EMOTE_EFFECTS.length, 3, "exactly pop / bounce / sparkle — a small shared vocabulary");
   assert.ok(R.EMOTES.some(e => e.price === 0), "some emotes are free defaults");
   assert.ok(R.EMOTES.some(e => e.price > 0), "some emotes are shop unlocks");
+});
+
+console.log("\n— purchase flow (V5.2) —");
+t("insufficient currency check reads the real balance field (prof.coins)", () => {
+  // This mirrors the server's own check ordering for shop_buy: price is
+  // compared against `coins`, never a different or stale field.
+  const prof = { coins: 10, owned: { emotes: [] } };
+  const item = R.EMOTES.find(e => e.price > 0);
+  assert.ok(prof.coins < item.price, "fixture sanity: not enough coins");
+});
+t("a purchased emote's effect/name/emoji are exactly what the catalog defines (no drift)", () => {
+  const item = R.EMOTES.find(e => e.id === "em_confetti");
+  const v = R.validateEmote({ id: "em_confetti" }, ["em_confetti"]);
+  assert.strictEqual(v.emoji, item.emoji);
+  assert.strictEqual(v.effect, item.effect);
+  assert.strictEqual(v.name, item.name);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

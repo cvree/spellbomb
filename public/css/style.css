@@ -1270,10 +1270,12 @@ body.kb-open .turn-zone{padding:9px}
 .lobby-item.is-bot .bot-tag + .pill{margin-left:6px}
 .pcard.is-bot .nm{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
 
+
 /* ============================================================
-   REACTIONS — quick responses + animated emotes (V5.1)
-   Party-game reaction layer: poppy, quick, and out of the way.
-   Bubbles never intercept pointers; nothing here blocks gameplay.
+   REACTIONS — quick responses + lightweight emotes (V5.2)
+   Discreet party-game layer: static emoji, ONE small shared CSS
+   effect per reaction (pop / bounce / sparkle). No video, no GIF,
+   no bespoke per-emote animation, no full-screen takeover.
    ============================================================ */
 .emote-btn{padding:10px 14px;font-size:1.05rem;line-height:1;position:relative}
 .emote-btn.cooling{opacity:.45;filter:saturate(.4)}
@@ -1295,45 +1297,33 @@ body.kb-open .turn-zone{padding:9px}
 .emote-big:hover{background:rgba(255,255,255,.13);transform:translateY(-2px) scale(1.06)}
 .emote-more{font-size:1rem;opacity:.75;border-style:dashed}
 
-/* ---- in-game reaction bubbles (anchored to player cards) ---- */
+/* ---- in-game reaction bubbles (anchored to player cards, one at a time) ---- */
 .emote-pop{position:absolute;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);z-index:12;pointer-events:none;white-space:nowrap}
-.emote-pop.fade{transition:opacity .24s,transform .24s;opacity:0;transform:translateX(-50%) translateY(-8px)}
+.emote-pop.fade{transition:opacity .2s,transform .2s;opacity:0;transform:translateX(-50%) translateY(-6px)}
 .emote-quickbubble{padding:5px 10px;border-radius:12px;background:#fff;color:#120d1d;font-size:.72rem;font-weight:900;
-  box-shadow:0 6px 20px rgba(0,0,0,.35);animation:emoteBubbleIn .22s cubic-bezier(.2,1.5,.35,1)}
+  box-shadow:0 6px 20px rgba(0,0,0,.3);animation:emoteBubbleIn .18s cubic-bezier(.2,1.5,.35,1)}
 .emote-quickbubble::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);
   border:5px solid transparent;border-top-color:#fff}
-@keyframes emoteBubbleIn{from{opacity:0;transform:translateX(-50%) translateY(6px) scale(.7)}to{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
-.emote-animwrap{filter:drop-shadow(0 6px 14px rgba(0,0,0,.45))}
-.emote-animoji{display:inline-block;font-size:2rem;line-height:1}
+@keyframes emoteBubbleIn{from{opacity:0;transform:translateX(-50%) translateY(5px) scale(.75)}to{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
+.emote-animwrap{font-size:1.9rem;line-height:1;filter:drop-shadow(0 4px 8px rgba(0,0,0,.35))}
 
-/* ---- one-shot emote animations (basename of the anim path = class) ---- */
-.em-anim-wave{animation:emWave 1.9s ease-in-out}
-@keyframes emWave{0%,100%{transform:rotate(0)}15%{transform:rotate(24deg)}30%{transform:rotate(-16deg)}45%{transform:rotate(22deg)}60%{transform:rotate(-12deg)}75%{transform:rotate(10deg)}}
-.em-anim-pop{animation:emPop 1.9s cubic-bezier(.2,1.6,.35,1)}
-@keyframes emPop{0%{transform:scale(.2)}18%{transform:scale(1.45)}32%{transform:scale(.95)}44%{transform:scale(1.12)}56%,88%{transform:scale(1)}100%{transform:scale(1)}}
-.em-anim-pulse{animation:emPulse 1.9s ease-in-out}
-@keyframes emPulse{0%,100%{transform:scale(1)}20%{transform:scale(1.35)}40%{transform:scale(1.05)}60%{transform:scale(1.3)}80%{transform:scale(1.05)}}
-.em-anim-burst{animation:emBurst 1.9s ease-out}
-@keyframes emBurst{0%{transform:scale(.3) rotate(-18deg)}16%{transform:scale(1.6) rotate(10deg)}30%{transform:scale(1) rotate(-4deg)}45%{transform:scale(1.25) rotate(3deg)}60%,100%{transform:scale(1) rotate(0)}}
-.em-anim-blaze{animation:emBlaze 1.9s ease-in-out}
-@keyframes emBlaze{0%,100%{transform:scale(1);filter:brightness(1)}20%{transform:scale(1.28) translateY(-3px);filter:brightness(1.6)}40%{transform:scale(1.1);filter:brightness(1.2)}60%{transform:scale(1.34) translateY(-4px);filter:brightness(1.7)}80%{transform:scale(1.08);filter:brightness(1.15)}}
-.em-anim-rattle{animation:emRattle 1.9s linear}
-@keyframes emRattle{0%,100%{transform:translateX(0) rotate(0)}12%{transform:translateX(-5px) rotate(-9deg)}24%{transform:translateX(5px) rotate(9deg)}36%{transform:translateX(-4px) rotate(-7deg)}48%{transform:translateX(4px) rotate(7deg)}60%{transform:translateX(-3px) rotate(-4deg)}72%{transform:translateX(3px) rotate(4deg)}}
-.em-anim-shower{animation:emShower 1.9s ease-in-out}
-@keyframes emShower{0%{transform:translateY(-14px) rotate(-14deg);opacity:0}18%{transform:translateY(2px) rotate(8deg);opacity:1}36%{transform:translateY(-6px) rotate(-8deg)}54%{transform:translateY(2px) rotate(6deg)}72%{transform:translateY(-3px) rotate(-3deg)}100%{transform:translateY(0) rotate(0)}}
-.em-anim-boom{animation:emBoom 1.9s cubic-bezier(.2,1.4,.35,1)}
-@keyframes emBoom{0%{transform:scale(1)}14%{transform:scale(.7)}28%{transform:scale(1.7)}42%{transform:scale(.94) rotate(-6deg)}56%{transform:scale(1.18) rotate(5deg)}72%,100%{transform:scale(1) rotate(0)}}
-.em-anim-spin{animation:emSpin 1.9s ease-in-out}
-@keyframes emSpin{0%{transform:rotate(0) scale(.6)}45%{transform:rotate(360deg) scale(1.25)}70%{transform:rotate(360deg) scale(.95)}100%{transform:rotate(360deg) scale(1)}}
-.em-anim-shine{animation:emShine 1.9s ease-in-out}
-@keyframes emShine{0%{transform:translateY(8px) scale(.7);filter:brightness(.8)}25%{transform:translateY(-4px) scale(1.3);filter:brightness(1.9) drop-shadow(0 0 12px rgba(255,215,64,.9))}50%{transform:translateY(0) scale(1.05);filter:brightness(1.3)}75%{transform:translateY(-2px) scale(1.15);filter:brightness(1.6) drop-shadow(0 0 8px rgba(255,215,64,.7))}100%{transform:translateY(0) scale(1);filter:brightness(1)}}
-.em-anim-float{animation:emFloat 1.9s ease-in-out}
-@keyframes emFloat{0%{transform:translateY(6px) rotate(0);opacity:.4}25%{transform:translateY(-8px) rotate(-10deg);opacity:1}50%{transform:translateY(-3px) rotate(10deg)}75%{transform:translateY(-10px) rotate(-8deg)}100%{transform:translateY(-4px) rotate(0)}}
+/* ---- the ONLY three motion effects a reaction can play — short, cheap, discreet ---- */
+.em-fx-pop{animation:emFxPop .5s cubic-bezier(.25,1.6,.4,1)}
+@keyframes emFxPop{0%{transform:scale(.3);opacity:0}55%{transform:scale(1.22);opacity:1}100%{transform:scale(1)}}
+.em-fx-bounce{animation:emFxBounce .55s cubic-bezier(.3,1.7,.4,1)}
+@keyframes emFxBounce{0%{transform:translateY(6px) scale(.7);opacity:0}45%{transform:translateY(-6px) scale(1.15);opacity:1}75%{transform:translateY(2px) scale(.98)}100%{transform:translateY(0) scale(1)}}
+.em-fx-sparkle{animation:emFxPop .5s cubic-bezier(.25,1.6,.4,1);position:relative}
+.em-fx-sparkle::before,.em-fx-sparkle::after{content:"✨";position:absolute;font-size:.42em;opacity:0;animation:emFxSparkle .7s ease-out .05s}
+.em-fx-sparkle::before{left:-10px;top:-6px}
+.em-fx-sparkle::after{right:-10px;top:-2px;animation-delay:.12s}
+@keyframes emFxSparkle{0%{opacity:0;transform:scale(.4) translateY(2px)}40%{opacity:1;transform:scale(1) translateY(-4px)}100%{opacity:0;transform:scale(.8) translateY(-10px)}}
 
-/* ---- shop: emote previews, rarity, locked silhouettes ---- */
-.em-preview{position:relative}
-.em-preview .emote-animoji{font-size:1.9rem}
-.em-locked .emote-animoji{filter:brightness(0) opacity(.55);transform:none !important;animation:none !important} /* silhouette: shape only */
+/* ---- shop: static icon, rarity badge, lock silhouette — no animation preview ---- */
+.em-preview{position:relative;flex-direction:column;gap:2px}
+.em-icon{font-size:1.9rem;line-height:1;transition:transform .15s}
+.shop-item:hover .em-icon{transform:scale(1.08)}
+.em-icon-pop{animation:emFxPop .4s cubic-bezier(.25,1.6,.4,1)}
+.em-locked .em-icon{filter:brightness(0) opacity(.55)} /* silhouette: shape only, no color, no motion */
 .em-lock{position:absolute;right:6px;top:6px;font-size:.85rem;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))}
 .em-rarity{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);font-size:.5rem;letter-spacing:.09em;padding:2px 7px;border-radius:999px;font-weight:1000}
 .rar-common{background:rgba(61,220,151,.18);color:#3ddc97;border:1px solid rgba(61,220,151,.45)}
@@ -1345,6 +1335,9 @@ body.kb-open .turn-zone{padding:9px}
   .emote-tray{max-width:94vw;padding:8px}
   .emote-chip{font-size:.7rem;padding:5px 9px}
   .emote-big{width:40px;height:40px;font-size:1.2rem}
-  .emote-pop .emote-animoji{font-size:1.6rem}
+  .emote-animwrap{font-size:1.6rem}
   .emote-quickbubble{font-size:.66rem}
+}
+@media(prefers-reduced-motion:reduce){
+  .em-fx-pop,.em-fx-bounce,.em-fx-sparkle,.em-fx-sparkle::before,.em-fx-sparkle::after,.em-icon-pop{animation:none}
 }

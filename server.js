@@ -18,7 +18,7 @@ const {
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
   leaderboardEligible, sortLeaderboard,
-  QUICK_RESPONSES, EMOTES, EMOTE_COOLDOWN_MS, validateEmote
+  QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, validateEmote
 } = require("./lib/rules");
 
 // All bot randomness routes through this so a test can force a deterministic
@@ -244,7 +244,7 @@ function newProfile(pid, name, avatar) {
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
-    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] },
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [...FREE_EMOTE_IDS] },
     equipped: {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
       frame: "none", bomb: "classic", arrow: "classic"
@@ -266,7 +266,17 @@ function getProfile(pid, name, avatar) {
     if (p.lastPlayed === undefined) p.lastPlayed = 0;
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
+    // V5.2: every existing profile automatically owns the free default
+    // emotes (paid emotes are untouched — they stay locked, exactly as
+    // before). Merge, don't overwrite: a profile that already unlocked a
+    // paid emote keeps it; this only ADDS the free ids if missing.
     if (p.owned && !Array.isArray(p.owned.emotes)) p.owned.emotes = [];
+    if (p.owned) {
+      const have = new Set(p.owned.emotes);
+      let changed = false;
+      for (const id of FREE_EMOTE_IDS) if (!have.has(id)) { p.owned.emotes.push(id); changed = true; }
+      if (changed) saveProfiles();
+    }
   }
   if (p && p.daily) {
     const d = p.daily;
@@ -348,6 +358,8 @@ function restoreFromBackup(prof, backup) {
   prof.owned.frames  = Array.isArray(o.frames)  ? [...new Set(o.frames)].filter(id => ids(SHOP.frames).has(id))  : [];
   prof.owned.bombs   = Array.isArray(o.bombs)   ? [...new Set(o.bombs)].filter(id => ids(SHOP.bombs).has(id))   : [];
   prof.owned.arrows  = Array.isArray(o.arrows)  ? [...new Set(o.arrows)].filter(id => ids(SHOP.arrows).has(id))  : [];
+  const restoredEmotes = Array.isArray(o.emotes) ? [...new Set(o.emotes)].filter(id => ids(SHOP.emotes).has(id)) : [];
+  prof.owned.emotes = [...new Set([...FREE_EMOTE_IDS, ...restoredEmotes])]; // free defaults always included
   const eq = backup.equipped || {};
   if (typeof eq.avatar === "string" && ownsAvatar(prof, eq.avatar)) prof.equipped.avatar = eq.avatar;
   for (const t of ["frame", "bomb", "arrow"]) {
@@ -1148,7 +1160,7 @@ function scheduleBotAnswer(room, t) {
   const plan = botPlan(bot.botLevel, botRng);
   const window = t.totalMs || 8000;
   let thinkMs = Math.round(window * plan.thinkFrac);
-  thinkMs = Math.min(thinkMs, Math.max(400, window - 500)); // always beat the buzzer when actually answering
+  thinkMs = Math.min(thinkMs, Math.max(250, window - 500)); // always beat the buzzer when actually answering (V5.3: lower floor so fast tiers actually feel fast)
   const word = t.words[t.wordIdx];
   const guess = plan.correct ? word : botWrongGuess(word, botRng);
 
@@ -1157,7 +1169,7 @@ function scheduleBotAnswer(room, t) {
   // A frozen bot types a few letters then clears — it chokes on camera
   // instead of sitting blank until the fuse pops.
   const frames = botTypingFrames(guess, bot.botLevel, { answer: plan.answer }, botRng);
-  const frameWindow = plan.answer ? Math.max(350, thinkMs) : window; // freeze frames pace against the whole fuse
+  const frameWindow = plan.answer ? Math.max(180, thinkMs) : window; // freeze frames pace against the whole fuse
   frames.forEach(f => {
     bot._typT.push(setTimeout(() => {
       if (!room.running || room.turn !== t || t.playerId !== bot.id || !t.started) return;
@@ -1171,7 +1183,7 @@ function scheduleBotAnswer(room, t) {
     if (!room.running || room.turn !== t || t.playerId !== bot.id || !t.started) return;
     clearTypingPreview(room);                       // mirror the human enter-key clear
     submitAnswer(room, bot.id, guess);
-  }, Math.max(350, thinkMs));
+  }, Math.max(180, thinkMs));
 }
 
 function clearBotTypingTimers(bot) {
@@ -1440,7 +1452,7 @@ io.on("connection", socket => {
       playerId: p.id, name: p.name,
       kind: v.kind, id: v.id,
       text: v.kind === "quick" ? v.text : null,
-      emoji: v.emoji, anim: v.anim || null
+      emoji: v.emoji, effect: v.effect || null
     });
   });
 
@@ -1769,8 +1781,24 @@ io.on("connection", socket => {
 if (process.env.SPELLBOMB_TEST === "1") {
   global.__spellbombTest = {
     rooms,
+    profiles,
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
-    resetBotRng() { botRng = Math.random; }
+    resetBotRng() { botRng = Math.random; },
+    // Real persistence proof, not a mock: flush the debounced write NOW, then
+    // read the actual profiles.json back off disk into a fresh Map — this is
+    // the same code path a server restart takes (initStorage's JSON branch).
+    flushProfilesSync() {
+      clearTimeout(saveHandle);
+      flushProfiles();
+    },
+    reloadProfilesFromDisk() {
+      const fresh = new Map();
+      try {
+        const raw = JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
+        for (const [k, v] of Object.entries(raw)) fresh.set(k, v);
+      } catch (e) { /* file not written yet — empty map is a valid (failing) result */ }
+      return fresh;
+    }
   };
 }
 

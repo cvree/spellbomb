@@ -1,3 +1,103 @@
+# SpellBomb V5.3 — bots type faster and hit harder
+
+One change: bot pacing and difficulty, tuned again on top of V5.
+
+## Faster
+- Think-time fractions cut roughly in half across all three tiers
+  (e.g. hard: 0.15-0.35 of the turn -> 0.08-0.18), and since the visible
+  typing frames pace against that same think window, bots now visibly
+  type noticeably faster too, not just answer sooner.
+- The pre-typing "listening" beat before the first keystroke shortened
+  (0.12-0.22 of the window -> 0.06-0.14).
+- Server-side timing floors lowered (400ms/350ms -> 250ms/180ms) so the
+  faster tiers aren't silently clamped back up to the old pace on short
+  turns.
+
+## Harder
+| Tier | accuracy | freeze chance |
+|---|---|---|
+| Easy  | 0.62 -> 0.72 | 0.07 -> 0.05 |
+| Medium| 0.85 -> 0.90 | 0.04 -> 0.025 |
+| Hard  | 0.97 -> 0.99 | 0.01 -> 0.005 |
+
+Tier spread is preserved (easy still clearly loses to medium loses to
+hard) — hard is now close to a lock, easy is still the visibly weaker
+tier but wins most turns.
+
+## Tests
+49 unit / 32 integration, all green. New: thinkMax cut by >40% per tier
+vs. the V5 baseline (pins the speed claim, not just the difficulty one),
+tier ordering on both think time and accuracy, and the freeze-rate/
+effective-accuracy assertions re-pinned to the new numbers. The visible
+bot-typing integration test — the one most sensitive to this timing
+change — still passes against the real server.
+
+---
+
+# SpellBomb V5.2 — purchase-flow audit + lightweight reactions
+
+Two changes only, per spec.
+
+## 1. Purchase flow: audited end-to-end, real bugs found and fixed
+A real (non-stubbed) socket.io client against a live server confirmed the
+CORE purchase path already worked — but the audit surfaced three real gaps,
+now fixed:
+
+- **Broadcast still carried a dead field.** `send_emote` was emitting
+  `anim: v.anim` after `validateEmote` had already been renamed to return
+  `effect` (V5.1→V5.2 drift). Every emote broadcast silently carried
+  `anim: null`. Fixed: broadcasts now carry `effect`.
+- **Backup restore silently dropped purchased emotes.** `restoreFromBackup`
+  restores avatars/frames/bombs/arrows from a browser backup but never had
+  an `owned.emotes` line — a legit player recovering their profile after a
+  server wipe would keep their bombs and frames but lose every emote they'd
+  bought. Fixed, filtered against the catalog like every other cosmetic
+  type, and always re-unioned with the free defaults.
+- **Misleading confirmation toast.** Buying an emote said "Unlocked &
+  equipped" even though emotes aren't equipped, they're used. Now says
+  "Unlocked: X!" for emotes specifically.
+
+Everything else on the checklist (catalog has an emote type, handler
+accepts emote ids, client sends `{itemId}`, currency reads the real
+`prof.coins` field, ownership is saved and debounce-flushed to disk,
+double-buy and free-buy are blocked, insufficient funds deducts nothing)
+was already correct and is now pinned by tests below.
+
+## Migration
+Every existing profile now automatically owns the 3 free default emotes
+(merged into `owned.emotes` on next load, existing data untouched) and paid
+emotes default to locked, exactly as before. New profiles are created with
+the free defaults pre-owned.
+
+## 2. Reactions are lightweight now — no animated video/GIF direction
+Scrapped the 11 bespoke per-emote CSS animations (rattle/spin/shine/float/
+etc.) entirely. Every emote now uses ONE of exactly 3 shared, cheap effects:
+**pop**, **bounce**, **sparkle** (a plain emoji plus two tiny ✨ that fade in
+~0.5s). No per-emote animation files, no `anim` field in the catalog at all.
+- In-game bubbles: same pointer-events:none anchoring above the player
+  card, same one-reaction-per-player rule, same cooldown — auto-clear
+  dropped from ~2.1s to ~1.7–2.0s per the spec's "1.5–2s" target.
+- Shop: emote tiles show a static icon, rarity badge, and lock/silhouette
+  when unowned — no animation preview. Owned tiles just say "Owned"
+  (previously "✔ Unlocked", which read like a state emotes don't have).
+  Double-clicking an owned emote replays a quick pop, not a full effect.
+- Added `prefers-reduced-motion` support — all three effects and the shop
+  hover-pop are disabled for players who've asked for reduced motion.
+
+## Tests (47 unit / 32 integration, all green)
+New this pass: exact purchase-flow checklist against the REAL server (buy
+with enough currency, refuse without deducting, refuse free-default
+re-buy, refuse double-buy with no double charge, survive a real
+flush-to-disk-and-reload cycle — not a mock, purchased emote usable in the
+same tick with no reconnect, still-locked after a failed attempt) plus a
+migration test that seeds a literal legacy (pre-emote) profile shape into
+the server's live profile store and verifies free defaults are granted,
+paid stays locked, and every pre-existing stat is untouched. Catalog
+integrity test now asserts there is no `anim` field anywhere and exactly 3
+shared effects exist.
+
+---
+
 # SpellBomb V5.1 — reactions: quick responses & animated emotes
 
 A discreet party-game reaction layer. **Not a chat app**: there is no text

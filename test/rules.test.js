@@ -244,5 +244,54 @@ t("sortLeaderboard does not mutate its input", () => {
   assert.strictEqual(list.map(p => p.id).join(","), snapshot);
 });
 
+
+console.log("\n— reactions: validateEmote —");
+t("all 8 default quick responses are sendable by anyone, with exact texts", () => {
+  const expected = ["Good spell!","Good game!","Wow!","Oops!","Haha!","Close one!","Nice try!","Uh oh!"];
+  assert.deepStrictEqual(R.QUICK_RESPONSES.map(q => q.text), expected);
+  for (const q of R.QUICK_RESPONSES) {
+    const v = R.validateEmote({ id: q.id }, []); // zero ownership required
+    assert.ok(v.ok && v.kind === "quick" && v.text === q.text, q.id + " sendable");
+  }
+});
+t("custom text can never transit: unknown ids and text-shaped ids are rejected", () => {
+  assert.strictEqual(R.validateEmote({ id: "hello everyone how are you" }, []).ok, false);
+  assert.strictEqual(R.validateEmote({ id: "<script>alert(1)</script>" }, []).ok, false);
+  assert.strictEqual(R.validateEmote({ id: "" }, []).ok, false);
+  assert.strictEqual(R.validateEmote({ id: 42 }, []).ok, false);
+  assert.strictEqual(R.validateEmote(null, []).ok, false);
+  assert.strictEqual(R.validateEmote("qr_haha", []).ok, false); // must be an object payload
+});
+t("a text field smuggled into the payload is ignored — output is catalog-resolved", () => {
+  const v = R.validateEmote({ id: "qr_haha", text: "SMUGGLED", emoji: "☠️" }, []);
+  assert.ok(v.ok);
+  assert.strictEqual(v.text, "Haha!"); // never the client's text
+  assert.strictEqual(v.emoji, "😂");
+});
+t("locked shop emotes are rejected without ownership, allowed with it", () => {
+  const paid = R.EMOTES.find(e => e.price > 0);
+  assert.strictEqual(R.validateEmote({ id: paid.id }, []).error, "locked");
+  const v = R.validateEmote({ id: paid.id }, [paid.id]);
+  assert.ok(v.ok && v.kind === "emote" && v.anim === paid.anim);
+});
+t("free default emotes work with zero ownership", () => {
+  for (const em of R.EMOTES.filter(e => e.price === 0)) {
+    assert.ok(R.validateEmote({ id: em.id }, []).ok, em.id + " is a free default");
+  }
+});
+t("emote catalog integrity: unique ids, name/rarity/price/anim on every item", () => {
+  const ids = R.EMOTES.map(e => e.id).concat(R.QUICK_RESPONSES.map(q => q.id));
+  assert.strictEqual(new Set(ids).size, ids.length, "no id collisions across catalogs");
+  for (const em of R.EMOTES) {
+    assert.strictEqual(em.type, "emote");
+    assert.ok(typeof em.name === "string" && em.name.length, em.id + " has a name");
+    assert.ok(["common","rare","epic","legendary"].includes(em.rarity), em.id + " has a rarity");
+    assert.ok(Number.isInteger(em.price) && em.price >= 0, em.id + " has a price");
+    assert.ok(/^anims\/emotes\/[a-z]+\.css$/.test(em.anim), em.id + " has an animation file path");
+  }
+  assert.ok(R.EMOTES.some(e => e.price === 0), "some emotes are free defaults");
+  assert.ok(R.EMOTES.some(e => e.price > 0), "some emotes are shop unlocks");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

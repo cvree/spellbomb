@@ -5,7 +5,7 @@ const rrange = (a,b) => a + Math.random()*(b-a);
 /* ---- progression state (must be declared before any load-time render calls) ---- */
 let PID = localStorage.getItem("spellbomb_pid");
 if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
-let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null;
+let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, QUICKS=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
 const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
@@ -1058,7 +1058,8 @@ function findShopItem(id){
 }
 function ownsItem(it){
   if(!PROFILE||!it) return false;
-  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
+  if(it.type==="emote" && it.price===0) return true; // free defaults belong to everyone
+  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows",emote:"emotes"}[it.type];
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
 function roomFlexBombSkin(state){
@@ -1300,8 +1301,8 @@ $("muteBtn").addEventListener("click",()=>Music.refresh());
 $("volumeSlider").addEventListener("input",()=>Music.refresh());
 
 /* ---- profile data ---- */
-socket.on("profile_data", ({profile,catalog,freeAvatars,daily})=>{
-  PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily;
+socket.on("profile_data", ({profile,catalog,freeAvatars,daily,quickResponses})=>{
+  PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily; QUICKS=quickResponses||QUICKS;
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
   renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank(); saveProfileBackup();
@@ -1321,6 +1322,14 @@ let shopTab="avatars";
 $("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ shopTab=b.dataset.tab;
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
 function shopPreview(it){
+  if(it.type==="emote"){
+    const owned=ownsItem(it);
+    const rar=it.rarity||"common";
+    return `<div class="si-preview em-preview ${owned?"":"em-locked"}">
+      <span class="emote-animoji ${owned?emoteAnimClass(it.anim):""}">${it.emoji}</span>
+      <b class="em-rarity rar-${rar}">${it.price===0?"FREE":rar.toUpperCase()}</b>
+      ${owned?"":'<span class="em-lock">🔒</span>'}</div>`;
+  }
   if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
   if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
   if(it.type==="bomb") return `<div class="si-preview"><span class="mini-bomb bs-${it.key}"></span></div>`;
@@ -1333,7 +1342,10 @@ function renderShop(){
   $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
     const owned=ownsItem(it);
     const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
-    const action = equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
+    const action = it.type==="emote"
+      ? (owned ? '<span class="si-action equipped-tag">✔ Unlocked</span>'
+               : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`)
+      : equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
       : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
       : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`;
     return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
@@ -1364,6 +1376,10 @@ function renderShop(){
     // Double-click ANY item: owned → equip instantly, unowned → buy instantly.
     if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
       AudioFX.ensure();
+      if(it.type==="emote" && ownsItem(it)){ // replay the animation preview — emotes are used, not equipped
+        const a=card.querySelector(".emote-animoji"); if(a){ const c=emoteAnimClass(it.anim); a.classList.remove(c); void a.offsetWidth; a.classList.add(c); }
+        return;
+      }
       if(ownsItem(it)){ doEquip(); return; }
       if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
@@ -1749,6 +1765,86 @@ socket.on("rewards", r=>{
     animateCount($("rwLp"),0,r.lp||0,1000,"+"," ⭐","lp");
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
   }, 1000);
+});
+
+/* ---- reactions: quick responses + animated emotes ----
+   A party-game reaction layer, not a chat app: there is no text input
+   anywhere in this module — every tap sends only a catalog ID, and the
+   server echoes back catalog-resolved content. Bubbles anchor to player
+   cards, play once, auto-clear, and never intercept pointer events. */
+const EMOTE_COOLDOWN_MS = 1500;
+let emoteCooldownUntil = 0;
+
+function usableEmotes(){
+  if(!CATALOG || !CATALOG.emotes) return [];
+  return CATALOG.emotes.filter(it => it.price === 0 || ownsItem(it));
+}
+function emoteAnimClass(anim){
+  // "anims/emotes/burst.css" → "em-anim-burst" — the path's basename is the animation key
+  const base = String(anim||"").split("/").pop().replace(/\.css$/,"");
+  return /^[a-z]+$/.test(base) ? "em-anim-"+base : "em-anim-pop";
+}
+function buildEmoteTray(){
+  const tray=$("emoteTray"); if(!tray) return;
+  const quicks=(QUICKS||[]).map(q=>
+    `<button class="emote-chip" role="menuitem" data-emote="${q.id}">${q.emoji} ${escapeHtml(q.text)}</button>`).join("");
+  const ems=usableEmotes().map(it=>
+    `<button class="emote-big ${emoteAnimClass(it.anim)}-btn" role="menuitem" data-emote="${it.id}" title="${escapeHtml(it.name)}">${it.emoji}</button>`).join("");
+  tray.innerHTML=`
+    <div class="emote-row emote-quicks">${quicks}</div>
+    <div class="emote-row emote-anims">${ems}<button class="emote-big emote-more" role="menuitem" data-shop="1" title="Unlock more in the shop">➕</button></div>`;
+  tray.querySelectorAll("[data-emote]").forEach(b=>b.addEventListener("click",()=>sendEmote(b.dataset.emote)));
+  tray.querySelector("[data-shop]")?.addEventListener("click",()=>{ closeEmoteTray(); showScreen("shop"); shopTab="emotes"; $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab==="emotes")); renderShop(); });
+}
+function openEmoteTray(){
+  buildEmoteTray();
+  $("emoteTray").classList.add("open");
+  $("emoteBtn").setAttribute("aria-expanded","true");
+}
+function closeEmoteTray(){
+  $("emoteTray")?.classList.remove("open");
+  $("emoteBtn")?.setAttribute("aria-expanded","false");
+}
+$("emoteBtn")?.addEventListener("click",e=>{
+  e.stopPropagation(); AudioFX.ensure(); AudioFX.play("ui_click",{vol:.18});
+  const open=$("emoteTray").classList.contains("open");
+  open ? closeEmoteTray() : openEmoteTray();
+});
+document.addEventListener("click",e=>{ if(!e.target.closest("#emoteTray") && !e.target.closest("#emoteBtn")) closeEmoteTray(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeEmoteTray(); });
+
+function sendEmote(id){
+  const now=Date.now();
+  if(now<emoteCooldownUntil) return; // client-side mirror of the server rate limit
+  emoteCooldownUntil=now+EMOTE_COOLDOWN_MS;
+  socket.emit("send_emote",{id});
+  closeEmoteTray();
+  const btn=$("emoteBtn");
+  if(btn){ btn.disabled=true; btn.classList.add("cooling");
+    setTimeout(()=>{ btn.disabled=false; btn.classList.remove("cooling"); }, EMOTE_COOLDOWN_MS); }
+}
+socket.on("emote_denied",({reason}={})=>{
+  if(reason==="locked") toast("That emote is locked — unlock it in the shop! 😊");
+  // cooldown denials stay silent: the button's cooling state already says it
+});
+socket.on("emote",({playerId,name,kind,text,emoji,anim})=>{
+  const card=$("pc-"+playerId);
+  if(!card){ feed(`${escapeHtml(name)}: ${kind==="quick"?escapeHtml(text):emoji}`,"ghost"); return; } // lobby / no card fallback
+  card.querySelector(".emote-pop")?.remove(); // one live reaction per player — newest wins
+  const el=document.createElement("div");
+  if(kind==="quick"){
+    el.className="emote-pop emote-quickbubble";
+    el.textContent=`${emoji} ${text}`; // textContent — nothing renders as HTML
+  } else {
+    el.className="emote-pop emote-animwrap";
+    const inner=document.createElement("span");
+    inner.className="emote-animoji "+emoteAnimClass(anim);
+    inner.textContent=emoji;
+    el.appendChild(inner);
+  }
+  card.appendChild(el);
+  AudioFX.play("ui_pop",{vol:.14})||AudioFX.play("ui_click",{vol:.12});
+  setTimeout(()=>{ el.classList.add("fade"); setTimeout(()=>el.remove(),260); }, kind==="quick"?2400:2100);
 });
 
 /* ---- words page ---- */

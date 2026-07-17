@@ -1,3 +1,49 @@
+# SpellBomb V5.1 — reactions: quick responses & animated emotes
+
+A discreet party-game reaction layer. **Not a chat app**: there is no text
+input anywhere, and no free text can transit the wire by construction.
+
+## What players get
+- A small smiley button next to Re-listen opens a compact tray: 8 default
+  quick responses ("Good spell!", "Good game!", "Wow!", "Oops!", "Haha!",
+  "Close one!", "Nice try!", "Uh oh!") plus every animated emote the player
+  can use. A plus tile deep-links to the shop's Emotes tab.
+- Quick responses appear as small white speech bubbles above the sender's
+  player card; animated emotes play a one-shot animation there (~2s), then
+  auto-clear. One live reaction per player, newest wins. Bubbles are
+  pointer-events:none and never block gameplay.
+- 11 emotes: 3 free defaults (Wave, Thumbs Up, Heart) and 8 shop unlocks
+  with rarity tiers (rare / epic / legendary). Locked emotes render as
+  silhouettes with a lock and rarity badge; owned ones play their animation
+  in the shop preview (double-click replays). Each has a name, rarity,
+  price, and animation file path.
+
+## Security model
+- Client may send ONLY send_emote { id }; the server resolves the id
+  against the catalogs in lib/rules.js and broadcasts catalog text/emoji.
+  A smuggled text field is discarded; unknown ids denied; ids over 32
+  chars rejected outright.
+- Ownership validated server-side per send. Per-player 1.5s rate limit,
+  mirrored by a client cooldown bar. Broadcasts reach the sender's room
+  only; spectators watch but cannot send.
+- The handler reads/writes zero game state: turn, hearts, round, bomb,
+  scoring untouchable from this code path (pinned by test).
+
+## Plumbing
+- SHOP.emotes (type "emote"); owned.emotes on new profiles, migrated onto
+  legacy profiles, filtered against the catalog on backup restore. Buying
+  an emote does NOT auto-equip; free defaults cannot be bought.
+- profile_data ships quickResponses so the tray never hardcodes text.
+
+## Tests (44 unit / 25 integration, all green)
+Unit: exact default texts; custom/XSS ids rejected; smuggled text ignored;
+locked-vs-owned; free defaults with zero ownership; catalog integrity.
+Integration: room-only broadcast; free-text denial; per-player spam limit;
+locked refusal; purchase-then-use; mid-game emote leaves game state
+byte-identical with zero extra room_updates.
+
+---
+
 # SpellBomb V5 — bots that fight back, a leaderboard that never forgets
 
 Drop-in over the project root. Server-only logic changes plus one client line;

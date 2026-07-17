@@ -17,7 +17,8 @@ const {
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
-  leaderboardEligible, sortLeaderboard
+  leaderboardEligible, sortLeaderboard,
+  QUICK_RESPONSES, EMOTES, EMOTE_COOLDOWN_MS, validateEmote
 } = require("./lib/rules");
 
 // All bot randomness routes through this so a test can force a deterministic
@@ -138,10 +139,13 @@ const SHOP = {
     { id: "ar_toxic",    type: "arrow", key: "toxic",    name: "Toxic Arrow",    price: 90 },
     { id: "ar_candy",    type: "arrow", key: "candy",    name: "Candy Arrow",    price: 90 },
     { id: "ar_royal",    type: "arrow", key: "royal",    name: "Royal Arrow",    price: 150 }
-  ]
+  ],
+  // Animated reaction emotes (see lib/rules.js). price 0 = free default,
+  // usable by everyone and shown in the shop as FREE; the rest are unlocks.
+  emotes: EMOTES
 };
-const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows];
-const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows" };
+const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows, ...SHOP.emotes];
+const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", emote: "emotes" };
 
 /* Rewards (coins buy cosmetics only — never gameplay advantages). */
 const LP_BY_PLACE = [25, 15, 10];      // 1st / 2nd / 3rd in multiplayer games
@@ -240,7 +244,7 @@ function newProfile(pid, name, avatar) {
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
-    owned: { avatars: [], frames: [], bombs: [], arrows: [] },
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] },
     equipped: {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
       frame: "none", bomb: "classic", arrow: "classic"
@@ -262,6 +266,7 @@ function getProfile(pid, name, avatar) {
     if (p.lastPlayed === undefined) p.lastPlayed = 0;
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
+    if (p.owned && !Array.isArray(p.owned.emotes)) p.owned.emotes = [];
   }
   if (p && p.daily) {
     const d = p.daily;
@@ -1417,6 +1422,28 @@ io.on("connection", socket => {
     socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
   });
 
+  /* ---------------- reactions: quick responses + animated emotes ----------------
+     NOT a chat system. The client sends ONLY an id; everything broadcast is
+     resolved server-side from the catalogs in lib/rules.js, so arbitrary text
+     can never transit the wire. Ownership is checked per send (free defaults
+     pass, shop emotes require the profile to own them), sends are
+     rate-limited per socket, and — by construction — nothing in here reads
+     or writes room.turn, hearts, round, or any other game state. */
+  socket.on("send_emote", ({ id } = {}) => {
+    if (tooFast("send_emote", EMOTE_COOLDOWN_MS)) return socket.emit("emote_denied", { reason: "cooldown" });
+    const room = rooms.get(roomCodeRef); if (!room) return;
+    const p = playerById(room, socket.id); if (!p) return; // players only (ghosts included); spectators watch
+    const prof = p.profileId ? profiles.get(p.profileId) : null;
+    const v = validateEmote({ id }, prof && prof.owned ? prof.owned.emotes || [] : []);
+    if (!v.ok) return socket.emit("emote_denied", { reason: v.error });
+    io.to(room.code).emit("emote", {
+      playerId: p.id, name: p.name,
+      kind: v.kind, id: v.id,
+      text: v.kind === "quick" ? v.text : null,
+      emoji: v.emoji, anim: v.anim || null
+    });
+  });
+
   socket.on("ghost_power", ({ type }) => {
     const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
     const p = playerById(room, socket.id); if (!p || !p.ghost) return;
@@ -1473,6 +1500,7 @@ io.on("connection", socket => {
     socket.emit("profile_data", {
       profile: publicProfile(prof),
       catalog: SHOP,
+      quickResponses: QUICK_RESPONSES,
       freeAvatars: FREE_AVATARS,
       daily: dailySummary(prof)
     });
@@ -1497,12 +1525,13 @@ io.on("connection", socket => {
     if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
+    if (item.type === "emote" && item.price === 0) return socket.emit("shop_result", { ok: false, error: "You already own that." }); // free defaults are everyone's
     if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough coins yet — play a game or the daily!" });
     prof.coins -= item.price;
     bucket.push(item.id);
-    // instant gratification: equip what you just bought
+    // instant gratification: equip what you just bought (emotes aren't equipped — they're used)
     if (item.type === "avatar") prof.equipped.avatar = item.emoji;
-    else prof.equipped[item.type] = item.key;
+    else if (item.type !== "emote") prof.equipped[item.type] = item.key;
     saveProfiles();
     syncRoomCosmetics(prof);
     socket.emit("shop_result", { ok: true, item, profile: publicProfile(prof) });

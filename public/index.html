@@ -186,7 +186,11 @@
       <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" disabled>
       <button class="btn good action-btn" id="submitBtn" type="button" disabled>GO</button>
     </div>
-    <div class="repeat-row"><button class="btn ghosty action-btn" id="repeatBtn" type="button">🔁 Re-listen</button></div>
+    <div class="repeat-row">
+      <button class="btn ghosty action-btn" id="repeatBtn" type="button">🔁 Re-listen</button>
+      <button class="btn ghosty emote-btn" id="emoteBtn" type="button" aria-label="Send a reaction" aria-expanded="false">😊</button>
+    </div>
+    <div class="emote-tray" id="emoteTray" role="menu" aria-label="Reactions"></div>
   </div>
   <div class="ghost-bar" id="ghostBar">
     <div class="who" id="ghostWho">👻 Ghost powers</div>
@@ -272,6 +276,7 @@
     <button data-tab="frames">🖼️ Frames</button>
     <button data-tab="bombs">💣 Bomb skins</button>
     <button data-tab="arrows">➤ Arrow skins</button>
+    <button data-tab="emotes">😊 Emotes</button>
   </div>
   <div class="shop-grid" id="shopGrid"></div>
 </section>

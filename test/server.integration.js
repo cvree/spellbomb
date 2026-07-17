@@ -422,6 +422,118 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.ok(rank && rank.rank >= 1, "my_rank sees the solo player (rank " + (rank && rank.rank) + ")");
   });
 
+  /* ================= reactions: emotes & quick responses ================= */
+  console.log("\n— reactions: emotes & quick responses —");
+  // Shared fixture: emoteHost + emoteGuest in one room, outsider alone in another.
+  const emoteHost = fakeSocket("sock-em-host");
+  emoteHost.fire("profile_hello", { pid: "testpid_em_host1", name: "EmoteHost", avatar: "🧙" });
+  await sleep(200);
+  emoteHost.fire("create_room", { name: "EmoteHost", avatar: "🧙", pid: "testpid_em_host1" });
+  const emoteCode = emoteHost.last("joined").code;
+  const emoteGuest = fakeSocket("sock-em-guest");
+  emoteGuest.fire("join_room", { code: emoteCode, name: "EmoteGuest", avatar: "🦊", pid: "testpid_em_guest", src: "typed" });
+  const outsider = fakeSocket("sock-em-outside");
+  outsider.fire("profile_hello", { pid: "testpid_em_outsdr", name: "Outsider", avatar: "🐸" });
+  await sleep(1600);
+  outsider.fire("create_room", { name: "Outsider", avatar: "🐸", pid: "testpid_em_outsdr" });
+
+  await t("a default quick response broadcasts to the room — and ONLY the room", async () => {
+    emoteHost.fire("send_emote", { id: "qr_goodspell" });
+    const got = emoteGuest.last("emote");
+    assert.ok(got, "roommate received the emote");
+    assert.strictEqual(got.kind, "quick");
+    assert.strictEqual(got.text, "Good spell!");
+    assert.strictEqual(got.name, "EmoteHost");
+    assert.ok(emoteHost.last("emote"), "sender sees their own bubble too");
+    assert.strictEqual(outsider.all("emote").length, 0, "a different room heard nothing");
+  });
+
+  await t("custom text cannot be sent: unknown ids are denied, smuggled text is discarded", async () => {
+    await sleep(1600); // clear cooldown
+    const before = emoteGuest.all("emote").length;
+    emoteHost.fire("send_emote", { id: "hey guys custom message!!" });
+    assert.strictEqual(emoteGuest.all("emote").length, before, "free text never broadcast");
+    assert.strictEqual((emoteHost.last("emote_denied") || {}).reason, "invalid");
+    await sleep(1600);
+    emoteHost.fire("send_emote", { id: "qr_haha", text: "<img onerror=alert(1)>", emoji: "☠️" });
+    const got = emoteGuest.last("emote");
+    assert.strictEqual(got.text, "Haha!", "broadcast text is catalog-resolved, not the client's");
+    assert.strictEqual(got.emoji, "😂", "broadcast emoji is catalog-resolved too");
+  });
+
+  await t("emote spam is rate-limited per player", async () => {
+    await sleep(1600);
+    const before = emoteGuest.all("emote").length;
+    emoteHost.fire("send_emote", { id: "qr_wow" });   // lands
+    emoteHost.fire("send_emote", { id: "qr_oops" });  // inside cooldown → denied
+    emoteHost.fire("send_emote", { id: "em_wave" });  // still inside → denied
+    assert.strictEqual(emoteGuest.all("emote").length, before + 1, "only the first send got through");
+    assert.strictEqual((emoteHost.last("emote_denied") || {}).reason, "cooldown");
+    // a DIFFERENT player is not throttled by the host's cooldown
+    emoteGuest.fire("send_emote", { id: "qr_haha" });
+    assert.strictEqual(emoteGuest.all("emote").length, before + 2, "per-player, not per-room");
+  });
+
+  await t("a locked shop emote is refused; a free default works with zero purchases", async () => {
+    await sleep(1600);
+    const before = emoteGuest.all("emote").length;
+    emoteHost.fire("send_emote", { id: "em_crown" }); // legendary, price 400, unowned
+    assert.strictEqual(emoteGuest.all("emote").length, before, "locked emote never broadcast");
+    assert.strictEqual((emoteHost.last("emote_denied") || {}).reason, "locked");
+    await sleep(1600);
+    emoteHost.fire("send_emote", { id: "em_wave" }); // free default
+    const got = emoteGuest.last("emote");
+    assert.ok(got && got.kind === "emote" && got.id === "em_wave", "free default emote broadcast");
+    assert.ok(/anims\/emotes\/wave\.css$/.test(got.anim), "broadcast carries the animation path");
+  });
+
+  await t("buying a shop emote unlocks it for use", async () => {
+    // fresh pid + browser backup = capped coin restore (the legit recovery path)
+    const buyer = fakeSocket("sock-em-buyer");
+    buyer.fire("profile_hello", { pid: "testpid_em_buyer1", name: "Buyer", avatar: "🧙",
+      backup: { coins: 5000, owned: {}, equipped: {} } });
+    await sleep(1600);
+    buyer.fire("create_room", { name: "Buyer", avatar: "🧙", pid: "testpid_em_buyer1" });
+    buyer.fire("shop_buy", { itemId: "em_confetti" });
+    const res = buyer.last("shop_result");
+    assert.ok(res && res.ok, "purchase succeeded: " + JSON.stringify(res));
+    assert.ok(res.profile.owned.emotes.includes("em_confetti"), "emote recorded as owned");
+    buyer.fire("send_emote", { id: "em_confetti" });
+    const got = buyer.last("emote");
+    assert.ok(got && got.id === "em_confetti", "owned shop emote now broadcasts");
+    // free defaults can't be "bought"
+    buyer.fire("shop_buy", { itemId: "em_wave" });
+    await sleep(400);
+    buyer.fire("shop_buy", { itemId: "em_wave" });
+    assert.ok(/already own/i.test((buyer.last("shop_result") || {}).error || ""), "free default is already everyone's");
+    buyer.fire("leave_room");
+  });
+
+  await t("emotes never touch game state: turn, hearts, round, holder all unchanged", async () => {
+    await sleep(1600);
+    emoteHost.fire("start_game"); // 2 humans → real game
+    await sleep(1400);            // startTurn fires at ~900ms
+    const turnBefore = lastBroadcast("turn_start");
+    assert.ok(turnBefore, "game reached a live turn");
+    const roomBefore = lastBroadcast("room_update");
+    const updatesBefore = broadcasts.filter(b => b.ev === "room_update").length;
+    const boomsBefore = broadcasts.filter(b => b.ev === "boom").length;
+    emoteGuest.fire("send_emote", { id: "qr_closeone" }); // react mid-turn
+    await sleep(250);
+    assert.ok(emoteHost.last("emote"), "the reaction itself arrived");
+    const turnAfter = lastBroadcast("turn_start");
+    const roomAfter = lastBroadcast("room_update");
+    assert.strictEqual(turnAfter, turnBefore, "no new turn started");
+    assert.strictEqual(broadcasts.filter(b => b.ev === "room_update").length, updatesBefore, "no room_update emitted by the emote");
+    assert.strictEqual(broadcasts.filter(b => b.ev === "boom").length, boomsBefore, "no boom triggered");
+    assert.deepStrictEqual(
+      roomAfter.players.map(p => ({ h: p.hearts, a: p.alive })),
+      roomBefore.players.map(p => ({ h: p.hearts, a: p.alive })),
+      "hearts and alive flags untouched");
+    assert.strictEqual(roomAfter.round, roomBefore.round, "round untouched");
+    emoteHost.fire("leave_room"); emoteGuest.fire("leave_room");
+  });
+
   /* ================= persistent memory fields ================= */
   console.log("\n— persistent memory —");
   await t("profiles gain survivals / eliminations / lastPlayed, preserving old data", async () => {

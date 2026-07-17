@@ -1,0 +1,322 @@
+"use strict";
+/* =====================================================================
+   FXE — SpellBomb's motion & atmosphere layer.
+   Powered by GSAP (tweens), Lenis (smooth scroll) and Vanta/three (living
+   fog backdrop), plus vanilla ports of react-bits effects (ClickSpark,
+   Magnet, CountUp, ShinyText/StarBorder live in CSS).
+
+   Everything here is a progressive enhancement: every entry point is
+   guarded, so if a library is missing, WebGL is unavailable, or the
+   player prefers reduced motion, the game plays exactly as before.
+   ===================================================================== */
+window.FXE = (() => {
+  const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const FINE_POINTER = window.matchMedia && matchMedia("(hover:hover) and (pointer:fine)").matches;
+  const G = window.gsap || null;
+  const on = fn => (...a) => { try { return fn(...a); } catch (e) { /* FX must never break the game */ } };
+
+  /* ---------------- living fog backdrop (Vanta + three, lazy-loaded) ----------------
+     three.js is ~600KB, so it is NOT loaded up front — the game boots instantly and
+     the fog fades in a moment later. localStorage "spellbomb_fancy_bg" turns it off. */
+  const BG_KEY = "spellbomb_fancy_bg";
+  let bgWanted = localStorage.getItem(BG_KEY) !== "off" && !REDUCED;
+  let vanta = null, vantaLoading = false, pendingMood = "home";
+
+  /* per-screen fog moods — same palette family as the CSS vars, just alive */
+  const MOODS = {
+    home:  { highlightColor: 0x7c5cff, midtoneColor: 0xff4d6d, lowlightColor: 0x2a1b4d, speed: 1.5, zoom: 0.8 },
+    lobby: { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x2a1b4d, speed: 1.9, zoom: 0.9 },
+    game:  { highlightColor: 0x53387a, midtoneColor: 0xb03055, lowlightColor: 0x1c1330, speed: 1.0, zoom: 1.1 },
+    over:  { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x3a2b10, speed: 2.2, zoom: 0.8 },
+    daily: { highlightColor: 0x3ddc97, midtoneColor: 0x4cc9f0, lowlightColor: 0x16303a, speed: 1.1, zoom: 0.9 },
+    page:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x241a3e, speed: 0.9, zoom: 0.9 }
+  };
+  const moodFor = n => MOODS[n] || MOODS.page;
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = res; s.onerror = rej;
+      document.head.appendChild(s);
+    });
+  }
+  async function bootVanta() {
+    if (vanta || vantaLoading || !bgWanted) return;
+    const el = document.getElementById("fxBackdrop");
+    if (!el) return;
+    vantaLoading = true;
+    try {
+      if (!window.THREE) await loadScript("/vendor/three.min.js");
+      if (!window.VANTA || !VANTA.FOG) await loadScript("/vendor/vanta.fog.min.js");
+      vanta = VANTA.FOG({
+        el,
+        THREE: window.THREE,
+        mouseControls: false, touchControls: false, gyroControls: false,
+        minHeight: 200, minWidth: 200,
+        scale: 1, scaleMobile: 3,          // quarter-ish res on phones = cheap
+        baseColor: 0x120d1d, blurFactor: 0.55,
+        ...moodFor(pendingMood)
+      });
+      el.classList.add("live");           // CSS fades the canvas in
+    } catch (e) { vanta = null; }         // no WebGL / file missing → plain gradient stays
+    vantaLoading = false;
+  }
+  let moodNow = "home";
+  function setMood(name) {
+    pendingMood = name;
+    if (!vanta || name === moodNow) return;
+    moodNow = name;
+    try { vanta.setOptions(moodFor(name)); } catch (e) {}
+  }
+  /* fuse heat: as the bomb gets angrier the fog reddens & churns. Throttled hard. */
+  let lastHeat = -1, lastHeatAt = 0;
+  function danger(frac) {
+    if (!vanta || moodNow !== "game") return;
+    const now = performance.now();
+    if (now - lastHeatAt < 300 || Math.abs(frac - lastHeat) < 0.08) return;
+    lastHeat = frac; lastHeatAt = now;
+    const mix = (a, b, k) => {
+      const A = [(a >> 16) & 255, (a >> 8) & 255, a & 255], B = [(b >> 16) & 255, (b >> 8) & 255, b & 255];
+      return (Math.round(A[0] + (B[0] - A[0]) * k) << 16) | (Math.round(A[1] + (B[1] - A[1]) * k) << 8) | Math.round(A[2] + (B[2] - A[2]) * k);
+    };
+    try {
+      vanta.setOptions({
+        midtoneColor: mix(0xb03055, 0xff2244, frac),
+        highlightColor: mix(0x53387a, 0xff7b54, frac * 0.8),
+        speed: 1 + frac * 2.4
+      });
+    } catch (e) {}
+  }
+  function setBackdrop(onOff) {
+    bgWanted = !!onOff && !REDUCED;
+    localStorage.setItem(BG_KEY, onOff ? "on" : "off");
+    const el = document.getElementById("fxBackdrop");
+    if (!bgWanted && vanta) { try { vanta.destroy(); } catch (e) {} vanta = null; if (el) el.classList.remove("live"); }
+    if (bgWanted && !vanta) bootVanta();
+  }
+
+  /* ---------------- Lenis smooth scroll (desktop wheel only) ---------------- */
+  let lenis = null;
+  function bootLenis() {
+    if (REDUCED || !window.Lenis || !G || lenis) return;
+    try {
+      lenis = new Lenis({ duration: 1.0, smoothWheel: true, syncTouch: false });
+      G.ticker.add(t => lenis.raf(t * 1000));
+      G.ticker.lagSmoothing(0);
+    } catch (e) { lenis = null; }
+  }
+
+  /* ---------------- screen transitions ---------------- */
+  function screenChange(name) {
+    setMood(["home", "lobby", "game", "over", "daily"].includes(name) ? name : "page");
+    if (lenis) lenis.scrollTo(0, { immediate: true });
+    else scrollTo(0, 0);
+    if (!G || REDUCED) return;
+    const sec = document.getElementById("screen-" + name);
+    if (!sec) return;
+    if (name === "game") {
+      // arena math measures live rects — transform-free fade only, never move it
+      G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
+      return;
+    }
+    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-balance, :scope > .shop-grid, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .share-box, :scope > .lobby-rules, :scope > .lobby-grid > .card, :scope > .start-bar");
+    const targets = kids.length ? kids : [sec];
+    G.killTweensOf(targets);
+    G.fromTo(targets,
+      { opacity: 0, y: 16 },
+      { opacity: 1, y: 0, duration: 0.42, ease: "power3.out", stagger: 0.045, overwrite: "auto", clearProps: "opacity,transform" });
+    if (name === "over") setTimeout(() => { confetti(); standingsReveal(); }, 60);
+  }
+
+  /* ---------------- flying bomb pass (GSAP arc between player cards) ---------------- */
+  function bombPass(fromEl, toEl) {
+    if (!G || REDUCED || !fromEl || !toEl || fromEl === toEl) return;
+    const fr = fromEl.getBoundingClientRect(), tr = toEl.getBoundingClientRect();
+    const x0 = fr.left + fr.width / 2, y0 = fr.top + fr.height / 2;
+    const x1 = tr.left + tr.width / 2, y1 = tr.top + tr.height / 2;
+    const b = document.createElement("div");
+    b.className = "fly-bomb"; b.textContent = "💣";
+    b.style.left = "0px"; b.style.top = "0px";
+    sparkLayer().appendChild(b);
+    // quadratic bezier with the control point lifted above the midpoint = a lob
+    const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - Math.max(60, Math.hypot(x1 - x0, y1 - y0) * 0.3);
+    const p = { t: 0 };
+    G.timeline({ onComplete: () => { sparkBurst(x1, y1, 6, "#ffd166"); b.remove(); } })
+      .to(p, {
+        t: 1, duration: 0.5, ease: "power1.inOut",
+        onUpdate: () => {
+          const k = p.t, ik = 1 - k;
+          const x = ik * ik * x0 + 2 * ik * k * mx + k * k * x1;
+          const y = ik * ik * y0 + 2 * ik * k * my + k * k * y1;
+          G.set(b, { x, y, rotation: k * 340, scale: 1 + Math.sin(k * Math.PI) * 0.5 });
+        }
+      });
+  }
+
+  /* ---------------- explosion: shockwave ring + ember shower ---------------- */
+  function explosion(originEl) {
+    const o = originEl || document.getElementById("bombWrap");
+    if (!G || REDUCED || !o) return;
+    const r = o.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const ring = document.createElement("div");
+    ring.className = "shockwave";
+    G.set(ring, { x: cx, y: cy });
+    sparkLayer().appendChild(ring);
+    G.fromTo(ring, { scale: 0.2, opacity: 0.95 }, { scale: 9, opacity: 0, duration: 0.7, ease: "expo.out", onComplete: () => ring.remove() });
+    for (let i = 0; i < 16; i++) {
+      const e = document.createElement("div");
+      e.className = "ember";
+      e.style.background = ["#ffb703", "#ff4d6d", "#ff7b54", "#ffd166"][i % 4];
+      G.set(e, { x: cx, y: cy });
+      sparkLayer().appendChild(e);
+      const a = Math.random() * Math.PI * 2, v = 90 + Math.random() * 190;
+      G.to(e, { x: cx + Math.cos(a) * v, duration: 0.8, ease: "power2.out" });
+      G.to(e, { y: cy + Math.sin(a) * v * 0.6 + 130, duration: 0.8, ease: "power1.in", opacity: 0, scale: 0.3, onComplete: () => e.remove() });
+    }
+    if (vanta && moodNow === "game") {   // one hot flash through the fog
+      try {
+        vanta.setOptions({ midtoneColor: 0xffe08a, speed: 4 });
+        setTimeout(() => { lastHeat = -1; try { vanta.setOptions(moodFor("game")); } catch (e) {} }, 550);
+      } catch (e) {}
+    }
+  }
+
+  /* ---------------- react-bits ports ---------------- */
+  /* ClickSpark: tiny rays from every tap/click — cheap, satisfying, universal */
+  let sparkEl = null;
+  function sparkLayer() {
+    if (!sparkEl) { sparkEl = document.createElement("div"); sparkEl.className = "spark-layer"; document.body.appendChild(sparkEl); }
+    return sparkEl;
+  }
+  function sparkBurst(x, y, n = 8, color = "#ffd166") {
+    if (!G || REDUCED) return;
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement("div");
+      s.className = "spark";
+      s.style.background = color;
+      G.set(s, { x, y, rotation: (360 / n) * i + Math.random() * 20 });
+      sparkLayer().appendChild(s);
+      G.to(s, {
+        x: x + Math.cos(((360 / n) * i) * Math.PI / 180) * (18 + Math.random() * 22),
+        y: y + Math.sin(((360 / n) * i) * Math.PI / 180) * (18 + Math.random() * 22),
+        scaleX: 0.1, opacity: 0, duration: 0.45, ease: "power2.out", onComplete: () => s.remove()
+      });
+    }
+  }
+  function bootClickSpark() {
+    if (!G || REDUCED) return;
+    document.addEventListener("pointerdown", e => {
+      if (!e.isTrusted) return;
+      const b = e.target.closest("button, .btn, .nav-item, .shop-item");
+      if (b) sparkBurst(e.clientX, e.clientY, 7);
+    }, { passive: true });
+  }
+
+  /* Magnet: primary CTAs lean toward the cursor (desktop only, ±5px — subtle) */
+  function bootMagnet() {
+    if (!G || REDUCED || !FINE_POINTER) return;
+    document.addEventListener("pointermove", e => {
+      const b = e.target.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn");
+      document.querySelectorAll(".magnet-on").forEach(el => {
+        if (el !== b) { el.classList.remove("magnet-on"); G.to(el, { x: 0, y: 0, duration: 0.45, ease: "elastic.out(1,0.4)" }); }
+      });
+      if (!b || b.disabled) return;
+      b.classList.add("magnet-on");
+      const r = b.getBoundingClientRect();
+      G.to(b, {
+        x: (e.clientX - (r.left + r.width / 2)) * 0.12,
+        y: (e.clientY - (r.top + r.height / 2)) * 0.18,
+        duration: 0.3, ease: "power2.out"
+      });
+    }, { passive: true });
+  }
+
+  /* CountUp: number pills roll to their new value instead of snapping */
+  function countTo(el, from, to, ms = 700) {
+    if (!el) return;
+    if (!G || REDUCED || from === to) { el.textContent = String(to); return; }
+    const o = { v: from };
+    G.killTweensOf(o);
+    G.to(o, { v: to, duration: ms / 1000, ease: "power2.out", onUpdate: () => { el.textContent = String(Math.round(o.v)); } });
+  }
+
+  /* elastic pill/badge pop — replaces the plain CSS bump when GSAP is around */
+  function pulse(el, scale = 1.22) {
+    if (!el) return;
+    if (!G || REDUCED) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); return; }
+    G.fromTo(el, { scale: 1 }, { scale, duration: 0.14, ease: "power2.out", yoyo: true, repeat: 1, clearProps: "scale" });
+  }
+
+  /* confetti rain for the victory screen */
+  function confetti(n = 44) {
+    if (!G || REDUCED) return;
+    const colors = ["#ffb703", "#ff4d6d", "#3ddc97", "#7c5cff", "#4cc9f0", "#ffd166"];
+    const w = innerWidth;
+    for (let i = 0; i < n; i++) {
+      const c = document.createElement("div");
+      c.className = "confetto";
+      c.style.background = colors[i % colors.length];
+      const x = Math.random() * w;
+      G.set(c, { x, y: -20 - Math.random() * 80, rotation: Math.random() * 360, scale: 0.7 + Math.random() * 0.8 });
+      sparkLayer().appendChild(c);
+      G.to(c, {
+        y: innerHeight + 40, x: x + (Math.random() * 160 - 80),
+        rotation: "+=" + (Math.random() * 540 - 270),
+        duration: 1.7 + Math.random() * 1.4, delay: Math.random() * 0.7,
+        ease: "power1.in", onComplete: () => c.remove()
+      });
+    }
+  }
+  function standingsReveal() {
+    if (!G || REDUCED) return;
+    const rows = document.querySelectorAll("#standings .row");
+    if (rows.length) G.fromTo(rows, { opacity: 0, x: -26 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out", stagger: 0.09, clearProps: "opacity,transform" });
+  }
+
+  /* stagger-pop for freshly rendered grids (shop cards, lobby list, leaderboard) */
+  function gridReveal(sel, y = 12) {
+    if (!G || REDUCED) return;
+    const els = document.querySelectorAll(sel);
+    if (!els.length) return;
+    G.fromTo(els, { opacity: 0, y, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: "back.out(1.4)", stagger: { each: 0.035, from: "start" }, clearProps: "opacity,transform" });
+  }
+
+  /* correct-word celebration: sparks off the bomb, sized by streak */
+  function correct(streak = 1) {
+    if (!G || REDUCED) return;
+    const b = document.getElementById("bombWrap");
+    if (!b) return;
+    const r = b.getBoundingClientRect();
+    sparkBurst(r.left + r.width / 2, r.top + r.height / 2, Math.min(6 + streak * 2, 16), streak >= 3 ? "#ff4d6d" : "#3ddc97");
+  }
+
+  /* ---------------- boot ---------------- */
+  function init() {
+    bootLenis();
+    bootClickSpark();
+    bootMagnet();
+    // fog waits until the browser is idle so game boot stays instant
+    if (bgWanted) {
+      if ("requestIdleCallback" in window) requestIdleCallback(() => bootVanta(), { timeout: 2500 });
+      else setTimeout(bootVanta, 900);
+    }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+
+  return {
+    screenChange: on(screenChange),
+    bombPass: on(bombPass),
+    explosion: on(explosion),
+    correct: on(correct),
+    danger: on(danger),
+    countTo: on(countTo),
+    pulse: on(pulse),
+    confetti: on(confetti),
+    gridReveal: on(gridReveal),
+    sparkBurst: on(sparkBurst),
+    setBackdrop: on(setBackdrop),
+    backdropOn: () => bgWanted
+  };
+})();

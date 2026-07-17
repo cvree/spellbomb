@@ -24,6 +24,7 @@ function showScreen(name){
   if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
   CURRENT_SCREEN=name;
   onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
+  if(window.FXE) FXE.screenChange(name); // GSAP entrance + backdrop mood shift
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
@@ -203,6 +204,7 @@ function comboPop(n){ const d=document.createElement("div"); d.className="combo-
 let currentHolderId=null, lastHolderId=null, currentTurnName="", lastFuseFrac=0, turnTimerActive=false;
 function setTimerFill(ratio){
   const clamped=Math.max(0,Math.min(1,ratio));
+  if(window.FXE) FXE.danger(1-clamped); // fog heats up as the fuse burns (throttled inside)
   const fill=$("timeFill");
   if(fill){
     fill.style.width=(clamped*100).toFixed(1)+"%";
@@ -358,6 +360,7 @@ function animateBombPass(newHolderId){
   currentHolderId=newHolderId;
   requestAnimationFrame(()=>{
     arrangeArena(ROOM);
+    if(window.FXE && lastHolderId && lastHolderId!==newHolderId) FXE.bombPass($("pc-"+lastHolderId), $("pc-"+newHolderId));
     if(lastHolderId && lastHolderId!==newHolderId) pulseClass($("pc-"+lastHolderId),"pass-out",500);
     pulseClass($("pc-"+newHolderId),"pass-in",760);
     pulseClass($("bombWrap"),"pass-pop",650);
@@ -390,6 +393,7 @@ function explosionFx(playerId){
   setFuseGauge(1,{boom:true});
 
   const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
+  if(window.FXE) FXE.explosion($("bombWrap"));
   pulseClass($("bombWrap"),"explode-pop",720);
   showArenaLabel("BOOM!","boom",1500);
   if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
@@ -579,6 +583,9 @@ socket.on("room_update", state=>{
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
       ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
       ${IS_HOST && p.id!==ME ? `<button type="button" class="kick-x" data-kick="${p.id}" title="Remove ${escapeHtml(p.name)} from the room" aria-label="Remove ${escapeHtml(p.name)} from the room">✕</button>`:""}</div>`).join("");
+  // pop the list only when someone actually joined/left — not on every state tick
+  if(window.FXE && window._lobbyN!==state.players.length && CURRENT_SCREEN==="lobby") FXE.gridReveal("#lobbyList .lobby-item", 8);
+  window._lobbyN=state.players.length;
   applyHolderCosmetics(state);
   updateReturnChip();
   updateMusic();
@@ -911,6 +918,7 @@ socket.on("explosion_reveal", data=>showClipCard(data));
 let myStreak=0;
 socket.on("sfx", ({name,streak})=>{
   if(name==="correct"){ AudioFX.correct(streak||1); burstFX(8+Math.min((streak||1)*2,12));
+    if(window.FXE) FXE.correct(streak||1);
     if(lastFuseFrac>.9) AudioFX.play("pass_clutch",{vol:.35,when:.15});
     else if(lastFuseFrac>.75) AudioFX.play("pass_near_miss",{vol:.28,when:.12});
     if((streak||1)>=3) comboPop(streak); }
@@ -1094,11 +1102,12 @@ function renderHeader(){
   if(!PROFILE) return;
   const c=$("headerCoinsVal"), l=$("headerLpVal");
   const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
-  c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp);
+  if(window.FXE){ FXE.countTo(c,prevC,PROFILE.coins); FXE.countTo(l,prevL,PROFILE.lp); }
+  else { c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp); }
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
 }
-function bumpPill(el){ el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+function bumpPill(el){ if(window.FXE){ FXE.pulse(el); return; } el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
 /* global leaderboard rank pill — refreshed when profile data changes, throttled */
 function requestRank(){
   const now=Date.now();
@@ -1358,6 +1367,7 @@ function renderShop(){
     if(it.type==="emote" && emoteEquipped) { /* mark card equipped-styled without blocking clicks */ }
     return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${it.type==="emote"&&emoteEquipped?"em-in-loadout":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
   }).join("") || '<div class="empty-note">Nothing here yet.</div>';
+  if(window.FXE) FXE.gridReveal("#shopGrid .shop-item");
   const deselectAll=()=>$("shopGrid").querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
   $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
     const it=findShopItem(card.dataset.id);
@@ -1617,6 +1627,7 @@ socket.on("leaderboard_data", ({rows,myRank})=>{
       <span class="lb-wins">${r.wins}W</span>
       <span class="lb-lp">⭐ ${r.lp}</span>
     </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
+  if(window.FXE) FXE.gridReveal("#lbList .lb-row", 8);
 });
 socket.on("daily_leaderboard_data", ({rows,myRank,total})=>{
   if(lbTab!=="daily") return;
@@ -1630,6 +1641,7 @@ socket.on("daily_leaderboard_data", ({rows,myRank,total})=>{
       <span class="lb-wins">${r.correct}/${total||7}</span>
       <span class="lb-lp" title="Solve time (tie-breaker)">⚡ ${fmtSolveTime(r.ms)}</span>
     </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} today — keep at it!</div>`:"");
+  if(window.FXE) FXE.gridReveal("#lbList .lb-row", 8);
 });
 
 /* ---- daily challenge (untimed, accuracy-focused, resumable) ---- */
@@ -1951,6 +1963,10 @@ function loadWords(){
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
   mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
+  segInit("setFancyBg", (window.FXE&&FXE.backdropOn())?"on":"off", v=>{
+    AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5});
+    if(window.FXE) FXE.setBackdrop(v==="on");
+  });
 })();
 
 /* ================= MOBILE RUNTIME ================= */

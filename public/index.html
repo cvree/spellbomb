@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
+<div class="fx-backdrop" id="fxBackdrop" aria-hidden="true"></div>
 <header class="app-header">
   <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false">☰</button>
   <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
@@ -201,7 +202,7 @@
   </div>
   <div class="feed-shell compact" id="feedShell">
     <button class="feed-toggle" id="feedToggle" type="button" aria-expanded="false"><span>Latest moments</span><b id="feedCount">0</b></button>
-    <div class="feed" id="feed" aria-live="polite"></div>
+    <div class="feed" id="feed" aria-live="polite" data-lenis-prevent></div>
   </div>
 </section>
 
@@ -332,6 +333,7 @@
     <div class="setting"><label>Music volume</label><input id="setMusicVol" type="range" min="0" max="0.55" step="0.02" style="width:140px;accent-color:#7c5cff"></div>
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <div class="setting"><label>Living background</label><div class="seg" id="setFancyBg"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
   </div>
 </section>
 
@@ -346,6 +348,9 @@
 </section>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="/vendor/gsap.min.js"></script>
+<script src="/vendor/lenis.min.js"></script>
+<script src="/js/fx.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

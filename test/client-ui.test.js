@@ -40,18 +40,24 @@ function click(win, el) { el.dispatchEvent(new win.MouseEvent("click", { bubbles
 
 // The exact wiring from public/js/game.js's renderShop(), extracted so this
 // test exercises the real interaction pattern without booting the whole app.
-function wireCardTheWayGameJsDoes(win, card, buy, eqb, { onBuy, onEquip, coinsEnough = true } = {}) {
+// V5.5 click model:
+//  - direct click on Buy/Equip acts immediately (first tap)
+//  - click elsewhere on an un-armed card arms it
+//  - click ANYWHERE on an armed card confirms (buy unowned / equip owned)
+function wireCardTheWayGameJsDoes(win, card, buy, eqb, { onBuy, onEquip, owned = false, isEmote = false, coinsEnough = true } = {}) {
   const deselectAll = () => {};
+  const doBuy = () => { if (coinsEnough) onBuy && onBuy(); };
+  const doEquip = () => { onEquip && onEquip(); };
   card.addEventListener("click", e => {
     if (card.classList.contains("equipped")) return;
-    if (e.target.closest("[data-buy],[data-equip]")) return; // FIX: let the button's own click run
-    if (!card.classList.contains("selected")) { deselectAll(); card.classList.add("selected"); }
+    if (e.target.closest("[data-buy],[data-equip]")) return; // let the button's own click run
+    if (!card.classList.contains("selected")) { deselectAll(); card.classList.add("selected"); return; }
+    // already armed → this click confirms
+    if (owned) { if (isEmote) return; doEquip(); return; }
+    doBuy();
   }, true);
-  if (buy) buy.addEventListener("click", () => {
-    if (!coinsEnough) return;
-    onBuy && onBuy();
-  });
-  if (eqb) eqb.addEventListener("click", onEquip || (() => {}));
+  if (buy) buy.addEventListener("click", doBuy);
+  if (eqb) eqb.addEventListener("click", doEquip);
 }
 
 console.log("\n— client UI: shop BUY button (regression for the real reported bug) —");
@@ -74,6 +80,47 @@ t("clicking elsewhere on the card (not the button) only arms it — never purcha
   click(dom.window, preview);
   assert.strictEqual(boughtCount, 0, "no purchase from an incidental tap elsewhere on the card");
   assert.ok(card.classList.contains("selected"), "the card still gets its visual highlight");
+});
+
+t("V5.5: a SECOND click anywhere on the armed card (open space, not the button) confirms the purchase", () => {
+  // This was the second reported bug: after arming, tapping the card's open
+  // space did nothing — the confirm only registered on a pixel-perfect
+  // button hit. Now any tap on an armed card confirms.
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card, buy } = makeShopCard(dom);
+  let boughtCount = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++ });
+  const preview = card.querySelector(".si-preview");
+  click(dom.window, preview); // 1st: arms
+  assert.strictEqual(boughtCount, 0);
+  click(dom.window, preview); // 2nd: open space on the armed card → confirm
+  assert.strictEqual(boughtCount, 1, "armed card + tap anywhere = purchase");
+});
+
+t("V5.5: second click on an armed OWNED non-emote equips; on an owned emote it does not emit anything", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card } = makeShopCard(dom, { owned: true });
+  let equips = 0, buys = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, null, null, { owned: true, onEquip: () => equips++, onBuy: () => buys++ });
+  click(dom.window, card); // arm
+  click(dom.window, card); // confirm → equip
+  assert.strictEqual(equips, 1, "owned non-emote equips on the confirming tap");
+  const dom2 = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card: card2 } = makeShopCard(dom2, { owned: true });
+  let equips2 = 0, buys2 = 0;
+  wireCardTheWayGameJsDoes(dom2.window, card2, null, null, { owned: true, isEmote: true, onEquip: () => equips2++, onBuy: () => buys2++ });
+  click(dom2.window, card2); click(dom2.window, card2);
+  assert.strictEqual(equips2 + buys2, 0, "owned emotes never emit equip or buy — nothing to equip");
+});
+
+t("V5.5: locked emote styling is a dimmed real icon, never a blacked-out silhouette", () => {
+  // Regression pin for the "black silhouettes look broken / like a different
+  // system" report: the locked style must not zero out brightness.
+  const css = require("fs").readFileSync(__dirname + "/../public/css/style.css", "utf8");
+  const lockedRule = css.split("\n").find(l => l.includes(".em-locked .em-icon"));
+  assert.ok(lockedRule, "locked emote rule exists");
+  assert.ok(!/brightness\(\s*0\s*\)/.test(lockedRule), "no brightness(0) blackout");
+  assert.ok(/grayscale/.test(lockedRule), "dimmed via grayscale so the emoji stays recognizable");
 });
 
 t("a click that lands on the button's inner label span still counts as a button click", () => {

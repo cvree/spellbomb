@@ -1358,28 +1358,34 @@ function renderShop(){
     const it=findShopItem(card.dataset.id);
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
     const doEquip=()=>{ AudioFX.ensure(); equipSound(it.type); socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key}); };
-    // A tap DIRECTLY on the Buy/Equip button always acts immediately — one
-    // click, no arming step, no possibility of the click being swallowed.
-    // Tapping elsewhere on the card just highlights it (arms a glow/sound)
-    // as a lightweight "look at this one" cue; it is NOT required to buy or
-    // equip. (Previously the arming click ran in the CAPTURE phase and
-    // called stopPropagation() unconditionally, which meant a tap that
-    // landed on the button itself could never reach the button's own click
-    // handler on that first tap — the button just glowed and did nothing.
-    // That was the real bug: Buy silently required two taps to register.)
+    const doBuy=()=>{
+      AudioFX.ensure();
+      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
+      socket.emit("shop_buy",{itemId:it.id});
+    };
+    // Click model (V5.5):
+    //  - a tap DIRECTLY on Buy/Equip always acts immediately, first tap
+    //  - a tap elsewhere on an un-armed card arms it (glow + sound)
+    //  - a tap ANYWHERE on an already-armed card CONFIRMS — buys if unowned,
+    //    equips if owned (emotes have nothing to equip, so they just pop).
+    //    Previously this second tap did nothing unless it hit the button
+    //    exactly, which read as "clicking does nothing."
     card.addEventListener("click",e=>{
       if(card.classList.contains("equipped")) return;
       if(e.target.closest("[data-buy],[data-equip]")) return; // let the button's own handler run on THIS click
       if(!card.classList.contains("selected")){
         AudioFX.ensure(); AudioFX.play("ui_click",{vol:.2});
         deselectAll(); card.classList.add("selected");
+        return;
       }
-    }, true); // capture: still runs first, but now only ever arms — never blocks the button
-    if(buy) buy.addEventListener("click",()=>{
-      AudioFX.ensure();
-      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
-      socket.emit("shop_buy",{itemId:it.id});
-    });
+      // already armed → this click is the confirmation
+      if(ownsItem(it)){
+        if(it.type==="emote"){ const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } return; }
+        doEquip(); return;
+      }
+      doBuy();
+    }, true); // capture: still runs first, but never blocks the buttons
+    if(buy) buy.addEventListener("click",doBuy);
     if(eqb) eqb.addEventListener("click",doEquip);
     // Double-click ANY item: owned → equip instantly, unowned → buy instantly.
     if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
@@ -1427,6 +1433,11 @@ document.addEventListener("click",e=>{
       // card tilt: rotate toward the cursor, capped small so text stays readable
       card.style.setProperty("--rx", ((ny-.5)*-9).toFixed(2)+"deg");
       card.style.setProperty("--ry", ((nx-.5)*11).toFixed(2)+"deg");
+      // per-item PARALLAX: layers inside the card shift at different rates
+      // (preview most, name less, rarity badge opposite) — see the --lx/--ly
+      // multipliers in style.css. Cheap: two custom props, transform-only.
+      card.style.setProperty("--lx", (nx-.5).toFixed(3));
+      card.style.setProperty("--ly", (ny-.5).toFixed(3));
       // mouse-reactive light spot
       card.style.setProperty("--mx", (nx*100).toFixed(1)+"%");
       card.style.setProperty("--my", (ny*100).toFixed(1)+"%");
@@ -1448,10 +1459,41 @@ document.addEventListener("click",e=>{
       px.style.setProperty("--px", gx.toFixed(3)); px.style.setProperty("--py", gy.toFixed(3));
     }
   };
-  const resetCard=c=>{ if(!c) return; c.classList.remove("lit"); c.style.removeProperty("--rx"); c.style.removeProperty("--ry");
+  const resetCard=c=>{ if(!c) return; c.classList.remove("lit"); c.style.removeProperty("--rx"); c.style.removeProperty("--ry"); c.style.removeProperty("--lx"); c.style.removeProperty("--ly");
     const b=c.querySelector(".si-action"); if(b) b.style.transform=""; };
   scr.addEventListener("pointermove",e=>{ lastEv=e; if(!raf) raf=requestAnimationFrame(apply); },{passive:true});
   grid.addEventListener("pointerleave",()=>{ resetCard(lastCard); lastCard=null; },{passive:true});
+})();
+
+/* ---- shop scroll parallax (touch / coarse pointers) ----
+   Mobile-first companion to the cursor juice above: as the shop scrolls,
+   each visible card's inner layers drift vertically based on how far the
+   card is from the viewport center (--ly only; --lx stays 0). Same CSS
+   multipliers as desktop, transform-only, rAF-throttled, and off entirely
+   for prefers-reduced-motion. */
+(function initShopScrollParallax(){
+  const reduced = window.matchMedia && matchMedia("(prefers-reduced-motion:reduce)").matches;
+  const coarse = window.matchMedia && matchMedia("(pointer:coarse)").matches;
+  if(reduced || !coarse) return; // fine pointers already get the richer cursor version
+  const grid=$("shopGrid"); if(!grid) return;
+  let raf=0;
+  const apply=()=>{
+    raf=0;
+    const vh=window.innerHeight||1;
+    grid.querySelectorAll(".shop-item").forEach(card=>{
+      const r=card.getBoundingClientRect();
+      if(r.bottom<0 || r.top>vh) return; // off-screen, skip
+      const centerOff=((r.top+r.height/2)/vh)-.5;        // -0.5 top … +0.5 bottom
+      card.style.setProperty("--ly", Math.max(-.5,Math.min(.5,centerOff*-.9)).toFixed(3));
+    });
+  };
+  const kick=()=>{ if(!raf) raf=requestAnimationFrame(apply); };
+  window.addEventListener("scroll",kick,{passive:true});
+  window.addEventListener("resize",kick,{passive:true});
+  document.addEventListener("visibilitychange",kick);
+  // re-run whenever the grid re-renders (buy, tab switch)
+  new MutationObserver(kick).observe(grid,{childList:true});
+  kick();
 })();
 socket.on("shop_result", res=>{
   if(res.ok){

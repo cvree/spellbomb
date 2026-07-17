@@ -1,3 +1,47 @@
+# SpellBomb V5.5 — shop clicks fully fixed, locked emotes de-silhouetted, per-item parallax
+
+To be clear on one report: emotes do NOT use a different purchase system —
+they go through the exact same shop_buy handler, owned-bucket storage, and
+coin balance as avatars/frames/bombs/arrows (pinned by the V5.2 integration
+suite). Two visual/interaction problems made them LOOK like a separate,
+broken system, and both are fixed here.
+
+## Locked emotes are no longer black silhouettes
+The V5.2 locked style used brightness(0) — a pure-black shape that read as
+a broken/placeholder asset from a different system. Locked emotes now show
+the real emoji, dimmed via grayscale + reduced brightness, with the 🔒 and
+rarity badge on top: clearly locked, clearly the same shop as everything
+else. A regression test now fails the build if brightness(0) ever returns
+to that rule.
+
+## The click model is now complete
+V5.4 fixed the direct-BUY tap; this closes the remaining hole ("clicking in
+the open space after clicking it the first time does nothing"):
+- a tap DIRECTLY on Buy/Equip acts immediately, first tap
+- a tap elsewhere on an un-armed card arms it (glow + sound)
+- a tap ANYWHERE on an already-armed card now CONFIRMS — buys if unowned,
+  equips if owned (owned emotes just replay their pop; nothing to equip)
+Every path to a purchase now works; the glow is feedback, never a gate.
+
+## Per-item parallax
+- Desktop (fine pointer): the existing tilt/light/magnetic juice now also
+  drives two custom props (--lx/--ly) per card, and the card's inner layers
+  shift at different rates — preview most, name less, rarity badge and lock
+  counter-drift — for genuine depth as the cursor moves across a card.
+- Mobile (coarse pointer): a new scroll-driven companion shifts the same
+  layers vertically based on each card's distance from viewport center, so
+  the shop has depth on phones too. rAF-throttled, transform-only,
+  re-hooks itself after every grid re-render via MutationObserver.
+- Both fully disabled under prefers-reduced-motion (with the rarity badge
+  keeping its centering transform).
+
+## Tests
+49 unit / 9 client-UI / 32 integration, all green. New client-UI pins:
+armed card + tap on open space = purchase; armed owned non-emote = equip;
+armed owned emote emits nothing; locked-emote CSS is dimmed-not-blacked.
+
+---
+
 # SpellBomb V5.4 — the real "Buy does nothing" bug, found and fixed
 
 A user reported: clicking Buy on an emote glows the card and plays a sound,

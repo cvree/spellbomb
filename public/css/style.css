@@ -1191,8 +1191,15 @@ body.kb-open .turn-zone{padding:9px}
 }
 .shop-item:hover{border-color:rgba(255,183,3,.5);box-shadow:0 10px 26px rgba(0,0,0,.35),0 0 18px rgba(124,92,255,.14);z-index:2}
 .shop-item:active{transform:perspective(700px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) scale(.965)}
-.shop-item .si-preview{transform:translateZ(26px);transition:transform .18s}
-.shop-item:hover .si-preview{transform:translateZ(34px) scale(1.12)}
+.shop-item .si-preview{
+  transform:translateZ(26px) translate(calc(var(--lx,0)*10px), calc(var(--ly,0)*8px));
+  transition:transform .18s;
+}
+.shop-item:hover .si-preview{transform:translateZ(34px) scale(1.12) translate(calc(var(--lx,0)*10px), calc(var(--ly,0)*8px))}
+/* deeper layers move less; the rarity badge counter-drifts for real depth */
+.shop-item .si-name{transform:translateZ(12px) translate(calc(var(--lx,0)*4px), calc(var(--ly,0)*3px));transition:transform .18s}
+.shop-item .em-rarity{transform:translateX(-50%) translate(calc(var(--lx,0)*-5px), calc(var(--ly,0)*-4px));transition:transform .18s}
+.shop-item .em-lock{transform:translate(calc(var(--lx,0)*-7px), calc(var(--ly,0)*-5px));transition:transform .18s}
 
 /* mouse-reactive light: a soft spot that follows the cursor across the card */
 .shop-item::after{
@@ -1230,7 +1237,8 @@ body.kb-open .turn-zone{padding:9px}
 .shop-item .equipped-tag{background:#1f3b2e;color:var(--good)}
 
 @media(prefers-reduced-motion:reduce){
-  .shop-item,.shop-item .si-preview,.shop-item .si-action{transition:none;transform:none !important}
+  .shop-item,.shop-item .si-preview,.shop-item .si-action,.shop-item .si-name,.shop-item .em-lock{transition:none;transform:none !important}
+  .shop-item .em-rarity{transition:none;transform:translateX(-50%) !important} /* keep its centering, drop only the drift */
   .shop-item.selected .si-buy,.shop-item.selected [data-equip]{animation:none}
   .shop-parallax{display:none}
 }
@@ -1323,7 +1331,7 @@ body.kb-open .turn-zone{padding:9px}
 .em-icon{font-size:1.9rem;line-height:1;transition:transform .15s}
 .shop-item:hover .em-icon{transform:scale(1.08)}
 .em-icon-pop{animation:emFxPop .4s cubic-bezier(.25,1.6,.4,1)}
-.em-locked .em-icon{filter:brightness(0) opacity(.55)} /* silhouette: shape only, no color, no motion */
+.em-locked .em-icon{filter:grayscale(1) brightness(.6);opacity:.8} /* dimmed + lock badge: clearly locked, clearly the same shop as everything else */
 .em-lock{position:absolute;right:6px;top:6px;font-size:.85rem;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))}
 .em-rarity{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);font-size:.5rem;letter-spacing:.09em;padding:2px 7px;border-radius:999px;font-weight:1000}
 .rar-common{background:rgba(61,220,151,.18);color:#3ddc97;border:1px solid rgba(61,220,151,.45)}

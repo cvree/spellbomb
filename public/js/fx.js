@@ -10,17 +10,27 @@
    player prefers reduced motion, the game plays exactly as before.
    ===================================================================== */
 window.FXE = (() => {
+  // Boot-time snapshot — fine for one-shot animation guards (screen transitions,
+  // confetti, sparks) that only ever get checked once per gesture. The living
+  // background is different: its whole failure mode is "the OS preference can
+  // change, or fail to apply, while the page is already open" — so anything
+  // gating IT re-reads matchMedia live via reducedMotionNow() instead of this.
   const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const FINE_POINTER = window.matchMedia && matchMedia("(hover:hover) and (pointer:fine)").matches;
   const G = window.gsap || null;
   const on = fn => (...a) => { try { return fn(...a); } catch (e) { /* FX must never break the game */ } };
+  function reducedMotionNow() { return !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); }
 
   /* ---------------- living fog backdrop (Vanta + three, lazy-loaded) ----------------
      three.js is ~600KB, so it is NOT loaded up front — the game boots instantly and
      the fog fades in a moment later. localStorage "spellbomb_fancy_bg" turns it off. */
   const BG_KEY = "spellbomb_fancy_bg";
-  let bgWanted = localStorage.getItem(BG_KEY) !== "off" && !REDUCED;
+  const savedBgPref = () => localStorage.getItem(BG_KEY) !== "off";
+  let bgWanted = savedBgPref() && !reducedMotionNow();
   let vanta = null, vantaLoading = false, pendingMood = "home";
+  let bgAttempted = false, lastBgError = null;
+  const statusListeners = [];
+  function notifyStatus() { const s = getStatus(); statusListeners.forEach(fn => { try { fn(s); } catch (e) {} }); }
 
   /* per-screen fog moods — same palette family as the CSS vars, just alive */
   const MOODS = {
@@ -46,6 +56,9 @@ window.FXE = (() => {
     const el = document.getElementById("fxBackdrop");
     if (!el) return;
     vantaLoading = true;
+    bgAttempted = true;
+    lastBgError = null;
+    notifyStatus();
     try {
       if (!window.THREE) await loadScript("/vendor/three.min.js");
       if (!window.THREE) throw new Error("/vendor/three.min.js loaded but window.THREE is missing");
@@ -65,10 +78,16 @@ window.FXE = (() => {
     } catch (error) {
       // game plays fine on the plain gradient — but say WHY, loudly, for deploy debugging
       console.warn("[SpellBomb FX] Living background failed:", error);
+      lastBgError = error;
       if (vanta) { try { vanta.destroy(); } catch (e) {} }
       vanta = null;
+      // Belt-and-suspenders: a half-constructed VANTA instance can leave a stray
+      // canvas behind even though we never flipped "live" — wipe it so a Retry
+      // can never end up stacking a second canvas on top of a dead one.
+      while (el.firstChild) el.removeChild(el.firstChild);
     } finally {
       vantaLoading = false;
+      notifyStatus();
     }
   }
   let moodNow = "home";
@@ -98,11 +117,68 @@ window.FXE = (() => {
     } catch (e) {}
   }
   function setBackdrop(onOff) {
-    bgWanted = !!onOff && !REDUCED;
     localStorage.setItem(BG_KEY, onOff ? "on" : "off");
+    bgWanted = !!onOff && !reducedMotionNow();
     const el = document.getElementById("fxBackdrop");
     if (!bgWanted && vanta) { try { vanta.destroy(); } catch (e) {} vanta = null; if (el) el.classList.remove("live"); }
     if (bgWanted && !vanta) bootVanta();
+    else notifyStatus();
+  }
+
+  /* ---------------- status API (for the Settings screen) ----------------
+     The toggle alone can't tell a player WHY the fog isn't there — "on" and
+     "paused by your OS's reduced-motion setting" look identical from the seg
+     control. This is the single source of truth the Settings screen reads
+     instead of guessing from the toggle value. */
+  function getStatus() {
+    const el = document.getElementById("fxBackdrop");
+    return {
+      saved: savedBgPref(),                 // the player's stored preference
+      reducedMotion: reducedMotionNow(),     // live OS/browser check, not a boot-time snapshot
+      wanted: bgWanted,                      // saved AND not reduced-motion
+      loading: vantaLoading,
+      attempted: bgAttempted,                // has bootVanta ever actually run?
+      live: !!vanta,
+      hasCanvas: !!(el && el.classList.contains("live") && el.querySelector("canvas")),
+      three: !!window.THREE,
+      vantaFog: !!(window.VANTA && window.VANTA.FOG),
+      error: lastBgError ? String((lastBgError && lastBgError.message) || lastBgError) : null
+    };
+  }
+  /* Retry: re-checks the saved preference and reduced motion fresh (never
+     trusts stale in-memory state), then re-runs the SAME init path bootVanta
+     always uses — no separate "retry" code path to drift out of sync, no
+     page reload, no duplicate canvas (bootVanta's own guard + the cleanup
+     above make a second call always safe). */
+  async function retryBackdrop() {
+    lastBgError = null;
+    bgWanted = savedBgPref() && !reducedMotionNow();
+    notifyStatus();
+    if (!bgWanted) return getStatus();       // still off, or still reduced-motion — nothing to retry
+    await bootVanta();
+    return getStatus();
+  }
+  function onStatusChange(fn) {
+    if (typeof fn !== "function") return () => {};
+    statusListeners.push(fn);
+    return () => { const i = statusListeners.indexOf(fn); if (i >= 0) statusListeners.splice(i, 1); };
+  }
+  // Live OS/browser toggle: if the player flips Reduce Motion on WHILE the fog is
+  // running, honor it immediately (this is respecting the preference, not
+  // overriding it). We deliberately do NOT auto-resume when it flips back off —
+  // the fix instructions end in "reload" / Retry on purpose, so nothing restarts
+  // itself behind the player's back.
+  const reducedMql = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)");
+  if (reducedMql && reducedMql.addEventListener) {
+    reducedMql.addEventListener("change", () => {
+      if (reducedMotionNow() && vanta) {
+        try { vanta.destroy(); } catch (e) {}
+        vanta = null;
+        const el = document.getElementById("fxBackdrop");
+        if (el) el.classList.remove("live");
+      }
+      notifyStatus();
+    });
   }
 
   /* ---------------- Lenis smooth scroll (desktop wheel only) ---------------- */
@@ -327,6 +403,9 @@ window.FXE = (() => {
     gridReveal: on(gridReveal),
     sparkBurst: on(sparkBurst),
     setBackdrop: on(setBackdrop),
-    backdropOn: () => bgWanted
+    backdropOn: () => bgWanted,
+    getStatus,
+    retryBackdrop: on(retryBackdrop),
+    onStatusChange
   };
 })();

@@ -28,6 +28,7 @@ function showScreen(name){
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
+  if(prevName==="settings" && nextName!=="settings" && unsubBgStatus){ unsubBgStatus(); unsubBgStatus=null; }
 }
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
@@ -356,16 +357,25 @@ function updatePassArrow(holderId=currentHolderId){
   pulse.setAttribute("cx",x2.toFixed(1)); pulse.setAttribute("cy",y2.toFixed(1));
   svg.classList.add("show");
 }
-function animateBombPass(newHolderId){
+function animateBombPass(newHolderId,{isNewRound=false}={}){
   currentHolderId=newHolderId;
   requestAnimationFrame(()=>{
     arrangeArena(ROOM);
+    // The bomb visibly flying card-to-card, the outgoing/incoming card pop,
+    // the bomb's own pass-pop, the arrow, and the catch/whoosh sound ALWAYS
+    // play — that's what makes a pass feel alive. Keep every bit of that for
+    // every single turn, routine or not.
     if(window.FXE && lastHolderId && lastHolderId!==newHolderId) FXE.bombPass($("pc-"+lastHolderId), $("pc-"+newHolderId));
     if(lastHolderId && lastHolderId!==newHolderId) pulseClass($("pc-"+lastHolderId),"pass-out",500);
     pulseClass($("pc-"+newHolderId),"pass-in",760);
     pulseClass($("bombWrap"),"pass-pop",650);
     updatePassArrow(newHolderId);
-    showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
+    // Only the big center-screen "YOUR TURN!"/"BOMB PASSED!" banner is gated —
+    // that's the one piece that made every routine pass feel like a fresh
+    // round. A genuinely new round (or the game's very first turn) still gets
+    // the full-size fanfare; a routine same-round pass relies on the card
+    // glow, the bomb's own motion, and the sound to carry the moment instead.
+    if(isNewRound) showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
     if(lastHolderId && lastHolderId!==newHolderId){
       if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.3}) || AudioFX.whoosh();
         if(navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45); }
@@ -385,8 +395,12 @@ function showTypingPreview(name,text,playerId){
   setTurnCard({name: playerId===ME ? "YOU" : name, meta:shown, you:playerId===ME, panic:lastFuseFrac>.7});
 }
 function successPassFx(){
+  // Fires on EVERY correct answer — and a correct answer never starts a new
+  // round (only an explosion advances the round counter), so this path is
+  // ALWAYS the routine case. No center-screen "PASSED!" banner here; the
+  // bomb's own success-pop plus the "correct" sfx/particles/streak feedback
+  // (already dispatched by the "sfx" socket handler) carry the celebration.
   pulseClass($("bombWrap"),"success-pop",560);
-  showArenaLabel("PASSED!","good",1200);
 }
 function explosionFx(playerId){
   setTimerFill(0);
@@ -561,6 +575,12 @@ socket.on("room_update", state=>{
   // otherwise a watcher's very first update gets dropped and the game never renders.
   if(!ROOM && ME && !IS_SPECTATOR && state && Array.isArray(state.players) && !state.players.some(p=>p.id===ME)) return;
   const prev=ROOM;
+  // A brand-new game starting (lobby → running) means the very next turn_start
+  // is genuinely round 1 of a new game, even in the rare case where the PREVIOUS
+  // game also ended while still on round 1 (a 2-player game can end on round 1) —
+  // comparing round numbers alone would miss that. Force the "new round" fanfare
+  // for that first turn by forgetting whatever round we last saw.
+  if(prev && !prev.running && state.running) lastKnownRound=null;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
   // Screen sync FIRST so a spectator (or anyone) joining a running game can't get
   // stranded on the lobby screen if anything below hiccups.
@@ -610,7 +630,7 @@ $("lobbyList").addEventListener("click",e=>{
 });
 socket.on("kicked",()=>{
   ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
-  currentHolderId=null; deadline=null; turnTimerActive=false;
+  currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   document.body.classList.remove("spectating");
   sessionStorage.removeItem("spellbomb_room");
   stopLobbyCountdown();
@@ -697,15 +717,75 @@ $("feedToggle")?.addEventListener("click",()=>{
   $("feedToggle").setAttribute("aria-expanded",open?"true":"false");
 });
 
-/* ---- player cards ---- */
+/* ---- player cards ----
+   Keyed patch, not innerHTML rebuild. state.players arrives on EVERY
+   room_update — including after every single correct answer, since the
+   holder changes on each pass. Rebuilding all cards from scratch on that
+   cadence used to destroy and recreate every card's DOM node several times
+   a minute: it snapped any in-flight CSS transition, and made a routine
+   pass look like the whole roster had reloaded. Now an existing player's
+   card keeps its DOM identity (same element, found by id) for the life of
+   the game — only the bits that actually changed get touched, and class
+   toggles like ".current" animate smoothly via the existing CSS transition
+   instead of popping in on a brand-new node. */
+function buildPlayerCard(p){
+  const card=document.createElement("div");
+  card.id="pc-"+p.id;
+  card.className="pcard";
+  card.dataset.playerId=p.id;
+  card.innerHTML=
+    `<div class="avatar" data-role="avatar"></div>`+
+    `<div class="nm" data-role="name"></div>`+
+    `<div class="hearts" data-role="hearts"></div>`;
+  return card;
+}
+function patchPlayerCard(card,p,holder){
+  card.classList.toggle("current", p.id===holder && p.alive);
+  card.classList.toggle("dead", !p.alive);
+  card.classList.toggle("ghost", !!p.ghost);
+  card.classList.toggle("dc", p.connected===false);
+  card.classList.toggle("is-bot", !!p.bot);
+  ["easy","medium","hard"].forEach(lv=>card.classList.toggle(lv, !!p.bot && p.botLevel===lv));
+
+  const avatar=card.querySelector('[data-role="avatar"]');
+  if(avatar){
+    const wantGlyph=p.ghost?"👻":(p.avatar||"🧙");
+    if(avatar.dataset.glyph!==wantGlyph){ avatar.textContent=wantGlyph; avatar.dataset.glyph=wantGlyph; }
+    const wantFrame="avatar "+frameClass(p.frame);
+    if(avatar.className!==wantFrame) avatar.className=wantFrame;
+    avatar.style.setProperty("--avatar-color",p.color);
+  }
+  const nm=card.querySelector('[data-role="name"]');
+  if(nm){
+    const wantName=escapeHtml(p.name)+(p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:"");
+    if(nm.dataset.val!==wantName){ nm.innerHTML=wantName; nm.dataset.val=wantName; }
+  }
+  const hearts=card.querySelector('[data-role="hearts"]');
+  if(hearts){
+    const wantHearts=p.alive?"❤️".repeat(p.hearts):"💀";
+    if(hearts.dataset.val!==wantHearts){
+      hearts.textContent=wantHearts; hearts.dataset.val=wantHearts;
+      hearts.setAttribute("aria-label", p.alive ? `${p.hearts} hearts` : "eliminated");
+    }
+  }
+}
 function renderPlayers(state){
-  const holder=state.holder;
-  $("playerCards").innerHTML=state.players.map(p=>`
-    <div class="pcard ${p.id===holder&&p.alive?"current":""} ${!p.alive?"dead":""} ${p.ghost?"ghost":""} ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}" id="pc-${p.id}" data-player="${p.id}">
-      <div class="avatar ${frameClass(p.frame)}" style="--avatar-color:${p.color}">${p.ghost?"👻":escapeHtml(p.avatar || "🧙")}</div>
-      <div class="nm">${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>
-      <div class="hearts" aria-label="${p.alive ? `${p.hearts} hearts` : "eliminated"}">${p.alive?"❤️".repeat(p.hearts):"💀"}</div>
-    </div>`).join("");
+  const holder=state.holder, container=$("playerCards");
+  const seen=new Set();
+  state.players.forEach(p=>{
+    seen.add("pc-"+p.id);
+    let card=document.getElementById("pc-"+p.id);
+    const isNewCard=!card;
+    if(isNewCard){ card=buildPlayerCard(p); container.appendChild(card); }
+    patchPlayerCard(card,p,holder);
+    // A brand-new card (a player actually joining) gets the same energetic
+    // pop used for a bomb catch — routine updates to an EXISTING card never
+    // touch this, so nobody's card "re-enters" just because their hearts changed.
+    if(isNewCard) pulseClass(card,"pass-in",760);
+  });
+  // Anyone no longer in the roster (left, kicked, disconnected-and-dropped) —
+  // remove only their card, leave every other node untouched.
+  [...container.children].forEach(c=>{ if(c.id && !seen.has(c.id)) c.remove(); });
   const ghosts=state.players.filter(p=>p.ghost);
   $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
   requestAnimationFrame(()=>arrangeArena(state));
@@ -723,14 +803,27 @@ function updateHUD(state){
   updateStreamBanner(state);
 }
 
-/* ---- turn / typing ---- */
-socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,boss})=>{
+/* ---- turn / typing ----
+   A "turn_start" fires for EVERY turn — a routine pass within the same
+   round (someone just spelled correctly) and the first turn of a genuinely
+   new round (after an explosion) look identical on the wire, both carrying
+   a `round` number. The only thing that tells them apart is whether that
+   number actually changed since the last turn we saw. That distinction is
+   the whole fix: a routine pass updates the word/holder/bomb in place with
+   no big interruption; a real new round still gets the full "YOUR
+   TURN!"/"BOMB PASSED!" fanfare, same as before. */
+let lastKnownRound=null;
+function computeIsNewRound(round,lastRound){ return lastRound===null || round!==lastRound; }
+socket.on("turn_start", payload=>{
+  const isNewRound=computeIsNewRound(payload.round,lastKnownRound);
+  lastKnownRound=payload.round;
+  applyTurnUpdate({...payload, isNewRound});
+});
+function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,boss,isNewRound}){
   isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
   if(ROOM) applyHolderCosmetics(ROOM, playerId);
   clearTurnVisuals();
-  $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
-  $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
-  $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
+  updateWordInPlace({name,boss,wordLength,tier});
   setTurnZoneActive(myTurn);
   setTurnCard({name: myTurn ? "YOU" : name, meta: boss ? `👑 BOSS · ${wordLength} letters` : `${tier} · ${wordLength} letters`, you:myTurn});
   $("answerInput").value=""; typingOpen=false; updateAnswerUI();
@@ -743,8 +836,13 @@ socket.on("turn_start", ({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this turn" : "🔁 Re-listen";
   updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
-  animateBombPass(playerId);
-});
+  animateBombPass(playerId,{isNewRound});
+}
+function updateWordInPlace({name,boss,wordLength,tier}){
+  $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
+  $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
+  $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
+}
 socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
 socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
 socket.on("speak_word", ({word,volume,robot,audioOnly})=>{ if(!audioOnly) window.CURRENT_WORD=word; speak(word,{volume,robot}); });
@@ -1158,7 +1256,7 @@ function leaveRoomForDaily(){
   socket.emit("leave_room");
   // Local teardown mirrors what a fresh page would look like: no room, no seat.
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
-  currentHolderId=null; deadline=null; turnTimerActive=false;
+  currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
   clearTurnVisuals();
@@ -1199,6 +1297,10 @@ function onScreenShown(name){
   if(name==="shop") renderShop();
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
+  if(name==="settings" && window.FXE){
+    renderLivingBgStatus();
+    if(!unsubBgStatus) unsubBgStatus=FXE.onStatusChange(renderLivingBgStatus);
+  }
 }
 
 /* ---- music (looping tracks, crossfaded per scene) ---- */
@@ -1963,11 +2065,61 @@ function loadWords(){
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
   mvSlider.addEventListener("input",()=>Music.setVol(parseFloat(mvSlider.value)));
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
-  segInit("setFancyBg", (window.FXE&&FXE.backdropOn())?"on":"off", v=>{
+  // The toggle reflects the player's SAVED preference, not whether the fog is
+  // actually running right now (FXE.backdropOn() is the latter — it's also
+  // false while reduced-motion is pausing an "on" preference, which would
+  // wrongly paint the toggle as "Off" even though the player never turned it
+  // off). getStatus().saved is the raw stored value; the status text below
+  // the toggle is what explains WHY it might not be visibly running.
+  segInit("setFancyBg", (window.FXE&&FXE.getStatus().saved)?"on":"off", v=>{
     AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5});
     if(window.FXE) FXE.setBackdrop(v==="on");
+    renderLivingBgStatus();
+  });
+  $("bgRetryBtn")?.addEventListener("click", async ()=>{
+    const btn=$("bgRetryBtn"); if(!window.FXE || btn.disabled) return;
+    btn.disabled=true; AudioFX.play("ui_click",{vol:.3});
+    await FXE.retryBackdrop();
+    renderLivingBgStatus();
+    btn.disabled=false;
+  });
+  $("bgHowtoToggle")?.addEventListener("click", ()=>{
+    const body=$("bgHowtoBody"), btn=$("bgHowtoToggle"); if(!body||!btn) return;
+    const opening=body.hidden;
+    body.hidden=!opening;
+    btn.setAttribute("aria-expanded", opening?"true":"false");
+    btn.textContent = opening ? "How to fix ▴" : "How to fix ▾";
   });
 })();
+
+/* ---- living-background status (Settings) ----
+   The on/off toggle alone can't explain why the fog isn't visible even
+   though it's set to "On" — the most common real cause is the browser or
+   Windows reporting a reduced-motion preference, which SpellBomb always
+   honors and never overrides. This reads FXE's actual runtime state (not
+   just the saved toggle) and shows the right explanation for each case. */
+let unsubBgStatus=null;
+function renderLivingBgStatus(){
+  const box=$("bgStatusText"); if(!box || !window.FXE) return;
+  const s=FXE.getStatus();
+  let text, showRetry=false, showHowto=false;
+  if(!s.saved){
+    text="Living background is turned off.";
+  } else if(s.reducedMotion){
+    text="Living background is paused because Reduce Motion is enabled in your browser or Windows settings.";
+    showHowto=true;
+  } else if(!s.attempted || s.loading){
+    text="Starting living background…";
+  } else if(s.live){
+    text="Animated fog is running behind the game. This may use additional graphics power.";
+  } else {
+    text="The living background could not load. Reload the page, retry, or check whether browser graphics acceleration is enabled.";
+    showRetry=true;
+  }
+  box.textContent=text;
+  const retryBtn=$("bgRetryBtn"); if(retryBtn) retryBtn.style.display = showRetry ? "" : "none";
+  const howto=$("bgHowto"); if(howto) howto.style.display = showHowto ? "" : "none";
+}
 
 /* ================= MOBILE RUNTIME ================= */
 /* --- always-live answer bar --- */

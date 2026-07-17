@@ -1,3 +1,60 @@
+# SpellBomb V6.2 — routine passes stopped feeling like new rounds
+
+Every correct answer used to trigger the SAME full-size treatment as a
+genuinely new round: a center-screen "BOMB PASSED!"/"YOUR TURN!" banner via
+`turn_start`, a SECOND "PASSED!" banner via `turn_result`'s `successPassFx()`,
+and a complete `#playerCards` innerHTML rebuild on every `room_update` (which
+fires on every single pass, since the holder changes). Visually it read as
+the whole arena reloading several times a minute.
+
+## The fix
+- **Routine vs. new round is now a real distinction, not a guess.** The
+  server already sends a `round` number with every `turn_start`; the client
+  compares it against the last one it saw
+  (`computeIsNewRound`/`lastKnownRound` in `public/js/game.js`). Only a
+  genuinely new round (or the game's first turn, or rejoining) shows the big
+  banner — a routine same-round pass relies on the bomb's own flight
+  animation, the card glow, the pass sound, and the correct-answer particles
+  instead. `successPassFx()`'s "PASSED!" banner is gone outright — a correct
+  answer never starts a new round, so that call site was ALWAYS the routine
+  case.
+- **Player cards keep DOM identity for the life of the game.** `renderPlayers`
+  no longer does `#playerCards.innerHTML = ...` on every state broadcast; it
+  now finds each existing card by id and patches only what changed (holder,
+  hearts, connection state, avatar, name) via a new `patchPlayerCard`. A
+  brand-new card (an actual join) still gets an entrance pop; an existing
+  card never replays one just because its hearts changed. Verified live: a
+  custom marker set on a player's card survived 12+ seconds of continuous
+  real gameplay, eliminations included.
+- **The bomb was already a single persistent DOM element** (`#bombWrap` is
+  static markup, only ever class-toggled) — confirmed, no change needed.
+- A previously-designed but never-mounted compact turn indicator
+  (`.turn-card` / `#turnCardName` etc. — full CSS existed, the HTML element
+  didn't) is now actually in the page, giving routine turns a small
+  always-visible "who's holding it" readout instead of relying on the
+  removed banner.
+- Explosion, elimination, sudden-death, and victory/game-over are untouched
+  — verified live: BOOM/-1 HEART/💀 ELIMINATED! all still fire every time,
+  full screenshake, confetti, and the rewards/standings screen all intact.
+- **Layout stability** (2–3 player centering, no jump on text changes) was
+  already handled by prior work in this repo — verified visually across
+  many real turns rather than re-guessed.
+- **Living-background Settings help**: the toggle, status text, and an
+  expandable "How to fix" (DevTools + Windows reduced-motion steps) now
+  read `FXE`'s actual runtime state instead of just the saved toggle value,
+  distinguishing "off", "paused by reduced motion", "loading", "running",
+  and "failed to load" — with a Retry button for the last case that
+  re-runs the same init path (no reload, no duplicate canvas). Caught and
+  fixed a real bug in this same pass: the toggle was reading
+  `FXE.backdropOn()` (effective state, false during reduced motion) instead
+  of the saved preference, so a player with "on" saved would see the
+  control painted as "Off" — now reads `FXE.getStatus().saved`.
+- +29 tests (`test/turn-flow.test.js`, `test/living-background.test.js`),
+  most executing the real extracted source (not reimplementations) inside
+  jsdom. 140 checks total, all green.
+
+---
+
 # SpellBomb V6.1 — one app, one server: living-background deployment fix
 
 The living Vanta fog worked locally but never appeared on the deployed

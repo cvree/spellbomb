@@ -156,6 +156,11 @@
         <circle id="passArrowPulse" class="pass-arrow-pulse" cx="-99" cy="-99" r="6"></circle>
       </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
+      <div class="turn-card" id="turnCard" aria-live="polite">
+        <div class="turn-card-kicker" id="turnCardKicker">Current holder</div>
+        <div class="turn-card-name" id="turnCardName">—</div>
+        <div class="turn-card-meta" id="turnCardMeta">waiting…</div>
+      </div>
       <div class="clip-card" id="clipCard" aria-live="polite"></div>
       <div class="players arena-players" id="playerCards"></div>
       <div class="bomb-center" id="bombCenter">
@@ -334,6 +339,34 @@
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Living background</label><div class="seg" id="setFancyBg"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <div class="bg-status" id="bgStatus">
+      <p class="bg-status-text" id="bgStatusText" aria-live="polite"></p>
+      <button type="button" class="btn ghosty bg-retry-btn" id="bgRetryBtn" aria-label="Retry loading the living background" style="display:none">🔄 Retry</button>
+      <div class="bg-howto" id="bgHowto" style="display:none">
+        <button type="button" class="bg-howto-toggle" id="bgHowtoToggle" aria-expanded="false" aria-controls="bgHowtoBody">How to fix ▾</button>
+        <div class="bg-howto-body" id="bgHowtoBody" hidden>
+          <h4>Chrome DevTools</h4>
+          <ol>
+            <li>Press F12.</li>
+            <li>Press Ctrl+Shift+P.</li>
+            <li>Search for "Show Rendering."</li>
+            <li>Open the Rendering panel.</li>
+            <li>Find "Emulate CSS media feature prefers-reduced-motion."</li>
+            <li>Set it to "No emulation."</li>
+            <li>Reload SpellBomb.</li>
+          </ol>
+          <h4>Windows</h4>
+          <ol>
+            <li>Open Windows Settings.</li>
+            <li>Go to Accessibility.</li>
+            <li>Open Visual effects.</li>
+            <li>Turn Animation effects On.</li>
+            <li>Close and reopen Chrome or reload SpellBomb.</li>
+          </ol>
+          <p class="bg-a11y-note">Some players intentionally turn on Reduce Motion for accessibility — SpellBomb always respects that setting and never overrides it automatically.</p>
+        </div>
+      </div>
+    </div>
   </div>
 </section>
 

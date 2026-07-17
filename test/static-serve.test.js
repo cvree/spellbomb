@@ -89,10 +89,15 @@ async function main() {
     throw e;
   } finally {
     // Wait for the child to fully die before we exit — killing it and
-    // exiting in the same tick trips a libuv assertion on Windows.
+    // FORCING exit (process.exit) in the same tick is what trips a libuv
+    // assertion on Windows (a race in tearing down the piped-stdio handles).
+    // Waiting for "close" and then letting Node exit NATURALLY (exitCode,
+    // no process.exit call) avoids forcing the process out from under
+    // libuv mid-cleanup — that's the actual fix, not just the wait.
     await new Promise(res => { child.once("close", res); child.kill(); });
+    await new Promise(res => setTimeout(res, 50)); // let the closed handles finish unwinding
   }
   console.log(`${passed} checks passed`);
 }
 
-main().then(() => process.exit(0), e => { console.error(e.message || e); process.exit(1); });
+main().then(() => { process.exitCode = 0; }, e => { console.error(e.message || e); process.exitCode = 1; });

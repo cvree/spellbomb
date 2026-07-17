@@ -1413,3 +1413,16 @@ body.kb-open .turn-zone{padding:9px}
   .btn.primary::before,.btn.primary::after,.logo::after{animation:none;content:none}
   .winner .nm{animation:none;background-position:50% 0}
 }
+
+/* ================= living-background Settings help ================= */
+.bg-status{padding:10px 0 2px;margin-top:2px;border-top:1px dashed var(--line)}
+.bg-status-text{color:var(--dim);font-size:.82rem;font-weight:700;line-height:1.5;min-height:1.3em}
+.bg-retry-btn{margin-top:8px}
+.bg-howto{margin-top:10px}
+.bg-howto-toggle{font-size:.78rem;font-weight:800;color:var(--sky);text-decoration:underline;text-underline-offset:3px;padding:4px 0}
+.bg-howto-toggle:hover{color:#7fd8f5}
+.bg-howto-body{margin-top:8px;padding:10px 13px;background:var(--bg);border:1px solid var(--line);border-radius:12px;font-size:.78rem;color:var(--dim);line-height:1.6}
+.bg-howto-body h4{color:var(--text);font-size:.8rem;margin:10px 0 4px}
+.bg-howto-body h4:first-child{margin-top:0}
+.bg-howto-body ol{margin:0 0 4px 18px}
+.bg-howto-body .bg-a11y-note{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-style:italic}

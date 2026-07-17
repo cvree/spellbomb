@@ -36,7 +36,8 @@ window.FXE = (() => {
   function loadScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement("script");
-      s.src = src; s.onload = res; s.onerror = rej;
+      s.src = src; s.onload = res;
+      s.onerror = () => rej(new Error("failed to load " + src + " (check that the server serves /vendor/ — it must be the ROOT server.js serving the root public/ directory)"));
       document.head.appendChild(s);
     });
   }
@@ -47,7 +48,9 @@ window.FXE = (() => {
     vantaLoading = true;
     try {
       if (!window.THREE) await loadScript("/vendor/three.min.js");
+      if (!window.THREE) throw new Error("/vendor/three.min.js loaded but window.THREE is missing");
       if (!window.VANTA || !VANTA.FOG) await loadScript("/vendor/vanta.fog.min.js");
+      if (!window.VANTA || !VANTA.FOG) throw new Error("/vendor/vanta.fog.min.js loaded but window.VANTA.FOG is missing");
       vanta = VANTA.FOG({
         el,
         THREE: window.THREE,
@@ -57,9 +60,16 @@ window.FXE = (() => {
         baseColor: 0x120d1d, blurFactor: 0.55,
         ...moodFor(pendingMood)
       });
+      if (!el.querySelector("canvas")) throw new Error("VANTA.FOG initialized but produced no canvas (WebGL unavailable?)");
       el.classList.add("live");           // CSS fades the canvas in
-    } catch (e) { vanta = null; }         // no WebGL / file missing → plain gradient stays
-    vantaLoading = false;
+    } catch (error) {
+      // game plays fine on the plain gradient — but say WHY, loudly, for deploy debugging
+      console.warn("[SpellBomb FX] Living background failed:", error);
+      if (vanta) { try { vanta.destroy(); } catch (e) {} }
+      vanta = null;
+    } finally {
+      vantaLoading = false;
+    }
   }
   let moodNow = "home";
   function setMood(name) {

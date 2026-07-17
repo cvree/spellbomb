@@ -1,0 +1,18 @@
+# Render Blueprint — deploys SpellBomb from the repository ROOT.
+# The only production server is the root server.js, serving the root public/
+# directory. Never set "Root Directory" to public/ in the Render dashboard —
+# that resurrects the old stale nested copy bug (404s for /js, /css, /vendor).
+services:
+  - type: web
+    name: spellbomb
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # DATABASE_URL is optional: set it in the Render dashboard to persist
+      # profiles in Postgres (see README). Without it, profiles fall back to
+      # a JSON file on the (ephemeral) disk.

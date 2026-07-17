@@ -1,3 +1,38 @@
+# SpellBomb V6.1 — one app, one server: living-background deployment fix
+
+The living Vanta fog worked locally but never appeared on the deployed
+site. Root cause: the repo contained a **second, stale copy of the app**
+(`public/server.js` + `public/package.json` + `public/public/index.html`,
+re-introduced by an old "unzip this over your project" drop-in). Any deploy
+that started `public/server.js` — e.g. Render with its root directory set
+to `public/` — served the outdated nested `public/public/index.html` and
+404'd every modern asset: `/js/fx.js`, `/css/style.css`, `/vendor/*`.
+
+## The fix
+- **Removed the stale copies for good**: `public/server.js`,
+  `public/package.json`, `public/public/` (incl. its duplicate audio),
+  `public/README.md`, `public/.gitattributes`.
+- Root `index.html` (a third stale single-file copy of the game) replaced
+  with a loud developer notice pointing at `public/index.html`.
+- **`render.yaml` added**: builds with `npm ci`, starts with `npm start`
+  from the repo root. Never set Render's root directory to `public/`.
+- `.gitignore` added; the accidentally committed `node_modules/` (~3,200
+  files) and runtime `data/profiles.json` are no longer tracked.
+- `fx.js` `bootVanta()` no longer fails silently: it verifies
+  `window.THREE` / `window.VANTA.FOG` after each script load and logs
+  `[SpellBomb FX] Living background failed: …` naming the missing asset,
+  with `finally` guaranteeing the loading flag resets.
+- **New regression test** (`test/static-serve.test.js`, in `npm test`):
+  boots the REAL root server as a child process and asserts `/` serves
+  exactly `public/index.html` (with `id="fxBackdrop"` and `/js/fx.js`),
+  every FX asset returns 200, and the stale copies never return.
+- Verified in a real browser (reduced motion off, storage cleared): fog
+  canvas boots, `.live` set, z-index:-1 stacking renders correctly, the
+  Settings "Living background" toggle destroys/recreates the canvas and
+  survives refresh, and reduced-motion users still get the static gradient.
+
+---
+
 # SpellBomb V6 — emotes are progression unlocks now, not purchases
 
 Per request: since the shop's buy flow was still unreliable on your

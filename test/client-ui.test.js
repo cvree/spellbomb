@@ -163,5 +163,66 @@ t("an already-equipped item renders no buy button and never arms, even where a c
   assert.strictEqual(armed, false, "equipped cards don't arm on click");
 });
 
+console.log("\n— client UI: emote equip toggle (V6 progression) —");
+
+function makeEmoteCard(dom, opts = {}) {
+  const doc = dom.window.document;
+  const unlocked = !!opts.unlocked;
+  const equipped = !!opts.equipped;
+  doc.body.innerHTML = `
+    <div class="shop-item ${equipped ? "em-in-loadout" : ""}" id="card">
+      <div class="si-preview em-preview ${unlocked ? "" : "em-locked"}"><span class="em-icon">🎉</span></div>
+      <div class="si-name">Confetti</div>
+      ${!unlocked ? '<span class="si-action em-quest">🔒 Win 1 game</span>'
+        : equipped ? '<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">✔ Equipped</button>'
+        : '<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">Equip 1/3</button>'}
+    </div>`;
+  return { card: doc.getElementById("card"), toggle: doc.querySelector("[data-emote-eq]") };
+}
+function wireEmoteCard(card, { unlocked, onToggle }) {
+  card.addEventListener("click", e => {
+    if (e.target.closest("[data-emote-eq]")) return;
+    if (unlocked) onToggle && onToggle();
+    // locked: no-op click (icon pop only, not asserted here)
+  }, true);
+  const toggle = card.querySelector("[data-emote-eq]");
+  if (toggle) toggle.addEventListener("click", () => onToggle && onToggle());
+}
+
+t("an unlocked emote: a single direct click on the toggle button equips it immediately", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card } = makeEmoteCard(dom, { unlocked: true, equipped: false });
+  let toggles = 0;
+  wireEmoteCard(card, { unlocked: true, onToggle: () => toggles++ });
+  click(dom.window, card.querySelector("[data-emote-eq]"));
+  assert.strictEqual(toggles, 1, "one click, one toggle — no arming step for emotes");
+});
+
+t("an unlocked emote: a click ANYWHERE on the card (not just the button) toggles it", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card } = makeEmoteCard(dom, { unlocked: true, equipped: false });
+  let toggles = 0;
+  wireEmoteCard(card, { unlocked: true, onToggle: () => toggles++ });
+  click(dom.window, card.querySelector(".si-preview"));
+  assert.strictEqual(toggles, 1, "the whole card is a one-tap toggle for unlocked emotes");
+});
+
+t("a locked emote: clicking anywhere never fires a toggle — there is nothing to click into", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card, toggle } = makeEmoteCard(dom, { unlocked: false });
+  assert.strictEqual(toggle, null, "locked emotes render a quest label, not a button");
+  let toggles = 0;
+  wireEmoteCard(card, { unlocked: false, onToggle: () => toggles++ });
+  click(dom.window, card);
+  assert.strictEqual(toggles, 0);
+});
+
+t("locked emote quest label names the actual unlock condition (not a generic 'locked')", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card } = makeEmoteCard(dom, { unlocked: false });
+  const label = card.querySelector(".em-quest").textContent;
+  assert.ok(/win 1 game/i.test(label), "quest text: " + label);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -1058,10 +1058,15 @@ function findShopItem(id){
 }
 function ownsItem(it){
   if(!PROFILE||!it) return false;
-  if(it.type==="emote" && it.price===0) return true; // free defaults belong to everyone
-  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows",emote:"emotes"}[it.type];
+  if(it.type==="emote") return emoteUnlockedClient(it.id); // emotes: "owned" = unlocked by playing
+  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
+/* emoteState is DERIVED server-side (single source of truth) and shipped on
+   every profile payload — the client never re-implements unlock rules. */
+function emoteUnlockedClient(id){ return !!(PROFILE && PROFILE.emoteState && PROFILE.emoteState.unlocked.includes(id)); }
+function equippedEmoteIds(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.equipped) || []; }
+function maxEquippedEmotes(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.max) || 3; }
 function roomFlexBombSkin(state){
   // The bomb everyone sees is the MOST EXPENSIVE bomb skin in the lobby — each
   // player's bombSkin already arrives as their priciest owned (server-decided).
@@ -1323,15 +1328,12 @@ $("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",(
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
 function shopPreview(it){
   if(it.type==="emote"){
-    const owned=ownsItem(it);
+    const unlocked=ownsItem(it);
     const rar=it.rarity||"common";
-    // No animation preview by design — a static icon, a rarity badge, and a
-    // lock/silhouette when unowned. The only motion is the shared CSS hover
-    // pop every shop tile already gets (frontend-design 3D hover tilt).
-    return `<div class="si-preview em-preview ${owned?"":"em-locked"}">
+    return `<div class="si-preview em-preview ${unlocked?"":"em-locked"}">
       <span class="em-icon">${it.emoji}</span>
-      <b class="em-rarity rar-${rar}">${it.price===0?"FREE":rar.toUpperCase()}</b>
-      ${owned?"":'<span class="em-lock">🔒</span>'}</div>`;
+      <b class="em-rarity rar-${rar}">${rar.toUpperCase()}</b>
+      ${unlocked?"":'<span class="em-lock">🔒</span>'}</div>`;
   }
   if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
   if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
@@ -1345,13 +1347,16 @@ function renderShop(){
   $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
     const owned=ownsItem(it);
     const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
+    const emoteEquipped = it.type==="emote" && equippedEmoteIds().includes(it.id);
     const action = it.type==="emote"
-      ? (owned ? '<span class="si-action equipped-tag">✔ Owned</span>'
-               : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`)
+      ? (!owned ? `<span class="si-action em-quest">🔒 ${escapeHtml((it.unlock&&it.unlock.label)||"Keep playing")}</span>`
+        : emoteEquipped ? '<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">✔ Equipped</button>'
+        : `<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">Equip ${equippedEmoteIds().length}/${maxEquippedEmotes()}</button>`)
       : equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
       : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
       : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`;
-    return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
+    if(it.type==="emote" && emoteEquipped) { /* mark card equipped-styled without blocking clicks */ }
+    return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${it.type==="emote"&&emoteEquipped?"em-in-loadout":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
   }).join("") || '<div class="empty-note">Nothing here yet.</div>';
   const deselectAll=()=>$("shopGrid").querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
   $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
@@ -1363,6 +1368,19 @@ function renderShop(){
       if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
     };
+    // Emotes: single-click equip toggle against the 3-slot loadout. The whole
+    // desired loadout ships to the server, which sanitizes + caps it.
+    const toggleEmoteEquip=()=>{
+      AudioFX.ensure();
+      const eq=[...equippedEmoteIds()];
+      const i=eq.indexOf(it.id);
+      if(i>=0){ eq.splice(i,1); AudioFX.play("ui_click",{vol:.2}); }
+      else{
+        if(eq.length>=maxEquippedEmotes()){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); toast("Loadout full — unequip one first ("+maxEquippedEmotes()+" max)."); AudioFX.deny&&AudioFX.deny(); return; }
+        eq.push(it.id); equipSound("emote");
+      }
+      socket.emit("equip",{type:"emotes", value:eq});
+    };
     // Click model (V5.5):
     //  - a tap DIRECTLY on Buy/Equip always acts immediately, first tap
     //  - a tap elsewhere on an un-armed card arms it (glow + sound)
@@ -1372,28 +1390,32 @@ function renderShop(){
     //    exactly, which read as "clicking does nothing."
     card.addEventListener("click",e=>{
       if(card.classList.contains("equipped")) return;
-      if(e.target.closest("[data-buy],[data-equip]")) return; // let the button's own handler run on THIS click
+      if(e.target.closest("[data-buy],[data-equip],[data-emote-eq]")) return; // let the button's own handler run on THIS click
+      // Unlocked emotes: the WHOLE card is a one-tap equip toggle — no arming
+      // step at all. (Locked emotes just pop their icon as "not yet" feedback.)
+      if(it.type==="emote"){
+        if(ownsItem(it)){ toggleEmoteEquip(); }
+        else { const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } AudioFX.ensure(); AudioFX.play("ui_click",{vol:.15}); }
+        return;
+      }
       if(!card.classList.contains("selected")){
         AudioFX.ensure(); AudioFX.play("ui_click",{vol:.2});
         deselectAll(); card.classList.add("selected");
         return;
       }
       // already armed → this click is the confirmation
-      if(ownsItem(it)){
-        if(it.type==="emote"){ const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } return; }
-        doEquip(); return;
-      }
+      if(ownsItem(it)){ doEquip(); return; }
       doBuy();
     }, true); // capture: still runs first, but never blocks the buttons
     if(buy) buy.addEventListener("click",doBuy);
     if(eqb) eqb.addEventListener("click",doEquip);
-    // Double-click ANY item: owned → equip instantly, unowned → buy instantly.
-    if(!card.classList.contains("equipped")) card.addEventListener("dblclick",()=>{
+    const emEq=card.querySelector("[data-emote-eq]");
+    if(emEq) emEq.addEventListener("click",toggleEmoteEquip);
+    // Double-click: owned non-emote → equip instantly, unowned non-emote → buy
+    // instantly. Emotes are excluded entirely — their single-click already
+    // toggles equip, and a dblclick would double-toggle (equip then unequip).
+    if(!card.classList.contains("equipped") && it.type!=="emote") card.addEventListener("dblclick",()=>{
       AudioFX.ensure();
-      if(it.type==="emote" && ownsItem(it)){ // replay the animation preview — emotes are used, not equipped
-        const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } // small pop, no bespoke animation
-        return;
-      }
       if(ownsItem(it)){ doEquip(); return; }
       if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
       socket.emit("shop_buy",{itemId:it.id});
@@ -1827,7 +1849,8 @@ let emoteCooldownUntil = 0;
 
 function usableEmotes(){
   if(!CATALOG || !CATALOG.emotes) return [];
-  return CATALOG.emotes.filter(it => it.price === 0 || ownsItem(it));
+  const eq = equippedEmoteIds();
+  return eq.map(id => CATALOG.emotes.find(it => it.id === id)).filter(Boolean); // loadout order preserved
 }
 function emoteFxClass(effect){
   // Small shared vocabulary only — no per-emote bespoke animation, no assets.

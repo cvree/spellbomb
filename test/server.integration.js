@@ -59,6 +59,7 @@ function reloadProfilesFromDisk() {
   global.__spellbombTest.flushProfilesSync();
   return global.__spellbombTest.reloadProfilesFromDisk();
 }
+function grantGameRewardsForTest(room) { return global.__spellbombTest.grantGameRewards(room); }
 const realResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (stubs[request]) return request;
@@ -101,6 +102,7 @@ function fakeSocket(id) {
   return s;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const RULES = require("../lib/rules");
 
 (async () => {
   let passed = 0, failed = 0;
@@ -482,35 +484,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.strictEqual(emoteGuest.all("emote").length, before + 2, "per-player, not per-room");
   });
 
-  await t("a locked shop emote is refused; a free default works with zero purchases", async () => {
+  await t("a locked (not-yet-earned) emote is refused; a starter works with zero stats", async () => {
     await sleep(1600);
     const before = emoteGuest.all("emote").length;
-    emoteHost.fire("send_emote", { id: "em_crown" }); // legendary, price 400, unowned
+    emoteHost.fire("send_emote", { id: "em_crown" }); // legendary, requires 30 LP, unearned
     assert.strictEqual(emoteGuest.all("emote").length, before, "locked emote never broadcast");
     assert.strictEqual((emoteHost.last("emote_denied") || {}).reason, "locked");
     await sleep(1600);
-    emoteHost.fire("send_emote", { id: "em_wave" }); // free default
+    emoteHost.fire("send_emote", { id: "em_wave" }); // starter, equipped by default
     const got = emoteGuest.last("emote");
-    assert.ok(got && got.kind === "emote" && got.id === "em_wave", "free default emote broadcast");
-    assert.strictEqual(got.effect, "pop", "broadcast carries the shared lightweight effect, not an animation file");
-
-    // no legacy animation-file leakage in ANY emote broadcast
-    for (const e of emoteGuest.all("emote")) {
-      assert.ok(!("anim" in e), "no stale anim field in broadcast: " + JSON.stringify(e));
-    }
+    assert.ok(got && got.kind === "emote" && got.id === "em_wave", "starter emote broadcast");
+    assert.strictEqual(got.effect, "pop", "broadcast carries the shared lightweight effect");
+    for (const e of emoteGuest.all("emote")) assert.ok(!("anim" in e) && !("price" in e), "no stale fields: " + JSON.stringify(e));
   });
 
-  await t("migration: a legacy profile (no emotes field) auto-owns free defaults, paid stays locked, old data untouched", async () => {
-    // Simulate a profile saved before emotes existed — directly seed the
-    // server's real profiles Map with a v1-shaped object, no `owned.emotes`
-    // at all, and some pre-existing stats that must survive untouched.
+  await t("migration: a legacy profile (no emotes/botWins field) gets the starter loadout, earned stays locked, old data untouched", async () => {
     const pid = "testpid_em_legacy1";
     profiles().set(pid, {
       v: 2, id: pid, name: "Legacy", createdAt: 1000, lastPlayed: 5000,
       wins: 7, gamesPlayed: 12, bestStreak: 3, totalCorrect: 88,
       survivals: 4, eliminations: 8, lp: 40, coins: 233,
-      owned: { avatars: ["av_bee"], frames: [], bombs: [], arrows: [] }, // no .emotes key at all
-      equipped: { avatar: "av_bee", frame: "none", bomb: "classic", arrow: "classic" },
+      owned: { avatars: ["av_bee"], frames: [], bombs: [], arrows: [] }, // no .emotes key, no .botWins at all
+      equipped: { avatar: "av_bee", frame: "none", bomb: "classic", arrow: "classic" }, // no .emotes loadout either
       daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
                bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null, progress: null }
     });
@@ -518,124 +513,125 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     s.fire("profile_hello", { pid, name: "Legacy", avatar: "🐝" }); // triggers getProfile's migration path
     await sleep(200);
     const migrated = profiles().get(pid);
-    assert.ok(Array.isArray(migrated.owned.emotes), "emotes array now exists");
-    for (const id of ["em_wave", "em_thumbs", "em_heart"]) {
-      assert.ok(migrated.owned.emotes.includes(id), "auto-granted free default: " + id);
-    }
-    for (const id of ["em_confetti", "em_fire", "em_crown"]) {
-      assert.ok(!migrated.owned.emotes.includes(id), "paid emote stays locked: " + id);
-    }
-    // pre-existing data is byte-identical, migration only ADDS the emotes field
+    assert.ok(Array.isArray(migrated.owned.emotes), "legacy owned.emotes array now exists (empty, no purchases to honor)");
+    assert.ok(migrated.botWins && typeof migrated.botWins === "object", "botWins stat bucket added");
+    assert.deepStrictEqual(migrated.equipped.emotes, ["em_wave", "em_thumbs", "em_heart"], "starter loadout defaulted in");
+    // pre-existing data is byte-identical — migration only ADDS fields
     assert.strictEqual(migrated.wins, 7); assert.strictEqual(migrated.coins, 233);
     assert.strictEqual(migrated.lp, 40); assert.strictEqual(migrated.totalCorrect, 88);
     assert.deepStrictEqual(migrated.owned.avatars, ["av_bee"]);
-    // and the migrated profile can actually use its newly-granted free emote
+    // this profile already has wins:7 and lp:40 — em_confetti (1 win) and em_crown (30 lp) should read as unlocked
     s.fire("create_room", { name: "Legacy", avatar: "🐝", pid });
-    s.fire("send_emote", { id: "em_wave" });
-    assert.ok(s.last("emote"), "migrated profile can send a free default immediately");
+    const prof = s.last("profile_data").profile;
+    assert.ok(prof.emoteState.unlocked.includes("em_confetti"), "1+ win already unlocks Confetti retroactively");
+    assert.ok(prof.emoteState.unlocked.includes("em_crown"), "40 LP already unlocks Crowned retroactively");
   });
 
-
-  await t("can buy a paid emote with enough currency", async () => {
-    const buyer = fakeSocket("sock-em-buyer");
-    buyer.fire("profile_hello", { pid: "testpid_em_buyer1", name: "Buyer", avatar: "🧙",
-      backup: { coins: 5000, owned: {}, equipped: {} } }); // fresh pid + backup = the legit capped-restore path
+  await t("emotes cannot be bought — shop_buy refuses with a clean, specific message", async () => {
+    const s = fakeSocket("sock-em-nobuy");
+    s.fire("profile_hello", { pid: "testpid_em_nobuy1", name: "NoBuy", avatar: "🐸",
+      backup: { coins: 50000, owned: {}, equipped: {} } }); // even with a lot of coins (capped to 5000 on restore)
     await sleep(1600);
-    const before = buyer.last("profile_data").profile.coins;
-    buyer.fire("create_room", { name: "Buyer", avatar: "🧙", pid: "testpid_em_buyer1" });
-    buyer.fire("shop_buy", { itemId: "em_confetti" });
-    const res = buyer.last("shop_result");
-    assert.ok(res && res.ok, "purchase succeeded: " + JSON.stringify(res));
-    assert.strictEqual(res.profile.coins, before - 150, "the real coins field was debited by exactly the price");
-    assert.ok(res.profile.owned.emotes.includes("em_confetti"), "emote recorded as owned");
+    s.fire("create_room", { name: "NoBuy", avatar: "🐸", pid: "testpid_em_nobuy1" });
+    s.fire("shop_buy", { itemId: "em_confetti" });
+    const res = s.last("shop_result");
+    assert.strictEqual(res.ok, false, "purchase refused regardless of balance");
+    assert.ok(/can't be bought/i.test(res.error), "clean message: " + res.error);
+    assert.ok(/win 1 game/i.test(res.error), "message names the actual unlock condition: " + res.error);
+    assert.strictEqual(profileCoins("testpid_em_nobuy1"), 5000, "coins untouched (still at the capped restore value) — no accidental deduction");
+    assert.ok(!ownsEmote("testpid_em_nobuy1", "em_confetti"), "not granted");
   });
 
-  await t("cannot buy without enough currency — and nothing is deducted", async () => {
-    const poor = fakeSocket("sock-em-poor");
-    poor.fire("profile_hello", { pid: "testpid_em_poor01", name: "Poor", avatar: "🐸" });
+  await t("winning a game unlocks a win-gated emote immediately (no reconnect needed)", async () => {
+    const winner = fakeSocket("sock-em-winner");
+    winner.fire("profile_hello", { pid: "testpid_em_winner1", name: "Winner", avatar: "🐸" });
+    const loser = fakeSocket("sock-em-loser");
     await sleep(1600);
-    const before = poor.last("profile_data").profile.coins; // fresh profile: 0 coins
-    poor.fire("create_room", { name: "Poor", avatar: "🐸", pid: "testpid_em_poor01" });
-    poor.fire("shop_buy", { itemId: "em_crown" }); // 400 coins, has 0
-    const res = poor.last("shop_result");
-    assert.strictEqual(res.ok, false, "purchase refused");
-    assert.ok(/enough/i.test(res.error), "clean, human-readable message: " + res.error);
-    assert.strictEqual(profileCoins("testpid_em_poor01"), before, "balance untouched by the failed attempt");
-    assert.ok(!ownsEmote("testpid_em_poor01", "em_crown"), "not granted despite the attempt");
+    winner.fire("create_room", { name: "Winner", avatar: "🐸", pid: "testpid_em_winner1" });
+    const code = winner.last("joined").code;
+    loser.fire("join_room", { code, name: "Loser", avatar: "🦊", pid: "testpid_em_loser01", src: "typed" });
+    await sleep(300);
+    winner.fire("update_settings", { hearts: 1 });
+    winner.fire("start_game");
+    await sleep(500);
+    // force the outcome: eliminate the loser, leave winner alive
+    const room = global.__spellbombTest.rooms.get(code);
+    const loserP = room.players.find(p => p.name === "Loser");
+    loserP.hearts = 0; loserP.alive = false;
+    room.eliminationOrder.push(loserP.id);
+    grantGameRewardsForTest(room);
+    await sleep(200);
+    const fresh = profiles().get("testpid_em_winner1"); // read live server state directly — a second create_room would be rate-limited (tooFast) and silently no-op
+    assert.ok(fresh.wins >= 1, "a win was recorded");
+    assert.ok(RULES.unlockedEmoteIds(fresh).includes("em_confetti"), "Confetti (1 win) unlocked right after the game, no reconnect");
   });
 
-  await t("cannot buy a free default emote", async () => {
-    const s = fakeSocket("sock-em-free1");
-    s.fire("profile_hello", { pid: "testpid_em_free01", name: "Freeb", avatar: "🐸" });
+  await t("beating a specific bot tier unlocks its emote (beatBot unlock type)", async () => {
+    const s = fakeSocket("sock-em-botbeat");
+    s.fire("profile_hello", { pid: "testpid_em_botbeat", name: "BotBeater", avatar: "🐸" });
     await sleep(1600);
-    s.fire("create_room", { name: "Freeb", avatar: "🐸", pid: "testpid_em_free01" });
-    for (const id of ["em_wave", "em_thumbs", "em_heart"]) {
-      s.fire("shop_buy", { itemId: id });
-      const res = s.last("shop_result");
-      assert.strictEqual(res.ok, false, id + " cannot be bought");
-      assert.ok(/already own/i.test(res.error), id + " message: " + res.error);
-    }
-  });
-
-  await t("cannot buy the same emote twice", async () => {
-    const s = fakeSocket("sock-em-dupe1");
-    s.fire("profile_hello", { pid: "testpid_em_dupe01", name: "Dupe", avatar: "🐸",
-      backup: { coins: 5000, owned: {}, equipped: {} } });
-    await sleep(1600);
-    s.fire("create_room", { name: "Dupe", avatar: "🐸", pid: "testpid_em_dupe01" });
-    s.fire("shop_buy", { itemId: "em_fire" });
-    const first = s.last("shop_result");
-    assert.ok(first.ok, "first purchase succeeds");
-    const coinsAfterFirst = first.profile.coins;
-    await sleep(400); // clear the 300ms anti-spam guard so this is a genuine second REQUEST, not a dropped one
-    s.fire("shop_buy", { itemId: "em_fire" }); // try again
-    const second = s.last("shop_result");
-    assert.strictEqual(second.ok, false, "second purchase refused");
-    assert.ok(/already own/i.test(second.error), second.error);
-    assert.strictEqual(profileCoins("testpid_em_dupe01"), coinsAfterFirst, "no double charge");
-    assert.strictEqual(profiles().get("testpid_em_dupe01").owned.emotes.filter(id => id === "em_fire").length, 1, "no duplicate id in owned list");
-  });
-
-  await t("purchased emote is persisted (survives a save+reload cycle from disk)", async () => {
-    const s = fakeSocket("sock-em-persist");
-    s.fire("profile_hello", { pid: "testpid_em_persist", name: "Persist", avatar: "🐸",
-      backup: { coins: 5000, owned: {}, equipped: {} } });
-    await sleep(1600);
-    s.fire("create_room", { name: "Persist", avatar: "🐸", pid: "testpid_em_persist" });
-    s.fire("shop_buy", { itemId: "em_skull" });
-    assert.ok(s.last("shop_result").ok, "purchase succeeded");
-    await sleep(700); // let the debounced disk write flush
-    const reloaded = reloadProfilesFromDisk();
-    const prof = reloaded.get("testpid_em_persist");
-    assert.ok(prof, "profile is on disk");
-    assert.ok(prof.owned.emotes.includes("em_skull"), "purchase survives a real save→reload cycle, not just in-memory state");
-  });
-
-  await t("purchased emote can be used immediately, without reconnecting", async () => {
-    const s = fakeSocket("sock-em-instant");
-    s.fire("profile_hello", { pid: "testpid_em_instnt", name: "Instant", avatar: "🐸",
-      backup: { coins: 5000, owned: {}, equipped: {} } });
-    await sleep(1600);
-    const watcher = fakeSocket("sock-em-instw");
-    s.fire("create_room", { name: "Instant", avatar: "🐸", pid: "testpid_em_instnt" });
+    s.fire("create_room", { name: "BotBeater", avatar: "🐸", pid: "testpid_em_botbeat" });
+    s.fire("add_bot", { level: "medium" });
+    s.fire("update_settings", { hearts: 1 });
     const code = s.last("joined").code;
-    watcher.fire("join_room", { code, name: "Watch", avatar: "🦊", pid: "testpid_em_instw2", src: "typed" });
-    s.fire("shop_buy", { itemId: "em_mind" });
-    assert.ok(s.last("shop_result").ok);
-    s.fire("send_emote", { id: "em_mind" }); // same session, same socket, no reconnect
-    const got = watcher.last("emote");
-    assert.ok(got && got.id === "em_mind", "usable in the very next tick after purchase");
+    const room = global.__spellbombTest.rooms.get(code);
+    s.fire("start_game");
+    await sleep(500);
+    const bot = room.players.find(p => p.bot);
+    bot.hearts = 0; bot.alive = false;
+    room.eliminationOrder.push(bot.id);
+    grantGameRewardsForTest(room);
+    await sleep(200);
+    const fresh = profiles().get("testpid_em_botbeat");
+    assert.ok(fresh.botWins.medium >= 1, "botWins.medium incremented");
+    assert.ok(RULES.unlockedEmoteIds(fresh).includes("em_clown"), "Clownery (beat a Nerd Bot) unlocked");
   });
 
-  await t("a locked emote still cannot be used after a failed/no purchase", async () => {
-    const s = fakeSocket("sock-em-stilllk");
-    s.fire("profile_hello", { pid: "testpid_em_stilllk", name: "StillLocked", avatar: "🐸" });
+  await t("equip loadout: can equip up to 3, the 4th is rejected server-side (sanitized, not just UI-blocked)", async () => {
+    const s = fakeSocket("sock-em-loadout");
+    // seed a profile that has already earned several emotes, directly, to
+    // test the equip cap independent of the unlock tests above
+    const pid = "testpid_em_loadout1";
+    s.fire("profile_hello", { pid, name: "Loadout", avatar: "🐸" });
     await sleep(1600);
-    s.fire("create_room", { name: "StillLocked", avatar: "🐸", pid: "testpid_em_stilllk" });
-    s.fire("shop_buy", { itemId: "em_ghost" }); // 0 coins → fails
-    assert.strictEqual(s.last("shop_result").ok, false);
-    s.fire("send_emote", { id: "em_ghost" });
-    assert.strictEqual((s.last("emote_denied") || {}).reason, "locked", "still refused after the failed purchase attempt");
+    profiles().set(pid, { ...profiles().get(pid), wins: 5, lp: 50, gamesPlayed: 20, totalCorrect: 200, bestStreak: 10, eliminations: 20, botWins: { medium: 1, hard: 1 } });
+    s.fire("create_room", { name: "Loadout", avatar: "🐸", pid });
+    // try to equip 5 unlocked emotes at once — server must cap at 3
+    s.fire("equip", { type: "emotes", value: ["em_confetti", "em_fire", "em_skull", "em_popcorn", "em_mind"] });
+    await sleep(200);
+    const prof = profiles().get(pid);
+    assert.strictEqual(prof.equipped.emotes.length, 3, "capped at MAX_EQUIPPED_EMOTES even though 5 were unlocked and requested");
+    assert.deepStrictEqual(prof.equipped.emotes, ["em_confetti", "em_fire", "em_skull"], "first 3 in requested order, extras dropped");
+  });
+
+  await t("equip loadout: a locked or unknown id in the request is silently dropped, never equipped", async () => {
+    const pid = "testpid_em_loadout2";
+    const s = fakeSocket("sock-em-loadout2");
+    s.fire("profile_hello", { pid, name: "Loadout2", avatar: "🐸" });
+    await sleep(1600);
+    s.fire("create_room", { name: "Loadout2", avatar: "🐸", pid }); // 0 stats — only starters unlocked
+    s.fire("equip", { type: "emotes", value: ["em_crown", "totally-fake-id", "em_wave"] });
+    await sleep(200);
+    const prof = profiles().get(pid);
+    assert.deepStrictEqual(prof.equipped.emotes, ["em_wave"], "locked em_crown and the fake id both dropped");
+  });
+
+  await t("only equipped emotes are sendable — unequipping one immediately blocks it, even though it stays unlocked", async () => {
+    const pid = "testpid_em_toggle1";
+    const s = fakeSocket("sock-em-toggle");
+    s.fire("profile_hello", { pid, name: "Toggle", avatar: "🐸" });
+    await sleep(1600);
+    profiles().set(pid, { ...profiles().get(pid), wins: 5 }); // unlocks em_confetti
+    s.fire("create_room", { name: "Toggle", avatar: "🐸", pid });
+    s.fire("equip", { type: "emotes", value: ["em_wave", "em_confetti"] });
+    await sleep(200);
+    s.fire("send_emote", { id: "em_confetti" });
+    assert.ok(s.last("emote"), "equipped + unlocked → sendable");
+    await sleep(1600);
+    s.fire("equip", { type: "emotes", value: ["em_wave"] }); // unequip confetti
+    await sleep(200);
+    s.fire("send_emote", { id: "em_confetti" });
+    assert.strictEqual((s.last("emote_denied") || {}).reason, "locked", "unequipped emote is refused even though still unlocked by stats");
   });
 
   await t("emotes never touch game state: turn, hearts, round, holder all unchanged", async () => {

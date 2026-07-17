@@ -281,50 +281,69 @@ t("a text field smuggled into the payload is ignored — output is catalog-resol
   assert.strictEqual(v.text, "Haha!"); // never the client's text
   assert.strictEqual(v.emoji, "😂");
 });
-t("locked shop emotes are rejected without ownership, allowed with it", () => {
-  const paid = R.EMOTES.find(e => e.price > 0);
-  assert.strictEqual(R.validateEmote({ id: paid.id }, []).error, "locked");
-  const v = R.validateEmote({ id: paid.id }, [paid.id]);
-  assert.ok(v.ok && v.kind === "emote" && v.effect === paid.effect);
+t("sends are gated on the EQUIPPED loadout: not in loadout → locked, in loadout → resolves", () => {
+  const em = R.EMOTES.find(e => e.unlock.type !== "free");
+  assert.strictEqual(R.validateEmote({ id: em.id }, []).error, "locked");
+  const v = R.validateEmote({ id: em.id }, [em.id]);
+  assert.ok(v.ok && v.kind === "emote" && v.effect === em.effect);
 });
-t("free default emotes work with zero ownership", () => {
-  for (const em of R.EMOTES.filter(e => e.price === 0)) {
-    assert.ok(R.validateEmote({ id: em.id }, []).ok, em.id + " is a free default");
-  }
+t("FREE_EMOTE_IDS matches every free-unlock emote, exactly", () => {
+  assert.deepStrictEqual([...R.FREE_EMOTE_IDS].sort(), R.EMOTES.filter(e => e.unlock.type === "free").map(e => e.id).sort());
 });
-t("FREE_EMOTE_IDS matches every price-0 emote, exactly", () => {
-  assert.deepStrictEqual([...R.FREE_EMOTE_IDS].sort(), R.EMOTES.filter(e => e.price === 0).map(e => e.id).sort());
-});
-t("emote catalog integrity: unique ids, name/rarity/price/effect on every item — no animation assets", () => {
+t("emote catalog integrity: unique ids, name/rarity/effect/unlock on every item — no prices, no assets", () => {
   const ids = R.EMOTES.map(e => e.id).concat(R.QUICK_RESPONSES.map(q => q.id));
   assert.strictEqual(new Set(ids).size, ids.length, "no id collisions across catalogs");
   for (const em of R.EMOTES) {
     assert.strictEqual(em.type, "emote");
     assert.ok(typeof em.name === "string" && em.name.length, em.id + " has a name");
     assert.ok(["common","rare","epic","legendary"].includes(em.rarity), em.id + " has a rarity");
-    assert.ok(Number.isInteger(em.price) && em.price >= 0, em.id + " has a price");
     assert.ok(R.EMOTE_EFFECTS.includes(em.effect), em.id + " uses one of the shared lightweight effects");
-    assert.ok(!("anim" in em), em.id + " carries no animation-file field — no video/GIF/bespoke assets");
+    assert.ok(em.unlock && typeof em.unlock.type === "string" && typeof em.unlock.label === "string" && em.unlock.label.length, em.id + " has an unlock condition with a human label");
+    assert.ok(!("price" in em), em.id + " has NO price — emotes are earned, not bought");
+    assert.ok(!("anim" in em), em.id + " carries no animation-file field");
   }
-  assert.strictEqual(R.EMOTE_EFFECTS.length, 3, "exactly pop / bounce / sparkle — a small shared vocabulary");
-  assert.ok(R.EMOTES.some(e => e.price === 0), "some emotes are free defaults");
-  assert.ok(R.EMOTES.some(e => e.price > 0), "some emotes are shop unlocks");
+  assert.ok(R.EMOTES.some(e => e.unlock.type === "free"), "some emotes are starters");
+  assert.ok(R.EMOTES.filter(e => e.unlock.type !== "free").length >= 6, "most emotes are earned by playing");
 });
 
-console.log("\n— purchase flow (V5.2) —");
-t("insufficient currency check reads the real balance field (prof.coins)", () => {
-  // This mirrors the server's own check ordering for shop_buy: price is
-  // compared against `coins`, never a different or stale field.
-  const prof = { coins: 10, owned: { emotes: [] } };
-  const item = R.EMOTES.find(e => e.price > 0);
-  assert.ok(prof.coins < item.price, "fixture sanity: not enough coins");
+console.log("\n— emote progression (V6) —");
+t("every unlock condition type flips at exactly its threshold", () => {
+  const base = { wins:0, lp:0, gamesPlayed:0, totalCorrect:0, bestStreak:0, eliminations:0, botWins:{}, owned:{emotes:[]} };
+  const cases = [
+    ["em_confetti", { ...base, wins: 1 },          { ...base, wins: 0 }],
+    ["em_crown",    { ...base, lp: 30 },           { ...base, lp: 29 }],
+    ["em_popcorn",  { ...base, gamesPlayed: 15 },  { ...base, gamesPlayed: 14 }],
+    ["em_mind",     { ...base, totalCorrect: 100 },{ ...base, totalCorrect: 99 }],
+    ["em_fire",     { ...base, bestStreak: 8 },    { ...base, bestStreak: 7 }],
+    ["em_skull",    { ...base, eliminations: 10 }, { ...base, eliminations: 9 }],
+    ["em_clown",    { ...base, botWins: { medium: 1 } }, { ...base, botWins: { easy: 5, hard: 5 } }],
+    ["em_ghost",    { ...base, botWins: { hard: 1 } },   { ...base, botWins: { medium: 9 } }]
+  ];
+  for (const [id, yes, no] of cases) {
+    const em = R.EMOTES.find(e => e.id === id);
+    assert.ok(R.emoteUnlocked(em, yes), id + " unlocks at threshold");
+    assert.ok(!R.emoteUnlocked(em, no), id + " stays locked just below threshold");
+  }
 });
-t("a purchased emote's effect/name/emoji are exactly what the catalog defines (no drift)", () => {
-  const item = R.EMOTES.find(e => e.id === "em_confetti");
-  const v = R.validateEmote({ id: "em_confetti" }, ["em_confetti"]);
-  assert.strictEqual(v.emoji, item.emoji);
-  assert.strictEqual(v.effect, item.effect);
-  assert.strictEqual(v.name, item.name);
+t("starters are unlocked with zero stats; a fresh profile's unlocked list is exactly the starters", () => {
+  const fresh = { wins:0, lp:0, gamesPlayed:0, totalCorrect:0, bestStreak:0, eliminations:0, botWins:{}, owned:{emotes:[]} };
+  assert.deepStrictEqual(R.unlockedEmoteIds(fresh).sort(), [...R.FREE_EMOTE_IDS].sort());
+});
+t("legacy purchases are honored forever: an id in owned.emotes stays unlocked with zero stats", () => {
+  const legacy = { wins:0, lp:0, botWins:{}, owned:{ emotes:["em_crown"] } };
+  assert.ok(R.emoteUnlocked(R.EMOTES.find(e => e.id === "em_crown"), legacy), "purchased-era crown stays unlocked");
+});
+t("sanitizeEquippedEmotes: caps at MAX, dedupes, drops locked and unknown ids, preserves order", () => {
+  const prof = { wins:1, lp:30, gamesPlayed:0, totalCorrect:0, bestStreak:0, eliminations:0, botWins:{}, owned:{emotes:[]} };
+  // unlocked here: starters + em_confetti (wins) + em_crown (lp)
+  const out = R.sanitizeEquippedEmotes(["em_crown","em_crown","em_ghost","nope","em_confetti","em_wave","em_heart"], prof);
+  assert.deepStrictEqual(out, ["em_crown","em_confetti","em_wave"], "order kept, dupes/locked/unknown dropped, capped at " + R.MAX_EQUIPPED_EMOTES);
+  assert.strictEqual(R.MAX_EQUIPPED_EMOTES, 3);
+});
+t("sanitizeEquippedEmotes: non-array input falls back to the starter loadout; never throws", () => {
+  for (const bad of [null, undefined, "x", 42, {}]) {
+    assert.deepStrictEqual(R.sanitizeEquippedEmotes(bad, null), [...R.FREE_EMOTE_IDS]);
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

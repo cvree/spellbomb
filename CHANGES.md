@@ -1,3 +1,81 @@
+# SpellBomb V6 — emotes are progression unlocks now, not purchases
+
+Per request: since the shop's buy flow was still unreliable on your
+deployment despite two rounds of fixes, emotes are no longer bought at all.
+They unlock by playing. This sidesteps whatever was still wrong with the
+purchase path entirely, and — worth saying — progression unlocks are
+genuinely a better fit for a party game's cosmetic emotes than a coin shop.
+
+## How it works
+Each emote has one declarative unlock condition, derived from existing
+profile stats (nothing new to track for most of them):
+
+| Emote | Unlocks at |
+|---|---|
+| Wave, Thumbs Up, Heart | Free — day one |
+| Confetti | Win 1 game |
+| On Fire | Spell an 8-word streak |
+| Dead 💀 | Get eliminated 10 times |
+| Popcorn | Play 15 games |
+| Mind Blown | Spell 100 words total |
+| Clownery | Beat a Nerd Bot (medium) |
+| Crowned | Reach 30 LP |
+| Ghost Jig | Beat a Chad Bot (hard) |
+
+Unlocks are computed server-side, fresh, every time (`lib/rules.emoteUnlocked`)
+— never stored as a flag — so they can't desync and can't be forged through
+a profile backup. "Beat a bot" is tracked via a new `botWins` stat that
+increments when the winner of any game (solo included, since that's where
+bot-beating happens) outlasts a bot at that difficulty.
+
+## Equip, up to 3
+Unlocking an emote makes it available; equipping puts it in your in-game
+tray. `MAX_EQUIPPED_EMOTES = 3` — the loadout is a simple array of ids,
+sanitized server-side on every write (unknown/locked ids dropped, capped at
+3, order preserved) via `lib/rules.sanitizeEquippedEmotes`, so the cap holds
+even if a client is tampered with. Sending an emote checks the EQUIPPED
+loadout, not raw unlock status — unequip one and it's immediately unusable
+even though it stays unlocked.
+
+In the shop: unlocked emotes are a one-tap toggle (click anywhere on the
+card — no arming step, unlike the other cosmetic categories). Locked
+emotes show a quest label naming the actual condition ("🔒 Win 1 game"),
+not a generic "locked," and the icon itself is a real, only slightly dimmed
+emoji — not a black silhouette.
+
+## Buying is refused with a specific message
+`shop_buy` on any emote id now returns a clean refusal that names the
+unlock condition, regardless of coin balance — no accidental deduction is
+possible because the check happens before any balance comparison.
+
+## Legacy purchases honored
+Anyone who bought an emote during the brief paid era keeps it forever —
+`owned.emotes` survives as a pure legacy record, still checked first, just
+never added to again.
+
+## Migration
+Existing profiles get a `botWins` stat bucket and a starter equipped
+loadout, added without touching anything else. Since unlocks are
+stat-derived, existing high-stat profiles retroactively unlock whatever
+they've already earned (a returning player with 7 wins sees Confetti
+already unlocked the moment they load).
+
+## Tests
+51 unit / 13 client-UI / 31 integration, all green. Rewritten from the
+ground up for the progression model: every unlock condition flips exactly
+at its threshold; starters unlock at zero stats; legacy purchases are
+honored; the loadout sanitizer caps/dedupes/drops-locked/preserves-order
+and never throws on garbage input; `shop_buy` refuses every emote with the
+real condition named and zero balance impact; winning a real (fully
+played, not shortcut) game unlocks a win-gated emote with no reconnect
+needed; beating a real bot at a given tier unlocks its emote; the 3-slot
+equip cap is enforced server-side even when 5 unlocked ids are requested
+at once; unequipping immediately blocks sending even though the emote
+stays unlocked. Client-UI: single-tap toggle on the button and anywhere
+else on an unlocked card; locked cards render no clickable control at all.
+
+---
+
 # SpellBomb V5.5 — shop clicks fully fixed, locked emotes de-silhouetted, per-item parallax
 
 To be clear on one report: emotes do NOT use a different purchase system —

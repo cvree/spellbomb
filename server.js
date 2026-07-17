@@ -18,7 +18,8 @@ const {
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
   leaderboardEligible, sortLeaderboard,
-  QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, validateEmote
+  QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, MAX_EQUIPPED_EMOTES,
+  validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
 
 // All bot randomness routes through this so a test can force a deterministic
@@ -244,10 +245,12 @@ function newProfile(pid, name, avatar) {
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
-    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [...FREE_EMOTE_IDS] },
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] }, // .emotes = LEGACY purchases only; unlocks are stat-derived now
+    botWins: { easy: 0, medium: 0, hard: 0 },
     equipped: {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
-      frame: "none", bomb: "classic", arrow: "classic"
+      frame: "none", bomb: "classic", arrow: "classic",
+      emotes: [...FREE_EMOTE_IDS]   // the loadout: up to MAX_EQUIPPED_EMOTES ids, tray shows exactly these
     },
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
              bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null,
@@ -266,17 +269,12 @@ function getProfile(pid, name, avatar) {
     if (p.lastPlayed === undefined) p.lastPlayed = 0;
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
-    // V5.2: every existing profile automatically owns the free default
-    // emotes (paid emotes are untouched — they stay locked, exactly as
-    // before). Merge, don't overwrite: a profile that already unlocked a
-    // paid emote keeps it; this only ADDS the free ids if missing.
+    // V6: emotes unlock by playing (stat-derived, see lib/rules). owned.emotes
+    // survives purely as a legacy record of the brief paid era — anything in
+    // it stays unlocked forever, but nothing new is ever added to it.
     if (p.owned && !Array.isArray(p.owned.emotes)) p.owned.emotes = [];
-    if (p.owned) {
-      const have = new Set(p.owned.emotes);
-      let changed = false;
-      for (const id of FREE_EMOTE_IDS) if (!have.has(id)) { p.owned.emotes.push(id); changed = true; }
-      if (changed) saveProfiles();
-    }
+    if (!p.botWins || typeof p.botWins !== "object") p.botWins = { easy: 0, medium: 0, hard: 0 };
+    if (p.equipped && !Array.isArray(p.equipped.emotes)) p.equipped.emotes = [...FREE_EMOTE_IDS];
   }
   if (p && p.daily) {
     const d = p.daily;
@@ -324,7 +322,15 @@ function dailySummary(prof) {
   };
 }
 function publicProfile(prof) {
-  return prof ? { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned }, equipped: { ...prof.equipped }, bestBomb: bestBombKey(prof) } : null;
+  if (!prof) return null;
+  // emoteState is DERIVED server-side every time — the client just renders it.
+  // equipped is re-sanitized on read so a stat that somehow went backwards
+  // (e.g. an old restore) can never leave a locked emote sitting in the loadout.
+  const equippedEmotes = sanitizeEquippedEmotes((prof.equipped && prof.equipped.emotes) || [...FREE_EMOTE_IDS], prof);
+  return { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned },
+    equipped: { ...prof.equipped, emotes: equippedEmotes },
+    emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
+    bestBomb: bestBombKey(prof) };
 }
 
 /* The most expensive bomb a player OWNS is their flex — it's what the lobby sees.
@@ -359,7 +365,9 @@ function restoreFromBackup(prof, backup) {
   prof.owned.bombs   = Array.isArray(o.bombs)   ? [...new Set(o.bombs)].filter(id => ids(SHOP.bombs).has(id))   : [];
   prof.owned.arrows  = Array.isArray(o.arrows)  ? [...new Set(o.arrows)].filter(id => ids(SHOP.arrows).has(id))  : [];
   const restoredEmotes = Array.isArray(o.emotes) ? [...new Set(o.emotes)].filter(id => ids(SHOP.emotes).has(id)) : [];
-  prof.owned.emotes = [...new Set([...FREE_EMOTE_IDS, ...restoredEmotes])]; // free defaults always included
+  prof.owned.emotes = restoredEmotes; // legacy purchase record only — unlocks are stat-derived (lib/rules.emoteUnlocked)
+  const eqB = backup.equipped || {};
+  prof.equipped.emotes = sanitizeEquippedEmotes(Array.isArray(eqB.emotes) ? eqB.emotes : [...FREE_EMOTE_IDS], prof);
   const eq = backup.equipped || {};
   if (typeof eq.avatar === "string" && ownsAvatar(prof, eq.avatar)) prof.equipped.avatar = eq.avatar;
   for (const t of ["frame", "bomb", "arrow"]) {
@@ -444,6 +452,14 @@ function grantGameRewards(room) {
     prof.lastPlayed = Date.now();
     prof.bestStreak = Math.max(prof.bestStreak || 0, p.best || 0);
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
+    // V6 progression: "beat the Nerd Bot" style unlocks. Outlasting the whole
+    // lobby counts even in solo practice (that's where bot-beating mostly
+    // happens) — winner here is last-alive, independent of the multi flag.
+    if (winner && winner.id === p.id) {
+      if (!prof.botWins || typeof prof.botWins !== "object") prof.botWins = { easy: 0, medium: 0, hard: 0 };
+      const levelsBeaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
+      for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
+    }
     prof.lp += lp;
     prof.coins += coins;
     io.to(p.id).emit("rewards", {
@@ -1446,7 +1462,8 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room) return;
     const p = playerById(room, socket.id); if (!p) return; // players only (ghosts included); spectators watch
     const prof = p.profileId ? profiles.get(p.profileId) : null;
-    const v = validateEmote({ id }, prof && prof.owned ? prof.owned.emotes || [] : []);
+    const usable = prof ? sanitizeEquippedEmotes((prof.equipped && prof.equipped.emotes) || [...FREE_EMOTE_IDS], prof) : [...FREE_EMOTE_IDS];
+    const v = validateEmote({ id }, usable);
     if (!v.ok) return socket.emit("emote_denied", { reason: v.error });
     io.to(room.code).emit("emote", {
       playerId: p.id, name: p.name,
@@ -1535,9 +1552,9 @@ io.on("connection", socket => {
     if (!prof) return socket.emit("shop_result", { ok: false, error: "No profile loaded." });
     const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
     if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
+    if (item.type === "emote") return socket.emit("shop_result", { ok: false, error: "Emotes can't be bought — unlock them by playing! (" + ((item.unlock && item.unlock.label) || "keep playing") + ")" });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
-    if (item.type === "emote" && item.price === 0) return socket.emit("shop_result", { ok: false, error: "You already own that." }); // free defaults are everyone's
     if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough coins yet — play a game or the daily!" });
     prof.coins -= item.price;
     bucket.push(item.id);
@@ -1558,6 +1575,10 @@ io.on("connection", socket => {
     } else if (type === "frame" || type === "bomb" || type === "arrow") {
       if (!ownsKey(prof, type, value)) return;
       prof.equipped[type] = value;
+    } else if (type === "emotes") {
+      // value = the whole desired loadout (array of ids). Sanitized hard:
+      // known + unlocked + deduped + capped at MAX_EQUIPPED_EMOTES.
+      prof.equipped.emotes = sanitizeEquippedEmotes(value, prof);
     } else return;
     saveProfiles();
     syncRoomCosmetics(prof);
@@ -1782,6 +1803,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
   global.__spellbombTest = {
     rooms,
     profiles,
+    grantGameRewards,
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     resetBotRng() { botRng = Math.random; },
     // Real persistence proof, not a mock: flush the debounced write NOW, then

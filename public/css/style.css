@@ -1349,3 +1349,9 @@ body.kb-open .turn-zone{padding:9px}
 @media(prefers-reduced-motion:reduce){
   .em-fx-pop,.em-fx-bounce,.em-fx-sparkle,.em-fx-sparkle::before,.em-fx-sparkle::after,.em-icon-pop{animation:none}
 }
+
+/* ---- V6: emote progression + loadout styling ---- */
+.em-quest{font-size:.62rem;letter-spacing:.02em;color:#cdbcf5;background:rgba(124,92,255,.12);border-color:rgba(124,92,255,.4);max-width:100%;white-space:normal;line-height:1.25;padding:5px 9px}
+.shop-item.em-in-loadout{border-color:var(--good);box-shadow:0 0 0 2px rgba(61,220,151,.25),0 0 18px rgba(61,220,151,.25)}
+.shop-item.em-in-loadout .em-eq-toggle{color:var(--good);border-color:rgba(61,220,151,.5)}
+.em-eq-toggle{font-size:.68rem}

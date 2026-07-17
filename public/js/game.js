@@ -1742,11 +1742,11 @@ socket.on("rewards", r=>{
       </div>
       <div class="rewards-totals">
         <div class="rewards-total"><small>Coins earned</small><b id="rwCoins">0</b></div>
-        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Practice game</small><b>no ⭐</b></div>`}
+        ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Practice game</small><b id="rwLp">0</b></div>`}
       </div>`;
     rc.style.display="";
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
-    if(r.multi) animateCount($("rwLp"),0,r.lp,1000,"+"," ⭐","lp");
+    animateCount($("rwLp"),0,r.lp||0,1000,"+"," ⭐","lp");
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
   }, 1000);
 });

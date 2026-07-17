@@ -1,3 +1,59 @@
+# SpellBomb V5 — bots that fight back, a leaderboard that never forgets
+
+Drop-in over the project root. Server-only logic changes plus one client line;
+no gameplay text was made smaller or slower.
+
+## Bots
+- **Visible typing.** Bot holders now stream `typing_preview` frames like a
+  human keystroke-by-keystroke — text builds toward the guess, derp-tier bots
+  visibly stumble (typo → pause → backspace), and a frozen bot types a few
+  letters then clears instead of sitting blank until the fuse pops.
+  Pure frame generator: `lib/rules.botTypingFrames` (unit-tested).
+- **Buffed personalities.** Easy 50%→62% accuracy, freeze rate 16%→7%;
+  Medium 78%→85%; Hard 93%→97%, and think times tightened. Every tier now
+  almost always makes a visible attempt; difficulty lives in accuracy and
+  speed, not silent freezes. Tier spread (easy < medium < hard) is pinned by
+  tests.
+- **New name pools.** Easy: 20 derp names (OopsieBot, Bonk.exe, Derp Vader,
+  Potato CPU, SirTripsALot…). Medium/Hard: 20 nerd names split by eliteness
+  (TerminalTim, Debug Doug… / CtrlAltElite, Algorithm Al, QuizKid3000…).
+  All fit the 12-char display budget; de-duped per room as before.
+- **Gauntlet warning.** Adding a 3rd HARD bot posts a lobby heads-up — the
+  buffed hard tier is a real challenge now.
+
+## Leaderboard — lifetime memory
+- Eligibility is now **"has ever finished a game"** (`gamesPlayed > 0`), not
+  `lp > 0`. Solo-only players were permanently invisible before because
+  practice games award 0 LP; profiles were always stored forever — the board
+  just refused to show them. Sort: LP → wins → correct words → last seen.
+  Pure + tested: `lib/rules.leaderboardEligible` / `sortLeaderboard`.
+- **Solo finish = 1 ⭐** token LP (never enough to climb by farming bots),
+  so lifetime solo players aren't all tied at zero. The rewards card now
+  shows it instead of "no ⭐".
+- `my_rank_get` uses the same eligibility rule; the cached board still
+  invalidates on every reward write.
+
+## Cleanup / security
+- Deleted the stale root `index.html` (172KB).
+- **Removed a stale build accidentally nested inside `public/`** —
+  `public/server.js`, `public/package.json`, `public/README.md`, and the
+  whole `public/public/` tree (96 files, 7.3MB). Because `express.static`
+  serves everything under `public/`, the old **server source was publicly
+  downloadable at `/server.js`**. It no longer is. The live client references
+  only `/audio/...`, `/css/...`, `/js/...` — verified before removal.
+
+## Tests
+- +9 unit tests: typing frames (build-up, monotonic timing, freeze choke,
+  derp-vs-chad stumble rates), buffed-tier invariants, name-pool budget,
+  leaderboard eligibility/sort/no-mutation. 38 pass.
+- +2 integration tests against the real server: a bot holder streams typing
+  frames to the room before answering; a one-time solo player appears on the
+  leaderboard with rank and token LP. 19 pass.
+- One legacy assertion updated: "easy misses often" (< 0.6) encoded the old
+  tuning; now pinned as "< 0.7 and clearly weaker than medium."
+
+---
+
 # SpellBomb — gameplay/system update (drop-in)
 
 Unzip this over your existing `spellbomb/` project root; it overwrites 8 files

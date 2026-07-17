@@ -365,6 +365,63 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert.ok(go.standings[1].bot, "the eliminated bot is placed last");
   });
 
+  /* ================= visible bot typing (V5) ================= */
+  console.log("\n— visible bot typing —");
+  await t("a bot holder streams typing_preview frames before it answers", async () => {
+    const hooks = global.__spellbombTest;
+    const seq = [0.99, 0.99, 0.0]; let si = 0;
+    hooks.setBotRng(() => seq[(si++) % seq.length]);
+    const realRandom = Math.random;
+    let watcher;
+    try {
+      watcher = fakeSocket("sock-bottype");
+      watcher.fire("profile_hello", { pid: "testpid_bottype", name: "Watcher", avatar: "🧙" });
+      watcher.fire("create_room", { name: "Watcher", avatar: "🧙", pid: "testpid_bottype" });
+      await sleep(300);
+      watcher.fire("add_bot", { level: "hard" });
+      watcher.fire("update_settings", { hearts: 1 });
+      // Override rng ONLY now: room-code generation loops until it finds an
+      // unused code, and a constant rng would spin forever against a code an
+      // earlier test's still-open room already owns. The first-holder pick
+      // happens 900ms after start_game, so the override still lands the bomb
+      // in the bot's hands (floor(0.6 * 2) = index 1 = the bot).
+      Math.random = () => 0.6;
+      watcher.fire("start_game");
+    } finally {
+      await sleep(3200);
+      Math.random = realRandom;
+      hooks.resetBotRng();
+    }
+    const frames = watcher.all("typing_preview").filter(f => f.playerId && String(f.playerId).startsWith("bot_"));
+    assert.ok(frames.length >= 2, "the room saw the bot typing (got " + frames.length + " frames)");
+    assert.ok(frames.some(f => (f.text || "").length > 0), "at least one frame had visible text");
+    const lens = frames.map(f => (f.text || "").length).filter(n => n > 0);
+    assert.ok(Math.max(...lens) > Math.min(...lens) || lens.length === 1, "text builds up over frames");
+    assert.ok(frames.every(f => typeof f.name === "string" && f.name.length), "frames carry the bot's name");
+    watcher.fire("leave_room");
+  });
+
+  /* ================= lifetime leaderboard memory ================= */
+  console.log("\n— lifetime leaderboard memory —");
+  await t("a one-time solo player appears on the board forever (lp no longer gates)", async () => {
+    // testpid_botgame finished exactly ONE solo game (vs a bot) earlier in this
+    // run. Under the old lp>0 rule they were invisible; now they must be ranked.
+    const back = fakeSocket("sock-lb-return");
+    back.fire("profile_hello", { pid: "testpid_botgame", name: "HumanH", avatar: "🧙" });
+    await sleep(900);
+    back.fire("leaderboard_get");
+    const lb = back.last("leaderboard_data");
+    assert.ok(lb, "leaderboard responded");
+    const meRow = lb.rows.find(r => r.you);
+    assert.ok(meRow, "the solo-only player is ON the board");
+    assert.strictEqual(meRow.name, "HumanH");
+    assert.ok(meRow.lp >= 1, "solo finish granted the token LP (got " + meRow.lp + ")");
+    await sleep(1600);
+    back.fire("my_rank_get");
+    const rank = back.last("my_rank");
+    assert.ok(rank && rank.rank >= 1, "my_rank sees the solo player (rank " + (rank && rank.rank) + ")");
+  });
+
   /* ================= persistent memory fields ================= */
   console.log("\n— persistent memory —");
   await t("profiles gain survivals / eliminations / lastPlayed, preserving old data", async () => {

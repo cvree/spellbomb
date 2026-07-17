@@ -16,7 +16,8 @@ const {
   todayKey, yesterdayKey, msToNextDailyReset,
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
-  BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess
+  BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
+  leaderboardEligible, sortLeaderboard
 } = require("./lib/rules");
 
 // All bot randomness routes through this so a test can force a deterministic
@@ -60,11 +61,10 @@ function countJoin(src) {
 let lpBoardCache = null;
 const invalidateLpBoard = () => { lpBoardCache = null; };
 function lpBoard() {
-  if (!lpBoardCache) {
-    lpBoardCache = [...profiles.values()]
-      .filter(p => (p.lp || 0) > 0)
-      .sort((a, b) => (b.lp - a.lp) || ((b.wins || 0) - (a.wins || 0)) || ((b.totalCorrect || 0) - (a.totalCorrect || 0)));
-  }
+  // LIFETIME MEMORY: eligibility is "has ever finished a game" (see
+  // lib/rules.leaderboardEligible), NOT lp > 0 — the old rule made every
+  // solo-only player permanently invisible because practice games award 0 LP.
+  if (!lpBoardCache) lpBoardCache = sortLeaderboard([...profiles.values()]);
   return lpBoardCache;
 }
 
@@ -146,6 +146,8 @@ const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "a
 /* Rewards (coins buy cosmetics only — never gameplay advantages). */
 const LP_BY_PLACE = [25, 15, 10];      // 1st / 2nd / 3rd in multiplayer games
 const LP_PARTICIPATION = 5;            // everyone else in a multiplayer game
+const LP_SOLO_FINISH = 1;              // token LP for finishing a practice (vs-bots) game —
+                                       // enough to break lifetime ties, never enough to climb by farming bots
 const COINS_PER_CORRECT = 2;
 const COINS_PER_ROUND_SURVIVED = 2;
 const COINS_WIN_BONUS = 30;
@@ -411,7 +413,7 @@ function grantGameRewards(room) {
     const wasEliminated = room.eliminationOrder.includes(p.id) || !p.alive;
     const correct = p.correct || 0;
     const rounds = Math.min(MAX_ROUNDS_PAID, Math.max(0, p.outRound || room.round || 1));
-    const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : 0;
+    const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : LP_SOLO_FINISH;
     const correctCoins = correct * COINS_PER_CORRECT;
     const survivalCoins = rounds * COINS_PER_ROUND_SURVIVED;
     const winCoins = isWin ? COINS_WIN_BONUS : 0;
@@ -1122,7 +1124,7 @@ function makeBot(room, level) {
   return {
     id: "bot_" + Math.random().toString(36).slice(2, 10),
     name, bot: true, botLevel: level,
-    connected: true, dcTimer: null, _actT: null, _esT: null,
+    connected: true, dcTimer: null, _actT: null, _esT: null, _typT: [],
     avatar: cfg.avatar, color: cfg.color,
     hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
     profileId: null, correct: 0, outRound: null,
@@ -1136,19 +1138,40 @@ function makeBot(room, level) {
 function scheduleBotAnswer(room, t) {
   const bot = playerById(room, t.playerId);
   if (!bot || !bot.bot) return;
+  clearBotTypingTimers(bot);
   clearTimeout(bot._actT); bot._actT = null;
   const plan = botPlan(bot.botLevel, botRng);
-  if (!plan.answer) return;                         // freeze → the tick loop times the bot out, like a human
   const window = t.totalMs || 8000;
   let thinkMs = Math.round(window * plan.thinkFrac);
   thinkMs = Math.min(thinkMs, Math.max(400, window - 500)); // always beat the buzzer when actually answering
   const word = t.words[t.wordIdx];
   const guess = plan.correct ? word : botWrongGuess(word, botRng);
+
+  // Visible typing: humans stream typing_preview per keystroke; bots now do
+  // the same via a pre-built keystroke timeline (lib/rules.botTypingFrames).
+  // A frozen bot types a few letters then clears — it chokes on camera
+  // instead of sitting blank until the fuse pops.
+  const frames = botTypingFrames(guess, bot.botLevel, { answer: plan.answer }, botRng);
+  const frameWindow = plan.answer ? Math.max(350, thinkMs) : window; // freeze frames pace against the whole fuse
+  frames.forEach(f => {
+    bot._typT.push(setTimeout(() => {
+      if (!room.running || room.turn !== t || t.playerId !== bot.id || !t.started) return;
+      io.to(room.code).emit("typing_preview", { playerId: bot.id, name: bot.name, text: sanitizePreviewText(f.text) });
+    }, Math.round(frameWindow * f.atFrac)));
+  });
+
+  if (!plan.answer) return;                         // freeze → the tick loop times the bot out, like a human
   bot._actT = setTimeout(() => {
     // Only act if this exact turn is still live and still the bot's.
     if (!room.running || room.turn !== t || t.playerId !== bot.id || !t.started) return;
+    clearTypingPreview(room);                       // mirror the human enter-key clear
     submitAnswer(room, bot.id, guess);
   }, Math.max(350, thinkMs));
+}
+
+function clearBotTypingTimers(bot) {
+  (bot._typT || []).forEach(h => clearTimeout(h));
+  bot._typT = [];
 }
 
 /* Everyone Spells: every alive bot submits its own guess before the deadline. */
@@ -1166,7 +1189,7 @@ function scheduleBotEsAnswers(room) {
 }
 
 function clearBotTimers(room) {
-  room.players.forEach(p => { if (p.bot) { clearTimeout(p._actT); clearTimeout(p._esT); p._actT = p._esT = null; } });
+  room.players.forEach(p => { if (p.bot) { clearTimeout(p._actT); clearTimeout(p._esT); p._actT = p._esT = null; clearBotTypingTimers(p); } });
 }
 
 /* =====================================================================
@@ -1363,6 +1386,10 @@ io.on("connection", socket => {
     bot.hearts = room.settings.hearts;
     room.players.push(bot);
     sys(room, `${bot.avatar} ${bot.name} (${level.toUpperCase()} bot) joined the lobby.`);
+    // V5: hard bots are genuinely strong now (97% accuracy). Stacking three or
+    // more is a legit challenge run — just make sure it's a choice, not a surprise.
+    const hardN = room.players.filter(p => p.bot && p.botLevel === "hard").length;
+    if (level === "hard" && hardN === 3) sys(room, "⚠️ Three HARD bots — that's a gauntlet. Mix in an easy one if you want mercy.", "boom");
     broadcastRoom(room);
   });
 
@@ -1501,7 +1528,7 @@ io.on("connection", socket => {
   socket.on("my_rank_get", () => {
     if (tooFast("my_rank_get", 1500)) return;
     const me = myPid ? profiles.get(myPid) : null;
-    if (!me || !((me.lp || 0) > 0)) return socket.emit("my_rank", { rank: 0 });
+    if (!leaderboardEligible(me)) return socket.emit("my_rank", { rank: 0 });
     const rank = lpBoard().findIndex(p => p.id === me.id) + 1; // cached, O(1) amortized
     socket.emit("my_rank", { rank: rank || 0 });
   });

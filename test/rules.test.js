@@ -149,7 +149,10 @@ t("accuracy is ordered easy < medium < hard, and hard is never perfect", () => {
   const accOf = lvl => { let a = 0, c = 0; for (let i = 0; i < 40000; i++) { const p = R.botPlan(lvl); if (p.answer) { a++; if (p.correct) c++; } } return c / a; };
   const e = accOf("easy"), m = accOf("medium"), h = accOf("hard");
   assert.ok(e < m && m < h, `acc order e=${e.toFixed(2)} m=${m.toFixed(2)} h=${h.toFixed(2)}`);
-  assert.ok(e < 0.6, "easy misses often");
+  // V5 buff: easy now wins more turns than it loses (playtest: "sits there and
+  // dies" → answers most turns) but still misses far more than the other tiers.
+  assert.ok(e < 0.7, "easy still misses often");
+  assert.ok(m - e > 0.15, "easy is clearly weaker than medium");
   assert.ok(h > 0.85 && h < 1, "hard is strong but not perfect");
 });
 t("easy bots think slower than hard bots", () => {
@@ -170,6 +173,75 @@ t("botWrongGuess always differs from the real word", () => {
   for (const w of words) for (let i = 0; i < 300; i++) {
     assert.notStrictEqual(R.botWrongGuess(w), w.toLowerCase(), "wrong guess must differ for " + w);
   }
+});
+
+
+console.log("\n— botTypingFrames (visible bot typing) —");
+t("frames build toward the full guess and stay monotonic in time", () => {
+  const seq = [0.5, 0.9, 0.1, 0.7, 0.3, 0.6, 0.2, 0.8, 0.4];
+  let i = 0; const rng = () => seq[i++ % seq.length];
+  const f = R.botTypingFrames("pizza", "medium", { answer: true }, rng);
+  assert.ok(f.length >= 5, "at least one frame per letter");
+  assert.strictEqual(f[f.length - 1].text, "pizza", "last frame is the full guess");
+  for (let k = 1; k < f.length; k++) assert.ok(f[k].atFrac > f[k - 1].atFrac, "atFrac strictly increases");
+  assert.ok(f[0].atFrac > 0 && f[f.length - 1].atFrac <= 0.95, "frames land inside the think window");
+});
+t("a frozen bot types a little, then visibly gives up (final frame empty)", () => {
+  const f = R.botTypingFrames("serendipity", "easy", { answer: false }, () => 0.5);
+  assert.ok(f.length >= 2 && f.length <= 4, "short choke sequence");
+  assert.strictEqual(f[f.length - 1].text, "", "ends cleared, not mid-word");
+  assert.ok(f[0].text.length >= 1, "at least one visible keystroke before the choke");
+});
+t("derp tier stumbles more than chad tier (backspace frames)", () => {
+  const stumbles = lvl => {
+    let n = 0;
+    for (let s = 0; s < 400; s++) {
+      const f = R.botTypingFrames("keyboard", lvl, { answer: true });
+      for (let k = 1; k < f.length; k++) if (f[k].text.length < f[k - 1].text.length) n++;
+    }
+    return n;
+  };
+  assert.ok(stumbles("easy") > stumbles("hard") * 2, "easy visibly struggles more");
+});
+
+console.log("\n— bot buffs (V5) —");
+t("no tier freezes often — every bot usually makes a visible attempt", () => {
+  for (const lvl of R.BOT_LEVEL_KEYS) assert.ok(R.BOT_LEVELS[lvl].timeoutChance <= 0.08, lvl + " freeze rate capped");
+});
+t("difficulty spread preserved: easy < medium < hard on effective accuracy", () => {
+  const eff = lvl => (1 - R.BOT_LEVELS[lvl].timeoutChance) * R.BOT_LEVELS[lvl].acc;
+  assert.ok(eff("easy") < eff("medium") && eff("medium") < eff("hard"));
+  assert.ok(eff("easy") > 0.5, "buffed easy wins more turns than it loses");
+});
+t("name pools: unique, non-empty, and within the 12-char display budget", () => {
+  for (const [lvl, pool] of Object.entries(R.BOT_NAME_POOL)) {
+    assert.ok(pool.length >= 8, lvl + " pool has depth");
+    assert.strictEqual(new Set(pool.map(n => n.toLowerCase())).size, pool.length, lvl + " no dupes");
+    for (const n of pool) assert.ok([...n].length <= 12, lvl + " name fits: " + n);
+  }
+});
+
+console.log("\n— leaderboard lifetime memory —");
+t("anyone who ever finished a game is eligible — even at 0 LP", () => {
+  assert.ok(R.leaderboardEligible({ gamesPlayed: 1, lp: 0 }), "one solo game = remembered forever");
+  assert.ok(!R.leaderboardEligible({ gamesPlayed: 0, lp: 0 }), "never finished a game = not listed");
+  assert.ok(!R.leaderboardEligible(null));
+});
+t("sort: LP, then wins, then correct words, then recency", () => {
+  const a = { id: "a", gamesPlayed: 1, lp: 10, wins: 0, totalCorrect: 0, lastPlayed: 1 };
+  const b = { id: "b", gamesPlayed: 1, lp: 0,  wins: 2, totalCorrect: 0, lastPlayed: 1 };
+  const c = { id: "c", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 9, lastPlayed: 1 };
+  const d = { id: "d", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 0, lastPlayed: 99 };
+  const e = { id: "e", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 0, lastPlayed: 1 };
+  const ghost = { id: "g", gamesPlayed: 0, lp: 0 }; // never finished → excluded
+  const order = R.sortLeaderboard([e, ghost, d, c, b, a]).map(p => p.id);
+  assert.deepStrictEqual(order, ["a", "b", "c", "d", "e"]);
+});
+t("sortLeaderboard does not mutate its input", () => {
+  const list = [{ id: "x", gamesPlayed: 1, lp: 1 }, { id: "y", gamesPlayed: 1, lp: 2 }];
+  const snapshot = list.map(p => p.id).join(",");
+  R.sortLeaderboard(list);
+  assert.strictEqual(list.map(p => p.id).join(","), snapshot);
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

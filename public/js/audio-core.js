@@ -9,7 +9,9 @@
 
    The mixing model (top-right slider is the true master):
      music = master × musicVol × trackGain × duck
-     voice = master × voiceVol
+     voice = voiceVol                          (master does NOT scale voice —
+                                                 the spoken word answers only to
+                                                 its own Word Voice Volume slider)
      sfx   = master                (per-effect gain applied at play time)
      ticks = master × tickVolume(fuse, holder, intensity) × duck
    ===================================================================== */
@@ -48,6 +50,23 @@
     return clamp(v, 0, MASTER_MAX);
   }
 
+  /* ---- word voice volume ----
+     Deliberately its OWN slider, independent of Master Volume: the spoken
+     word is the one sound the game is built around, so it defaults to
+     max/full volume and stays there until the player explicitly turns it
+     down in Settings — dragging Master never touches it. A saved value,
+     including an explicit low value, is always preserved. */
+  const VOICE_VOL_MIN = 0.3;    // settings "Word voice volume" slider floor
+  const VOICE_VOL_MAX = 1;      // settings "Word voice volume" slider ceiling
+  const DEFAULT_VOICE_VOL = VOICE_VOL_MAX;
+
+  function resolveVoiceVol(saved) {
+    if (saved == null || saved === "") return DEFAULT_VOICE_VOL;
+    const v = num(saved);
+    if (!Number.isFinite(v)) return DEFAULT_VOICE_VOL;
+    return clamp(v, VOICE_VOL_MIN, VOICE_VOL_MAX);
+  }
+
   /* ---- music tracks ----
      One role per supplied MP3 (all nine used, none duplicated). gain is
      loudness normalization: each track's EBU R128 integrated loudness was
@@ -75,9 +94,14 @@
     return clamp01(m * v * clamp01(trackGain) * clamp01(duck));
   }
 
-  function voiceVolume({ master, voiceVol, base = 1, muted = false }) {
+  /* Master Volume deliberately does NOT appear in this formula — the word
+     reader answers only to its own Word Voice Volume slider (+ optional
+     per-word server emphasis via `base`), never to Master. `muted` still
+     applies: the discrete Sound mute toggle silences everything, voice
+     included — only the continuous Master slider is excluded. */
+  function voiceVolume({ voiceVol, base = 1, muted = false }) {
     if (muted) return 0;
-    const v = clamp(num(master) || 0, 0, MASTER_MAX) * clamp01(voiceVol) * clamp01(base);
+    const v = clamp(num(voiceVol) || 0, 0, VOICE_VOL_MAX) * clamp01(base);
     if (v <= 0) return 0;                 // zero volume means SILENCE, never a floor
     return clamp(v, 0.05, 1);             // audible floor only once actually audible
   }
@@ -224,7 +248,8 @@
 
   return {
     MASTER_MAX, MUSIC_VOL_MAX, DEFAULT_MASTER, DEFAULT_MUSIC_VOL,
-    resolveMusicVol, resolveMaster,
+    VOICE_VOL_MIN, VOICE_VOL_MAX, DEFAULT_VOICE_VOL,
+    resolveMusicVol, resolveMaster, resolveVoiceVol,
     MUSIC_TRACKS,
     musicTarget, voiceVolume, sfxGain,
     TICKS_STORAGE_KEY, TICK_CUTOFF_FRAC, TICK_MIN_FRAC,

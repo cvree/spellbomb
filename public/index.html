@@ -47,7 +47,7 @@
 <button class="return-chip" id="returnChip">💣 Return to game</button>
 <div class="audio-control" id="audioControl" aria-label="Audio controls">
   <button class="mute-btn" id="muteBtn" title="Mute">🔊</button>
-  <label class="volume-wrap" for="volumeSlider"><span>VOL</span><input id="volumeSlider" type="range" min="0" max="1.1" step="0.05" value="0.5" aria-label="Master volume"></label>
+  <label class="volume-wrap" for="volumeSlider" title="Music, sound effects, and bomb ticks — not the spoken word"><span>VOL</span><input id="volumeSlider" type="range" min="0" max="1.1" step="0.05" value="0.5" aria-label="Master volume — music, effects, and bomb ticks (not the spoken word)"></label>
 </div>
 <div class="boom-flash" id="boomFlash"></div>
 <div class="fx-layer" id="fxLayer"></div>
@@ -325,8 +325,8 @@
 <section class="screen page" id="screen-settings">
   <div class="page-head"><h1>⚙️ Settings</h1><p class="page-sub">Sound and comfort.</p></div>
   <div class="card">
-    <div class="setting"><label>Master volume</label><input id="setVolume" type="range" min="0" max="1.1" step="0.05" style="width:140px;accent-color:#ffb703"></div>
-    <div class="setting"><label>Word voice volume</label><input id="setVoiceVol" type="range" min="0.3" max="1" step="0.05" style="width:140px;accent-color:#3ddc97"></div>
+    <div class="setting"><label title="Music, sound effects, and bomb ticks — not the spoken word">Master volume</label><input id="setVolume" type="range" min="0" max="1.1" step="0.05" style="width:140px;accent-color:#ffb703"></div>
+    <div class="setting"><label title="The only control for the spoken word — Master volume doesn't affect it">Word voice volume</label><input id="setVoiceVol" type="range" min="0.3" max="1" step="0.05" style="width:140px;accent-color:#3ddc97"></div>
     <div class="setting"><label>Sound</label><div class="seg" id="setMute"><button data-v="on">On</button><button data-v="off">Muted</button></div></div>
     <div class="setting"><label>Music</label><div class="seg" id="setMusic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Music volume</label><input id="setMusicVol" type="range" min="0" max="0.55" step="0.02" style="width:140px;accent-color:#7c5cff"></div>

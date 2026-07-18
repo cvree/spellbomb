@@ -38,9 +38,11 @@ t("master volume scales music without touching the saved musicVol input", () => 
   assert.ok(close(hi / lo, 4), "doubling+doubling the master exactly quadruples music");
 });
 
-t("voice = master × voiceVol, capped at 1", () => {
-  assert.ok(close(core.voiceVolume({ master: 0.5, voiceVol: 0.8 }), 0.4));
-  assert.strictEqual(core.voiceVolume({ master: 1.1, voiceVol: 1, base: 1 }), 1, "utterance volume caps at 1");
+t("voice = voiceVol only, capped at 1 — Master Volume is NOT a factor", () => {
+  assert.strictEqual(core.voiceVolume({ voiceVol: 0.8 }), 0.8, "no master multiplier at all");
+  assert.strictEqual(core.voiceVolume({ voiceVol: 1, base: 1 }), 1, "utterance volume caps at 1");
+  // passing a master value (even a huge or zero one) must have ZERO effect
+  assert.strictEqual(core.voiceVolume({ master: 999, voiceVol: 0.8 }), core.voiceVolume({ master: 0, voiceVol: 0.8 }), "master is ignored entirely");
 });
 
 t("sfx gain IS the master (per-effect gain is applied at play time)", () => {
@@ -48,26 +50,26 @@ t("sfx gain IS the master (per-effect gain is applied at play time)", () => {
   assert.strictEqual(core.sfxGain({ master: 2 }), core.MASTER_MAX, "clamped to the slider's real max");
 });
 
-t("zero master = total silence in every category (no voice floor leak)", () => {
+t("zero master = total silence in music/sfx/ticks — voice is UNAFFECTED", () => {
   assert.strictEqual(core.musicTarget({ master: 0, musicVol: 0.55, trackGain: 1 }), 0);
-  assert.strictEqual(core.voiceVolume({ master: 0, voiceVol: 1 }), 0, "no 0.05 floor when the mix is silent");
   assert.strictEqual(core.sfxGain({ master: 0 }), 0);
   assert.strictEqual(core.tickVolume({ frac: 0.9, holder: true, intensity: 0 }), 0);
+  assert.ok(core.voiceVolume({ voiceVol: 1 }) > 0.9, "the spoken word stays at full volume even if master is dragged to zero");
 });
 
-t("mute wins over every slider", () => {
+t("Sound mute silences music/sfx AND voice — it's the discrete toggle, not the slider", () => {
   assert.strictEqual(core.musicTarget({ master: 1, musicVol: 0.5, trackGain: 1, muted: true }), 0);
-  assert.strictEqual(core.voiceVolume({ master: 1, voiceVol: 1, muted: true }), 0);
+  assert.strictEqual(core.voiceVolume({ voiceVol: 1, muted: true }), 0, "mute still silences the spoken word");
   assert.strictEqual(core.sfxGain({ master: 1, muted: true }), 0);
 });
 
 t("music-off zeroes music only, independent of everything else", () => {
   assert.strictEqual(core.musicTarget({ master: 1, musicVol: 0.5, trackGain: 1, musicOn: false }), 0);
-  assert.ok(core.voiceVolume({ master: 1, voiceVol: 1 }) > 0, "voice unaffected by the music toggle");
+  assert.ok(core.voiceVolume({ voiceVol: 1 }) > 0, "voice unaffected by the music toggle");
 });
 
-t("audible voice keeps its 0.05 floor (soft server words stay hearable)", () => {
-  assert.strictEqual(core.voiceVolume({ master: 0.1, voiceVol: 0.3, base: 0.5 }), 0.05);
+t("audible voice keeps its 0.05 floor (a low Voice Volume setting stays hearable)", () => {
+  assert.strictEqual(core.voiceVolume({ voiceVol: 0.1, base: 0.5 }), 0.05);
 });
 
 /* ---------------- lower music default ---------------- */
@@ -103,8 +105,34 @@ t("master resolves the same way (default 0.5, saved preserved, clamped)", () => 
 
 t("default mix keeps music beneath the spoken word", () => {
   const music = core.musicTarget({ master: 0.5, musicVol: core.DEFAULT_MUSIC_VOL, trackGain: 1 });
-  const voice = core.voiceVolume({ master: 0.5, voiceVol: 0.95 });
+  const voice = core.voiceVolume({ voiceVol: core.DEFAULT_VOICE_VOL });
   assert.ok(music < voice / 4, `music ${music} sits well under voice ${voice}`);
+});
+
+/* ---------------- word voice volume: its own control, not master ---------------- */
+console.log("\n— word voice volume: independent of Master —");
+
+t("missing preference → max (1.0), the loudest the slider goes", () => {
+  assert.strictEqual(core.resolveVoiceVol(null), 1);
+  assert.strictEqual(core.resolveVoiceVol(""), core.DEFAULT_VOICE_VOL);
+  assert.strictEqual(core.DEFAULT_VOICE_VOL, core.VOICE_VOL_MAX, "default IS the slider's max, per spec: max unless changed in Settings");
+});
+
+t("a saved value is preserved exactly, clamped to the slider's [0.3, 1] range", () => {
+  assert.strictEqual(core.resolveVoiceVol("0.6"), 0.6);
+  assert.strictEqual(core.resolveVoiceVol("0.3"), 0.3, "the slider's own floor, not silence");
+});
+
+t("garbage and out-of-range saves are made safe, not amplified", () => {
+  assert.strictEqual(core.resolveVoiceVol("banana"), core.DEFAULT_VOICE_VOL);
+  assert.strictEqual(core.resolveVoiceVol("5"), core.VOICE_VOL_MAX);
+  assert.strictEqual(core.resolveVoiceVol("-1"), core.VOICE_VOL_MIN, "clamped up to the slider's real floor, never to true zero");
+});
+
+t("dragging Master Volume across its whole range never changes voice output", () => {
+  const voiceVol = 0.6;
+  const samples = [0, 0.1, 0.5, 1, core.MASTER_MAX].map(master => core.voiceVolume({ master, voiceVol }));
+  assert.ok(samples.every(v => v === samples[0]), "identical voice level at every master position: " + JSON.stringify(samples));
 });
 
 /* ---------------- track switching + normalization ---------------- */
@@ -475,6 +503,15 @@ t("game.js uses the core for master, voice, music and ticks (no stale paths)", (
   assert.ok(js.includes("SBAudioCore.voiceVolume"), "voice mixed through the core");
   assert.ok(js.includes("SBAudioCore.TickScheduler"), "tick engine built on the overlap-proof scheduler");
   assert.ok(js.includes("SpeechDuck.begin"), "speaking a word ducks the mix");
+});
+
+t("word voice volume is resolved through its own core helper — never mixed with master", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  assert.ok(js.includes("SBAudioCore.resolveVoiceVol"), "voice volume default/clamp resolved through the core");
+  const voiceCallSites = js.match(/SBAudioCore\.voiceVolume\(\{[^}]*\}\)/g) || [];
+  assert.ok(voiceCallSites.length > 0, "at least one live voiceVolume call site");
+  for (const call of voiceCallSites) assert.ok(!call.includes("master"), "no call site passes master into voiceVolume: " + call);
+  assert.ok(!/if\(MASTER_VOLUME<=0\)\s*return;\s*\n\s*if\(MUTED\|\|window\.VOICE_VOLUME<=0/.test(js), "speak() no longer gates on Master Volume");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

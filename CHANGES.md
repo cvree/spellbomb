@@ -1,3 +1,35 @@
+# SpellBomb V6.5 — Master Volume no longer touches the spoken word
+
+The spoken word is decoupled from Master Volume entirely: `voice = voiceVol`
+(no master factor anywhere in the formula). Master Volume still scales
+music, sound effects, and bomb ticks exactly as before. The only things
+that can now silence or lower the spoken word are the discrete **Sound**
+mute toggle and its own **Word voice volume** slider in Settings.
+- New `SBAudioCore.resolveVoiceVol`/`VOICE_VOL_MIN`/`VOICE_VOL_MAX`/
+  `DEFAULT_VOICE_VOL`, mirroring the existing `resolveMaster`/
+  `resolveMusicVol` pattern. Default for a missing preference is now
+  **max (1.0)** — the word reader plays at full volume until a player
+  explicitly turns it down in Settings. A saved value, including a
+  deliberately low one, is always preserved.
+- `speak()` no longer early-returns on `MASTER_VOLUME<=0`; the Daily
+  Challenge's "turn sound on first" gate now checks the Word Voice
+  Volume / mute state instead of Master Volume, since master can no
+  longer be the reason the word wouldn't play.
+- The Word voice volume slider now applies on touch `change` events too
+  (previously only guaranteed on `input`), matching the mobile fix already
+  applied to the other sliders.
+- Added `title` tooltips on the Master volume and Word voice volume
+  controls clarifying which sounds each one governs.
+
+Tests: 216 checks green (`voiceVolume` no longer accepts a `master` factor;
+new coverage pins the max default, saved-value preservation, master-sweep
+independence, and that mute still silences voice). Playwright-verified on
+desktop and 375×812 mobile: dragging Master Volume from 0 to 1.1 never
+changed the spoken word's volume, moving the Word Voice Volume slider
+(including touch-only `change`) did, and Sound mute silenced it.
+
+---
+
 # SpellBomb V6.4 — mobile volume fixed for real, leaner arena, room clock
 
 ## Mobile volume: the sliders finally work on phones

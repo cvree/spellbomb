@@ -163,11 +163,14 @@ const AudioFX = (() => {
   };
 })();
 let MUTED = localStorage.getItem("spellbomb_muted")==="1";
-window.VOICE_VOLUME = Math.max(0.3,Math.min(1,Number(localStorage.getItem("spellbomb_voice_vol")??"0.95")));
-if(!Number.isFinite(window.VOICE_VOLUME)) window.VOICE_VOLUME=0.95;
+/* Word voice volume is its OWN control, independent of Master: it defaults
+   to max and only changes when the player touches the "Word voice volume"
+   slider in Settings. Master Volume never scales it. */
+window.VOICE_VOLUME = SBAudioCore.resolveVoiceVol(localStorage.getItem("spellbomb_voice_vol"));
 /* The top-right slider is the TRUE master: it scales SFX (via the Web Audio
-   master gain), music, spoken words, and bomb ticks. The saved Music Volume
-   and Word Voice Volume preferences are their own keys and stay untouched. */
+   master gain), music, and bomb ticks — but deliberately NOT the spoken
+   word (see VOICE_VOLUME above). The saved Music Volume and Word Voice
+   Volume preferences are their own keys and stay untouched. */
 let MASTER_VOLUME = SBAudioCore.resolveMaster(localStorage.getItem("spellbomb_volume"));
 AudioFX.setVolume(MASTER_VOLUME);
 AudioFX.setMuted(MUTED);
@@ -249,8 +252,8 @@ const SpeechDuck=(()=>{
 })();
 window.SpeechDuck=SpeechDuck;
 function speak(word,{volume=1,robot=false}={}){
-  // Master at zero means SILENCE everywhere — no voice, and no misleading warning.
-  if(MASTER_VOLUME<=0) return;
+  // Master Volume deliberately does NOT gate the spoken word — only the
+  // discrete Sound mute toggle and the word's own Voice Volume slider do.
   if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
@@ -261,8 +264,8 @@ function speak(word,{volume=1,robot=false}={}){
   const v=pickEnglishVoice(); if(v) u.voice=v;
   u.lang=(v&&v.lang)||"en-US";
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1);
-  // voice = master × word-voice volume (× per-word emphasis from the server)
-  u.volume = SBAudioCore.voiceVolume({master:MASTER_VOLUME, voiceVol:window.VOICE_VOLUME??0.95, base:volume});
+  // voice = word-voice volume only (× per-word emphasis from the server) — Master Volume never scales it
+  u.volume = SBAudioCore.voiceVolume({voiceVol:window.VOICE_VOLUME??SBAudioCore.DEFAULT_VOICE_VOL, base:volume});
   u.pitch = robot?0.1:1;
   u.onstart=()=>{ TTS_OK=true; hideTtsWarn(); };
   u.onend=()=>SpeechDuck.release();
@@ -1926,7 +1929,9 @@ function renderDailyIntro(){
 $("dailyStartBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   if(dailyState) return; // run already in progress
-  if(MUTED || MASTER_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
+  // Gate on whatever actually silences speak(): Sound mute or the word's own
+  // Voice Volume — Master Volume no longer affects the spoken word.
+  if(MUTED || window.VOICE_VOLUME<=0 || !window.speechSynthesis){ toast("🔊 Turn sound on first — the daily speaks each word aloud!"); return; }
   AudioFX.play("daily_start",{vol:.1,lp:3200});
   window._dailyAwait=true; // the next daily_word is one WE asked for
   socket.emit("daily_start");
@@ -2193,8 +2198,11 @@ function loadWords(){
   vol.addEventListener("input",()=>{ const v=parseFloat(vol.value); if($("volumeSlider")){ $("volumeSlider").value=vol.value; $("volumeSlider").dispatchEvent(new Event("input")); } else { window.MASTER_VOLUME=v; } });
   vol.addEventListener("change",()=>vol.dispatchEvent(new Event("input"))); // touch: change-only slides still apply
   const voiceSlider=$("setVoiceVol"); voiceSlider.value=String(window.VOICE_VOLUME);
-  voiceSlider.addEventListener("input",()=>{ window.VOICE_VOLUME=Math.max(0.3,Math.min(1,parseFloat(voiceSlider.value)||0.95)); localStorage.setItem("spellbomb_voice_vol",String(window.VOICE_VOLUME)); });
-  voiceSlider.addEventListener("change",()=>speak("spelling"));
+  const applyVoiceVol=()=>{ window.VOICE_VOLUME=SBAudioCore.resolveVoiceVol(voiceSlider.value); localStorage.setItem("spellbomb_voice_vol",String(window.VOICE_VOLUME)); };
+  voiceSlider.addEventListener("input",applyVoiceVol);
+  // Touch: some mobile drags fire only "change" — apply the value there too,
+  // then speak a sample so the player can actually hear the level they picked.
+  voiceSlider.addEventListener("change",()=>{ applyVoiceVol(); speak("spelling"); });
   function segInit(id, current, onPick){
     const seg=$(id);
     seg.querySelectorAll("button").forEach(b=>{

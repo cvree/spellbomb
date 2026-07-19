@@ -256,6 +256,19 @@ t("sortLeaderboard does not mutate its input", () => {
   R.sortLeaderboard(list);
   assert.strictEqual(list.map(p => p.id).join(","), snapshot);
 });
+t("leaderboardRank finds a TRUE position beyond any top-N slice, not just within it", () => {
+  const board = Array.from({ length: 137 }, (_, i) => ({ id: "p" + i, gamesPlayed: 1, lp: 137 - i }));
+  assert.strictEqual(R.leaderboardRank(board, "p0"), 1, "top of the board");
+  assert.strictEqual(R.leaderboardRank(board, "p136"), 137, "the very last entry — nowhere near a top-50 slice");
+  assert.strictEqual(R.leaderboardRank(board.slice(0, 50), "p136"), 0, "sanity: slicing FIRST would have hidden them (the old bug)");
+});
+t("leaderboardRank is 0 for absent, missing, or falsy ids", () => {
+  const board = [{ id: "a" }, { id: "b" }];
+  assert.strictEqual(R.leaderboardRank(board, "nope"), 0);
+  assert.strictEqual(R.leaderboardRank(board, null), 0);
+  assert.strictEqual(R.leaderboardRank(board, undefined), 0);
+  assert.strictEqual(R.leaderboardRank([], "a"), 0);
+});
 
 
 console.log("\n— reactions: validateEmote —");

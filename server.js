@@ -17,7 +17,7 @@ const {
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
-  leaderboardEligible, sortLeaderboard,
+  leaderboardEligible, sortLeaderboard, leaderboardRank,
   QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, MAX_EQUIPPED_EMOTES,
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
@@ -1597,32 +1597,50 @@ io.on("connection", socket => {
     socket.emit("my_rank", { rank: rank || 0 });
   });
 
+  /* All-time board: EVERY profile that has ever finished a game (lifetime
+     memory, not "who's online right now" — see lpBoard()/leaderboardEligible).
+     `you` carries your TRUE rank computed against the full board, not just
+     whatever fit in the top-50 slice, so a #137 player still finds out
+     they're #137 instead of silently vanishing. */
   socket.on("leaderboard_get", () => {
     if (tooFast("leaderboard_get", 800)) return;
-    const rows = lpBoard()
+    const board = lpBoard();
+    const rows = board
       .slice(0, 50)
-      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame, lp: p.lp, wins: p.wins }));
-    const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
-    socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), myRank });
+      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame,
+        lp: p.lp, wins: p.wins, gamesPlayed: p.gamesPlayed || 0, bestStreak: p.bestStreak || 0 }));
+    const me = myPid ? profiles.get(myPid) : null;
+    const myRank = leaderboardRank(board, myPid);
+    const you = myRank > 0 ? {
+      rank: myRank, name: me.name, avatar: me.equipped.avatar, frame: me.equipped.frame,
+      lp: me.lp, wins: me.wins, gamesPlayed: me.gamesPlayed || 0, bestStreak: me.bestStreak || 0
+    } : null;
+    socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), you });
   });
 
   socket.on("daily_leaderboard_get", () => {
     if (tooFast("daily_leaderboard_get", 800)) return;
     const today = todayKey();
     // everyone who completed TODAY's challenge, ranked: most correct, then fastest time as tie-breaker
-    const rows = [...profiles.values()]
+    const board = [...profiles.values()]
       .filter(p => p.daily && p.daily.lastDate === today && (p.daily.todayCorrect || 0) > 0)
       .sort((a, b) => (b.daily.todayCorrect - a.daily.todayCorrect) ||
-        ((a.daily.todayMs == null ? Infinity : a.daily.todayMs) - (b.daily.todayMs == null ? Infinity : b.daily.todayMs)))
+        ((a.daily.todayMs == null ? Infinity : a.daily.todayMs) - (b.daily.todayMs == null ? Infinity : b.daily.todayMs)));
+    const rows = board
       .slice(0, 50)
       .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame,
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
-    const myRank = myPid ? rows.findIndex(r => r.id === myPid) + 1 : 0;
+    const myRank = leaderboardRank(board, myPid);
+    const me = myRank > 0 ? board[myRank - 1] : null;
+    const you = me ? {
+      rank: myRank, name: me.name, avatar: me.equipped.avatar, frame: me.equipped.frame,
+      correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
+    } : null;
     socket.emit("daily_leaderboard_data", {
       date: today,
       total: dailyWords(today).length, // how many words today's daily actually has
       rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })),
-      myRank
+      you
     });
   });
 
@@ -1806,6 +1824,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
     rooms,
     profiles,
     grantGameRewards,
+    invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     resetBotRng() { botRng = Math.random; },
     // Real persistence proof, not a mock: flush the debounced write NOW, then

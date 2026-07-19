@@ -60,6 +60,24 @@ function reloadProfilesFromDisk() {
   return global.__spellbombTest.reloadProfilesFromDisk();
 }
 function grantGameRewardsForTest(room) { return global.__spellbombTest.grantGameRewards(room); }
+function invalidateLpBoard() { return global.__spellbombTest.invalidateLpBoard(); }
+// Seed a synthetic ALREADY-ELIGIBLE profile directly (skips actually playing
+// a game) so leaderboard-scale tests (top-50 cutoff, ranks past it) don't
+// need to run dozens of real matches. LP is deliberately huge so these
+// profiles land at the very top of the board regardless of whatever other
+// tests in this run have already granted small amounts of real LP.
+function seedLbProfile(pid, { lp, name, wins = 0, gamesPlayed = 3, bestStreak = 5, totalCorrect = 0, lastPlayed = Date.now(), daily = null } = {}) {
+  profiles().set(pid, {
+    v: 2, id: pid, name, createdAt: Date.now(), lastPlayed,
+    wins, gamesPlayed, bestStreak, totalCorrect, survivals: 0, eliminations: 0,
+    lp, coins: 0,
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] },
+    botWins: { easy: 0, medium: 0, hard: 0 },
+    equipped: { avatar: "🧙", frame: "none", bomb: "classic", arrow: "classic", emotes: [] },
+    daily: daily || { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
+      bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null, progress: null }
+  });
+}
 const realResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (stubs[request]) return request;
@@ -430,6 +448,90 @@ const RULES = require("../lib/rules");
     back.fire("my_rank_get");
     const rank = back.last("my_rank");
     assert.ok(rank && rank.rank >= 1, "my_rank sees the solo player (rank " + (rank && rank.rank) + ")");
+  });
+
+  /* ================= leaderboard: top 50 cutoff + TRUE rank beyond it ================= */
+  console.log("\n— leaderboard: top 50 + rank beyond the slice —");
+  await t("all-time board caps rows at 50, and a #60 player still gets their real rank", async () => {
+    // 60 synthetic profiles, all with LP far above anything a real test game
+    // grants, ranked #1..#60 by construction (lp descends 1..1).
+    for (let i = 0; i < 60; i++) {
+      seedLbProfile("synth_lb_" + i, { lp: 900000 - i, name: "Synth" + i });
+    }
+    invalidateLpBoard();
+    const top = fakeSocket("sock-lb-top");
+    top.fire("profile_hello", { pid: "synth_lb_0", name: "Synth0", avatar: "🧙" });
+    await sleep(300);
+    top.fire("leaderboard_get");
+    const topLb = top.last("leaderboard_data");
+    assert.strictEqual(topLb.rows.length, 50, "rows are capped at the top 50");
+    assert.strictEqual(topLb.rows[0].rank, 1);
+    assert.strictEqual(topLb.rows[0].you, true);
+    assert.strictEqual(topLb.rows[49].rank, 50, "the 50th row is really rank 50");
+    assert.ok(topLb.you && topLb.you.rank === 1, "the `you` payload matches — rank 1");
+    assert.strictEqual(topLb.rows[0].gamesPlayed, 3, "row carries gamesPlayed for the card");
+    assert.strictEqual(topLb.rows[0].bestStreak, 5, "row carries bestStreak for the card");
+
+    const outside = fakeSocket("sock-lb-outside");
+    outside.fire("profile_hello", { pid: "synth_lb_59", name: "Synth59", avatar: "🦊" });
+    await sleep(300);
+    outside.fire("leaderboard_get");
+    const outLb = outside.last("leaderboard_data");
+    assert.strictEqual(outLb.rows.length, 50, "still exactly 50 rows — the list itself never grows");
+    assert.ok(outLb.rows.every(r => !r.you), "the #60 player is not among the visible rows");
+    assert.ok(outLb.you, "a `you` payload exists even though they're off the visible list");
+    assert.strictEqual(outLb.you.rank, 60, "their TRUE rank — the old bug capped this at 0");
+    assert.strictEqual(outLb.you.name, "Synth59");
+    assert.strictEqual(outLb.you.lp, 900000 - 59);
+
+    // Clean up: these giant-LP synthetic profiles only need to exist for this
+    // test. A later saveProfiles() call (any subsequent test creating a NEW
+    // profile) snapshots the WHOLE map to ./data/profiles.json — leaving them
+    // in would permanently bury a real local dev server's leaderboard under
+    // 60 fake #1-60 entries the next time someone runs `node server.js`.
+    for (let i = 0; i < 60; i++) profiles().delete("synth_lb_" + i);
+    invalidateLpBoard();
+  });
+
+  await t("daily board caps rows at 50 and also reports a true rank beyond it", async () => {
+    const today = RULES.todayKey();
+    for (let i = 0; i < 55; i++) {
+      seedLbProfile("synth_daily_" + i, {
+        lp: 0, name: "Daily" + i,
+        daily: { lastDate: today, startedDate: today, startedAt: Date.now(), streak: 1, total: 7,
+          bestDate: today, bestCorrect: 7, bestMs: 1000, todayCorrect: 7, todayMs: 1000 + i, progress: null }
+      });
+    }
+    const last = fakeSocket("sock-lb-daily-last");
+    // slowest of the 55 (highest todayMs) → guaranteed last place among them
+    last.fire("profile_hello", { pid: "synth_daily_54", name: "Daily54", avatar: "🐢" });
+    await sleep(300);
+    last.fire("daily_leaderboard_get");
+    const dl = last.last("daily_leaderboard_data");
+    assert.strictEqual(dl.rows.length, 50, "daily rows are ALSO capped at 50");
+    assert.ok(dl.rows.every(r => !r.you), "rank 55 isn't in the visible top 50");
+    assert.ok(dl.you, "the daily board also reports a `you` when you're off the list");
+    assert.strictEqual(dl.you.rank, 55);
+    assert.strictEqual(dl.you.correct, 7);
+    assert.strictEqual(dl.you.ms, 1000 + 54);
+
+    // Same cleanup reasoning as the all-time test above — these are also
+    // gamesPlayed>0, so they'd otherwise ride along into the all-time board too.
+    for (let i = 0; i < 55; i++) profiles().delete("synth_daily_" + i);
+    invalidateLpBoard();
+  });
+
+  await t("a player who never played has no rank on either board — no crash, no false entry", async () => {
+    const ghost = fakeSocket("sock-lb-ghost");
+    ghost.fire("profile_hello", { pid: "testpid_never_ranked_001", name: "NeverPlayed", avatar: "👻" });
+    await sleep(300);
+    ghost.fire("leaderboard_get");
+    const lb = ghost.last("leaderboard_data");
+    assert.strictEqual(lb.you, null, "no all-time rank for a profile that never finished a game");
+    await sleep(300);
+    ghost.fire("daily_leaderboard_get");
+    const dl = ghost.last("daily_leaderboard_data");
+    assert.strictEqual(dl.you, null, "no daily rank for a profile that hasn't finished today's daily");
   });
 
   /* ================= reactions: emotes & quick responses ================= */

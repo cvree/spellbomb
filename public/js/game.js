@@ -1844,7 +1844,13 @@ $("linkCodeBtn").addEventListener("click",()=>{
   $("linkCodeInput").value="";
 });
 
-/* ---- leaderboard ---- */
+/* ---- leaderboard ----
+   Lifetime memory, not "who's online": both boards are built server-side
+   from every profile that ever finished a game (see leaderboardEligible in
+   lib/rules.js) or ever finished TODAY's daily — connection status never
+   enters into it. Each response now also carries a `you` object with your
+   TRUE rank against the FULL board (not just whatever fit in the top-50
+   slice), so falling outside the top 50 still tells you where you stand. */
 let lbTab="alltime";
 function fmtSolveTime(ms){
   if(ms==null) return "—";
@@ -1862,33 +1868,64 @@ $("lbTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=
   $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
   loadLeaderboard();
 }));
-socket.on("leaderboard_data", ({rows,myRank})=>{
-  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
-  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">No spellers ranked yet — win games to earn ⭐ Leader Points!</div>'; return; }
-  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
-  $("lbList").innerHTML=rows.map(r=>`
-    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
-      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
+const LB_MEDAL=["🥇","🥈","🥉"];
+/* One renderer for both tabs — `stat(r)` formats the row's headline number
+   (⭐LP for all-time, N/total words for daily), `flair(r)` formats the small
+   secondary line (wins/games vs. solve time), both shared between the
+   podium cards and the plain rows so the two views never drift apart. */
+function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
+  const list=$("lbList");
+  if(!rows||!rows.length){ list.innerHTML=`<div class="empty-note">${emptyMsg}</div>`; return; }
+  rows.slice(0,8).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.06}));
+  const top3=rows.filter(r=>r.rank<=3), rest=rows.filter(r=>r.rank>3);
+  // Podium order is visual (2nd–1st–3rd), not DOM/rank order.
+  const podiumOrder=[2,1,3].map(n=>top3.find(r=>r.rank===n)).filter(Boolean);
+  const podiumHtml = podiumOrder.length ? `<div class="lb-podium">${podiumOrder.map(r=>`
+    <div class="lb-podium-slot place-${r.rank} ${r.you?"you":""}" style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s">
+      ${r.rank===1?'<div class="lb-crown">👑</div>':""}
+      <div class="lb-podium-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</div>
+      <div class="lb-podium-name">${escapeHtml(r.name)}${r.you?" (you)":""}</div>
+      <div class="lb-podium-stat">${stat(r)}</div>
+      <div class="lb-podium-flair">${flair(r)}</div>
+      <div class="lb-podium-base">${LB_MEDAL[r.rank-1]}</div>
+    </div>`).join("")}</div>` : "";
+  const listHtml = rest.map(r=>`
+    <div class="lb-row ${r.you?"you":""}">
+      <span class="lb-rank">#${r.rank}</span>
       <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
       <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}</span>
-      <span class="lb-wins">${r.wins}W</span>
-      <span class="lb-lp">⭐ ${r.lp}</span>
-    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} — keep climbing!</div>`:"");
+      <span class="lb-flair">${flair(r)}</span>
+      <span class="lb-stat">${stat(r)}</span>
+    </div>`).join("");
+  // Outside the top 50 entirely: a distinct "your rank" card below everything,
+  // separated by a gap marker so it visibly reads as "…and way down here, you".
+  const youCard = (you && you.rank>50) ? `
+    <div class="lb-gap">⋯</div>
+    <div class="lb-row lb-you-card you">
+      <span class="lb-rank">#${you.rank}</span>
+      <span class="lb-avatar ${frameClass(you.frame)}">${escapeHtml(you.avatar||"🧙")}</span>
+      <span class="lb-name">${escapeHtml(you.name)} (you)</span>
+      <span class="lb-flair">${flair(you)}</span>
+      <span class="lb-stat">${stat(you)}</span>
+    </div>` : (!you && neverMsg ? `<div class="empty-note">${neverMsg}</div>` : "");
+  list.innerHTML = `${podiumHtml}<div class="lb-list-inner">${listHtml}</div>${youCard}`;
   if(window.FXE) FXE.gridReveal("#lbList .lb-row", 8);
+}
+socket.on("leaderboard_data", ({rows,you})=>{
+  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
+  renderLeaderboardBoard(
+    {rows, you, emptyMsg:"No spellers ranked yet — win games to earn ⭐ Leader Points!", neverMsg:"Play a game to join the ranks!"},
+    r=>`⭐ ${r.lp}`,
+    r=>`${r.wins}W${r.bestStreak>2?` · 🔥${r.bestStreak}`:""}`
+  );
 });
-socket.on("daily_leaderboard_data", ({rows,myRank,total})=>{
+socket.on("daily_leaderboard_data", ({rows,you,total})=>{
   if(lbTab!=="daily") return;
-  if(!rows||!rows.length){ $("lbList").innerHTML='<div class="empty-note">Nobody\'s finished today\'s daily yet — be the first! ⚡ Ties are broken by speed.</div>'; return; }
-  rows.slice(0,5).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.07}));
-  $("lbList").innerHTML=rows.map(r=>`
-    <div class="lb-row ${r.rank===1?"top1":""} ${r.you?"you":""}">
-      <span class="lb-rank">${r.rank===1?"🥇":r.rank===2?"🥈":r.rank===3?"🥉":"#"+r.rank}</span>
-      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
-      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}${r.streak>1?` <small style="opacity:.7">🔥${r.streak}</small>`:""}</span>
-      <span class="lb-wins">${r.correct}/${total||7}</span>
-      <span class="lb-lp" title="Solve time (tie-breaker)">⚡ ${fmtSolveTime(r.ms)}</span>
-    </div>`).join("") + (myRank&&myRank>50?`<div class="empty-note">You're #${myRank} today — keep at it!</div>`:"");
-  if(window.FXE) FXE.gridReveal("#lbList .lb-row", 8);
+  renderLeaderboardBoard(
+    {rows, you, emptyMsg:"Nobody's finished today's daily yet — be the first! ⚡ Ties are broken by speed.", neverMsg:"Finish today's Daily to get ranked!"},
+    r=>`${r.correct}/${total||7}`,
+    r=>`⚡ ${fmtSolveTime(r.ms)}${r.streak>1?` · 🔥${r.streak}`:""}`
+  );
 });
 
 /* ---- daily challenge (untimed, accuracy-focused, resumable) ---- */

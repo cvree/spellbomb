@@ -1,3 +1,48 @@
+# SpellBomb V6.6 — leaderboard: lifetime rankings, a real podium, true rank past 50
+
+The all-time and daily boards were already built from every profile that
+ever finished a game (`leaderboardEligible` = `gamesPlayed > 0`, checked
+against the persisted profile store — never "who's currently connected").
+The real gap was that a player outside the visible top 50 could never learn
+their actual rank: both `leaderboard_get` and `daily_leaderboard_get`
+computed `myRank` by searching the already-sliced 50-row array, so the
+result was mathematically capped at 50 (or 0 if you weren't in the slice) —
+dead code, since the `myRank>50` check in the client could never be true.
+
+## Root cause + fix
+- `server.js`: both handlers now compute rank against the **full sorted
+  board**, before slicing to the top 50, via a new pure
+  `lib/rules.js#leaderboardRank(sortedList, id)` helper (unit-tested).
+  Each response now carries a `you` object (rank + stats) instead of the
+  broken `myRank` number, present whenever the player has ever ranked —
+  even at position #4,000.
+- All-time rows also now carry `gamesPlayed` and `bestStreak` so the top-3
+  cards have something to say beyond a bare LP number.
+
+## Aesthetic pass
+- Top 3 get an actual **podium** (2nd–1st–3rd), not just bigger list rows:
+  a crown on #1, gold/silver/bronze pedestal blocks with medals, a bigger
+  glowing avatar for #1, staggered pop-in entrance. Existing avatar-frame
+  cosmetics (`.frame-gold`, `.frame-neon`, etc.) render correctly at podium
+  scale with no extra work — they were already just border/box-shadow rules.
+- Ranks 4–50 stay a compact list, unchanged in spirit from before.
+- Falling outside the top 50 now shows a distinct, clearly-marked **your
+  rank** card below a "⋯" gap — instead of silently showing nothing.
+- Shared one `renderLeaderboardBoard()` renderer for both tabs so the
+  podium/list/your-rank layout can't drift between all-time and daily.
+
+Tests: 227 checks green (`leaderboardRank` unit tests in `lib/rules.js` +
+`test/rules.test.js`; new `test/server.integration.js` coverage seeding 60
+and 55 synthetic profiles to prove the top-50 cutoff and true-rank-beyond-it
+math against the REAL socket handlers, with cleanup so the giant synthetic
+LP values can't leak into a local dev server's persisted `./data/profiles.json`
+via a later test's autosave). Playwright-verified: synthetic 50-row boards
+render the podium/gap/your-rank-card correctly on desktop and mobile, and a
+real end-to-end game (fresh server, clean data) produces a correct single-
+player podium with live stats.
+
+---
+
 # SpellBomb V6.5 — Master Volume no longer touches the spoken word
 
 The spoken word is decoupled from Master Volume entirely: `voice = voiceVol`

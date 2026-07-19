@@ -577,6 +577,7 @@ $("joinBtn").addEventListener("click",()=>{
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
+  { const lc=$("lobbyCodeText"); if(lc) lc.textContent=code; }
   clearTimeout(window._reconnShowT); $("reconnectOverlay").classList.remove("show");
   if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
   markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
@@ -592,18 +593,21 @@ $("copyBtn").addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
   navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
 });
+$("copyCodeBtn")?.addEventListener("click",()=>{
+  const code=($("lobbyCodeText")?.textContent||"").trim();
+  if(!code||code==="----") return;
+  AudioFX.play("room_copy_code",{vol:.25});
+  navigator.clipboard?.writeText(code).then(()=>toast(`Code ${code} copied — friends type it on the home screen.`));
+});
 $("backHomeBtn").addEventListener("click",()=>{ sessionStorage.removeItem("spellbomb_room"); location.reload(); });
 
 /* ---- lobby / settings ---- */
 const SETTING_DEFS = [
   {key:"hearts", label:"Hearts", type:"stepper", min:1, max:5},
-  {key:"turnStyle", label:"Turn style", type:"seg", opts:[["passed","Passed Bomb"],["everyone","Everyone Spells"],["hotseat","Hot Seat"]]},
-  {key:"bombTimer", label:"Bomb timer", type:"seg", opts:[["visible","Visible"],["mostly","Mostly hidden"],["hidden","Hidden"]]},
+  {key:"turnStyle", label:"Turn style", type:"seg", opts:[["passed","Passed Bomb"],["everyone","Everyone Spells"]]},
   {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
-  {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["low","Low"],["normal","Normal"],["high","High"]]},
+  {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["on","On"]]},
   {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
-  {key:"ghosts", label:"Ghost mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
-  {key:"streamerMode", label:"Streamer mode", type:"seg", opts:[[true,"On"],[false,"Off"]]},
 ];
 function renderSettings(settings){
   $("settingsPanel").innerHTML = SETTING_DEFS.map(def=>{
@@ -685,6 +689,7 @@ socket.on("room_update", state=>{
   }
   soundDiff(prev,state);
   $("roomCode").textContent=state.code;
+  { const lc=$("lobbyCodeText"); if(lc) lc.textContent=state.code; }
   const hostView = IS_HOST && !IS_SPECTATOR;
   $("startBtn").style.display = hostView ? "" : "none";
   const canStart = state.players.length>=2;
@@ -897,6 +902,9 @@ function updateHUD(state){
   const set=(id,v)=>{ const el=$(id); if(el) el.textContent=String(v); };
   set("headerRoundVal",state.round); set("headerTierVal",state.tier);
   set("headerAliveVal",alive); set("headerWatchVal",state.spectatorCount||0);
+  // Zero-value clutter suppression: no spectators → no "👀 watching" pill at all.
+  const watchPill=$("headerWatch");
+  if(watchPill) watchPill.style.display = (state.spectatorCount>0) ? "" : "none";
   updateStreamBanner(state);
 }
 
@@ -1003,6 +1011,11 @@ function requestRelisten(){
   clearTimeout(requestRelisten._h);
   requestRelisten._h=setTimeout(()=>{ if(myTurn && !isEveryoneTurn) b.disabled=false; },800);
 }
+/* Keep only letters. Answers are always plain words, so anything else typed
+   (numbers, brackets, slashes, quotes, punctuation) is an accidental keypress
+   we quietly discard rather than let it turn a right answer into a boom.
+   \p{L} keeps accented letters too, so future non-English packs still work. */
+function stripToLetters(s){ return String(s).replace(/[^\p{L}]/gu,""); }
 $("answerInput").addEventListener("keydown",e=>{
   if(e.key!=="Enter") return;
   // Enter with an empty box = "say it again"; Enter with text = submit.
@@ -1012,6 +1025,11 @@ $("answerInput").addEventListener("keydown",e=>{
 $("answerInput").addEventListener("input",()=>{
   // readonly blocks the keyboard, but paste/IME can still fire input — hard-gate it.
   const inp=$("answerInput");
+  // Every word in the bank is letters only, so digits/brackets/punctuation
+  // (e.g. an accidental "1", ";", "/", "[") are always a fat-finger — drop them
+  // silently instead of guaranteeing a wrong answer.
+  const cleaned=stripToLetters(inp.value);
+  if(cleaned!==inp.value){ const at=inp.selectionStart; inp.value=cleaned; try{inp.setSelectionRange(at-1,at-1);}catch(e){} }
   if(!(myTurn||isEveryoneTurn) || !typingOpen || IS_SPECTATOR){ inp.value=""; return; }
   if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:inp.value.slice(0,24)});
 });
@@ -1298,6 +1316,8 @@ function renderHeader(){
   else { c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp); }
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
+  // Zero-value clutter suppression: hide the ⭐ LP pill until you've earned any.
+  const lpPill=$("headerLp"); if(lpPill) lpPill.style.display = (PROFILE.lp>0) ? "" : "none";
 }
 function bumpPill(el){ if(window.FXE){ FXE.pulse(el); return; } el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
 /* global leaderboard rank pill — refreshed when profile data changes, throttled */
@@ -1311,6 +1331,8 @@ socket.on("my_rank",({rank})=>{
   const el=$("headerRankVal"); if(!el) return;
   const prev=el.textContent;
   el.textContent = rank>0 ? "#"+rank : "—";
+  // Zero-value clutter suppression: hide the 🏆 rank pill until you're ranked.
+  const pill=$("headerRank"); if(pill) pill.style.display = (rank>0) ? "" : "none";
   if(prev!==el.textContent && prev!=="—") bumpPill($("headerRank"));
 });
 $("headerRank")?.addEventListener("click",()=>showScreen("leaderboard"));
@@ -1536,6 +1558,11 @@ function equipSound(type){
 ["answerInput","dailyInput"].forEach(id=>{
   const el=$(id); if(!el) return;
   el.addEventListener("input",()=>{
+    // Drop accidental non-letter keypresses here too (covers dailyInput; the
+    // multiplayer box also strips in its own handler, so this is a harmless
+    // second pass for it).
+    const cleaned=stripToLetters(el.value);
+    if(cleaned!==el.value){ const at=el.selectionStart; el.value=cleaned; try{el.setSelectionRange(at-1,at-1);}catch(e){} }
     // The daily keeps its word scoped inside dailyState (never on window);
     // multiplayer still uses window.CURRENT_WORD, which is holder-only now.
     const target = el.id==="dailyInput" ? (dailyState && dailyState.word) : window.CURRENT_WORD;

@@ -29,15 +29,24 @@ t("unknown keys are dropped", () => {
 t("enums must match the option lists exactly", () => {
   assert.deepStrictEqual(R.sanitizeSettings({ turnStyle: "everyone" }), { turnStyle: "everyone" });
   assert.deepStrictEqual(R.sanitizeSettings({ turnStyle: "EVERYONE" }), {});
+  // Hot Seat was removed as a turn style — it must now be dropped like any bogus enum.
+  assert.deepStrictEqual(R.sanitizeSettings({ turnStyle: "hotseat" }), {});
+  // Bomb timer is no longer host-editable (fixed to its default) — always dropped.
   assert.deepStrictEqual(R.sanitizeSettings({ bombTimer: "invisible" }), {});
+  assert.deepStrictEqual(R.sanitizeSettings({ bombTimer: "hidden" }), {});
+  // Chaos is a simple off/on now.
+  assert.deepStrictEqual(R.sanitizeSettings({ chaos: "on" }), { chaos: "on" });
+  assert.deepStrictEqual(R.sanitizeSettings({ chaos: "off" }), { chaos: "off" });
+  assert.deepStrictEqual(R.sanitizeSettings({ chaos: "normal" }), {}); // old value no longer valid
   assert.deepStrictEqual(R.sanitizeSettings({ category: "pokemon" }), { category: "pokemon" });
   assert.deepStrictEqual(R.sanitizeSettings({ category: "notacategory" }), {});
   assert.deepStrictEqual(R.sanitizeSettings({ category: "mix" }), { category: "mix" });
 });
-t("booleans must be real booleans", () => {
-  assert.deepStrictEqual(R.sanitizeSettings({ ghosts: false }), { ghosts: false });
-  assert.deepStrictEqual(R.sanitizeSettings({ ghosts: "false" }), {});
-  assert.deepStrictEqual(R.sanitizeSettings({ streamerMode: 1 }), {});
+t("removed boolean settings are dropped", () => {
+  // Ghost mode and streamer mode were removed — no host-editable booleans remain.
+  assert.deepStrictEqual(R.sanitizeSettings({ ghosts: false }), {});
+  assert.deepStrictEqual(R.sanitizeSettings({ ghosts: true }), {});
+  assert.deepStrictEqual(R.sanitizeSettings({ streamerMode: true }), {});
 });
 t("non-object payloads degrade to a no-op", () => {
   assert.deepStrictEqual(R.sanitizeSettings(null), {});
@@ -45,7 +54,7 @@ t("non-object payloads degrade to a no-op", () => {
   assert.deepStrictEqual(R.sanitizeSettings(42), {});
 });
 t("a fully valid patch passes through untouched", () => {
-  const p = { hearts: 4, turnStyle: "hotseat", bombTimer: "hidden", growth: "evil", chaos: "off", category: "animals", ghosts: true, streamerMode: false };
+  const p = { hearts: 4, turnStyle: "everyone", growth: "evil", chaos: "off", category: "animals" };
   assert.deepStrictEqual(R.sanitizeSettings(p), p);
 });
 

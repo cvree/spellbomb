@@ -761,7 +761,7 @@ body.spectating .stream-banner.show{
 .screen{padding-top:68px}
 @media(max-width:720px){#screen-game{padding-top:62px}}
 .audio-control{top:62px}
-body:not(.scr-game):not(.scr-lobby) .audio-control{display:none}
+body:not(.scr-game):not(.scr-lobby):not(.scr-daily) .audio-control{display:none}
 .page{max-width:720px}
 .page-head{margin-bottom:14px}
 .page-head h1{font-size:1.45rem;font-weight:1000}
@@ -1128,6 +1128,9 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
 .currency-pill.game-pill{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
 .currency-pill.game-pill.tier{color:var(--fuse);border-color:rgba(255,183,3,.4)}
 .currency-pill.game-pill.alive{color:#ff8fab;border-color:rgba(255,77,109,.45)}
+/* The ❤️ alive/hearts pill is redundant mid-game — every player's hearts are
+   already right there on their arena card. Hide it to declutter the header. */
+.currency-pill.game-pill.alive{display:none}
 .currency-pill.game-pill.watch{color:#9fe8ff;border-color:rgba(76,201,240,.45)}
 body:not(.scr-game) .currency-pill.game-pill{display:none} /* game stats only mean something mid-game */
 .hud{display:none !important} /* replaced by the header pills — frees vertical room for the arena */
@@ -1277,6 +1280,11 @@ body.kb-open .turn-zone{padding:9px}
    PRACTICE BOTS — lobby controls + difficulty-colored badges
    Difficulty is conveyed through color: easy=green, medium=amber, hard=red.
    ===================================================================== */
+.code-share{display:flex;align-items:center;gap:10px;margin-top:12px;padding:9px 12px;border:1px dashed var(--line);border-radius:14px;background:rgba(124,92,255,.06)}
+.code-share .cs-label{font-size:.72rem;font-weight:800;letter-spacing:.05em;color:var(--dim);text-transform:uppercase}
+.code-share .cs-code{font-family:monospace;font-size:1.15rem;font-weight:900;letter-spacing:.22em;color:var(--fuse);flex:1}
+.code-share .cs-btn{flex:none;white-space:nowrap}
+@media(max-width:430px){.code-share .cs-code{font-size:1rem;letter-spacing:.14em}}
 .bot-bar{margin-top:12px;padding:12px;border:1px dashed var(--line);border-radius:14px;background:rgba(124,92,255,.06)}
 .bot-bar-label{display:block;font-size:.78rem;font-weight:800;letter-spacing:.04em;color:var(--dim);margin-bottom:8px;text-transform:uppercase}
 .bot-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}

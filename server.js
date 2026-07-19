@@ -96,7 +96,7 @@ const CHAOS_EVENTS = [
   { id: "norepeat", label: "🔇 NO REPEAT — one listen only" }
 ];
 const GROWTH = { slow: 14, normal: 10, fast: 7, evil: 5 }; // V3: slower difficulty ramp
-const CHAOS_CHANCE = { off: 0, low: .12, normal: .25, high: .45 };
+const CHAOS_CHANCE = { off: 0, on: .25 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
 
@@ -523,7 +523,7 @@ function newRoom(code) {
     createdAt: Date.now(),  // room clock epoch — survives rounds, booms, and rematches; only a NEW room resets it
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
-      growth: "normal", chaos: "normal", category: "normal", ghosts: true, streamerMode: false },
+      growth: "normal", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
     mastery: 0, lobbyStreak: 0, masteryStage: 0,   // hidden skill pressure + lobby-wide correct streak

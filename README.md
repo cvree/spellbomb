@@ -84,11 +84,12 @@ Railway.app and Fly.io work the same way if you prefer those.
 
 ## Settings (host-only, in the lobby)
 
-Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells / Hot Seat) ·
-Wrong Answer Rule (Stay on Player / Pass Anyway) · Bomb Timer (Visible /
-Mostly Hidden / Hidden) · Difficulty Growth (Slow/Normal/Fast/Evil) ·
-Chaos Events (Off/Low/Normal/High) · Word Category (Normal/Meme/School/
-Medical) · Ghost Mode (On/Off).
+Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Difficulty
+Growth (Slow/Normal/Fast/Evil) · Chaos Events (Off/On) · Word Category
+(Normal/Meme/School/Medical/…and more).
+
+The bomb timer is fixed to its default ("mostly hidden"). Hot Seat, Ghost
+Mode, and Streamer Mode were removed to keep the lobby simple.
 
 One player in the room = solo practice automatically (no elimination
 opponents needed — the "last player alive" is just you surviving rounds).

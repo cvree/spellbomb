@@ -7,12 +7,24 @@ services:
     name: spellbomb
     runtime: node
     plan: free
-    buildCommand: npm ci
+    # --omit=dev installs ONLY runtime deps (express, socket.io, pg,
+    # compression) and skips the test-only devDeps (playwright, jsdom,
+    # socket.io-client). That keeps the build fast and, crucially, stops
+    # Playwright's postinstall from trying to download a Chromium browser
+    # on every deploy. Tests run in CI (.github/workflows/ci.yml), not here.
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
+    autoDeploy: true   # every push to the connected branch (main) redeploys
     envVars:
       - key: NODE_VERSION
         value: "20"
-      # DATABASE_URL is optional: set it in the Render dashboard to persist
-      # profiles in Postgres (see README). Without it, profiles fall back to
-      # a JSON file on the (ephemeral) disk.
+      - key: NODE_ENV
+        value: "production"
+      # DATABASE_URL is optional but STRONGLY recommended for a real deploy:
+      # set it in the Render dashboard to persist profiles/coins/leaderboard
+      # in Postgres (a free Neon project works — see README). Without it,
+      # profiles fall back to a JSON file on Render's disk, which is WIPED on
+      # every redeploy. Optional hardening env vars (also dashboard-set):
+      #   ALLOWED_ORIGINS  — lock CORS to your domain(s)
+      #   ADMIN_TOKEN      — enable the private /api/stats endpoint

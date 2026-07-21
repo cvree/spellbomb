@@ -80,6 +80,21 @@ t("empty input defaults to Player", () => {
   assert.strictEqual(R.cleanName(null), "Player");
 });
 
+console.log("\n— nameEasterEgg —");
+t("magic names return their reward descriptor, case/space-insensitively", () => {
+  assert.strictEqual(R.nameEasterEgg("cvree").background, "bg_dev");
+  assert.strictEqual(R.nameEasterEgg("  CVREE  ").background, "bg_dev");
+  assert.strictEqual(R.nameEasterEgg("Kurbo").background, "bg_mexico");
+  assert.strictEqual(R.nameEasterEgg("rich").coins, 1000);
+  assert.strictEqual(R.nameEasterEgg("rich").once, "eggRichClaimed", "the coin drop is flagged one-time");
+});
+t("ordinary names (and junk) return null — no accidental eggs", () => {
+  assert.strictEqual(R.nameEasterEgg("Connor"), null);
+  assert.strictEqual(R.nameEasterEgg(""), null);
+  assert.strictEqual(R.nameEasterEgg(null), null);
+  assert.strictEqual(R.nameEasterEgg("richie"), null, "substring of a magic name is not a match");
+});
+
 console.log("\n— daily clock (fixed UTC-8 boundary) —");
 t("dayKey rolls over at 08:00 UTC (midnight PST), not UTC midnight", () => {
   const before = Date.UTC(2026, 6, 12, 7, 59); // 11:59 PM PST Jul 11

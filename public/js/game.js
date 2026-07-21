@@ -67,6 +67,8 @@ let PID = localStorage.getItem("spellbomb_pid");
 if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
 let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, QUICKS=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
+const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
+function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
@@ -665,6 +667,12 @@ socket.on("rejoin_failed", ()=>{
   }
 });
 socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
+/* Secret name easter eggs (cvree/kurbo/rich). The server has already applied
+   the grant and pushed the updated profile; this is just the celebration. */
+socket.on("easter_egg", ({unlocked}={})=>{
+  if(!Array.isArray(unlocked) || !unlocked.length) return;
+  queueUnlockCelebrations(unlocked.map(label=>({emoji:"🎁", name:label})));
+});
 
 /* ---- home ---- */
 const params=new URLSearchParams(location.search);
@@ -1542,13 +1550,13 @@ function linkProfile(code){
 function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
 function findShopItem(id){
   if(!CATALOG) return null;
-  for(const k of ["avatars","frames","bombs","arrows"]){ const hit=(CATALOG[k]||[]).find(i=>i.id===id); if(hit) return hit; }
+  for(const k of ["avatars","frames","bombs","arrows","backgrounds","emotes"]){ const hit=(CATALOG[k]||[]).find(i=>i.id===id); if(hit) return hit; }
   return null;
 }
 function ownsItem(it){
   if(!PROFILE||!it) return false;
   if(it.type==="emote") return emoteUnlockedClient(it.id); // emotes: "owned" = unlocked by playing
-  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows"}[it.type];
+  const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows",background:"backgrounds"}[it.type];
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
 /* emoteState is DERIVED server-side (single source of truth) and shipped on
@@ -1831,7 +1839,7 @@ function soundDiff(prev,state){
   }
 }
 function equipSound(type){
-  const m={avatar:"equip_avatar",arrow:"equip_arrow",bomb:"equip_bomb_skin",frame:"ui_success"};
+  const m={avatar:"equip_avatar",arrow:"equip_arrow",bomb:"equip_bomb_skin",frame:"ui_success",background:"ui_success"};
   AudioFX.play(m[type]||"ui_success",{vol:.65});
 }
 /* ---- per-letter micro feedback while spelling (client knows the word for TTS) ---- */
@@ -1901,15 +1909,18 @@ function shopPreview(it){
   if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
   if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
   if(it.type==="bomb") return `<div class="si-preview"><span class="mini-bomb bs-${it.key}"></span></div>`;
+  if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
   return `<div class="si-preview"><span class="arrow-swatch as-${it.key}">➤</span></div>`;
 }
 function renderShop(){
   if(!CATALOG||!PROFILE){ $("shopGrid").innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
   $("shopCoins").textContent="🪙 "+PROFILE.coins;
   const eq=PROFILE.equipped;
-  $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).map(it=>{
+  // Secret cosmetics (price:null easter-egg unlocks) never appear in the shop —
+  // they surface only in the Profile equip screen once earned.
+  $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).filter(it=>!it.secret && it.price!==null).map(it=>{
     const owned=ownsItem(it);
-    const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key));
+    const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key)||(it.type==="background"&&eq.background===it.key));
     const emoteEquipped = it.type==="emote" && equippedEmoteIds().includes(it.id);
     const action = it.type==="emote"
       ? (!owned ? `<span class="si-action em-quest">🔒 ${escapeHtml((it.unlock&&it.unlock.label)||"Keep playing")}</span>`
@@ -2104,6 +2115,9 @@ function renderProfile(){
   const pa=$("profileAvatar");
   pa.textContent=PROFILE.equipped.avatar||"🧙";
   pa.className="profile-avatar "+frameClass(PROFILE.equipped.frame);
+  // The art layer behind the avatar + name: the equipped profile background.
+  const hero=$("profileHero");
+  if(hero){ BG_KEYS.forEach(k=>hero.classList.remove("pcbg-"+k)); const bg=PROFILE.equipped.background; if(bg&&bg!=="none") hero.classList.add(bgClass(bg)); hero.classList.toggle("has-bg", !!(bg&&bg!=="none")); }
   if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
   const s=PROFILE;
   $("profileStats").innerHTML=`
@@ -2121,7 +2135,8 @@ function renderProfile(){
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},
     {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="${frameClass(k)}" style="display:inline-flex;width:100%;height:100%;border-radius:12px;align-items:center;justify-content:center">🧙</span>`, on:eq.frame===k}))]},
     {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
-    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]}
+    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]},
+    {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]}
   ];
   $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
     g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${i.v}">${i.html}</button>`).join("")

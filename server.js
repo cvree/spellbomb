@@ -2,14 +2,15 @@
 /* =====================================================================
    SPELLBOMB — live multiplayer server
    Authoritative game state lives here. Clients are dumb renderers that
-   send intents (join, start, answer, repeat, ghost power) and receive
-   state + event broadcasts. Timers (fuse, turn) run server-side so
-   everyone sees the same bomb at the same time.
+   send intents (join, start, answer, repeat) and receive state + event
+   broadcasts. Timers (fuse, turn) run server-side so everyone sees the
+   same bomb at the same time.
    ===================================================================== */
 const express = require("express");
 const http = require("http");
 const path = require("path");
 const fs = require("fs");
+const compression = require("compression");
 const { Server } = require("socket.io");
 const {
   cleanName, sanitizeSettings,
@@ -21,15 +22,41 @@ const {
   QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, MAX_EQUIPPED_EMOTES,
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
+const { dailyWords } = require("./lib/daily-words");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
 let botRng = Math.random;
 
+// CORS: wide open ("*") by default so every hosting method this project
+// documents (same-machine LAN play, localtunnel, Render, Railway, Fly.io —
+// all with unpredictable or dynamic origins) keeps working with zero setup.
+// Set ALLOWED_ORIGINS (comma-separated) in production to restrict this to
+// your real domain(s) instead — see README's "Production hardening" section.
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+const CORS_ORIGIN = ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : "*";
+
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
-app.use(express.static(path.join(__dirname, "public")));
+const io = new Server(server, { cors: { origin: CORS_ORIGIN } });
+app.use(compression());
+app.use((req, res, next) => {
+  // Baseline security headers. No CSP: the app has no user-generated HTML
+  // rendering and no third-party scripts (fonts/vendor libs are all
+  // self-hosted), so the bigger risk is a hand-tuned CSP silently breaking
+  // something (the living background's WebGL libs, Socket.IO's transport)
+  // in a way these headers can't.
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=()");
+  next();
+});
+// 1 hour is a middle ground: short enough that a deploy's new game.js/style.css
+// is never stuck stale in a returning player's cache for long, long enough to
+// skip a re-download on every reload within a session. ETags (on by default)
+// still let a client revalidate for free before that window is up.
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "1h" }));
 // Word-list browsing is DISABLED for now — no studying/tryharding the pools.
 // Flip this to true (and restore the Words nav button in index.html) to bring the page back.
 const WORDS_API_ENABLED = false;
@@ -38,6 +65,36 @@ app.get("/api/words", (req, res) => {
   res.json({
     tiers: OBSCURITY_LABELS,
     categories: Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, [1, 2, 3, 4, 5].map(o => v[o] || [])]))
+  });
+});
+// Dedicated health-check route — deliberately NOT gated by anything (no DB
+// read, no room lookup) so it stays fast and green even if storage is
+// degraded; render.yaml points its healthCheckPath here instead of "/".
+app.get("/healthz", (req, res) => {
+  res.status(200).json({ status: "ok", uptime: process.uptime() });
+});
+/* ---------------- lightweight operational analytics ----------------
+   No third-party analytics SaaS (no tracking script, no cookies, nothing
+   shipped to a vendor) — just the numbers an operator actually needs to
+   see their own deployment is healthy, gated behind a shared-secret token
+   so it's opt-in and private. Unset ADMIN_TOKEN (the default) disables the
+   route entirely, matching the existing /api/words disabled-by-default
+   pattern. joinStats already existed (console-log only); this both keeps
+   that and adds live gauges + a couple of lifetime counters. */
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || null;
+const analytics = { gamesCompleted: 0, peakConcurrentSockets: 0 };
+app.get("/api/stats", (req, res) => {
+  if (!ADMIN_TOKEN) return res.status(404).json({ error: "Not enabled — set ADMIN_TOKEN to turn this on." });
+  if (req.query.token !== ADMIN_TOKEN) return res.status(401).json({ error: "Unauthorized." });
+  res.json({
+    uptimeSec: Math.round(process.uptime()),
+    storage: pgPool ? "postgres" : "json-file",
+    profilesStored: profiles.size,
+    liveRooms: rooms.size,
+    liveConnections: io.engine?.clientsCount ?? socketsByIp.size,
+    peakConcurrentSockets: analytics.peakConcurrentSockets,
+    gamesCompletedSinceStart: analytics.gamesCompleted,
+    joinStats
   });
 });
 const PORT = process.env.PORT || 3000;
@@ -86,8 +143,6 @@ const ROASTS = ["The dictionary just filed a complaint.","That spelling was emot
 const PRAISE = ["CLEAN SPELL 🔥","Certified literate.","Dictionary approved ✅","The bomb respects you.","Effortless. Disgusting. Correct.","Spelled it AND ate.","The alphabet fears you.","Letter-perfect. Literally.","Zero hesitation. All correct.","Spelling bee scouts have been notified."];
 const TIMEOUT_LINES = ["froze like a Windows 98 PC.","stared into the void. The void won.","ran out of alphabet time.","was buffering… still buffering…","left the letters on read.","achieved peak deer-in-headlights."];
 const WARNINGS = ["FUSE UNSTABLE","PASS IT NOW","IT'S GONNA BLOW","WHY ARE YOU STILL HOLDING IT"];
-const GHOST_WHISPERS = ["whispers: sssspell it wrong…","rattles the chains of bad grammar…","haunts the vowels…","boo. that's it. boo."];
-const GHOST_EMOJI = ["😂","💀","🍿","👀","🤡","📉"];
 const CHAOS_EVENTS = [
   { id: "robot", label: "🤖 ROBOT VOICE — beep boop" },
   { id: "double", label: "✌️ DOUBLE WORD — spell two in a row" },
@@ -183,6 +238,13 @@ async function initStorage() {
         ssl: DB_URL.includes("localhost") ? false : { rejectUnauthorized: false },
         max: 5
       });
+      // A Pool is an EventEmitter — an idle client dropped by the DB (network
+      // blip, DB restart, etc.) emits 'error' on the pool itself. With no
+      // listener, Node's default behavior for an unhandled 'error' event is to
+      // throw, crashing the ENTIRE process over a single lost connection the
+      // pool would otherwise have just replaced. Logging it is enough; pg
+      // already removes the broken client and opens a new one on next use.
+      pgPool.on("error", (err) => console.error("[pg-pool] idle client error (pool recovers automatically):", err.message));
       await pgPool.query(`CREATE TABLE IF NOT EXISTS profiles (
         id TEXT PRIMARY KEY,
         data JSONB NOT NULL,
@@ -385,39 +447,9 @@ function restoreFromBackup(prof, backup) {
 }
 
 /* ---------------- daily spelling challenge (seeded per calendar day) ---------------- */
-/* todayKey / yesterdayKey now come from lib/rules.js and roll over at a fixed
-   UTC-8 boundary (midnight PST) instead of UTC midnight — see rules.js for why. */
-function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
-function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-/* Curated finale pool for daily words 6–7: rare, interesting, tricky — but every one is a
-   real word people have heard, of reasonable length. No tier-3 monsters like
-   "antidisestablishmentarianism" here; the daily should feel hard-but-fair, not absurd. */
-const DAILY_RARE = [
-  "connoisseur","rendezvous","serendipity","onomatopoeia","kaleidoscope","perseverance",
-  "idiosyncrasy","quintessential","labyrinth","cacophony","ephemeral","ubiquitous",
-  "mnemonic","chiaroscuro","liaison","surreptitious","sacrilegious","conscientious",
-  "juxtaposition","reminiscence","dilapidated","picturesque","millennium","rhapsody",
-  "zeitgeist","bourgeois","pharaoh","colonel","fuchsia","xylophone","pneumatic","gossamer"
-];
-function dailyWords(dateKey = todayKey()) {
-  const rng = mulberry32(hashStr("spellbomb-daily-" + dateKey));
-  const pickFrom = (pool, n, out) => {
-    const copy = pool.slice();
-    while (n-- > 0 && copy.length) out.push(copy.splice(Math.floor(rng() * copy.length), 1)[0]);
-  };
-  // Pull from broadly-known categories only — the daily shouldn't hinge on knowing
-  // a fandom (Pokémon, anime, Overwatch), athlete surnames, or Spanish vocabulary.
-  const DAILY_CATEGORIES = ["normal", "school", "medical", "animals", "food", "tech", "gaming", "meme", "hardwords", "geography"];
-  const shelf = o => DAILY_CATEGORIES.flatMap(k => (WORDS[k] || {})[o] || []);
-  // 7 words, ramping in difficulty:
-  //   words 1–2: easy → medium, words 3–5: medium → hard, words 6–7: rare but fair.
-  const out = [];
-  pickFrom(shelf(1), 1, out);          // word 1: common
-  pickFrom(shelf(2), 2, out);          // words 2–3: tricky
-  pickFrom(shelf(3), 2, out);          // words 4–5: obscure but fair
-  pickFrom(DAILY_RARE, 2, out);        // words 6–7: rare/difficult but spellable
-  return out;
-}
+/* dailyWords + its seeded RNG live in lib/daily-words.js (pure, independently
+   testable). todayKey / yesterdayKey come from lib/rules.js and roll over at a
+   fixed UTC-8 boundary (midnight PST) instead of UTC midnight — see rules.js. */
 
 /* ---------------- post-game rewards ---------------- */
 function grantGameRewards(room) {
@@ -523,7 +555,7 @@ function newRoom(code) {
     createdAt: Date.now(),  // room clock epoch — survives rounds, booms, and rematches; only a NEW room resets it
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
-      growth: "normal", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
+      growth: "normal", startTier: "easy", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
     mastery: 0, lobbyStreak: 0, masteryStage: 0,   // hidden skill pressure + lobby-wide correct streak
@@ -760,7 +792,7 @@ function punishMistake(room, exploded = false) {
 }
 
 /* =====================================================================
-   TURN FLOW (Passed Bomb + Hot Seat share this; Everyone Spells is separate)
+   TURN FLOW (Passed Bomb; Everyone Spells is separate)
    ===================================================================== */
 function startTurn(room, playerId, turnMsOverride) {
   if (!room.running) return;
@@ -829,13 +861,10 @@ function speakToHolder(room) {
   io.to(room.code).emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
   // Authoritative "fuse lit" zero-tick: every client starts the turn with a
   // full bar driven by the server, not by a local guess. Mirrors the ticker's
-  // payload shape so the bombTimer visibility setting is respected.
-  io.to(room.code).emit("fuse", {
-    frac: 0,
-    seconds: room.settings.bombTimer === "visible" ? t.totalMs / 1000 : null,
-    label: room.settings.bombTimer === "mostly" ? "stable" : null,
-    warn: null
-  });
+  // payload shape. `seconds` is always null on the wire: the removed
+  // bomb-timer visibility option is pinned to its "mostly" default (the key
+  // survives for payload-shape compatibility).
+  io.to(room.code).emit("fuse", { frac: 0, seconds: null, label: "stable", warn: null });
   scheduleBotAnswer(room, t); // no-op for humans; a bot holder now answers itself
 }
 
@@ -906,25 +935,14 @@ function timeoutTurn(room) {
 
 function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); clearTypingPreview(room); }
 
-/* pick who the bomb goes to next, per turn style (Passed Bomb / Hot Seat) */
-function pickNextHolder(room) {
-  if (room.settings.turnStyle === "hotseat") {
-    const conn = connectedAlive(room);
-    const alive = conn.length ? conn : alivePlayers(room);
-    const pool = alive.length > 1 ? alive.filter(p => p.id !== room.holder) : alive;
-    const next = rand(pool).id;
-    sys(room, `🎲 The bomb spins… and picks ${playerById(room, next).name}!`, "boom");
-    return next;
-  }
-  return nextAlive(room, room.holder);
-}
-
-/* generic pass with no pressure change — used when a turn is aborted (e.g. holder disconnects) */
+/* generic pass with no pressure change — used when a turn is aborted (e.g. holder disconnects).
+   (The removed Hot Seat turn style used to randomize the pick here; only
+   Passed Bomb's clockwise nextAlive order remains.) */
 function passBomb(room) {
   if (!room.running) return;
   io.to(room.code).emit("typing_close");
   clearTypingPreview(room);
-  const next = pickNextHolder(room);
+  const next = nextAlive(room, room.holder);
   setTimeout(() => startTurn(room, next), 700);
 }
 
@@ -932,7 +950,7 @@ function passBomb(room) {
 function passBombCorrect(room) {
   rewardCorrectSpell(room);                                       // V3: difficulty rises only after clean spelling
   if (!room.running) return;
-  const next = pickNextHolder(room);
+  const next = nextAlive(room, room.holder);
   setTimeout(() => startTurn(room, next), 700);
 }
 
@@ -943,12 +961,13 @@ function loseHeart(room, p, msg) {
   io.to(room.code).emit("hit", { playerId: p.id, hearts: p.hearts });
   if (p.hearts <= 0) {
     p.alive = false; room.eliminationOrder.push(p.id); p.outRound = room.round;
-    if (room.settings.ghosts) { p.ghost = true; sys(room, `👻 ${p.name} is out — now haunting the lobby!`, "ghost"); }
-    else sys(room, `💀 ${p.name} is eliminated!`, "bad");
+    sys(room, `💀 ${p.name} is eliminated!`, "bad");
   }
-  broadcastRoom(room);
   const alive = alivePlayers(room);
+  // gameOver() broadcasts its own (later, more complete) room_update, so don't
+  // double-emit one here when this heart loss is what ends the game.
   if (alive.length <= (room.players.length === 1 ? 0 : 1)) { gameOver(room); return; }
+  broadcastRoom(room);
   if (alive.length === 2 && !room.duelAnnounced) { room.duelAnnounced = true; io.to(room.code).emit("sfx", { name: "duel" }); sys(room, "⚔️ FINAL DUEL — two spellers remain!", "boom"); }
 }
 
@@ -982,12 +1001,16 @@ function explodeBomb(room, message) {
 function gameOver(room) {
   room.running = false; endTurn(room);
   stopTicker(room); clearBotTimers(room);
-  room.startedCount = null; // next game recomputes solo/multi from who's actually present
+  analytics.gamesCompleted++;
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()];
+  // correct/best (words spelled and best streak, THIS game) ride along on standings
+  // for the results screen's "memorable match stats" — both already tracked live
+  // during play (rewardCorrectSpell / submit_answer), nothing new to compute here.
   const standings = order.map(id => playerById(room, id)).filter(Boolean)
-    .map(pl => ({ name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null }));
-  io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings });
+    .map(pl => ({ name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null, correct: pl.correct || 0, best: pl.best || 0 }));
+  const matchDurationMs = Date.now() - (room.matchStartedAt || Date.now());
+  io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round });
   grantGameRewards(room);
   promoteSpectators(room); // late arrivals get a real seat for the next game
   broadcastRoom(room);
@@ -1041,7 +1064,7 @@ function resolveEveryoneRound(room) {
   alivePlayers(room).filter(p => p.connected !== false).forEach(p => {
     const guess = room.es.answers.get(p.id);
     const correct = guess === word.toLowerCase();
-    results.push({ name: p.name, guess: guess || "(no answer)", correct });
+    results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
     if (!correct) { p.streak = 0; loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${rand(ROASTS)}`); }
     else { p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
   });
@@ -1065,10 +1088,12 @@ function startTicker(room) {
     if (room.settings.turnStyle !== "everyone" && t && t.started && t.deadline) {
       const elapsed = t.totalMs - (t.deadline - now());
       const frac = Math.max(0, Math.min(1, elapsed / t.totalMs));
+      // `seconds` is always null: the removed bomb-timer visibility option is
+      // pinned to "mostly" (key kept for payload-shape compatibility).
       io.to(room.code).emit("fuse", {
         frac,
-        seconds: room.settings.bombTimer === "visible" ? Math.max(0, (t.deadline - now()) / 1000) : null,
-        label: room.settings.bombTimer === "mostly" ? (frac < .4 ? "stable" : frac < .7 ? "warm" : frac < .9 ? "HOT" : "CRITICAL") : null,
+        seconds: null,
+        label: frac < .4 ? "stable" : frac < .7 ? "warm" : frac < .9 ? "HOT" : "CRITICAL",
         warn: frac > .85 ? rand(WARNINGS) : null
       });
       if (now() >= t.deadline) timeoutTurn(room);  // <-- the ONLY place a timeout-explosion is triggered
@@ -1100,7 +1125,8 @@ function removePlayerNow(room, p) {
     room.hostId = next ? next.id : null;
   }
   if (room.running && room.turn && room.turn.playerId === p.id) passBomb(room);
-  if (room.running && p.alive && alivePlayers(room).length <= 1) { broadcastRoom(room); gameOver(room); return; }
+  // gameOver() broadcasts its own room_update — don't double-emit one here.
+  if (room.running && p.alive && alivePlayers(room).length <= 1) { gameOver(room); return; }
   broadcastRoom(room);
 }
 
@@ -1167,9 +1193,9 @@ function makeBot(room, level) {
   };
 }
 
-/* Passed Bomb / Hot Seat: if the current holder is a bot, make it answer
-   itself. Called from speakToHolder (once per word, including the second
-   word of double-word chaos) right after the fuse is lit. */
+/* Passed Bomb: if the current holder is a bot, make it answer itself.
+   Called from speakToHolder (once per word, including the second word of
+   double-word chaos) right after the fuse is lit. */
 function scheduleBotAnswer(room, t) {
   const bot = playerById(room, t.playerId);
   if (!bot || !bot.bot) return;
@@ -1230,7 +1256,30 @@ function clearBotTimers(room) {
 /* =====================================================================
    SOCKET WIRING
    ===================================================================== */
+/* Per-IP connection cap — a coarse ceiling against one runaway/malicious
+   client opening unbounded sockets, not a precision limiter. Deliberately
+   generous: a party/office WiFi's whole household or LAN can share one
+   public IP behind NAT, and this is a party game meant to be played that
+   way. Honors X-Forwarded-For (set by Render/most PaaS reverse proxies)
+   since the raw socket address would otherwise be the proxy's IP for
+   every single client. */
+const MAX_SOCKETS_PER_IP = 40;
+const socketsByIp = new Map(); // ip -> live socket count
+function clientIp(socket) {
+  const xff = socket.handshake.headers["x-forwarded-for"];
+  return xff ? xff.split(",")[0].trim() : socket.handshake.address;
+}
 io.on("connection", socket => {
+  const ip = clientIp(socket);
+  const ipCount = (socketsByIp.get(ip) || 0) + 1;
+  if (ipCount > MAX_SOCKETS_PER_IP) { socket.disconnect(true); return; }
+  socketsByIp.set(ip, ipCount);
+  analytics.peakConcurrentSockets = Math.max(analytics.peakConcurrentSockets, io.engine?.clientsCount || socketsByIp.size);
+  socket.on("disconnect", () => {
+    const left = (socketsByIp.get(ip) || 1) - 1;
+    if (left <= 0) socketsByIp.delete(ip); else socketsByIp.set(ip, left);
+  });
+
   let roomCodeRef = null;
   // light per-socket rate limiting: true = "too fast, ignore this one"
   const lastAt = {};
@@ -1387,22 +1436,25 @@ io.on("connection", socket => {
     // A lone player can no longer start: they add bots (or wait for a friend).
     if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
     room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
-    room.startedCount = room.players.length;
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
     room.mastery = 0; room.lobbyStreak = 0; room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
     room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
-    room.tier = room.settings.growth === "evil" ? 1 : 0;
+    room.matchStartedAt = Date.now(); // match-length stat shown on the results screen
+    // Starting Level picks WHERE the tier ladder begins; growth still paces how fast it climbs
+    // from there (see difficultyThreshold). TIERS is the same Easy/Medium/Hard/Evil ladder
+    // levelUp() climbs during play, so "evil" growth no longer implicitly starts at Medium —
+    // a host who wants that now sets Starting Level to Medium explicitly.
+    room.tier = Math.max(0, TIERS.findIndex(t => t.toLowerCase() === room.settings.startTier));
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
     if (room.settings.turnStyle === "everyone") {
-      sys(room, "📢 EVERYONE SPELLS — same word, secret answers, big reveal.", "boom");
+      sys(room, `📢 EVERYONE SPELLS (${TIERS[room.tier]}) — same word, secret answers, big reveal.`, "boom");
       broadcastRoom(room);
       setTimeout(() => startEveryoneRound(room), 900);
     } else {
       const firstPool = connectedAlive(room);
       const first = rand(firstPool.length ? firstPool : alivePlayers(room)).id;
-      if (room.settings.turnStyle === "hotseat") sys(room, "🎲 HOT SEAT — the bomb picks a random victim every time.", "boom");
-      sys(room, `💣 Round 1! The bomb lands on ${playerById(room, first).name}…`, "boom");
+      sys(room, `💣 Round 1 (${TIERS[room.tier]})! The bomb lands on ${playerById(room, first).name}…`, "boom");
       broadcastRoom(room);
       setTimeout(() => startTurn(room, first), 900);
     }
@@ -1475,14 +1527,11 @@ io.on("connection", socket => {
     });
   });
 
-  socket.on("ghost_power", ({ type }) => {
-    const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
-    const p = playerById(room, socket.id); if (!p || !p.ghost) return;
-    if (type === "boo") { io.to(room.code).emit("sfx", { name: "spooky" }); sys(room, `👻 ${p.name} ${rand(GHOST_WHISPERS)}`, "ghost"); }
-    else if (type === "fake") { io.to(room.code).emit("sfx", { name: "explosion" }); io.to(room.code).emit("boom", { fake: true }); sys(room, `💥 …that was a FAKE explosion. ${p.name} is giggling.`, "ghost"); }
-    else if (type === "shake") { io.to(room.code).emit("rattle"); sys(room, `🫨 ${p.name} rattles the bomb!`, "ghost"); }
-    else if (type === "emoji") sys(room, `${p.name} reacts: ${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}${rand(GHOST_EMOJI)}`, "ghost");
-  });
+  /* NOTE: the removed ghost mode's "ghost_power" intent is no longer handled.
+     Old clients may still emit it (the hidden ghost bar wiring survives on the
+     client for DOM-stability reasons); socket.io silently ignores unregistered
+     events, which is byte-identical to the old handler's `!p.ghost` early
+     return — p.ghost can never be true since sanitizeSettings drops `ghosts`. */
 
   /* Host-only: remove a player (or spectator) from the room. */
   socket.on("kick_player", ({ id } = {}) => {
@@ -1845,8 +1894,69 @@ if (process.env.SPELLBOMB_TEST === "1") {
   };
 }
 
+// Catch-all 404 — must be the LAST route registered. Previously an unknown
+// path fell through to Express's bare default ("Cannot GET /whatever");
+// this is a page that at least looks like the rest of the site. There are
+// no server-rendered deep links to fall back to (the client is a single
+// page that switches screens via ?room=/?ref= query params, not paths).
+app.use((req, res) => {
+  res.status(404).type("html").send(
+    `<!doctype html><html lang="en"><head><meta charset="UTF-8">` +
+    `<title>404 — SpellBomb</title>` +
+    `<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;` +
+    `font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#120d1d;color:#f6efff;text-align:center;padding:24px}` +
+    `a{color:#ffb703;font-weight:800}</style></head><body>` +
+    `<div style="font-size:3.2rem">💣</div><h1>404 — nothing here</h1>` +
+    `<p style="color:#a291c9">That page doesn't exist. <a href="/">Back to SpellBomb</a></p>` +
+    `</body></html>`
+  );
+});
+// Express error-handling middleware (4-arg signature) — a thrown/next(err)
+// error in any route handler above used to have no explicit handling; it
+// would bubble to Express's own default handler, which can leak a stack
+// trace to the client in some configurations. This always returns a plain,
+// safe response instead, and the real error still goes to the server log.
+app.use((err, req, res, next) => {
+  console.error("[http-error]", err);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: "Something went wrong on our end." });
+});
+
 initStorage().finally(() => {
   server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));
 });
-// flush any pending profile writes if the process is asked to stop
-process.on("SIGTERM", () => { clearTimeout(saveHandle); flushProfiles(); setTimeout(()=>process.exit(0), 500); });
+
+/* ---------------- graceful shutdown ----------------
+   Render (and most PaaS) sends SIGTERM, waits a grace period, then SIGKILLs
+   anything still alive — Ctrl-C in local dev sends SIGINT. Both now: stop
+   taking new HTTP/socket connections, flush any pending profile writes, and
+   close the DB pool cleanly, instead of just flushing writes and hard-exiting
+   with in-flight connections and an open pool left to die mid-operation. A
+   safety-net timer force-exits if anything hangs (a lingering keep-alive
+   socket can otherwise keep server.close()'s callback from ever firing). */
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} received — shutting down gracefully…`);
+  clearTimeout(saveHandle);
+  flushProfiles();
+  const forceExit = setTimeout(() => { console.error("Shutdown timed out — forcing exit."); process.exit(1); }, 8000);
+  forceExit.unref();
+  io.close(() => {
+    server.close(() => {
+      const done = () => process.exit(0);
+      if (pgPool) pgPool.end().then(done, done);
+      else done();
+    });
+  });
+}
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+
+// Visibility over what actually killed the process — previously an uncaught
+// exception or a rejected promise nobody awaited would print a default Node
+// stack trace (or, for an unhandled rejection, historically nothing at all
+// on older Node versions) with no clear signal this was a fatal server event.
+process.on("uncaughtException", (err) => { console.error("[fatal] uncaughtException:", err); process.exit(1); });
+process.on("unhandledRejection", (reason) => { console.error("[fatal] unhandledRejection:", reason); process.exit(1); });

@@ -4,13 +4,27 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#120d1d">
+<meta name="description" content="Spell the word. Pass the bomb. SpellBomb is a live multiplayer spelling party game — play free with friends on any device, no app or signup required.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/icon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/icon-16.png" sizes="16x16" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>SpellBomb — play live with friends</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+<meta property="og:type" content="website">
+<meta property="og:title" content="SpellBomb — play live with friends">
+<meta property="og:description" content="Spell the word. Pass the bomb. A live multiplayer spelling party game — play free with friends on any device.">
+<meta property="og:image" content="/icons/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SpellBomb — play live with friends">
+<meta name="twitter:description" content="Spell the word. Pass the bomb. A live multiplayer spelling party game — play free with friends on any device.">
+<meta name="twitter:image" content="/icons/og-image.png">
+<link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
@@ -62,7 +76,24 @@
 <div class="block-overlay" id="reconnectOverlay">
   <div class="spin"></div>
   <h2>Reconnecting…</h2>
-  <p>Getting you back into the game. Your seat, hearts and streak are safe for 75 seconds.</p>
+  <p id="reconnectMsg">Getting you back into the game. Your seat, hearts and streak are safe for a little while.</p>
+</div>
+<div class="block-overlay" id="tutorialGate">
+  <div class="bo-ico">💣</div>
+  <h2>New here? The 15-second version</h2>
+  <ol class="tutorial-list">
+    <li><b>Listen</b> — the bomb speaks a word out loud (or shows its length if you're muted).</li>
+    <li><b>Type it</b> — spell it correctly and hit GO before the fuse burns out.</li>
+    <li><b>Pass or boom</b> — a correct spell throws the bomb to the next player; a miss or timeout costs a heart.</li>
+    <li><b>No friends online?</b> Add a bot from the lobby, or tap Quick practice below, to play solo anytime.</li>
+  </ol>
+  <button class="btn primary" id="tutorialGotIt" type="button">Got it — let's play</button>
+</div>
+<div class="unlock-celebration" id="unlockCelebration">
+  <div class="uc-emoji" id="ucEmoji">🔓</div>
+  <div class="uc-title">New unlock!</div>
+  <div class="uc-name" id="ucName"></div>
+  <button class="btn primary" id="ucDismiss" type="button">Nice ✨</button>
 </div>
 <div class="tts-warn" id="ttsWarn">⚠️ Word voice isn't working on this device — check the silent switch &amp; volume. You'll only see word lengths until it does.</div>
 
@@ -79,8 +110,11 @@
       <div class="divider">— or —</div>
       <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
       <button class="btn good" id="joinBtn">🔑 Join room</button>
+      <div class="divider">— or —</div>
+      <button class="btn ghosty" id="quickPracticeBtn" type="button">🤖 Quick practice vs a bot</button>
     </div>
     <p class="hint" id="homeHint"></p>
+    <p class="hint">New to SpellBomb? "Quick practice" drops you straight into a solo round against an easy bot — no lobby, no friends needed.</p>
   </div>
 </section>
 
@@ -121,10 +155,12 @@
         <button class="btn ghosty cs-btn" id="copyCodeBtn" type="button">Copy code</button>
       </div>
       <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
+      <div class="spectator-note" id="waitingHostNote">⏳ Waiting for the host to start the rematch — you'll jump in automatically the moment they do.</div>
       <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
     </div>
     <div class="card">
       <h2>Host settings <span id="notHostNote" class="hint" style="margin:0"></span></h2>
+      <div class="preset-row" id="presetRow"></div>
       <div id="settingsPanel"></div>
     </div>
   </div>
@@ -145,6 +181,7 @@
   <div class="chaos-banner" id="chaosBanner"></div>
   <div class="boss-banner" id="bossBanner">👑 BOSS WORD! 👑<small>slay it for +1 ❤️ — miss it, no extra pain</small></div>
   <div class="stream-banner" id="streamBanner" aria-live="polite"><span class="brand">SpellBomb Live</span><span class="holder" id="streamHolder">waiting…</span><span class="meta" id="streamMeta">Round 1</span><span class="watching" id="streamWatching">👀 0 watching</span></div>
+  <button type="button" class="stop-watching-chip" id="stopWatchingBtn">👋 Stop watching</button>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
       <svg class="pass-arrow-svg" id="passArrowSvg" aria-hidden="true">
@@ -218,13 +255,16 @@
     <div class="card rewards-card" id="rewardsCard" style="display:none"></div>
     <h2>Final standings</h2>
     <div class="standings" id="standings"></div>
+    <div class="card match-stats-card" id="matchStatsCard" style="display:none"></div>
     <div class="start-bar" style="max-width:420px;width:92vw">
       <button class="btn primary" id="againBtn">🔁 Play again</button>
       <button class="btn good" id="challengeBtn">📣 Challenge friends</button>
+      <button class="btn ghosty" id="shareCardBtn">🖼️ Share result card</button>
       <button class="btn" id="lobbyBtn">⚙️ Back to lobby</button>
     </div>
     <div class="hint" id="lobbyCountdown" style="margin-top:10px;text-align:center"></div>
   </div>
+  <canvas id="resultCardCanvas" width="1200" height="630" style="display:none" aria-hidden="true"></canvas>
 </section>
 
 <!-- DAILY CHALLENGE -->
@@ -337,6 +377,7 @@
     <div class="setting"><label>Music volume</label><input id="setMusicVol" type="range" min="0" max="0.55" step="0.02" style="width:140px;accent-color:#7c5cff"></div>
     <div class="setting"><label>Bomb ticks</label><div class="seg" id="setTicks"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
+    <div class="setting"><label>Test voice</label><button class="btn ghosty" id="testVoiceBtn" type="button">🔊 Hear a sample word</button></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Living background</label><div class="seg" id="setFancyBg"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="bg-status" id="bgStatus">
@@ -376,7 +417,7 @@
   <div class="card stack">
     <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
     <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Spell words, survive rounds, and finish the Daily Challenge to earn 🪙 coins — then spend them on avatars, frames, bomb skins, and arrow skins in the Shop.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb, Everyone Spells, and Hot Seat — plus chaos events, ghost powers, and spectator seats. Set hearts, difficulty, and word packs in the room lobby.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb and Everyone Spells — plus chaos events and spectator seats. Set hearts, difficulty, starting level, and word packs in the room lobby.</p>
   </div>
 </section>
 
@@ -385,6 +426,7 @@
 <script src="/vendor/lenis.min.js"></script>
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>
+<script src="/js/settings-schema.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

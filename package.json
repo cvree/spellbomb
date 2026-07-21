@@ -1,23 +1,26 @@
 {
   "name": "spellbomb-online",
-  "version": "1.0.0",
+  "version": "7.0.0",
   "description": "SpellBomb - live multiplayer spelling party game",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node test/rules.test.js && node test/client-ui.test.js && node test/audio.test.js && node test/ui.test.js && node test/server.integration.js && node test/static-serve.test.js && node test/turn-flow.test.js && node test/living-background.test.js",
-    "test:mobile": "node test/mobile-qa.mjs"
+    "test:mobile": "node test/mobile-qa.mjs",
+    "load-test": "node scripts/load-test.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "compression": "^1.8.1",
     "express": "^4.19.2",
     "pg": "^8.11.3",
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
     "jsdom": "^29.1.1",
+    "playwright": "^1.61.1",
     "socket.io-client": "^4.8.3"
   }
 }

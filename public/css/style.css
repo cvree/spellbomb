@@ -89,6 +89,10 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
 .stepper b{min-width:20px;text-align:center}
 .start-bar{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap}
 .start-bar .btn{flex:1;min-width:160px;font-size:1.02rem}
+.preset-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.preset-row button{flex:1;min-width:110px;padding:9px 10px;border-radius:12px;background:var(--bg);border:1px solid var(--line);color:var(--dim);font-weight:800;font-size:.8rem}
+.preset-row button:hover{border-color:var(--cool);color:var(--text)}
+.preset-row .preset-hint{width:100%;color:var(--dim);font-size:.72rem;font-weight:700;margin:-4px 0 2px}
 .hint{color:var(--dim);font-size:.85rem;margin-top:10px}
 .hud{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .hud .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:.78rem;font-weight:800}
@@ -401,8 +405,10 @@ select:-webkit-autofill{
 @keyframes healGlow{0%{box-shadow:0 0 0 rgba(61,220,151,0)}35%{box-shadow:0 0 30px rgba(61,220,151,.9)}100%{box-shadow:0 0 0 rgba(61,220,151,0)}}
 @media(prefers-reduced-motion:reduce){.boss-banner.show,.pcard.heal{animation:none !important}}
 .pcard.hit{animation:hitflash .65s, cardHurt .65s linear}.pcard .hearts{min-height:1em}
+.pcard.es-correct{animation:esCorrectFlash .6s}
 @keyframes heartFloat{0%{opacity:0;transform:translate(-50%,0) scale(.65)}18%{opacity:1;transform:translate(-50%,-14px) scale(1.18)}100%{opacity:0;transform:translate(-50%,-78px) scale(.92)}}
 @keyframes cardHurt{0%,100%{filter:none}20%{filter:brightness(1.5) saturate(1.25)}42%{filter:brightness(.75) saturate(.75)}65%{filter:brightness(1.2)}}
+@keyframes esCorrectFlash{0%{background:#164a30}100%{background:var(--panel)}}
 @media(max-width:760px){.lobby-rules{grid-template-columns:1fr;gap:7px}.rule-chip{text-align:left;display:flex;align-items:center;gap:10px}.rule-chip b{min-width:92px;margin:0}.feed-shell{margin-top:2px}.feed-toggle{padding:6px 9px;font-size:.66rem}.feed-shell:not(.open) .feed{display:none}.feed-shell.open .feed{display:flex}.turn-zone.my-turn{box-shadow:0 -10px 34px rgba(0,0,0,.35),0 0 26px rgba(255,183,3,.22)}}
 @media(max-width:430px){.rule-chip span{font-size:.78rem}.feed-toggle b{min-width:20px;height:20px}}
 @media(prefers-reduced-motion:reduce){body.shaking{animation:none}.bomb-wrap.panic{animation:none}.heart-pop,.arena-label.show,.pcard.hit,.pcard.pass-in,.pcard.pass-out,.pcard.exploding{animation:none !important}.pass-arrow{transition:none}}
@@ -896,6 +902,19 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily) .audio-control{display:none}
 .daily-word-review .word-chip.good{border-color:rgba(61,220,151,.6);color:#80ffbd}
 .daily-word-review .word-chip.bad{border-color:rgba(255,77,109,.6);color:#ff8fab}
 .rewards-card{width:min(430px,92vw);text-align:left}
+.match-stats-card{width:min(430px,92vw);text-align:left}
+.match-stats-title{font-size:.7rem;font-weight:1000;letter-spacing:.14em;text-transform:uppercase;color:var(--sky);text-align:center;margin-bottom:8px}
+.match-stat-line{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed rgba(180,130,255,.2);font-weight:800;font-size:.9rem}
+.match-stat-line:last-child{border-bottom:none}
+.match-stat-line b{color:var(--text)}
+.personal-record-banner{margin:10px 0;padding:10px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(255,183,3,.22),rgba(255,77,109,.18));border:1px solid rgba(255,210,83,.5);text-align:center;font-weight:1000;letter-spacing:.02em;animation:prPulse 1.4s ease-in-out infinite alternate}
+@keyframes prPulse{from{box-shadow:0 0 0 rgba(255,196,0,0)}to{box-shadow:0 0 18px rgba(255,196,0,.55)}}
+.unlock-celebration{position:fixed;inset:0;z-index:150;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:26px;background:rgba(10,5,20,.93);backdrop-filter:blur(7px)}
+.unlock-celebration.show{display:flex}
+.unlock-celebration .uc-emoji{font-size:4rem;animation:ucPop .5s ease-out}
+.unlock-celebration .uc-title{font-size:.75rem;font-weight:1000;letter-spacing:.14em;text-transform:uppercase;color:var(--coin)}
+.unlock-celebration .uc-name{font-size:1.4rem;font-weight:1000}
+@keyframes ucPop{0%{transform:scale(.4);opacity:0}70%{transform:scale(1.15)}100%{transform:scale(1);opacity:1}}
 .rewards-title{font-size:.7rem;font-weight:1000;letter-spacing:.14em;text-transform:uppercase;color:var(--coin);text-align:center}
 .rewards-totals{display:flex;justify-content:center;gap:10px;margin:10px 0 4px}
 .rewards-total{flex:1;background:#120a22;border:1px solid rgba(255,210,83,.4);border-radius:14px;padding:12px;text-align:center}
@@ -956,7 +975,7 @@ button,.btn,input,.seg button,.nav-item,.stepper button,.avatar-choice{touch-act
   /* iOS zooms the whole page when focusing an input under 16px — never let that happen */
   input,select,textarea{font-size:max(16px,1em)}
   .btn{min-height:44px}
-  .stepper button,.seg button{min-height:38px}
+  .stepper button,.seg button{min-height:44px}
   /* notch / home-indicator safe areas */
   .app-header{padding-top:env(safe-area-inset-top);height:calc(54px + env(safe-area-inset-top))}
   .screen{padding-top:calc(68px + env(safe-area-inset-top));padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));padding-bottom:calc(30px + env(safe-area-inset-bottom))}
@@ -1000,6 +1019,9 @@ body.kb-open .repeat-row{margin-top:5px}
 .block-overlay .btn{font-size:1.08rem;padding:16px 30px;min-height:54px}
 .block-overlay .spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(180,130,255,.25);border-top-color:var(--fuse);animation:boSpin .8s linear infinite}
 @keyframes boSpin{to{transform:rotate(360deg)}}
+.tutorial-list{text-align:left;max-width:430px;color:var(--dim);font-weight:700;font-size:.92rem;line-height:1.5;padding-left:22px;margin:0}
+.tutorial-list li{margin-bottom:8px}
+.tutorial-list b{color:var(--text)}
 /* voice-unavailable warning banner */
 /* Anchored to the BOTTOM (above the answer bar) — at the top it sat directly
    over the top player card in the radial ring on phones. */
@@ -1032,6 +1054,10 @@ h1,.page-head h1,h2,
 .return-chip{
   font-family:var(--font-display);
 }
+/* Only spectators ever see this — driven purely by body.spectating so no
+   extra JS visibility toggle is needed alongside the class the app already sets. */
+.stop-watching-chip{display:none;position:fixed;right:14px;top:calc(64px + env(safe-area-inset-top));z-index:95;padding:8px 14px;border-radius:999px;font-weight:900;font-size:.8rem;color:var(--text);background:rgba(34,23,57,.92);border:1px solid rgba(76,201,240,.4);box-shadow:0 6px 20px rgba(0,0,0,.35)}
+body.spectating .stop-watching-chip{display:block}
 
 /* ---- logo / title ---- */
 .logo{
@@ -1306,7 +1332,7 @@ body.kb-open .turn-zone{padding:9px}
 .bot-tag.easy{color:var(--good)}
 .bot-tag.medium{color:var(--fuse)}
 .bot-tag.hard{color:var(--hot)}
-.bot-tag:not(.easy):not(.medium):not(.hard){color:var(--cool)}
+.bot-tag:not(.easy):not(.medium):not(.hard){color:var(--sky)}
 .lobby-item.is-bot{border-style:dashed}
 .lobby-item.is-bot.easy{border-color:rgba(61,220,151,.5)}
 .lobby-item.is-bot.medium{border-color:rgba(255,183,3,.5)}

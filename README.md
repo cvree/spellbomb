@@ -6,7 +6,7 @@ keeps everyone's bomb, hearts, and timers in sync.
 
 **Pass grace period:** whenever the bomb lands on someone (a fresh round or a
 pass), the server guarantees at least **3 seconds** before it can explode —
-see `GRACE_MS` in `server.js`. No more "I got the bomb and it just went off."
+see `MIN_TURN_MS` in `server.js`. No more "I got the bomb and it just went off."
 
 ## Run it locally
 
@@ -75,18 +75,19 @@ Railway.app and Fly.io work the same way if you prefer those.
 - `server.js` is authoritative: it owns rounds, hearts, the fuse timer, and
   word selection, and pushes state to every client over Socket.IO.
 - Clients (`public/index.html`) only send intents (join, start, type a
-  guess, request repeat, ghost power) and render whatever the server
-  broadcasts — so everyone always sees the same bomb at the same time,
-  even on different devices/networks.
+  guess, request repeat) and render whatever the server broadcasts — so
+  everyone always sees the same bomb at the same time, even on different
+  devices/networks.
 - The current word is sent only to whoever's turn it is (or to everyone at
   once in Everyone Spells mode); other players see the word length only,
   which keeps text-to-speech honest for BombParty-style tension.
 
 ## Settings (host-only, in the lobby)
 
-Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Difficulty
-Growth (Slow/Normal/Fast/Evil) · Chaos Events (Off/On) · Word Category
-(Normal/Meme/School/Medical/…and more).
+Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Starting Level
+(Easy/Medium/Hard/Evil — where the tier ladder begins) · Difficulty
+Growth (Slow/Normal/Fast/Evil — how fast it climbs from there) · Chaos
+Events (Off/On) · Word Category (Normal/Meme/School/Medical/…and more).
 
 The bomb timer is fixed to its default ("mostly hidden"). Hot Seat, Ghost
 Mode, and Streamer Mode were removed to keep the lobby simple.
@@ -94,8 +95,88 @@ Mode, and Streamer Mode were removed to keep the lobby simple.
 One player in the room = solo practice automatically (no elimination
 opponents needed — the "last player alive" is just you surviving rounds).
 
+## Production hardening
+
+Everything below is opt-in via environment variables — the zero-config
+defaults keep every hosting method this README documents (same-machine LAN
+play, localtunnel, Render, Railway, Fly.io, all with unpredictable or
+dynamic origins) working exactly as before.
+
+| Env var | Default | Effect |
+|---|---|---|
+| `DATABASE_URL` | unset (JSON file) | Postgres connection string — see above. |
+| `ALLOWED_ORIGINS` | unset (`*`, wide open) | Comma-separated origin allowlist for Socket.IO's CORS. Set this to your real domain(s) in production. |
+| `ADMIN_TOKEN` | unset (`/api/stats` disabled) | Shared-secret token gating the `/api/stats` operational endpoint (live room/connection counts, join-source counters, storage backend — no third-party analytics SaaS, nothing shipped to a vendor). Query it with `?token=...`. |
+| `ALLOW_TEST_CHEATS` | unset (off) | Dev-only coin top-up shortcut — never set this in production. |
+| `PORT` | `3000` | HTTP port. Render/most PaaS set this for you. |
+
+**Health check:** `GET /healthz` returns `{status:"ok",uptime}` with no DB or
+room dependency, so it stays fast and green even if storage is degraded.
+`render.yaml` already points its `healthCheckPath` here.
+
+**Graceful shutdown:** both `SIGTERM` (what Render/most PaaS send before a
+`SIGKILL`) and `SIGINT` (local Ctrl-C) stop new connections, flush any
+pending profile writes, and close the DB pool cleanly before exiting — with
+an 8-second safety-net force-exit if anything hangs.
+
+**Backups:**
+- **Postgres**: back it up the normal Postgres way — `pg_dump` on a schedule,
+  or your provider's built-in backup/point-in-time-recovery feature (Neon,
+  Render Postgres, and Railway all offer one). The schema is one table
+  (`profiles`, `id TEXT PRIMARY KEY, data JSONB`), so a restore is just
+  re-running the dump into a fresh database and setting `DATABASE_URL`.
+- **JSON-file fallback**: back up `data/profiles.json` (a plain file copy —
+  writes are atomic via write-temp-then-rename, so it's always valid JSON,
+  never a half-written file). Remember this disk is ephemeral on Render —
+  it's wiped every redeploy, which is the whole reason `DATABASE_URL` exists.
+- Either way, an individual player never needs a server-side restore for
+  *their own* data — the in-app **Transfer Code** (see above) moves one
+  profile between devices without any operator involvement.
+
+**Load testing:** `npm run load-test` (or `node scripts/load-test.js
+--clients=200 --url=https://your-deploy`) opens many concurrent Socket.IO
+clients against a running server and reports connect/join timings and error
+rates — see the script's header comment for the per-IP connection cap
+caveat when testing from a single machine.
+
+**CI:** `.github/workflows/ci.yml` runs the full test suite (`npm test` +
+`npm run test:mobile`) on every push and pull request.
+
+**Monitoring:** no third-party APM is wired up (Sentry/Datadog/etc. would
+need your own account and DSN/API key — add one the normal way for that
+service if you want it). What's already here: `uncaughtException` and
+`unhandledRejection` handlers log clearly before exiting instead of a bare
+stack trace, the `pg` pool logs (rather than crashes on) a dropped idle
+connection, and `/api/stats` gives you live gauges without any vendor.
+
+**Not included, deliberately:** a service worker (a realtime multiplayer
+game gets little from offline support, and a broken one risks serving stale
+assets after a deploy), a strict Content-Security-Policy (this app has no
+user-generated HTML and no remaining third-party scripts, so the main risk
+of a hand-tuned CSP was breaking the living background's WebGL libs or
+Socket.IO's transport for marginal benefit over the security headers that
+are on), and visual-regression screenshot testing (would need a new
+tool/dependency and a maintained baseline-image set).
+
 ## Files
 
-- `server.js` — Express + Socket.IO, all game logic
-- `public/index.html` — client UI, neon bomb visuals, Web Audio SFX, browser TTS
-- `package.json` — two dependencies: `express`, `socket.io`
+- `server.js` — Express + Socket.IO entry point; owns live game state (rooms,
+  turn flow, the fuse ticker, socket wiring, profiles/rewards).
+- `lib/rules.js` — pure, zero-dependency game logic shared with the test suite
+  (name filter, settings validation, bots, leaderboard, emotes, daily clock).
+- `lib/daily-words.js` — seeded daily-challenge word generator (pure).
+- `words.js` — the word pool, keyed by category and obscurity shelf.
+- `public/index.html` — client UI, neon bomb visuals, Web Audio SFX, browser TTS.
+- `public/js/game.js` — the client app (rendering, socket handlers, screens).
+- `public/js/audio-core.js` — the audio mix model (shared with the audio tests).
+- `public/js/settings-schema.js` — the single source of truth for host-editable
+  setting values, shared by the client's `SETTING_DEFS` and the server validator.
+- `public/js/fx.js` — the living background (Vanta/GSAP) and juice effects.
+- `public/manifest.json`, `public/icons/`, `public/fonts/`, `public/css/fonts.css`
+  — PWA manifest, favicon/app icons + social preview image, and the
+  self-hosted Baloo 2 / Nunito font files (replacing the Google Fonts CDN).
+- `scripts/load-test.js` — manual ops tool, not part of `npm test` (see
+  "Production hardening" above).
+- `.github/workflows/ci.yml` — runs the full test suite on push/PR.
+- `package.json` — runtime deps: `express`, `socket.io`, `pg` (optional
+  Postgres), `compression`.

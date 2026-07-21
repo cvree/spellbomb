@@ -105,15 +105,23 @@ require(path.join(__dirname, "..", "server.js"));
 assert.ok(connectionHandler, "server registered a connection handler");
 
 /* ---- fake socket ---- */
-function fakeSocket(id) {
+let fakeSocketIpCounter = 0;
+function fakeSocket(id, ip) {
   const s = {
     id, handlers: {}, sent: [], connected: true, _rooms: new Set([id]), // auto-joined to its own id room
+    // A distinct fake IP per socket by default — server.js's per-IP connection
+    // cap would otherwise see every test socket as the same client (this stub
+    // has no real network layer) and start refusing them once a test file
+    // creates more than MAX_SOCKETS_PER_IP of them across its whole run. A
+    // test can pass an explicit `ip` to deliberately exercise the cap itself.
+    handshake: { headers: {}, address: ip || `10.0.0.${++fakeSocketIpCounter}` },
     on(ev, cb) { this.handlers[ev] = cb; },
     emit(ev, payload) { this.sent.push({ ev, payload }); },
     join(r) { this._rooms.add(r); }, leave(r) { this._rooms.delete(r); },
     fire(ev, payload) { return this.handlers[ev](payload); },
     last(ev) { const m = this.sent.filter(x => x.ev === ev); return m.length ? m[m.length - 1].payload : null; },
-    all(ev) { return this.sent.filter(x => x.ev === ev).map(x => x.payload); }
+    all(ev) { return this.sent.filter(x => x.ev === ev).map(x => x.payload); },
+    disconnect() { this.connected = false; if (this.handlers.disconnect) this.handlers.disconnect(); }
   };
   socketRegistry.set(id, s);
   connectionHandler(s);
@@ -243,6 +251,23 @@ const RULES = require("../lib/rules");
     assert.strictEqual(room.settings.hearts, 2);
     assert.strictEqual(room.settings.category, "pokemon");
     assert.strictEqual(room.players[0].hearts, 2, "player hearts follow the clamped setting");
+  });
+
+  await t("startTier sets where the difficulty ladder begins, growth still paces the climb", async () => {
+    const host = fakeSocket("sock-tier-1");
+    host.fire("profile_hello", { pid: "testpid_tier_001", name: "TierHost", avatar: "🧙" });
+    await sleep(200);
+    host.fire("create_room", { name: "TierHost", avatar: "🧙", pid: "testpid_tier_001" });
+    assert.strictEqual(lastBroadcast("room_update").settings.startTier, "easy", "defaults to easy");
+    host.fire("update_settings", { startTier: "not-a-tier" });
+    assert.strictEqual(lastBroadcast("room_update").settings.startTier, "easy", "bogus value ignored");
+    host.fire("update_settings", { startTier: "hard" });
+    assert.strictEqual(lastBroadcast("room_update").settings.startTier, "hard", "valid value accepted");
+    await sleep(300);
+    host.fire("add_bot", { level: "easy" }); // 2 players so start_game is allowed
+    host.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").tier, "Hard", "game began at the chosen starting tier");
+    host.fire("leave_room"); // tears down (no humans left)
   });
 
   await t("blocklisted display names are filtered in the room", async () => {
@@ -391,6 +416,10 @@ const RULES = require("../lib/rules");
     assert.strictEqual(botRow.botLevel, "hard", "standings carry the bot's difficulty");
     assert.strictEqual(go.standings[0].name, "HumanH", "winner listed first");
     assert.ok(go.standings[1].bot, "the eliminated bot is placed last");
+    // Match stats (results-screen "memorable stats"): additive fields, existing shape untouched.
+    assert.ok(go.standings.every(s => Number.isFinite(s.correct) && Number.isFinite(s.best)), "every standings row carries correct/best");
+    assert.ok(Number.isFinite(go.matchDurationMs) && go.matchDurationMs >= 0, "game_over carries a non-negative matchDurationMs");
+    assert.ok(Number.isInteger(go.roundsPlayed) && go.roundsPlayed >= 1, "game_over carries the number of rounds played");
   });
 
   /* ================= visible bot typing (V5) ================= */
@@ -800,6 +829,18 @@ const RULES = require("../lib/rules");
     const fresh = host.last("room_update");
     assert.ok(fresh.code !== first.code && fresh.ageMs < 2000, "new room, new near-zero clock");
     host.fire("leave_room");
+  });
+
+  await t("a per-IP connection cap refuses sockets past the limit, from a fresh IP a new one connects fine", async () => {
+    const floodIp = "203.0.113.9";
+    const sockets = [];
+    for (let i = 0; i < 40; i++) sockets.push(fakeSocket(`sock-flood-${i}`, floodIp));
+    assert.ok(sockets.every(s => s.connected !== false), "the first 40 from one IP all stay connected");
+    const over = fakeSocket("sock-flood-41", floodIp);
+    assert.strictEqual(over.connected, false, "the 41st socket from the SAME IP is disconnected");
+    const fresh = fakeSocket("sock-flood-fresh", "203.0.113.10");
+    assert.notStrictEqual(fresh.connected, false, "a socket from a DIFFERENT IP is unaffected by another IP's cap");
+    sockets.forEach(s => s.fire("leave_room"));
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

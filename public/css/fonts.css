@@ -1,0 +1,46 @@
+/* =====================================================================
+   Self-hosted fonts — Baloo 2 (display) and Nunito (body), replacing the
+   Google Fonts CDN link (no more preconnect + and CDN round-trip needed).
+   Both are variable fonts: ONE file covers every weight below, exactly
+   matching the multi-weight @font-face pattern Google Fonts itself
+   serves (each declared weight points at the same file; the browser
+   picks the right instance from the file's weight axis). Latin subset
+   only (U+0000-00FF) — covers English plus every accented character the
+   Spanish word category uses (á é í ó ú ñ Ñ ü); the other subsets Google
+   ships (cyrillic, vietnamese, devanagari, latin-ext, ...) are unused here.
+   ===================================================================== */
+@font-face{
+  font-family:'Baloo 2';font-style:normal;font-weight:600;font-display:swap;
+  src:url('/fonts/baloo2-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Baloo 2';font-style:normal;font-weight:700;font-display:swap;
+  src:url('/fonts/baloo2-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Baloo 2';font-style:normal;font-weight:800;font-display:swap;
+  src:url('/fonts/baloo2-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Nunito';font-style:normal;font-weight:600;font-display:swap;
+  src:url('/fonts/nunito-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Nunito';font-style:normal;font-weight:700;font-display:swap;
+  src:url('/fonts/nunito-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Nunito';font-style:normal;font-weight:800;font-display:swap;
+  src:url('/fonts/nunito-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:'Nunito';font-style:normal;font-weight:900;font-display:swap;
+  src:url('/fonts/nunito-variable-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}

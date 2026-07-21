@@ -58,6 +58,11 @@ async function newGame(url = BASE + "/") {
   page.__res = resourceWarnings;
   await page.goto(url, { waitUntil: "load" });
   await sleep(80); // let the mock 'connect' fire
+  // The first-visit tutorial overlay covers the home screen until dismissed —
+  // every fresh context starts with empty localStorage (as if brand new), so
+  // dismiss it here once for every test the same way a real returning player
+  // (who already tapped "Got it") would never see it again.
+  await page.evaluate(() => { const b = document.getElementById("tutorialGotIt"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
   return { ctx, page, errors };
 }
 
@@ -422,6 +427,274 @@ if (section("11. Bots replace solo practice: gating, badges, add_bot emit")) {
   ok("the badge names the difficulty", /HARD/i.test(ui.tagText));
   ok("no fatal JS errors across the bot lobby flow", errors.length === 0, errors.slice(0, 2).join(" | "));
   await page.context().close();
+}
+
+// ============================================================
+if (section("12. Onboarding: first-visit tutorial, quick practice, voice test")) {
+  // A brand-new visit (bypassing the shared newGame() auto-dismiss) shows the
+  // tutorial once; dismissing it is remembered so a returning visit never sees it again.
+  const ctx = await browser.newContext({ ...iPhone });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(80);
+  const shownFirstVisit = await page.evaluate(() => document.getElementById("tutorialGate").classList.contains("show"));
+  ok("tutorial overlay shows on a brand-new visit", shownFirstVisit);
+  await page.click("#tutorialGotIt");
+  const hiddenAfterDismiss = await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show"));
+  ok("dismissing the tutorial hides it immediately", hiddenAfterDismiss);
+  const flagSaved = await page.evaluate(() => localStorage.getItem("spellbomb_tutorial_seen") === "1");
+  ok("dismissal is remembered in localStorage", flagSaved);
+  await page.reload({ waitUntil: "load" });
+  await sleep(80);
+  const hiddenOnReturn = await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show"));
+  ok("a returning visit (same storage) never shows it again", hiddenOnReturn);
+  ok("no fatal JS errors through the tutorial flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
+
+  // Quick practice: one tap fires create_room -> add_bot -> start_game, in that order.
+  const { page: p2 } = await newGame();
+  await p2.fill("#nameInput", "QuickTester");
+  await p2.click("#quickPracticeBtn");
+  await sleep(30);
+  const qpEmits = await emits(p2);
+  const evNames = qpEmits.map((e) => e.ev);
+  const iCreate = evNames.indexOf("create_room"), iBot = evNames.indexOf("add_bot"), iStart = evNames.indexOf("start_game");
+  ok("quick practice fires create_room, add_bot, start_game in order",
+    iCreate !== -1 && iBot !== -1 && iStart !== -1 && iCreate < iBot && iBot < iStart, JSON.stringify(evNames));
+  const botEmit = qpEmits.find((e) => e.ev === "add_bot");
+  ok("quick practice adds an EASY bot", !!botEmit && botEmit.payload && botEmit.payload.level === "easy");
+  await p2.context().close();
+
+  // Voice test button (in Settings): speaks a sample word without throwing.
+  const { page: p3, errors: e3 } = await newGame();
+  await p3.evaluate(() => {
+    window.__spoke = null;
+    const orig = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = (u) => { window.__spoke = u.text; return orig(u); };
+    showScreen("settings");
+  });
+  await p3.click("#testVoiceBtn");
+  await sleep(400);
+  const spoke = await p3.evaluate(() => window.__spoke);
+  ok("Test voice button speaks one of the sample words", typeof spoke === "string" && spoke.length > 0, String(spoke));
+  ok("no fatal JS errors from the voice test button", e3.length === 0, e3.slice(0, 3).join(" | "));
+  await p3.context().close();
+}
+
+// ============================================================
+if (section("13. Pronunciation overrides: TTS speaks a respelling, typed-answer word never changes")) {
+  const { page, errors } = await newGame();
+  await page.evaluate(() => {
+    window.__spoke = [];
+    const orig = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = (u) => { window.__spoke.push(u.text); return orig(u); };
+  });
+  // Warm up the speech pipeline first (mirrors real play: the sound-unlock gate
+  // always speaks a test word before any real turn word ever does) — the very
+  // first speechSynthesis.speak() call in a fresh headless page can lazily set
+  // up audio plumbing and lag past a single watch window.
+  await server(page, "speak_word", { word: "warmup", volume: 1 });
+  await sleep(400);
+  await page.evaluate(() => { window.__spoke = []; });
+
+  // A word with a known override is spoken as its respelling, not its literal spelling.
+  await server(page, "speak_word", { word: "colonel", volume: 1 });
+  await sleep(400);
+  let spoken = await page.evaluate(() => window.__spoke.slice(-1)[0]);
+  ok("an overridden word (colonel) is spoken as its respelling", spoken === "kernel", "got: " + spoken);
+  let leaked = await page.evaluate(() => window.CURRENT_WORD);
+  ok("the answer-checking word is still the real spelling, unaffected by the override", leaked === "colonel", "got: " + leaked);
+
+  // A word with no override is spoken exactly as given.
+  await server(page, "speak_word", { word: "banana", volume: 1 });
+  await sleep(400);
+  spoken = await page.evaluate(() => window.__spoke.slice(-1)[0]);
+  ok("a word with no override is spoken unmodified", spoken === "banana", "got: " + spoken);
+
+  ok("no fatal JS errors from pronunciation overrides", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
+// ============================================================
+if (section("14. Results screen: match stats, personal record, unlock celebration, share card")) {
+  const { page, errors } = await newGame();
+  await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "ABCD", hostId: "me1", running: true, round: 3, tier: "Medium", holder: "me1",
+    settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 1, alive: true, connected: true, bot: false }],
+  });
+  await unlockGate(page); // room_update{running:true} moves us to the game screen, which shows the sound gate
+
+  // Match stats card renders from game_over's additive fields.
+  await server(page, "game_over", {
+    winnerName: "Me", matchDurationMs: 125000, roundsPlayed: 4,
+    standings: [
+      { name: "Me", color: "#ffb703", bot: false, botLevel: null, correct: 9, best: 5 },
+      { name: "Chad-9000", color: "#ff4d6d", bot: true, botLevel: "hard", correct: 4, best: 3 },
+    ],
+  });
+  await sleep(900);
+  let stats = await page.evaluate(() => document.getElementById("matchStatsCard").innerHTML);
+  ok("match stats card shows the top speller", /Me \(9\)/.test(stats), stats.slice(0, 200));
+  ok("match stats card shows rounds played", /4/.test(stats));
+  ok("match stats card shows match length (2:05)", stats.includes("2:05"), stats);
+
+  // Personal record banner + unlock celebration, both driven by the rewards diff.
+  await server(page, "profile_data", {
+    profile: { name: "Me", coins: 0, lp: 0, bestStreak: 5, owned: {}, equipped: {},
+      emoteState: { unlocked: ["em_starter"], equipped: [], max: 3 } },
+    catalog: { emotes: [{ id: "em_starter", name: "Starter Wave", emoji: "👋" }, { id: "em_fire", name: "On Fire", emoji: "🔥" }] },
+    freeAvatars: [],
+  });
+  await sleep(60);
+  await server(page, "rewards", {
+    isWin: true, multi: true, place: 1, lp: 10, coins: 50,
+    breakdown: { correctWords: 9, correctCoins: 45, roundsSurvived: 4, survivalCoins: 20, winCoins: 30 },
+    profile: { name: "Me", coins: 50, lp: 10, bestStreak: 8, owned: {}, equipped: {},
+      emoteState: { unlocked: ["em_starter", "em_fire"], equipped: [], max: 3 } },
+  });
+  await sleep(3200); // rewards card (1000ms) then the unlock celebration (+1800ms)
+  const rewardsHtml = await page.evaluate(() => document.getElementById("rewardsCard").innerHTML);
+  ok("a new best streak shows the personal-record banner", /NEW PERSONAL BEST/.test(rewardsHtml), rewardsHtml.slice(0, 200));
+  const ucShown = await page.evaluate(() => document.getElementById("unlockCelebration").classList.contains("show"));
+  const ucName = await page.evaluate(() => document.getElementById("ucName").textContent);
+  ok("a newly-unlocked emote triggers the unlock celebration overlay", ucShown && ucName === "On Fire", "shown=" + ucShown + " name=" + ucName);
+  await page.click("#ucDismiss");
+  await sleep(30);
+  const ucHidden = await page.evaluate(() => !document.getElementById("unlockCelebration").classList.contains("show"));
+  ok("dismissing the unlock celebration hides it", ucHidden);
+
+  // Share result card: generates a PNG from the last match result without throwing
+  // (Web Share files are unavailable headlessly, so this exercises the download fallback).
+  await page.click("#shareCardBtn");
+  await sleep(300);
+  ok("no fatal JS errors across match stats / records / unlocks / share card", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
+// ============================================================
+if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES reveal, copy fallback")) {
+  // Host sees quick presets; clicking one bulk-applies the whole bundle in one update_settings emit.
+  {
+    const { page, errors } = await newGame();
+    await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+    await server(page, "room_update", {
+      code: "ABCD", hostId: "me1", running: false, round: 1, tier: "Easy", holder: -1,
+      settings: { hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "on", category: "normal", streamerMode: false },
+      spectatorCount: 0, spectators: [],
+      players: [{ id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
+    });
+    await sleep(60);
+    const presetButtons = await page.evaluate(() => document.querySelectorAll("#presetRow [data-preset]").length);
+    ok("host sees quick preset buttons in the lobby", presetButtons >= 4, "count=" + presetButtons);
+    await page.evaluate(() => document.querySelector('#presetRow [data-preset="sweaty"]').click());
+    await sleep(30);
+    const presetEmit = (await emits(page)).filter((e) => e.ev === "update_settings").pop();
+    ok("clicking a preset sends the full settings bundle in one emit", presetEmit && presetEmit.payload.hearts === 1 && presetEmit.payload.category === "mix" && presetEmit.payload.startTier === "hard", JSON.stringify(presetEmit && presetEmit.payload));
+    ok("no fatal JS errors from presets", errors.length === 0, errors.slice(0, 3).join(" | "));
+    await page.context().close();
+  }
+
+  // Non-host: no preset buttons, and a "waiting for host" note appears if the room is
+  // still (technically) running once they're looking at the lobby screen.
+  {
+    const { page } = await newGame();
+    await server(page, "joined", { code: "ABCD", you: "p2", host: false });
+    await server(page, "room_update", {
+      code: "ABCD", hostId: "me1", running: true, round: 3, tier: "Easy", holder: "me1",
+      settings: { hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "on", category: "normal", streamerMode: false },
+      spectatorCount: 0, spectators: [],
+      players: [
+        { id: "me1", name: "Host", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
+        { id: "p2", name: "Me", avatar: "🦊", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false },
+      ],
+    });
+    await sleep(60);
+    await page.evaluate(() => { if (typeof showScreen === "function") showScreen("lobby"); });
+    await sleep(30);
+    const nonHostUI = await page.evaluate(() => ({
+      presetCount: document.querySelectorAll("#presetRow [data-preset]").length,
+      waitingShown: document.getElementById("waitingHostNote").classList.contains("show"),
+    }));
+    ok("non-host sees no preset buttons", nonHostUI.presetCount === 0);
+    ok("non-host sees a waiting-for-host note while the room is still running", nonHostUI.waitingShown);
+    await page.context().close();
+  }
+
+  // Spectator: the stop-watching chip is visible and actually leaves the room.
+  {
+    const { page, errors } = await newGame();
+    await server(page, "joined", { code: "ABCD", you: "spec1", spectator: true, host: false });
+    await server(page, "room_update", {
+      code: "ABCD", hostId: "me1", running: true, round: 1, tier: "Easy", holder: "me1",
+      settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
+      spectatorCount: 1, spectators: [{ name: "Spec" }],
+      players: [{ id: "me1", name: "Host", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
+    });
+    await unlockGate(page);
+    const chipVisible = await page.evaluate(() => getComputedStyle(document.getElementById("stopWatchingBtn")).display !== "none");
+    ok("the stop-watching chip is visible while spectating", chipVisible);
+    await page.click("#stopWatchingBtn");
+    await sleep(60);
+    const afterLeave = await page.evaluate(() => ({
+      leaveEmitted: window.__mock.emits.some((e) => e.ev === "leave_room"),
+      onHome: document.getElementById("screen-home").classList.contains("active"),
+      stillSpectating: document.body.classList.contains("spectating"),
+    }));
+    ok("stop-watching emits leave_room", afterLeave.leaveEmitted);
+    ok("stop-watching returns to the home screen", afterLeave.onHome);
+    ok("stop-watching clears the spectating body class", !afterLeave.stillSpectating);
+    ok("no fatal JS errors from stop-watching", errors.length === 0, errors.slice(0, 3).join(" | "));
+    await page.context().close();
+  }
+
+  // Everyone Spells reveal: the per-card flash was dead code (`flashCard && null`) —
+  // confirm results now actually mark each player's own card correct/wrong.
+  {
+    const { page, errors } = await newGame();
+    await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+    await server(page, "room_update", {
+      code: "ABCD", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+      settings: { hearts: 3, turnStyle: "everyone", streamerMode: false },
+      spectatorCount: 0, spectators: [],
+      players: [
+        { id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
+        { id: "p2", name: "Bea", avatar: "🦊", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false },
+      ],
+    });
+    await unlockGate(page);
+    await server(page, "es_reveal", { word: "banana", results: [
+      { id: "me1", name: "Me", guess: "banana", correct: true },
+      { id: "p2", name: "Bea", guess: "banna", correct: false },
+    ] });
+    await sleep(30);
+    const cardClasses = await page.evaluate(() => ({
+      me: document.getElementById("pc-me1") && document.getElementById("pc-me1").className,
+      p2: document.getElementById("pc-p2") && document.getElementById("pc-p2").className,
+    }));
+    ok("a correct Everyone Spells answer flashes that player's own card", /es-correct/.test(cardClasses.me || ""), cardClasses.me);
+    ok("a wrong Everyone Spells answer flashes that player's own card differently", /\bhit\b/.test(cardClasses.p2 || "") && !/es-correct/.test(cardClasses.p2 || ""), cardClasses.p2);
+    ok("no fatal JS errors from the Everyone Spells reveal", errors.length === 0, errors.slice(0, 3).join(" | "));
+    await page.context().close();
+  }
+
+  // Copy buttons: no navigator.clipboard (or a rejected write) used to fail with zero feedback.
+  {
+    const { page, errors } = await newGame();
+    await page.evaluate(() => { delete navigator.__proto__.clipboard; Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }); });
+    await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+    await page.evaluate(() => { document.getElementById("shareLink").value = location.origin + "/?room=ABCD"; });
+    await page.click("#copyBtn");
+    await sleep(30);
+    const toastText = await page.evaluate(() => document.getElementById("toast").textContent);
+    ok("copy-link falls back to a visible toast when clipboard is unavailable", /ABCD|link/i.test(toastText), toastText);
+    ok("no fatal JS errors from the copy fallback", errors.length === 0, errors.slice(0, 3).join(" | "));
+    await page.context().close();
+  }
 }
 
 // ============================================================

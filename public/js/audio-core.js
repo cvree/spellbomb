@@ -35,11 +35,18 @@
      scales with the master, so it always sits beneath voice and key SFX.
      A saved value, including an explicit 0, is always preserved. */
   const DEFAULT_MUSIC_VOL = 0.12;
+  /* On phones the fuse ticks, TTS voice, and SFX all come out of the same
+     tiny speaker with no stereo separation — music needs to sit even lower
+     under the spoken word than it does on desktop. Only applies when there's
+     no saved preference yet (see resolveMusicVol); once a player has an
+     opinion, saved always wins regardless of device. */
+  const DEFAULT_MUSIC_VOL_MOBILE = 0.10;
 
-  function resolveMusicVol(saved) {
-    if (saved == null || saved === "") return DEFAULT_MUSIC_VOL;
+  function resolveMusicVol(saved, isMobile) {
+    const fallback = isMobile ? DEFAULT_MUSIC_VOL_MOBILE : DEFAULT_MUSIC_VOL;
+    if (saved == null || saved === "") return fallback;
     const v = num(saved);
-    if (!Number.isFinite(v)) return DEFAULT_MUSIC_VOL;
+    if (!Number.isFinite(v)) return fallback;
     return clamp(v, 0, MUSIC_VOL_MAX);
   }
 
@@ -247,7 +254,7 @@
   }
 
   return {
-    MASTER_MAX, MUSIC_VOL_MAX, DEFAULT_MASTER, DEFAULT_MUSIC_VOL,
+    MASTER_MAX, MUSIC_VOL_MAX, DEFAULT_MASTER, DEFAULT_MUSIC_VOL, DEFAULT_MUSIC_VOL_MOBILE,
     VOICE_VOL_MIN, VOICE_VOL_MAX, DEFAULT_VOICE_VOL,
     resolveMusicVol, resolveMaster, resolveVoiceVol,
     MUSIC_TRACKS,

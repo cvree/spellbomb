@@ -41,6 +41,13 @@ t("enums must match the option lists exactly", () => {
   assert.deepStrictEqual(R.sanitizeSettings({ category: "pokemon" }), { category: "pokemon" });
   assert.deepStrictEqual(R.sanitizeSettings({ category: "notacategory" }), {});
   assert.deepStrictEqual(R.sanitizeSettings({ category: "mix" }), { category: "mix" });
+  // Starting Level: which tier the game begins at (growth still paces the climb from there).
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "easy" }), { startTier: "easy" });
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "medium" }), { startTier: "medium" });
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "hard" }), { startTier: "hard" });
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "evil" }), { startTier: "evil" });
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "impossible" }), {});
+  assert.deepStrictEqual(R.sanitizeSettings({ startTier: "EASY" }), {});
 });
 t("removed boolean settings are dropped", () => {
   // Ghost mode and streamer mode were removed — no host-editable booleans remain.

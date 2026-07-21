@@ -1,4 +1,64 @@
 "use strict";
+/* =====================================================================
+   SPELLBOMB — client app (public/js/game.js)
+   Loaded after audio-core.js and settings-schema.js (see index.html) as a
+   plain global-scope script — no build step, no modules. This file is one
+   monolith by necessity (see CHANGES.md / the refactor notes): several tests
+   (turn-flow.test.js, ui.test.js, audio.test.js) extract specific named
+   top-level functions or assert on this file's raw source text, so splitting
+   it into real modules would require rewriting those tests. What follows is
+   a table of contents to the section comments already in the file below —
+   search for the quoted text to jump to a section (line numbers drift as the
+   file changes, section labels don't).
+
+   CORE GAME (arena, lobby, live turn flow)
+     "progression state"          — PID/profile globals set before first render
+     "audio (dopamine-tuned...)"  — Web Audio graph, SFX, TTS speak()
+     "bomb tick engine"           — the accelerating tick-tock under the fuse
+     "speech ducking"             — music/ticks dip while a word is spoken
+     "arena + turn visual helpers"— player-ring layout, pass arrow, fx bursts
+     "socket + state"             — ME/ROOM/IS_HOST + connect/disconnect
+     "home"                       — name/avatar entry, create/join room
+     "lobby / settings"           — SETTING_DEFS, host controls, bot bar
+     "room timer"                 — compact server-synced elapsed clock
+     "feed"                       — the scrolling system-message log
+     "player cards"               — build/patch/render the arena player cards
+     "turn / typing"              — turn_start/typing_open, answer submission
+     "fuse / bomb pressure"       — the `fuse` socket handler, panic state
+     "sfx dispatcher + streak juice"
+     "timer rendering"
+     "ghost powers"               — inert; see CHANGES.md, kept for DOM parity
+     "game over"                  — standings, confetti, back-to-lobby
+
+   PROGRESSION / META  (banner: "================= PROGRESSION / META =================")
+     "browser-side profile memory"— localStorage backup of coins/LP/items
+     "profile transfer"           — the PID-as-transfer-code flow
+     "header"                     — top bar: rank pill, coins, streak
+     "nav"                        — side/bottom nav between screens
+     "music (looping tracks...)"  — per-scene track selection + crossfade
+     "state-diff sounds"          — lobby joins, round/tier/duel/elim stingers
+     "per-letter micro feedback"  — typing blips while spelling
+     "soft hover blips"           — desktop-only pointer sounds
+     "profile data"               — profile_data / profile_update handlers
+     "shop"                       — renderShop + buy flow
+     "shop juice"                 — tilt/parallax/magnetic-button effects
+     "profile page"
+     "leaderboard"                — global + daily boards
+     "daily challenge"            — one-word-at-a-time resumable flow
+     "post-game rewards"          — the `rewards` toast/animation
+     "reactions"                  — quick responses + animated emotes
+     "words page"                 — dead API-gated feature, hidden nav item
+     "settings"                   — the Settings screen (not the lobby panel)
+     "living-background status"   — Settings toggle for fx.js's backdrop
+
+   MOBILE RUNTIME  (banner: "================= MOBILE RUNTIME =================")
+     "always-live answer bar"     — readonly-not-disabled input between turns
+     "audio + voice unlock gate"  — the one-tap gesture mobile browsers require
+     "screen wake lock"           — keep the screen on during a live game
+     "hook screen changes"        — gate + wake lock lifecycle
+     "tab suspension / returning" — resync after backgrounding
+     "on-screen keyboard detection" — compact the arena so nothing gets shoved
+   ===================================================================== */
 const $ = id => document.getElementById(id);
 const rand = a => a[Math.floor(Math.random()*a.length)];
 const rrange = (a,b) => a + Math.random()*(b-a);
@@ -224,12 +284,57 @@ document.addEventListener("keydown",e=>{
   navOpen(!$("navSheet").classList.contains("open"));
 });
 let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
-function pickEnglishVoice(){
+function pickVoiceForLang(prefix){
   try{
+    const re=new RegExp("^"+prefix+"[-_]","i");
     const vs=speechSynthesis.getVoices()||[];
-    return vs.find(v=>/^en[-_]/i.test(v.lang)&&v.default) || vs.find(v=>/^en[-_]/i.test(v.lang)) || null;
+    return vs.find(v=>re.test(v.lang)&&v.default) || vs.find(v=>re.test(v.lang)) || null;
   }catch(e){ return null; }
 }
+function pickEnglishVoice(){ return pickVoiceForLang("en"); }
+/* ---- pronunciation overrides ----
+   Browser TTS reads plain spelling, so foreign loanwords and a handful of
+   English words with silent/irregular letters (colonel, sergeant, chartreuse…)
+   come out wrong enough to mislead a LISTENING player about which word they're
+   being asked to spell. This only swaps what gets SPOKEN — the word compared
+   against the typed answer is always the real, unmodified spelling from
+   words.js. Keyed lowercase; looked up by the literal word being spoken. */
+const PRONOUNCE_OVERRIDES={
+  "aeropuerto":"ah-eh-roh-pwehr-toh","albuquerque":"al-buh-kur-kee","autobús":"ow-toh-boos",
+  "axolotl":"ak-suh-lot-ul","beignet":"ben-yay","biblioteca":"bee-blee-oh-teh-kah",
+  "bienvenido":"byen-veh-nee-doh","bologna":"buh-loh-nee","bouillabaisse":"boo-yuh-bayss",
+  "bouillon":"bool-yawn","bourgeois":"boor-zhwah","bourguignon":"boor-gheen-yohn",
+  "bruschetta":"broo-sketta","carpaccio":"kar-pah-choh","cerveza":"sehr-beh-sah",
+  "charcuterie":"shar-koo-tuh-ree","chartreuse":"shar-trooz","chiaroscuro":"kee-ah-ruh-skyoor-oh",
+  "chicanery":"shi-kay-nuh-ree","ciabatta":"chuh-bah-tah","coelacanth":"see-luh-kanth",
+  "colonel":"kernel","connoisseur":"kon-uh-sur","construcción":"kon-strook-see-ohn",
+  "croissant":"kwah-sahnt","croquembouche":"kroh-kem-boosh","daemon":"dee-mun",
+  "delulu":"deh-loo-loo","desayuno":"deh-sah-yoo-noh","día":"dee-ah",
+  "edamame":"ed-uh-mah-may","enfermedad":"en-fehr-meh-dahd","escargot":"es-kar-goh",
+  "escritorio":"es-kree-toh-ree-oh","fajita":"fah-hee-tah","fjord":"fyord",
+  "focaccia":"foh-kah-chuh","gazpacho":"gahz-pah-choh","geografía":"heh-oh-grah-fee-ah",
+  "gerenuk":"gair-eh-nook","gnocchi":"nyoh-kee","gochujang":"goh-choo-jahng",
+  "gyoza":"gyoh-zah","hange":"HAHN-jee","información":"een-for-mah-see-ohn",
+  "insouciance":"in-soo-see-ahns","isthmus":"iss-muss","jardín":"har-deen",
+  "knish":"kuh-nish","kubernetes":"koo-ber-net-eez","kyrgyzstan":"keer-gih-stan",
+  "liaison":"lee-ay-zon","liechtenstein":"lick-ten-stine","ljubljana":"loo-blee-ah-nah",
+  "marrakech":"mar-uh-kesh","mascarpone":"mas-kar-poh-nay","matemáticas":"mah-teh-mah-tee-kahs",
+  "millefeuille":"meel-foy","minutiae":"mi-noo-shee-ee","murcielago":"moor-see-eh-lah-goh",
+  "médico":"meh-dee-koh","niña":"neen-yah","niño":"neen-yoh",
+  "nouakchott":"noo-ahk-shot","npc":"en-pee-see","obeisance":"oh-bay-sans",
+  "organización":"or-gah-nee-sah-see-ohn","ouagadougou":"wah-guh-doo-goo","paella":"pie-ay-yah",
+  "panadería":"pah-nah-deh-ree-ah","pantalón":"pahn-tah-lohn","pappardelle":"pah-par-dell-ay",
+  "periódico":"peh-ree-oh-dee-koh","popocatepetl":"poh-poh-kah-teh-pet-ul","prosciutto":"pro-shoo-toh",
+  "quetzal":"ket-sahl","quinoa":"keen-wah","ratatouille":"rat-uh-too-ee",
+  "ratioed":"ray-shee-ohd","rendezvous":"ron-day-voo","restaurante":"res-tow-rahn-teh",
+  "restaurateur":"res-ter-uh-tur","reykjavik":"ray-kyuh-vik","saola":"sow-lah",
+  "schadenfreude":"shah-den-froy-duh","sergeant":"sar-jent","souvlaki":"soov-lah-kee",
+  "spaetzle":"shpets-luh","sriracha":"see-rah-chah","tabbouleh":"tuh-boo-leh",
+  "takahe":"tah-kah-heh","tartare":"tar-tar","tecnología":"tek-noh-loh-hee-ah",
+  "televisión":"teh-leh-vee-see-ohn","teléfono":"teh-leh-foh-noh","tzatziki":"tsah-tsee-kee",
+  "universidad":"oo-nee-vehr-see-dahd","vichyssoise":"vee-shee-swahz","worcestershire":"wooster-sher",
+  "zeitgeist":"zite-gyst"
+};
 if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{ speechSynthesis.getVoices(); };
 function showTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.add("show"); }
 function hideTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.remove("show"); }
@@ -258,11 +363,20 @@ function speak(word,{volume=1,robot=false}={}){
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
   SpeechDuck.begin(); // duck music + ticks under the spoken word
-  const u=new SpeechSynthesisUtterance(word);
+  // The Spanish word category gets an actual Spanish voice when the device has
+  // one installed — reading Spanish spelling with an English voice engine is
+  // exactly the mispronunciation risk PRONOUNCE_OVERRIDES exists to avoid, and
+  // a real Spanish voice is strictly more correct than any respelling. Falls
+  // back to the override table (below) only if no Spanish voice is available.
+  const wantsSpanish = !!(ROOM && ROOM.settings && ROOM.settings.category==="spanish");
+  const spanishVoice = wantsSpanish ? pickVoiceForLang("es") : null;
+  const spoken = spanishVoice ? word : (PRONOUNCE_OVERRIDES[word.toLowerCase()] || word);
+  const u=new SpeechSynthesisUtterance(spoken);
   // Phones default to the DEVICE language voice — a Spanish-locale phone would read
-  // English words with Spanish pronunciation. Pin an English voice explicitly.
-  const v=pickEnglishVoice(); if(v) u.voice=v;
-  u.lang=(v&&v.lang)||"en-US";
+  // English words with Spanish pronunciation. Pin an explicit voice (English,
+  // unless we deliberately picked a Spanish one above).
+  const v=spanishVoice || pickEnglishVoice(); if(v) u.voice=v;
+  u.lang=(v&&v.lang)||(spanishVoice?"es-ES":"en-US");
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1);
   // voice = word-voice volume only (× per-word emphasis from the server) — Master Volume never scales it
   u.volume = SBAudioCore.voiceVolume({voiceVol:window.VOICE_VOLUME??SBAudioCore.DEFAULT_VOICE_VOL, base:volume});
@@ -508,6 +622,13 @@ socket.on("connect", ()=>{
   const savedRoom=sessionStorage.getItem("spellbomb_room");
   if(savedRoom) socket.emit("rejoin_room",{code:savedRoom,pid:PID});
 });
+// Distinct from "disconnect" (was connected, then dropped) — this fires
+// when a connection attempt itself never succeeds (server down, bad
+// network, blocked host). Previously silent: the pill just stayed on its
+// default "…" forever with no indication anything was wrong.
+socket.on("connect_error", ()=>{
+  $("connFlag").textContent="🟠 connecting…"; $("connFlag").classList.add("bad");
+});
 socket.on("disconnect", ()=>{
   $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad");
   // No server fuse → no authoritative turn. Kill the tick loop and un-duck;
@@ -518,7 +639,16 @@ socket.on("disconnect", ()=>{
   clearTimeout(window._reconnShowT);
   if(sessionStorage.getItem("spellbomb_room")){
     window._reconnShowT=setTimeout(()=>{
-      if(!socket.connected && sessionStorage.getItem("spellbomb_room")) $("reconnectOverlay").classList.add("show");
+      if(!socket.connected && sessionStorage.getItem("spellbomb_room")){
+        // The server's actual grace window differs (75s mid-game, 30s in the
+        // lobby — see the disconnect handler in server.js) — reflect whichever
+        // one applies instead of a single hardcoded number that's wrong half the time.
+        const msgEl=$("reconnectMsg");
+        if(msgEl) msgEl.textContent = ROOM && ROOM.running
+          ? "Getting you back into the game. Your seat, hearts and streak are safe for 75 seconds."
+          : "Getting you back into the lobby. Your seat is held for 30 seconds.";
+        $("reconnectOverlay").classList.add("show");
+      }
     },1200);
   }
 });
@@ -575,6 +705,20 @@ $("joinBtn").addEventListener("click",()=>{
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"typed"});
 });
+/* Quick practice: collapses create → add bot → start into one tap for a
+   brand-new player who just wants to see the game work, right now, alone.
+   All three intents are fired in order on the SAME socket — the server
+   handles each socket's messages synchronously and in order, so add_bot
+   and start_game are guaranteed to land after create_room has already set
+   up the room, with no round-trip waiting needed on the client. */
+$("quickPracticeBtn")?.addEventListener("click",()=>{
+  unlockAudio();
+  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
+  socket.emit("add_bot",{level:"easy"});
+  socket.emit("start_game");
+  toast("🤖 Setting up a quick practice round…");
+});
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
   { const lc=$("lobbyCodeText"); if(lc) lc.textContent=code; }
@@ -589,24 +733,48 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   showScreen("lobby");
   if(IS_SPECTATOR) toast("👀 Watching live — you'll be seated for the next game.");
 });
+/* Both copy buttons share one fallback: no navigator.clipboard (insecure
+   context, unsupported browser) or a rejected write (permissions) used to
+   fail completely silently — no toast, nothing copied, no indication why. */
+function copyTextWithFallback(text,successMsg,failMsg){
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(text).then(()=>toast(successMsg)).catch(()=>toast(failMsg));
+  } else toast(failMsg);
+}
 $("copyBtn").addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
-  navigator.clipboard?.writeText($("shareLink").value).then(()=>toast("Link copied — send it to your friends!"));
+  const link=$("shareLink").value;
+  copyTextWithFallback(link,"Link copied — send it to your friends!","Couldn't auto-copy — here's the link: "+link);
 });
 $("copyCodeBtn")?.addEventListener("click",()=>{
   const code=($("lobbyCodeText")?.textContent||"").trim();
   if(!code||code==="----") return;
   AudioFX.play("room_copy_code",{vol:.25});
-  navigator.clipboard?.writeText(code).then(()=>toast(`Code ${code} copied — friends type it on the home screen.`));
+  copyTextWithFallback(code,`Code ${code} copied — friends type it on the home screen.`,`Couldn't auto-copy — the code is: ${code}`);
 });
 $("backHomeBtn").addEventListener("click",()=>{ sessionStorage.removeItem("spellbomb_room"); location.reload(); });
 
-/* ---- lobby / settings ---- */
+/* ---- lobby / settings ----
+   The VALUE strings and hearts bounds come from the shared settings-schema
+   (SBSettings) so the client can never disagree with the server's validator.
+   Labels and button order stay here — they're presentation. Enum opts are the
+   schema's values zipped with these labels; the label maps therefore just need
+   an entry per schema value (order below is cosmetic — the schema fixes it).
+   "category" keeps its own hand-ordered list (normal/mix promoted to the front,
+   a deliberate UI choice) and is validated server-side against WORDS. */
+const SETTING_LABELS = {
+  turnStyle: { passed: "Passed Bomb", everyone: "Everyone Spells" },
+  growth:    { slow: "Slow", normal: "Normal", fast: "Fast", evil: "Evil" },
+  startTier: { easy: "Easy", medium: "Medium", hard: "Hard", evil: "Evil" },
+  chaos:     { off: "Off", on: "On" }
+};
+const segOpts = key => SBSettings.ENUM_VALUES[key].map(v => [v, SETTING_LABELS[key][v]]);
 const SETTING_DEFS = [
-  {key:"hearts", label:"Hearts", type:"stepper", min:1, max:5},
-  {key:"turnStyle", label:"Turn style", type:"seg", opts:[["passed","Passed Bomb"],["everyone","Everyone Spells"]]},
-  {key:"growth", label:"Difficulty growth", type:"seg", opts:[["slow","Slow"],["normal","Normal"],["fast","Fast"],["evil","Evil"]]},
-  {key:"chaos", label:"Chaos events", type:"seg", opts:[["off","Off"],["on","On"]]},
+  {key:"hearts", label:"Hearts", type:"stepper", min:SBSettings.HEARTS_MIN, max:SBSettings.HEARTS_MAX},
+  {key:"turnStyle", label:"Turn style", type:"seg", opts:segOpts("turnStyle")},
+  {key:"startTier", label:"Starting level", type:"seg", opts:segOpts("startTier")},
+  {key:"growth", label:"Difficulty growth", type:"seg", opts:segOpts("growth")},
+  {key:"chaos", label:"Chaos events", type:"seg", opts:segOpts("chaos")},
   {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
 ];
 function renderSettings(settings){
@@ -625,6 +793,28 @@ function renderSettings(settings){
   $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
     const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
     socket.emit("update_settings",{[key]:v});
+  }));
+}
+/* Quick presets: bulk-apply a bundle of existing, already-validated settings
+   in one update_settings emit instead of clicking through each one by one.
+   No new server support needed — sanitizeSettings already accepts (and
+   clamps/validates) a multi-key patch; a preset is just a bigger patch. */
+const SETTING_PRESETS=[
+  {key:"classic", label:"⚖️ Classic", settings:{hearts:3,turnStyle:"passed",startTier:"easy",growth:"normal",chaos:"on",category:"normal"}},
+  {key:"casual",  label:"🌤️ Casual",  settings:{hearts:5,turnStyle:"passed",startTier:"easy",growth:"slow",chaos:"off",category:"normal"}},
+  {key:"sweaty",  label:"🔥 Sweaty",  settings:{hearts:1,turnStyle:"passed",startTier:"hard",growth:"fast",chaos:"on",category:"mix"}},
+  {key:"party",   label:"🎉 Party",   settings:{hearts:3,turnStyle:"everyone",startTier:"easy",growth:"normal",chaos:"on",category:"mix"}},
+];
+function renderPresetRow(){
+  const row=$("presetRow"); if(!row) return;
+  if(!IS_HOST){ row.innerHTML=""; return; }
+  row.innerHTML = `<div class="preset-hint">Quick presets (still tweakable below):</div>`+
+    SETTING_PRESETS.map(p=>`<button type="button" data-preset="${p.key}">${p.label}</button>`).join("");
+  row.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click",()=>{
+    const preset=SETTING_PRESETS.find(p=>p.key===b.dataset.preset); if(!preset) return;
+    socket.emit("update_settings",preset.settings);
+    AudioFX.play("ui_success",{vol:.4});
+    toast(`${preset.label} preset applied`);
   }));
 }
 $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
@@ -711,6 +901,7 @@ socket.on("room_update", state=>{
   updateReturnChip();
   updateMusic();
   renderSettings(state.settings);
+  renderPresetRow();
   updateSpectatorUI(state);
   lastPlayersForCards=state.players;
   renderPlayers(state);
@@ -748,6 +939,12 @@ socket.on("promoted",()=>{
 
 function updateSpectatorUI(state){
   const note=$("spectatorNote"); if(note) note.classList.toggle("show",!!IS_SPECTATOR);
+  // A non-host who returned to the lobby right after a game (their "back to
+  // lobby (just me)" click doesn't itself restart anything — only the host's
+  // Play Again does) would otherwise see a static-looking lobby with no
+  // indication the game is technically still live until the host acts.
+  const waiting=$("waitingHostNote");
+  if(waiting) waiting.classList.toggle("show", !!(state.running && !IS_HOST && !IS_SPECTATOR));
   const watchers=(state.spectators||[]).map(s=>escapeHtml(s.name)).join(", ");
   const list=$("lobbyList");
   if(list && state.spectatorCount){
@@ -892,7 +1089,7 @@ function renderPlayers(state){
   $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
   requestAnimationFrame(()=>arrangeArena(state));
 }
-function flashCard(id){ const c=$("pc-"+id); if(c){ c.classList.remove("hit"); void c.offsetWidth; c.classList.add("hit"); } }
+function flashCard(id,cls="hit"){ const c=$("pc-"+id); if(c){ c.classList.remove(cls); void c.offsetWidth; c.classList.add(cls); } }
 function updateHUD(state){
   const alive=state.players.filter(p=>p.alive).length;
   $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
@@ -972,7 +1169,9 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
 });
 socket.on("es_reveal", ({word,results})=>{
   feed(`📣 The word was "${word}"`,"boom");
-  results.forEach(r=>flashCard && null);
+  // Per-player correct/wrong flash on their own card — previously this loop was
+  // a no-op (`flashCard && null`) so the reveal never showed who got it right.
+  results.forEach(r=>{ if(r.id) flashCard(r.id, r.correct ? "es-correct" : "hit"); });
 });
 
 socket.on("typing_preview", ({playerId,name,text})=>{
@@ -1146,14 +1345,14 @@ socket.on("heart_gain", ({playerId,hearts,name})=>{
 });
 
 /* ---- timer rendering ----
-   Passed Bomb / Hot Seat timer visuals are driven by the server's fuse.frac,
-   not local Date.now() guesses. Everyone Spells has no fuse broadcasts, so it
-   still uses the local deadline only for that separate mode. */
+   Passed Bomb timer visuals are driven by the server's fuse.frac, not local
+   Date.now() guesses. Everyone Spells has no fuse broadcasts, so it still
+   uses the local deadline only for that separate mode. */
 function loop(){
-  // Normal Passed Bomb / Hot Seat timer visuals are updated ONLY by
-  // server fuse events. This avoids the bar drifting from the actual
-  // authoritative explosion deadline. Everyone Spells is separate and
-  // still uses its local deadline because it does not receive fuse ticks.
+  // Normal Passed Bomb timer visuals are updated ONLY by server fuse
+  // events. This avoids the bar drifting from the actual authoritative
+  // explosion deadline. Everyone Spells is separate and still uses its
+  // local deadline because it does not receive fuse ticks.
   if(deadline && isEveryoneTurn && document.querySelector(".screen.active").id==="screen-game"){
     const left = deadline - Date.now();
     const total = window._turnTimeMs || 8000;
@@ -1170,7 +1369,12 @@ $("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); 
   socket.emit("ghost_power",{type:b.dataset.g}); });
 
 /* ---- game over ---- */
-socket.on("game_over", ({winnerName,standings})=>{
+let LAST_MATCH_STATS=null; // snapshot for the "Share result card" canvas
+function formatMatchDuration(ms){
+  const s=Math.max(0,Math.round((ms||0)/1000));
+  return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
+}
+socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
   // If we've left this room (e.g. opened Daily), a game_over broadcast can still
   // be in flight from the moment we were the last to leave — ignore it, exactly
   // like back_to_lobby does. No stale standings modal over another screen.
@@ -1181,6 +1385,23 @@ socket.on("game_over", ({winnerName,standings})=>{
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
     <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>`).join("");
+  // Memorable match stats: top speller + hottest streak, computed from fields
+  // already tracked live during play (p.correct/p.best) — nothing new measured,
+  // just surfaced. Skipped for a 1-player result (nothing to compare).
+  LAST_MATCH_STATS={winnerName,standings,matchDurationMs,roundsPlayed};
+  const msc=$("matchStatsCard");
+  if(msc){
+    if(standings.length>1 && standings.some(p=>(p.correct||0)>0)){
+      const topSpell=standings.reduce((a,b)=>(b.correct||0)>(a.correct||0)?b:a);
+      const hotStreak=standings.reduce((a,b)=>(b.best||0)>(a.best||0)?b:a);
+      msc.innerHTML=`<div class="match-stats-title">📊 Match stats</div>
+        <div class="match-stat-line"><span>✏️ Most words spelled</span><b>${escapeHtml(topSpell.name)} (${topSpell.correct||0})</b></div>
+        <div class="match-stat-line"><span>🔥 Hottest streak</span><b>${escapeHtml(hotStreak.name)} (${hotStreak.best||0})</b></div>
+        <div class="match-stat-line"><span>🔄 Rounds played</span><b>${roundsPlayed||"?"}</b></div>
+        <div class="match-stat-line"><span>⏱️ Match length</span><b>${formatMatchDuration(matchDurationMs)}</b></div>`;
+      msc.style.display="";
+    } else msc.style.display="none";
+  }
   const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
   LAST_GAME_WON=meWon;              // picks victory vs results music on the over screen
   TickEngine.stop();                // the fuse is history — no stray tick loop into the standings
@@ -1220,6 +1441,56 @@ $("challengeBtn").addEventListener("click",()=>{
     // deliberately cancels (AbortError) gets left alone, no surprise clipboard write.
     navigator.share({text}).catch(err=>{ if(!err || err.name!=="AbortError") copyFallback(); });
   } else copyFallback();
+});
+/* Shareable result card: a canvas-rendered PNG (not just text) summarizing the
+   match — winner, top 3, one memorable stat, SpellBomb branding. Web Share
+   Level 2 (navigator.canShare with files) posts the image directly to
+   whatever the OS share sheet offers; anything else downloads the PNG so it
+   can still be shared by hand. */
+function drawResultCard(){
+  const c=$("resultCardCanvas"); const ctx=c.getContext("2d");
+  const W=c.width,H=c.height;
+  const stats=LAST_MATCH_STATS||{winnerName:"?",standings:[]};
+  const g=ctx.createLinearGradient(0,0,W,H);
+  g.addColorStop(0,"#1b1230"); g.addColorStop(1,"#0c0816");
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  ctx.textAlign="center";
+  ctx.fillStyle="#ffb703"; ctx.font="900 46px 'Baloo 2',sans-serif";
+  ctx.fillText("💣 SpellBomb", W/2, 90);
+  ctx.fillStyle="#f6efff"; ctx.font="900 64px 'Baloo 2',sans-serif";
+  ctx.fillText(`${stats.winnerName} survived!`, W/2, 200);
+  ctx.font="700 30px 'Nunito',sans-serif"; ctx.fillStyle="#a291c9";
+  const medals=["🥇","🥈","🥉"];
+  const top3=stats.standings.slice(0,3);
+  top3.forEach((p,i)=>{
+    ctx.fillStyle = i===0 ? "#ffd253" : "#c9bde8";
+    ctx.fillText(`${medals[i]} ${p.name}${p.correct?` — ${p.correct} words`:""}`, W/2, 280+i*54);
+  });
+  if(stats.roundsPlayed || stats.matchDurationMs){
+    ctx.fillStyle="#4cc9f0"; ctx.font="700 28px 'Nunito',sans-serif";
+    ctx.fillText(`🔄 ${stats.roundsPlayed||"?"} rounds · ⏱️ ${formatMatchDuration(stats.matchDurationMs)}`, W/2, 480);
+  }
+  ctx.fillStyle="#7c5cff"; ctx.font="800 24px 'Nunito',sans-serif";
+  ctx.fillText(location.origin+location.pathname, W/2, H-40);
+  return c;
+}
+$("shareCardBtn")?.addEventListener("click",async()=>{
+  if(!LAST_MATCH_STATS){ toast("No match result to share yet."); return; }
+  const canvas=drawResultCard();
+  canvas.toBlob(async blob=>{
+    if(!blob){ toast("Couldn't generate the result card on this browser."); return; }
+    const file=new File([blob],"spellbomb-result.png",{type:"image/png"});
+    const text=`💣 SpellBomb — ${LAST_MATCH_STATS.winnerName} won!`;
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      try{ await navigator.share({files:[file],text,title:"SpellBomb result"}); return; }
+      catch(err){ if(err && err.name==="AbortError") return; }
+    }
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a"); a.href=url; a.download="spellbomb-result.png";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    toast("🖼️ Result card downloaded — share it anywhere!");
+  }, "image/png");
 });
 $("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
 socket.on("back_to_lobby",()=>{
@@ -1380,6 +1651,15 @@ function leaveRoomForDaily(){
   clearTurnVisuals();
   updateReturnChip();
 }
+/* Spectators previously had no direct way to stop watching — the only path
+   that actually called leave_room was opening Daily Challenge, a non-obvious
+   detour for someone who just wants back to the home screen. */
+$("stopWatchingBtn")?.addEventListener("click",()=>{
+  leaveRoomForDaily();
+  history.replaceState(null,"",location.pathname);
+  showScreen("home");
+  toast("👋 You stopped watching.");
+});
 function goNav(name){
   navOpen(false);
   if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
@@ -1435,7 +1715,7 @@ const Music=(()=>{
   // Default is ~22% of the music slider's range (0.12 of 0–0.55) — the old flat
   // 0.16 sat on top of the spoken words. ONLY applies when there is no saved
   // value: a user's own choice (including an explicit 0) is never overwritten.
-  let musicVol = CORE.resolveMusicVol(localStorage.getItem("spellbomb_music_vol"));
+  let musicVol = CORE.resolveMusicVol(localStorage.getItem("spellbomb_music_vol"), window.IS_MOBILE);
   let duck=1, duckGoal=1;
   function targetFor(key){
     if(!key || !TRACKS[key]) return 0;
@@ -2137,17 +2417,48 @@ socket.on("daily_result", res=>{
 });
 
 /* ---- post-game rewards ---- */
+/* ---- unlock celebration: a distinct beat from the generic rewards card ----
+   Diffed from PROFILE.emoteState.unlocked before/after — every unlock
+   condition (streaks, wins, beating a bot tier, …) already funnels through
+   that one list server-side, so no new tracking is needed here. */
+const unlockCelebrationQueue=[];
+function queueUnlockCelebrations(newlyUnlocked){
+  for(const emote of newlyUnlocked) unlockCelebrationQueue.push(emote);
+  showNextUnlockCelebration();
+}
+let unlockCelebrationShowing=false;
+function showNextUnlockCelebration(){
+  if(unlockCelebrationShowing || !unlockCelebrationQueue.length) return;
+  const emote=unlockCelebrationQueue.shift();
+  unlockCelebrationShowing=true;
+  $("ucEmoji").textContent=emote.emoji||"🔓";
+  $("ucName").textContent=emote.name||"New emote";
+  $("unlockCelebration").classList.add("show");
+  AudioFX.play("chest_open",{vol:.4})||AudioFX.play("personal_best",{vol:.4});
+  burstFX(14,["✨","🎉","⭐"], $("unlockCelebration"));
+}
+$("ucDismiss")?.addEventListener("click",()=>{
+  $("unlockCelebration").classList.remove("show");
+  unlockCelebrationShowing=false;
+  showNextUnlockCelebration();
+});
+
 socket.on("rewards", r=>{
   LAST_REWARDS=r;
   const prevBest=PROFILE?PROFILE.bestStreak:0;
+  const prevUnlocked=new Set((PROFILE&&PROFILE.emoteState&&PROFILE.emoteState.unlocked)||[]);
   PROFILE=r.profile;
-  if(PROFILE.bestStreak>prevBest && prevBest>0) AudioFX.play("personal_best",{vol:.32,when:1.6});
+  const isNewBest=PROFILE.bestStreak>prevBest && prevBest>0;
+  if(isNewBest) AudioFX.play("personal_best",{vol:.32,when:1.6});
+  const newlyUnlockedIds=((PROFILE.emoteState&&PROFILE.emoteState.unlocked)||[]).filter(id=>!prevUnlocked.has(id));
+  const newlyUnlocked=newlyUnlockedIds.map(id=>CATALOG&&CATALOG.emotes&&CATALOG.emotes.find(e=>e.id===id)).filter(Boolean);
   setTimeout(()=>{
     renderHeader();
     const rc=$("rewardsCard"); if(!rc) return;
     const b=r.breakdown;
     rc.innerHTML=`
       <div class="rewards-title">${r.isWin?"🏆 Victory rewards":"🎁 Rewards"}</div>
+      ${isNewBest?`<div class="personal-record-banner">🌟 NEW PERSONAL BEST — ${PROFILE.bestStreak} in a row!</div>`:""}
       <div class="reward-lines">
         <div class="reward-line">✏️ ${b.correctWords} words spelled <b>+${b.correctCoins} 🪙</b></div>
         <div class="reward-line">🛡️ ${b.roundsSurvived} rounds survived <b>+${b.survivalCoins} 🪙</b></div>
@@ -2161,6 +2472,8 @@ socket.on("rewards", r=>{
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
     animateCount($("rwLp"),0,r.lp||0,1000,"+"," ⭐","lp");
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
+    if(isNewBest) burstFX(16,["🌟","🔥","✨"], rc);
+    if(newlyUnlocked.length) setTimeout(()=>queueUnlockCelebrations(newlyUnlocked),1800);
   }, 1000);
 });
 
@@ -2384,11 +2697,44 @@ function unlockAudio(){
   }catch(e){}
   $("soundGate").classList.remove("show");
 }
-$("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); });
+$("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); speakVoiceSample(); });
 $("soundGateSkip").addEventListener("click",()=>{ AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show"); showTtsWarn(); });
 function maybeShowSoundGate(){
   if(CURRENT_SCREEN==="game" && !AUDIO_UNLOCKED && !MUTED && !IS_SPECTATOR) $("soundGate").classList.add("show");
 }
+
+/* ---- voice test: an obvious, low-stakes way to confirm the word voice
+   actually works BEFORE it matters in a real game — reuses the exact same
+   speak() path a live turn uses, not a separate audio system. Fired both
+   from the sound-unlock gate (first real contact with the game) and from
+   a standing Settings button (re-testable any time volume/device changes). */
+const VOICE_TEST_WORDS=["banana","rhythm","spellbomb","kaleidoscope","umbrella"];
+function speakVoiceSample(){
+  if(!window.speechSynthesis){ toast("This browser can't speak words — you'll see word lengths only."); return false; }
+  speak(rand(VOICE_TEST_WORDS));
+  return true;
+}
+$("testVoiceBtn")?.addEventListener("click",()=>{
+  unlockAudio();
+  if(!speakVoiceSample()) return;
+  toast("🔊 Testing the word voice…");
+  clearTimeout($("testVoiceBtn")._watch);
+  $("testVoiceBtn")._watch=setTimeout(()=>{
+    try{ if(!speechSynthesis.speaking && TTS_OK!==true) toast("Didn't hear it? Check your silent switch, device volume, and that Sound is On above."); }catch(e){}
+  },1900);
+});
+
+/* ---- first-visit tutorial: one dismissible overlay, shown once ever --- */
+const TUTORIAL_SEEN_KEY="spellbomb_tutorial_seen";
+function maybeShowTutorial(){
+  if(localStorage.getItem(TUTORIAL_SEEN_KEY)) return;
+  $("tutorialGate")?.classList.add("show");
+}
+$("tutorialGotIt")?.addEventListener("click",()=>{
+  localStorage.setItem(TUTORIAL_SEEN_KEY,"1");
+  $("tutorialGate").classList.remove("show");
+});
+maybeShowTutorial();
 
 /* --- screen wake lock: a sleeping screen is a dropped socket --- */
 let wakeLock=null;

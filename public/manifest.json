@@ -1,0 +1,16 @@
+{
+  "name": "SpellBomb — live multiplayer spelling party game",
+  "short_name": "SpellBomb",
+  "description": "Spell the word. Pass the bomb. A live multiplayer spelling party game — play free with friends on any device.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#120d1d",
+  "theme_color": "#120d1d",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

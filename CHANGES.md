@@ -1,4 +1,243 @@
-# SpellBomb V6.6 — leaderboard: lifetime rankings, a real podium, true rank past 50
+# SpellBomb V7.0 — production-polish pass: content, onboarding, hardening, docs
+
+The largest single pass in the project's history, spanning eight areas end
+to end: stale-content cleanup, a much bigger word bank with pronunciation
+overrides, a new host-configurable starting difficulty, onboarding, match
+presentation, lobby/spectator/rematch polish, branding/PWA/performance, and
+production hardening. Every change was verified against the full test suite
+(`npm test` + `npm run test:mobile`) before and after. No gameplay, scoring,
+timing, or difficulty-curve behavior changed except where explicitly called
+out below as a deliberate, requested feature.
+
+## 1. Stale copy, dead code, dependency placement, versioning
+- Fixed the About-page and README copy still describing Hot Seat and ghost
+  powers as available modes — both were removed in the prior V6.7 refactor.
+- Removed two duplicate `room_update` broadcasts: `loseHeart()` and
+  `removePlayerNow()` each fired an extra broadcast immediately before
+  calling `gameOver()`, which broadcasts its own (later, more complete)
+  state — the earlier one was redundant, causing a double client-side
+  re-render + double `soundDiff()` pass on every elimination-ending game.
+- Removed a dead `room.startedCount` field: set on every game start/end,
+  never read anywhere — `grantGameRewards` already recomputes solo/multi
+  status fresh from `room.players`.
+- Cleaned up obsolete "Hot Seat" comments describing code paths that are
+  Passed-Bomb-only now that Hot Seat is unreachable.
+- Moved `playwright` from `dependencies` to `devDependencies` — it's a
+  test-only tool, never required at runtime.
+- `package.json`'s version now tracks this changelog's convention instead
+  of a stale, never-updated `1.0.0`.
+
+## 2. Word bank expansion + pronunciation
+- Every category in `words.js` grows roughly 1.4–1.9x (from ~1,508 words to
+  2,503), spread proportionally across each category's existing obscurity
+  shelves so difficulty pacing is unaffected. Every addition was audited
+  for: duplicates (within a shelf, across a category's shelves, and against
+  the existing pool), category fit, spelling (aspell-verified for real-word
+  categories; franchise/proper-noun categories — Overwatch, Pokémon,
+  athletes, anime — verified name-by-name), and diversity (no single
+  sub-theme dominating a category's additions).
+- New `PRONOUNCE_OVERRIDES` table in `game.js` (100 entries): words where a
+  US-English TTS voice says something different enough from the real
+  pronunciation to risk misleading a listening player — mostly foreign
+  loanwords (gyoza, croissant, gnocchi) plus a handful of English words with
+  irregular spelling (colonel, sergeant, chartreuse). Only the SPOKEN
+  utterance changes; the word compared against the typed answer is always
+  the real spelling from `words.js`, completely unaffected.
+- The Spanish word category now picks an actual Spanish TTS voice when the
+  device has one installed, falling back to the override table otherwise —
+  previously every word in every category was always forced through an
+  English voice, and Spanish words were the single biggest mispronunciation
+  risk in the whole word bank.
+
+## 3. Host-configurable starting difficulty
+- New host setting, **Starting Level** (Easy/Medium/Hard/Evil), picks which
+  tier the difficulty ladder begins at; Difficulty Growth still paces how
+  fast it climbs from there — the existing gradual-progression logic
+  (`difficultyProgress`, the mastery gate, `levelUp`) is entirely tier-
+  generic and needed no changes. Validated server-side through the same
+  shared settings-schema pattern as every other enum setting, shown in the
+  lobby settings panel same as any other control.
+- This replaces the old implicit "evil growth starts at Medium" special-
+  case with an explicit, host-visible control (default Easy matches prior
+  default behavior for every other growth setting).
+- Round-1 (and Everyone Spells) opening announcements now name the chosen
+  starting tier, reinforcing the setting's visibility in play.
+
+## 4. Onboarding
+- The sound-unlock gate now speaks an actual sample word when tapped
+  instead of only playing a UI chime — the exact moment a new player needs
+  to confirm the word voice works, before it matters in a real game.
+- New **Test voice** button in Settings re-tests the spoken word anytime
+  (useful after changing device volume or voice speed), with a clear toast
+  if nothing was heard.
+- New **Quick practice vs a bot** button on the home screen collapses
+  create-room → add-bot → start-game into one tap for a brand-new solo
+  player who just wants to see the game work right now.
+- New tiny first-visit tutorial overlay (listen / type / pass-or-boom /
+  practice solo), shown once ever, dismissed and remembered via
+  localStorage.
+
+## 5. Match openings, results, personal records, unlocks, share cards
+- `game_over` gains additive wire fields: `matchDurationMs`, `roundsPlayed`,
+  and per-player `correct`/`best` on standings (all already tracked live
+  during play — nothing new measured, just surfaced). Powers a new **Match
+  stats** card on the results screen (top speller, hottest streak, rounds
+  played, match length).
+- A new best streak now gets a visible personal-record banner + confetti
+  on the results screen, not just the pre-existing sound cue.
+- New unlock celebration: diffing `profile.emoteState.unlocked` before/
+  after a game's rewards catches any newly-unlocked emote (streaks, wins,
+  beating a bot tier, …) and shows a dedicated full-screen celebration,
+  queued so multiple unlocks don't overlap.
+- New **Share result card** button generates a canvas PNG (winner, top 3,
+  one match stat, branding) and posts it via the Web Share API when files
+  are supported, falling back to a direct PNG download.
+
+## 6. Lobby, spectators, Everyone Spells, rematches, invites, reconnect
+- Fixed a real bug: Everyone Spells' reveal never showed who got it right
+  or wrong — `results.forEach(r=>flashCard && null)` was dead code, never
+  actually calling `flashCard`. The server now includes each player's id in
+  the reveal payload; the client flashes their own card green (correct) or
+  the existing hit/hurt flash (wrong).
+- New settings presets (Classic/Casual/Sweaty/Party) in the lobby — bulk-
+  applies a bundle of already-validated settings in one `update_settings`
+  emit; no server changes needed, `sanitizeSettings` already accepts
+  multi-key patches.
+- `copyBtn`/`copyCodeBtn` now fall back to a visible toast with the raw
+  link/code when `navigator.clipboard` is unavailable or the write is
+  rejected — previously these failed completely silently.
+- Reconnect overlay copy now reflects the actual grace period (75s
+  mid-game vs 30s in the lobby) instead of a hardcoded "75 seconds" that
+  was wrong half the time.
+- New "waiting for host" note in the lobby for a non-host whose "back to
+  lobby (just me)" click doesn't itself restart anything — only the host's
+  Play Again does, and the room stays running server-side until they act.
+- New **Stop watching** chip for spectators — previously the only path
+  that actually called `leave_room` was opening Daily Challenge, a
+  non-obvious detour for someone who just wants to stop spectating.
+- Mobile tap targets for the lobby's stepper/segmented setting buttons
+  bumped from 38px to the same 44px used everywhere else in the UI.
+
+## 7. Branding, PWA, social previews, fonts, caching, accessibility
+- Real branding for the first time: a custom bomb-icon favicon (SVG +
+  16/32/180/192/512px PNGs) and a PWA manifest (name, icons, standalone
+  display, theme color) backing up the `mobile-web-app-capable` meta tags
+  that previously had nothing behind them. No service worker added — a
+  realtime multiplayer game gets little from offline support, and a broken
+  one risks serving stale assets after a deploy.
+- Open Graph + Twitter Card meta tags plus a generated 1200×630 social
+  preview image — sharing a room link previously showed no preview at all
+  on any platform.
+- Self-hosted fonts: Baloo 2 and Nunito (both variable fonts, one file
+  each covers every weight already in use) replace the Google Fonts CDN —
+  no more preconnect + external stylesheet round-trip.
+- `compression` middleware + a 1-hour `Cache-Control` on static assets
+  (ETags still let a client revalidate for free before that window is up).
+- New `/healthz` endpoint (no DB/room dependency) — `render.yaml`'s
+  `healthCheckPath` now points here instead of `/`.
+- A real 404 page and an Express error-handling middleware replace the
+  previous bare-default behavior for unknown routes and thrown errors. A
+  `connect_error` handler now updates the connection pill when a connection
+  attempt itself never succeeds, previously silent.
+- Added a meta description and fixed one borderline-contrast color (a
+  bot-tag fallback state at 4.39:1, just under the 4.5:1 AA threshold)
+  found during a contrast audit of the existing palette — everything else
+  already passed AA comfortably.
+
+## 8. Production hardening
+- Fixed a real crash risk: the Postgres pool had no `'error'` listener — an
+  idle client dropped by the DB would throw an unhandled error and crash
+  the entire process over a single lost connection `pg` would otherwise
+  have just replaced on next use.
+- CORS stays wide open (`*`) by default so every hosting method this
+  project documents keeps working with zero setup, but setting
+  `ALLOWED_ORIGINS` now restricts Socket.IO's CORS to an explicit allowlist.
+- Baseline security headers on every response (X-Content-Type-Options,
+  X-Frame-Options, Referrer-Policy, Permissions-Policy). No CSP — deliberate,
+  see README.
+- New per-IP connection cap (40, generous — a party/office WiFi's whole
+  household can share one public IP behind NAT) against one runaway client
+  opening unbounded sockets, honoring `X-Forwarded-For`.
+- Graceful shutdown now handles both `SIGTERM` and `SIGINT`: stops new
+  connections, flushes pending profile writes, and closes the DB pool
+  cleanly, with an 8s safety-net force-exit. `uncaughtException`/
+  `unhandledRejection` handlers log clearly before exiting.
+- New `/api/stats` endpoint (disabled unless `ADMIN_TOKEN` is set, then
+  token-gated): live room/connection counts, lifetime games completed,
+  peak concurrent sockets, storage backend, and the existing `joinStats`
+  counters — a self-hosted, no-vendor answer to "add analytics."
+- New CI workflow (`.github/workflows/ci.yml`): runs the full test suite
+  plus the mobile QA suite on every push and pull request.
+- New `scripts/load-test.js` (`npm run load-test`): opens many concurrent
+  Socket.IO clients against a running server and reports connect/join
+  timings and error rates, using the `socket.io-client` devDependency that
+  was already installed but previously unused by anything.
+- README gains a full "Production hardening" section documenting every env
+  var, the health check, graceful shutdown, backup guidance for both
+  storage backends, load testing, CI, monitoring, and the deliberate scope
+  lines (no service worker, no CSP, no visual-regression tooling).
+
+Tests: **255/255** in `npm test` (up from 221 at the start of this pass —
+every area above added targeted coverage, none weakened or removed any
+existing check). **89/89** in `npm run test:mobile` (up from 54).
+
+---
+
+# SpellBomb V6.7 — behavior-preserving refactor: dead code out, settings de-duped, daily words extracted
+
+A structural cleanup pass with zero intended behavior change. Every change
+was verified against the full test suite (`npm test` + `npm run test:mobile`)
+before and after; the only test that changed status is the one described below.
+
+## Dead code removed (all confirmed unreachable via `sanitizeSettings`)
+Ghost mode, Hot Seat turn style, and the bomb-timer visibility option were
+already fully disabled at the settings layer — `lib/rules.js#sanitizeSettings`
+silently drops `ghosts`, `hotseat`, `streamerMode`, and `bombTimer` patches, so
+their server-side branches could never execute. Removed: the `ghost_power`
+socket handler, the ghost-grant branch in `loseHeart`, `pickNextHolder`'s
+Hot Seat random-pick path (inlined back to plain `nextAlive`), and the
+`bombTimer` ternaries in both `fuse` broadcasts (constant-folded — **payload
+keys and values are unchanged on the wire**). The client's inert `p.ghost`
+rendering and `.streamer-mode` CSS were left alone: they're driven by
+`room_update` fields that still exist on the wire (`settings.streamerMode`,
+`p.ghost`), so touching them would be a protocol/DOM change, not a cleanup.
+
+## Settings mirror de-duplicated
+`SETTING_DEFS` (client) and `sanitizeSettings`'s `SETTING_ENUMS` (server) hand-
+typed the same enum value lists in two files, free to drift. New
+`public/js/settings-schema.js` (UMD, same dual Node/browser pattern as
+`audio-core.js`) is now the one source of truth for those values and the
+hearts min/max; both sides derive from it. Labels and on-screen button order
+stay client-side (presentation, not protocol); `category` still derives from
+`WORDS` server-side. Verified byte-identical `renderSettings()` HTML output
+for host and non-host before/after.
+
+## `lib/daily-words.js` extracted
+The daily-challenge word generator (`hashStr`, `mulberry32`, `DAILY_RARE`,
+`dailyWords`) was the one fully self-contained, io-free cluster in
+`server.js` — moved out with no behavior change (seeded output verified
+identical). The rest of `server.js`'s turn engine stays put: it's tightly
+closure-coupled to `io`/`rooms`/`profiles`, and `test/ui.test.js` asserts on
+`newRoom`/`pub()` source text living in `server.js` itself, so a further split
+would require test rewrites — out of scope for a behavior-preserving pass.
+
+## Mobile music default fixed (the one real behavior change, and it was a bug fix)
+`test/mobile-qa.mjs` expected a first-run mobile music volume of **0.10**
+but shipped **0.12** — the flat desktop default, never actually wired to
+`IS_MOBILE`. `SBAudioCore.resolveMusicVol(saved, isMobile)` now takes an
+optional second argument; omitted (as the existing Node-side unit test calls
+it), behavior is byte-identical to before (`resolveMusicVol(null) === 0.12`
+still holds). Passed `window.IS_MOBILE` at the one browser call site in
+`game.js`. A saved preference — including an explicit `0` — still always
+wins over either default, on any device.
+
+Tests: 221 checks green in `npm test` (unchanged from baseline). Mobile QA
+went from 53 passed / 1 failed to **54 passed / 0 failed** — the only test
+outcome this pass changed, and it changed from red to green.
+
+---
+
+
 
 The all-time and daily boards were already built from every profile that
 ever finished a game (`leaderboardEligible` = `gamesPlayed > 0`, checked

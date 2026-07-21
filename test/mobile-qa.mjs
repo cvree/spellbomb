@@ -698,6 +698,63 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
 }
 
 // ============================================================
+if (section("16. Profile-card backgrounds + name easter-egg celebration")) {
+  const catalog = {
+    avatars: [], frames: [], bombs: [], arrows: [],
+    backgrounds: [
+      { id: "bg_sunset", type: "background", key: "sunset", name: "Sunset Fade", price: 120 },
+      { id: "bg_dev",    type: "background", key: "dev",    name: "Dev Vibes",   price: null, secret: true },
+      { id: "bg_mexico", type: "background", key: "mexico", name: "¡México!", price: null, secret: true }
+    ],
+    emotes: []
+  };
+  const profile = (over = {}) => ({
+    name: "cvree", coins: 1000, lp: 0, wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: ["bg_dev"], emotes: [] },
+    equipped: { avatar: "🧙", frame: "none", bomb: "classic", arrow: "classic", background: "dev", emotes: [] },
+    emoteState: { unlocked: [], equipped: [], max: 3 }, ...over
+  });
+
+  // Equipped background paints the profile hero (art behind the username).
+  const { page, errors } = await newGame();
+  await server(page, "profile_data", { profile: profile(), catalog, freeAvatars: [], daily: {} });
+  await page.evaluate(() => { if (typeof showScreen === "function") showScreen("profile"); });
+  await sleep(60);
+  const hero = await page.evaluate(() => {
+    const h = document.getElementById("profileHero");
+    return { hasBg: h.classList.contains("has-bg"), dev: h.classList.contains("pcbg-dev") };
+  });
+  ok("equipped background paints the profile hero (art behind the username)", hero.hasBg && hero.dev);
+
+  // The owned (non-secret + secret-owned) background shows as an equip swatch;
+  // "none" is always offered.
+  const equipSwatches = await page.evaluate(() =>
+    [...document.querySelectorAll('#profileEquip [data-type="background"]')].map(b => b.dataset.v));
+  ok("owned background + 'none' appear as equip options", equipSwatches.includes("none") && equipSwatches.includes("dev"));
+
+  // Secret backgrounds never appear in the shop grid, but a buyable one does.
+  await page.evaluate(() => {
+    const t = document.querySelector('#shopTabs [data-tab="backgrounds"]'); if (t) t.click();
+    if (typeof showScreen === "function") showScreen("shop");
+  });
+  await sleep(60);
+  const shopIds = await page.evaluate(() => [...document.querySelectorAll('#shopGrid .shop-item')].map(c => c.dataset.id));
+  ok("buyable background is listed in the shop", shopIds.includes("bg_sunset"));
+  ok("secret backgrounds are hidden from the shop", !shopIds.includes("bg_dev") && !shopIds.includes("bg_mexico"));
+
+  // The easter_egg event fires the unlock celebration overlay.
+  await server(page, "easter_egg", { unlocked: ["🤑 1000 coins"] });
+  await sleep(60);
+  const eggCeleb = await page.evaluate(() => ({
+    shown: document.getElementById("unlockCelebration").classList.contains("show"),
+    name: document.getElementById("ucName").textContent
+  }));
+  ok("an easter_egg event triggers the unlock celebration", eggCeleb.shown && /1000/.test(eggCeleb.name));
+  ok("no fatal JS errors across the background + easter-egg flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
+// ============================================================
 await browser.close();
 srv.kill();
 console.log("\n" + "=".repeat(48));

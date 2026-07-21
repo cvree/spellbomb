@@ -284,15 +284,65 @@ const RULES = require("../lib/rules");
     assert.ok(!names.some(n => /shit/i.test(n)), "no blocklisted word in the lobby");
   });
 
-  await t("the 'rich' coin cheat is dead without ALLOW_TEST_CHEATS=1", async () => {
+  await t("the DEV 'rich' 10k top-up stays gated off without ALLOW_TEST_CHEATS=1", async () => {
     const host = fakeSocket("sock-host-3");
     host.fire("profile_hello", { pid: "testpid_rich_001", name: "rich", avatar: "🧙" });
     await sleep(200);
     host.fire("create_room", { name: "rich", avatar: "🧙", pid: "testpid_rich_001" });
     const prof = host.last("profile_data").profile;
-    const upd = host.last("profile_update");
-    assert.strictEqual(prof.coins, 0);
-    assert.strictEqual(upd, null, "no coin top-up was pushed");
+    // The dev shortcut mints 10,000 coins — it must never fire in production.
+    assert.notStrictEqual(prof.coins, 10000, "the 10k dev top-up did not fire");
+  });
+
+  await t("the 'rich' name easter egg grants exactly 1000 coins, once (not farmable)", async () => {
+    const s = fakeSocket("sock-rich-egg");
+    s.fire("profile_hello", { pid: "testpid_rich_egg", name: "rich", avatar: "🧙" });
+    await sleep(200);
+    const prof = s.last("profile_data").profile;
+    assert.strictEqual(prof.coins, 1000, "first 'rich' hello grants 1000 coins");
+    const egg = s.last("easter_egg");
+    assert.ok(egg && Array.isArray(egg.unlocked) && egg.unlocked.some(x => /1000/.test(x)), "an easter_egg event announced the coins");
+    // Re-sending profile_hello (reconnect, name re-save) must NOT grant again.
+    await sleep(600); // clear the profile_hello throttle
+    s.fire("profile_hello", { pid: "testpid_rich_egg", name: "rich", avatar: "🧙" });
+    await sleep(50);
+    const prof2 = s.last("profile_data").profile;
+    assert.strictEqual(prof2.coins, 1000, "a second 'rich' hello does NOT grant again — the coin drop is one-time");
+  });
+
+  await t("'cvree' and 'kurbo' names unlock secret profile backgrounds (idempotent)", async () => {
+    const s = fakeSocket("sock-egg-bg");
+    s.fire("profile_hello", { pid: "testpid_egg_bg", name: "cvree", avatar: "🧙" });
+    await sleep(200);
+    let prof = s.last("profile_data").profile;
+    assert.ok(prof.owned.backgrounds.includes("bg_dev"), "cvree unlocked the Dev Vibes background");
+    assert.ok(!prof.owned.backgrounds.includes("bg_mexico"), "cvree did NOT unlock the México background");
+    // Rename to kurbo: keeps bg_dev, adds bg_mexico (unlocks stack, never revoke).
+    await sleep(600);
+    s.fire("profile_hello", { pid: "testpid_egg_bg", name: "kurbo", avatar: "🧙" });
+    await sleep(50);
+    prof = s.last("profile_data").profile;
+    assert.ok(prof.owned.backgrounds.includes("bg_dev") && prof.owned.backgrounds.includes("bg_mexico"), "kurbo added the México background, kept Dev Vibes");
+  });
+
+  await t("secret backgrounds can't be bought for 0 coins, nor forged via a backup restore", async () => {
+    // Buy attempt: price:null must be refused, never granted for free.
+    const buyer = fakeSocket("sock-egg-buy");
+    buyer.fire("profile_hello", { pid: "testpid_egg_buy", name: "Buyer", avatar: "🧙" });
+    await sleep(200);
+    buyer.fire("shop_buy", { itemId: "bg_dev" });
+    const res = buyer.last("shop_result");
+    assert.ok(res && res.ok === false, "buying a secret background is refused");
+    const bp = buyer.last("profile_data").profile;
+    assert.ok(!bp.owned.backgrounds.includes("bg_dev"), "the refused secret background was not granted");
+    // Forged backup: a brand-new pid supplying owned.backgrounds:[bg_dev] must be dropped.
+    const forger = fakeSocket("sock-egg-forge");
+    forger.fire("profile_hello", { pid: "testpid_egg_forge", name: "Forger", avatar: "🧙",
+      backup: { coins: 50, owned: { backgrounds: ["bg_dev", "bg_mexico", "bg_sunset"] } } });
+    await sleep(200);
+    const fp = forger.last("profile_data").profile;
+    assert.ok(!fp.owned.backgrounds.includes("bg_dev") && !fp.owned.backgrounds.includes("bg_mexico"), "secret backgrounds are stripped from a forged backup");
+    assert.ok(fp.owned.backgrounds.includes("bg_sunset"), "a legit (buyable) background in the backup still restores");
   });
 
   await t("a forged backup restores only capped values", async () => {

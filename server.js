@@ -13,7 +13,7 @@ const fs = require("fs");
 const compression = require("compression");
 const { Server } = require("socket.io");
 const {
-  cleanName, sanitizeSettings,
+  cleanName, sanitizeSettings, nameEasterEgg,
   todayKey, yesterdayKey, msToNextDailyReset,
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
@@ -196,12 +196,30 @@ const SHOP = {
     { id: "ar_candy",    type: "arrow", key: "candy",    name: "Candy Arrow",    price: 90 },
     { id: "ar_royal",    type: "arrow", key: "royal",    name: "Royal Arrow",    price: 150 }
   ],
+  // Profile-card backgrounds — the art layer behind your avatar + name.
+  // price:null items are SECRET (name-easter-egg unlocks only, never buyable
+  // and never restorable from a client backup — they must be re-earned).
+  backgrounds: [
+    { id: "bg_sunset", type: "background", key: "sunset", name: "Sunset Fade", price: 120 },
+    { id: "bg_galaxy", type: "background", key: "galaxy", name: "Galaxy",      price: 160 },
+    { id: "bg_grid",   type: "background", key: "grid",   name: "Neon Grid",   price: 160 },
+    { id: "bg_aurora", type: "background", key: "aurora", name: "Aurora",      price: 220 },
+    { id: "bg_dev",    type: "background", key: "dev",    name: "Dev Vibes",   price: null, secret: true },
+    { id: "bg_mexico", type: "background", key: "mexico", name: "¡México!",    price: null, secret: true }
+  ],
   // Animated reaction emotes (see lib/rules.js). price 0 = free default,
   // usable by everyone and shown in the shop as FREE; the rest are unlocks.
   emotes: EMOTES
 };
-const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows, ...SHOP.emotes];
-const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", emote: "emotes" };
+const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows, ...SHOP.backgrounds, ...SHOP.emotes];
+const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds", emote: "emotes" };
+// Secret cosmetics (name-easter-egg unlocks) are never buyable and never
+// restorable from a client-supplied backup — a forged backup listing them is
+// silently dropped; the legit owner re-earns them the instant they re-use the
+// magic name. Keyed by owned-list name → set of ids that must be earned.
+const SECRET_OWNED_IDS = {
+  backgrounds: new Set(SHOP.backgrounds.filter(b => b.secret).map(b => b.id))
+};
 
 /* Rewards (coins buy cosmetics only — never gameplay advantages). */
 const LP_BY_PLACE = [25, 15, 10];      // 1st / 2nd / 3rd in multiplayer games
@@ -307,11 +325,11 @@ function newProfile(pid, name, avatar) {
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
-    owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] }, // .emotes = LEGACY purchases only; unlocks are stat-derived now
+    owned: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] }, // .emotes = LEGACY purchases only; unlocks are stat-derived now
     botWins: { easy: 0, medium: 0, hard: 0 },
     equipped: {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
-      frame: "none", bomb: "classic", arrow: "classic",
+      frame: "none", bomb: "classic", arrow: "classic", background: "none",
       emotes: [...FREE_EMOTE_IDS]   // the loadout: up to MAX_EQUIPPED_EMOTES ids, tray shows exactly these
     },
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
@@ -335,8 +353,10 @@ function getProfile(pid, name, avatar) {
     // survives purely as a legacy record of the brief paid era — anything in
     // it stays unlocked forever, but nothing new is ever added to it.
     if (p.owned && !Array.isArray(p.owned.emotes)) p.owned.emotes = [];
+    if (p.owned && !Array.isArray(p.owned.backgrounds)) p.owned.backgrounds = [];
     if (!p.botWins || typeof p.botWins !== "object") p.botWins = { easy: 0, medium: 0, hard: 0 };
     if (p.equipped && !Array.isArray(p.equipped.emotes)) p.equipped.emotes = [...FREE_EMOTE_IDS];
+    if (p.equipped && p.equipped.background === undefined) p.equipped.background = "none";
   }
   if (p && p.daily) {
     const d = p.daily;
@@ -350,13 +370,36 @@ function getProfile(pid, name, avatar) {
   }
   return p;
 }
+/* Grant any secret reward for the name this profile is now using. Idempotent:
+   a background you already own is a no-op (no re-toast); the coin drop is
+   guarded by a persisted one-time flag so it can't be farmed by re-naming.
+   Returns an array of human-readable labels actually granted THIS call (for a
+   client toast), or null. Called wherever a name is set (profile_hello, join,
+   create) — all of which flow through getProfile just before this. */
+function applyNameEasterEggs(prof, name) {
+  if (!prof) return null;
+  const egg = nameEasterEgg(name);
+  if (!egg) return null;
+  const granted = [];
+  if (egg.background && Array.isArray(prof.owned.backgrounds) && !prof.owned.backgrounds.includes(egg.background)) {
+    prof.owned.backgrounds.push(egg.background);
+    granted.push(egg.label);
+  }
+  if (egg.coins && egg.once && !prof[egg.once]) {
+    prof[egg.once] = true;
+    prof.coins += egg.coins;
+    granted.push(egg.label);
+  }
+  if (granted.length) saveProfiles();
+  return granted.length ? granted : null;
+}
 function ownsAvatar(prof, emoji) {
   if (FREE_AVATARS.includes(emoji)) return true;
   if (!prof) return false;
   return SHOP.avatars.some(it => it.emoji === emoji && prof.owned.avatars.includes(it.id));
 }
 function ownsKey(prof, type, key) {
-  const freeKey = type === "frame" ? "none" : "classic";
+  const freeKey = (type === "frame" || type === "background") ? "none" : "classic";
   if (key === freeKey) return true;
   if (!prof) return false;
   const pool = SHOP[OWNED_KEY[type]] || [];
@@ -426,6 +469,10 @@ function restoreFromBackup(prof, backup) {
   prof.owned.frames  = Array.isArray(o.frames)  ? [...new Set(o.frames)].filter(id => ids(SHOP.frames).has(id))  : [];
   prof.owned.bombs   = Array.isArray(o.bombs)   ? [...new Set(o.bombs)].filter(id => ids(SHOP.bombs).has(id))   : [];
   prof.owned.arrows  = Array.isArray(o.arrows)  ? [...new Set(o.arrows)].filter(id => ids(SHOP.arrows).has(id))  : [];
+  // Backgrounds: catalog ids only, AND never a secret (easter-egg) one — those
+  // must be re-earned via the magic name, never forged in through a backup.
+  prof.owned.backgrounds = Array.isArray(o.backgrounds)
+    ? [...new Set(o.backgrounds)].filter(id => ids(SHOP.backgrounds).has(id) && !SECRET_OWNED_IDS.backgrounds.has(id)) : [];
   const restoredEmotes = Array.isArray(o.emotes) ? [...new Set(o.emotes)].filter(id => ids(SHOP.emotes).has(id)) : [];
   prof.owned.emotes = restoredEmotes; // legacy purchase record only — unlocks are stat-derived (lib/rules.emoteUnlocked)
   const eqB = backup.equipped || {};
@@ -1324,6 +1371,10 @@ io.on("connection", socket => {
       prof.coins = 10000; saveProfiles();
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
+    // Name easter eggs (production): "rich" +1000 coins one-time, "cvree"/"kurbo"
+    // unlock secret profile backgrounds. Idempotent — see applyNameEasterEggs.
+    const eggs = applyNameEasterEggs(prof, name);
+    if (eggs) { socket.emit("profile_update", { profile: publicProfile(prof) }); socket.emit("easter_egg", { unlocked: eggs }); }
     // Display names go through the same profanity filter as profile names —
     // previously raw input skipped cleanName and blocklisted words showed in the lobby.
     const player = { id: socket.id, name: cleanName(name),
@@ -1576,6 +1627,7 @@ io.on("connection", socket => {
     // Same browser, fresh server data (deploy wipe, DB loss): the client carries a
     // snapshot of coins/LP/wins/items — restore it, but only into a NEW record.
     if (!existed && backup) { restoreFromBackup(prof, backup); saveProfiles(); }
+    const eggs = applyNameEasterEggs(prof, name);
     myPid = prof.id;
     socket.emit("profile_data", {
       profile: publicProfile(prof),
@@ -1584,6 +1636,7 @@ io.on("connection", socket => {
       freeAvatars: FREE_AVATARS,
       daily: dailySummary(prof)
     });
+    if (eggs) socket.emit("easter_egg", { unlocked: eggs });
   });
 
   function myProfile() { return myPid ? profiles.get(myPid) : null; }
@@ -1604,6 +1657,10 @@ io.on("connection", socket => {
     const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
     if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
     if (item.type === "emote") return socket.emit("shop_result", { ok: false, error: "Emotes can't be bought — unlock them by playing! (" + ((item.unlock && item.unlock.label) || "keep playing") + ")" });
+    // Secret/unlisted items (price:null — e.g. easter-egg backgrounds) are never
+    // purchasable. Guard explicitly: `coins < null` is false and `coins -= null`
+    // is a no-op, so without this a secret item would be granted for zero coins.
+    if (typeof item.price !== "number" || item.price < 0) return socket.emit("shop_result", { ok: false, error: "That item isn't for sale — it's a secret unlock. 🤫" });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
     if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough coins yet — play a game or the daily!" });
@@ -1623,7 +1680,7 @@ io.on("connection", socket => {
     if (type === "avatar") {
       if (!ownsAvatar(prof, value)) return;
       prof.equipped.avatar = value;
-    } else if (type === "frame" || type === "bomb" || type === "arrow") {
+    } else if (type === "frame" || type === "bomb" || type === "arrow" || type === "background") {
       if (!ownsKey(prof, type, value)) return;
       prof.equipped[type] = value;
     } else if (type === "emotes") {

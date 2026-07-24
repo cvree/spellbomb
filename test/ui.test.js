@@ -76,24 +76,34 @@ t("buildPlayerCard adds .pc-you for ME only, and the style exists", () => {
   assert.ok(css.includes(".pcard{overflow:visible}"), "cards let the below-edge label show");
 });
 
-console.log("\n— added: compact server-synced room timer —");
+console.log("\n— added: compact server-synced ROUND timer (not room lifetime) —");
 
-t("server: rooms carry createdAt and broadcast an authoritative ageMs", () => {
-  assert.ok(/createdAt:\s*Date\.now\(\)/.test(server), "newRoom stamps createdAt");
-  assert.ok(/ageMs:\s*Date\.now\(\)\s*-\s*room\.createdAt/.test(server), "pub() includes ageMs in every room_update");
+t("server: rooms carry roundStartedAt/roundEndedAt and broadcast an authoritative roundElapsedMs", () => {
+  assert.ok(/roundStartedAt:\s*null/.test(server), "newRoom starts with no round clock running");
+  assert.ok(/roundElapsedMs:/.test(server) && /roundRunning:\s*room\.running/.test(server), "pub() includes roundElapsedMs + roundRunning in every room_update");
+  assert.ok(!/\bcreatedAt:\s*Date\.now\(\),\s*\/\/ room clock/.test(server), "the old room-lifetime clock field is gone");
+});
+
+t("server: start_game resets the round clock, gameOver freezes it", () => {
+  assert.ok(/room\.roundStartedAt\s*=\s*Date\.now\(\);\s*room\.roundEndedAt\s*=\s*null/.test(server), "start_game stamps a fresh roundStartedAt and clears any freeze");
+  assert.ok(/room\.roundEndedAt\s*=\s*Date\.now\(\)/.test(server), "gameOver freezes the clock at the moment the round ends");
 });
 
 t("client: header pill exists and is synced from room_update", () => {
-  assert.ok(html.includes('id="roomTimerPill"') && html.includes('id="roomTimerVal"'), "pill in the header");
-  assert.ok(js.includes("syncRoomTimer(state.ageMs)"), "resynced on every broadcast (covers reconnect)");
-  assert.ok(js.includes("SBAudioCore.roomTimerElapsed") && js.includes("SBAudioCore.formatElapsed"), "renders through the tested core math");
+  assert.ok(html.includes('id="roundTimerPill"') && html.includes('id="roundTimerVal"'), "pill in the header");
+  assert.ok(js.includes("syncRoundTimer(state.roundElapsedMs, state.roundRunning)"), "resynced on every broadcast (covers reconnect)");
+  assert.ok(js.includes("SBAudioCore.roundTimerElapsed") && js.includes("SBAudioCore.formatElapsed"), "renders through the tested core math");
 });
 
-t("client: timer clears only when the seat is truly gone, never on rounds/booms/rematch", () => {
-  const clears = (js.match(/clearRoomTimer\(\)/g) || []).length;
+t("client: timer clears only when the seat is truly gone, never on rounds/booms/rematch/game-over", () => {
+  const clears = (js.match(/clearRoundTimer\(\)/g) || []).length;
   assert.ok(clears >= 3, "cleared on kick, daily-leave, rejoin-failed");
-  assert.ok(!/game_over[\s\S]{0,400}clearRoomTimer/.test(js), "game over does NOT reset the room clock");
+  assert.ok(!/game_over[\s\S]{0,400}clearRoundTimer/.test(js), "game over freezes (via the server's roundRunning:false), it does not clear the timer");
   assert.ok(js.includes('Date.now()'), "wall-clock based — keeps counting through tab suspension");
+});
+
+t("client: the timer stops ticking (freezes) once the round is no longer running", () => {
+  assert.ok(/roundTimerBase\.running/.test(js), "render only advances the clock locally while the round is running");
 });
 
 console.log("\n— simplified copy —");

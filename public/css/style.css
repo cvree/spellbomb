@@ -411,7 +411,7 @@ select:-webkit-autofill{
 @keyframes esCorrectFlash{0%{background:#164a30}100%{background:var(--panel)}}
 @media(max-width:760px){.lobby-rules{grid-template-columns:1fr;gap:7px}.rule-chip{text-align:left;display:flex;align-items:center;gap:10px}.rule-chip b{min-width:92px;margin:0}.feed-shell{margin-top:2px}.feed-toggle{padding:6px 9px;font-size:.66rem}.feed-shell:not(.open) .feed{display:none}.feed-shell.open .feed{display:flex}.turn-zone.my-turn{box-shadow:0 -10px 34px rgba(0,0,0,.35),0 0 26px rgba(255,183,3,.22)}}
 @media(max-width:430px){.rule-chip span{font-size:.78rem}.feed-toggle b{min-width:20px;height:20px}}
-@media(prefers-reduced-motion:reduce){body.shaking{animation:none}.bomb-wrap.panic{animation:none}.heart-pop,.arena-label.show,.pcard.hit,.pcard.pass-in,.pcard.pass-out,.pcard.exploding{animation:none !important}.pass-arrow{transition:none}}
+@media(prefers-reduced-motion:reduce){body.shaking{animation:none}.bomb-wrap.panic{animation:none}.heart-pop,.arena-label.show,.pcard.hit,.pcard.pass-in,.pcard.pass-out,.pcard.exploding{animation:none !important}.pass-arrow{transition:none}.pc-bg{transition:none}}
 
 
 /* ================= streamer / Discord watchability pass ================= */
@@ -468,6 +468,16 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   content:none !important;
   display:none !important;
 }
+/* Equipped in-game card background — same .pcbg-* art + logic as the
+   profile view (game.js applyCardBackground/bgClass, shared with
+   .profile-hero). Sits behind the avatar/name/hearts (z-index:-1 paints it
+   over the card's own flat panel background, under the in-flow content);
+   invisible until a valid background is applied, so a card with nothing
+   equipped keeps its normal default look. The scrim + text-shadows below
+   keep names/hearts/avatar readable over bright art. */
+.pc-bg{position:absolute;inset:0;z-index:-1;border-radius:inherit;overflow:hidden;opacity:0;transition:opacity .15s ease}
+.pc-bg.has-bg{opacity:1}
+.pc-bg.has-bg::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,5,16,.25),rgba(8,5,16,.7));pointer-events:none}
 .pcard .avatar{
   background:#120a22 !important;
   border:2px solid var(--avatar-color, rgba(255,255,255,.25));
@@ -479,10 +489,12 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 .pcard .nm{
   max-width:100%;
   color:#fff;
+  text-shadow:0 1px 3px rgba(0,0,0,.7);
 }
 .pcard .hearts{
   color:#ff4d6d;
   letter-spacing:.02em;
+  text-shadow:0 1px 3px rgba(0,0,0,.7);
 }
 .arena-players .pcard{
   min-height:92px;
@@ -767,7 +779,7 @@ body.spectating .stream-banner.show{
 .screen{padding-top:68px}
 @media(max-width:720px){#screen-game{padding-top:62px}}
 .audio-control{top:62px}
-body:not(.scr-game):not(.scr-lobby):not(.scr-daily) .audio-control{display:none}
+body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-control{display:none}
 .page{max-width:720px}
 .page-head{margin-bottom:14px}
 .page-head h1{font-size:1.45rem;font-weight:1000}
@@ -830,6 +842,30 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily) .audio-control{display:none}
 .shop-tabs{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;padding-bottom:2px}
 .shop-tabs button{flex:none;padding:9px 14px;border-radius:999px;font-weight:900;font-size:.78rem;background:#1d1233;border:1px solid rgba(180,130,255,.35);color:var(--dim)}
 .shop-tabs button.on{background:var(--cool);color:#fff;border-color:transparent}
+/* ---- Horizontal scroller shell: shop category tabs ----
+   Drop-in wrapper (see initHScroll in game.js) that replaces the native
+   horizontal scrollbar with a SpellBomb-flavored one: the inner track hides
+   its own scrollbar and gains wheel/drag/touch/keyboard scrolling, flanked
+   by round nav arrows and edge fade masks that both disappear once there's
+   nothing further to scroll that direction. */
+.hscroll-wrap{position:relative;display:flex;align-items:center;gap:6px;margin-bottom:12px}
+.hscroll-wrap .shop-tabs{margin-bottom:0;flex:1;min-width:0}
+.hscroll-track{scrollbar-width:none;-ms-overflow-style:none;scroll-behavior:smooth;cursor:grab;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+.hscroll-track::-webkit-scrollbar{display:none;height:0}
+.hscroll-track.dragging{cursor:grabbing;scroll-behavior:auto}
+.hscroll-arrow{flex:none;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#1d1233;border:1px solid rgba(180,130,255,.4);color:#fff;font-size:1.15rem;font-weight:900;line-height:1;box-shadow:0 4px 12px rgba(0,0,0,.3);transition:transform .12s ease,background .12s ease,opacity .15s ease;cursor:pointer}
+.hscroll-arrow:hover:not(:disabled){background:var(--cool);transform:scale(1.08)}
+.hscroll-arrow:active:not(:disabled){transform:scale(.92)}
+.hscroll-arrow:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.hscroll-arrow:disabled{opacity:0;pointer-events:none;cursor:default}
+.hscroll-wrap:not(.hscroll-scrollable) .hscroll-arrow{display:none}
+.hscroll-wrap::before,.hscroll-wrap::after{content:"";position:absolute;top:2px;bottom:2px;width:20px;z-index:2;pointer-events:none;opacity:1;transition:opacity .15s ease}
+.hscroll-wrap::before{left:36px;background:linear-gradient(90deg,var(--bg),transparent)}
+.hscroll-wrap::after{right:36px;background:linear-gradient(270deg,var(--bg),transparent)}
+.hscroll-wrap.hide-fade-l::before,.hscroll-wrap:not(.hscroll-scrollable)::before{opacity:0}
+.hscroll-wrap.hide-fade-r::after,.hscroll-wrap:not(.hscroll-scrollable)::after{opacity:0}
+@media(prefers-reduced-motion:reduce){.hscroll-track{scroll-behavior:auto !important}.hscroll-arrow{transition:none}}
+@media(max-width:520px){.hscroll-arrow{width:26px;height:26px;font-size:1rem}.hscroll-wrap::before{left:32px}.hscroll-wrap::after{right:32px}}
 .shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .shop-item{position:relative;background:var(--panel);border:2px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center;cursor:pointer;transition:transform .1s,border-color .12s}
 .shop-item:active{transform:scale(.96)}
@@ -1184,7 +1220,7 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
 .answer-row input.waiting{opacity:.55;cursor:not-allowed;border-color:rgba(180,130,255,.18)}
 .answer-row input.waiting::placeholder{color:var(--dim)}
 .currency-pill.rank{color:var(--fuse);border-color:rgba(255,183,3,.45)}
-.currency-pill.room-timer{color:#9fe8ff;border-color:rgba(76,201,240,.4);font-variant-numeric:tabular-nums;cursor:default}
+.currency-pill.round-timer{color:#9fe8ff;border-color:rgba(76,201,240,.4);font-variant-numeric:tabular-nums;cursor:default}
 .currency-pill.game-pill{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
 .currency-pill.game-pill.tier{color:var(--fuse);border-color:rgba(255,183,3,.4)}
 .currency-pill.game-pill.alive{color:#ff8fab;border-color:rgba(255,77,109,.45)}

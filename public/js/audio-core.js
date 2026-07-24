@@ -236,14 +236,16 @@
     return "none";
   }
 
-  /* ---- room timer ----
-     The server stamps every room_update with ageMs (authoritative). The
-     client keeps {ageMs, atLocalMs} and ticks locally between broadcasts —
-     resyncing on every broadcast and reconnect, so suspension/reload can
-     never drift it. Pure math here so tests pin it. */
-  function roomTimerElapsed(base, nowLocalMs) {
-    if (!base || !Number.isFinite(base.ageMs) || !Number.isFinite(base.atLocalMs)) return null;
-    return Math.max(0, base.ageMs + (nowLocalMs - base.atLocalMs));
+  /* ---- round timer ----
+     Elapsed time for the CURRENT round (not the room's lifetime). The server
+     stamps every room_update with roundElapsedMs (authoritative, 0 before the
+     first round, frozen once the round ends). The client keeps
+     {elapsedMs, atLocalMs} and ticks locally between broadcasts — resyncing on
+     every broadcast and reconnect, so suspension/reload can never drift it.
+     Pure math here so tests pin it. */
+  function roundTimerElapsed(base, nowLocalMs) {
+    if (!base || !Number.isFinite(base.elapsedMs) || !Number.isFinite(base.atLocalMs)) return null;
+    return Math.max(0, base.elapsedMs + (nowLocalMs - base.atLocalMs));
   }
   function formatElapsed(ms) {
     if (!Number.isFinite(ms) || ms < 0) ms = 0;
@@ -262,6 +264,6 @@
     TICKS_STORAGE_KEY, TICK_CUTOFF_FRAC, TICK_MIN_FRAC,
     ticksEnabled, tickInterval, tickVolume, tickRate,
     DUCK, pickMusicKey, TickScheduler, clamp01,
-    applyMusicLevel, roomTimerElapsed, formatElapsed
+    applyMusicLevel, roundTimerElapsed, formatElapsed
   };
 });

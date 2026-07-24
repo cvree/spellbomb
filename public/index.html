@@ -34,7 +34,7 @@
   <button class="header-logo" id="headerLogo" aria-label="Go to Rooms"><span>💣</span><span class="hl-a">Spell</span><span class="hl-b">Bomb</span></button>
   <div class="conn-flag" id="connFlag" title="Connection status">…</div>
   <div class="header-spacer"></div>
-  <div class="currency-pill room-timer" id="roomTimerPill" aria-label="Time in this room" style="display:none">⏱ <b id="roomTimerVal">0:00</b></div>
+  <div class="currency-pill round-timer" id="roundTimerPill" aria-label="Time in this round" style="display:none">⏱ <b id="roundTimerVal">0:00</b></div>
   <div class="currency-pill game-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
   <div class="currency-pill game-pill tier" id="headerTier" aria-label="Current difficulty">🎯 <b id="headerTierVal">Easy</b></div>
   <div class="currency-pill game-pill alive" id="headerAlive" aria-label="Players alive">❤️ <b id="headerAliveVal">0</b></div>
@@ -85,7 +85,7 @@
     <li><b>Listen</b> — the bomb speaks a word out loud (or shows its length if you're muted).</li>
     <li><b>Type it</b> — spell it correctly and hit GO before the fuse burns out.</li>
     <li><b>Pass or boom</b> — a correct spell throws the bomb to the next player; a miss or timeout costs a heart.</li>
-    <li><b>No friends online?</b> Add a bot from the lobby, or tap Quick practice below, to play solo anytime.</li>
+    <li><b>No friends online?</b> Create a room and add a bot from the lobby to play solo anytime.</li>
   </ol>
   <button class="btn primary" id="tutorialGotIt" type="button">Got it — let's play</button>
 </div>
@@ -110,11 +110,8 @@
       <div class="divider">— or —</div>
       <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
       <button class="btn good" id="joinBtn">🔑 Join room</button>
-      <div class="divider">— or —</div>
-      <button class="btn ghosty" id="quickPracticeBtn" type="button">🤖 Quick practice vs a bot</button>
     </div>
     <p class="hint" id="homeHint"></p>
-    <p class="hint">New to SpellBomb? "Quick practice" drops you straight into a solo round against an easy bot — no lobby, no friends needed.</p>
   </div>
 </section>
 
@@ -316,13 +313,17 @@
     <div class="bal"><small>Your coins</small><span id="shopCoins">🪙 0</span></div>
     <div class="shop-note">Earn coins from correct words, surviving rounds, wins, and the Daily.</div>
   </div>
-  <div class="shop-tabs" id="shopTabs">
-    <button data-tab="avatars" class="on">😀 Avatars</button>
-    <button data-tab="frames">🖼️ Frames</button>
-    <button data-tab="bombs">💣 Bomb skins</button>
-    <button data-tab="arrows">➤ Arrow skins</button>
-    <button data-tab="backgrounds">🎨 Backgrounds</button>
-    <button data-tab="emotes">😊 Emotes</button>
+  <div class="hscroll-wrap" id="shopTabsWrap">
+    <button type="button" class="hscroll-arrow hscroll-arrow-l" id="shopTabsPrev" aria-label="Scroll categories left">‹</button>
+    <div class="shop-tabs hscroll-track" id="shopTabs" tabindex="0" aria-label="Shop categories — scroll or use arrow keys">
+      <button data-tab="avatars" class="on">😀 Avatars</button>
+      <button data-tab="frames">🖼️ Frames</button>
+      <button data-tab="bombs">💣 Bomb skins</button>
+      <button data-tab="arrows">➤ Arrow skins</button>
+      <button data-tab="backgrounds">🎨 Backgrounds</button>
+      <button data-tab="emotes">😊 Emotes</button>
+    </div>
+    <button type="button" class="hscroll-arrow hscroll-arrow-r" id="shopTabsNext" aria-label="Scroll categories right">›</button>
   </div>
   <div class="shop-grid" id="shopGrid"></div>
 </section>

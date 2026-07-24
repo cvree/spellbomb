@@ -448,31 +448,31 @@ t("levels are clamped to [0,1] on either path — explicit zero stays zero", () 
   assert.strictEqual(gain.gain.value, 0);
 });
 
-/* ---------------- room timer sync math ---------------- */
-console.log("\n— room timer: server-synced elapsed clock —");
+/* ---------------- round timer sync math ---------------- */
+console.log("\n— round timer: server-synced elapsed clock for THIS round —");
 
-t("elapsed = server ageMs + local time since the broadcast", () => {
-  const base = { ageMs: 60000, atLocalMs: 1000 };
-  assert.strictEqual(core.roomTimerElapsed(base, 1000), 60000, "at sync instant: exactly the server age");
-  assert.strictEqual(core.roomTimerElapsed(base, 6000), 65000, "ticks locally between broadcasts");
+t("elapsed = server elapsedMs + local time since the broadcast", () => {
+  const base = { elapsedMs: 60000, atLocalMs: 1000 };
+  assert.strictEqual(core.roundTimerElapsed(base, 1000), 60000, "at sync instant: exactly the server elapsed");
+  assert.strictEqual(core.roundTimerElapsed(base, 6000), 65000, "ticks locally between broadcasts");
 });
 
 t("a resync (new broadcast, e.g. after reconnect) replaces the baseline — no drift accumulates", () => {
-  const stale = { ageMs: 60000, atLocalMs: 0 };
-  const fresh = { ageMs: 90000, atLocalMs: 100000 };   // server says 90s, whatever we guessed
-  assert.strictEqual(core.roomTimerElapsed(fresh, 100000), 90000);
-  assert.ok(core.roomTimerElapsed(stale, 100000) !== core.roomTimerElapsed(fresh, 100000), "fresh baseline wins");
+  const stale = { elapsedMs: 60000, atLocalMs: 0 };
+  const fresh = { elapsedMs: 90000, atLocalMs: 100000 };   // server says 90s, whatever we guessed
+  assert.strictEqual(core.roundTimerElapsed(fresh, 100000), 90000);
+  assert.ok(core.roundTimerElapsed(stale, 100000) !== core.roundTimerElapsed(fresh, 100000), "fresh baseline wins");
 });
 
 t("suspension-proof: a big local time gap (tab slept) still yields the right total", () => {
-  const base = { ageMs: 10000, atLocalMs: 0 };
-  assert.strictEqual(core.roomTimerElapsed(base, 600000), 610000, "10 minutes asleep = 10 minutes older");
+  const base = { elapsedMs: 10000, atLocalMs: 0 };
+  assert.strictEqual(core.roundTimerElapsed(base, 600000), 610000, "10 minutes asleep = 10 minutes older");
 });
 
 t("no baseline (not in a room) → null; garbage → null; clock skew clamps at 0", () => {
-  assert.strictEqual(core.roomTimerElapsed(null, 5), null);
-  assert.strictEqual(core.roomTimerElapsed({ ageMs: NaN, atLocalMs: 1 }, 5), null);
-  assert.strictEqual(core.roomTimerElapsed({ ageMs: 0, atLocalMs: 100 }, 50), 0, "never negative");
+  assert.strictEqual(core.roundTimerElapsed(null, 5), null);
+  assert.strictEqual(core.roundTimerElapsed({ elapsedMs: NaN, atLocalMs: 1 }, 5), null);
+  assert.strictEqual(core.roundTimerElapsed({ elapsedMs: 0, atLocalMs: 100 }, 50), 0, "never negative");
 });
 
 t("formatElapsed: m:ss under an hour, h:mm:ss above, garbage-safe", () => {

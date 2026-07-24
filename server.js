@@ -599,7 +599,10 @@ const rooms = new Map(); // code -> room
 function newRoom(code) {
   return {
     code, hostId: null,
-    createdAt: Date.now(),  // room clock epoch — survives rounds, booms, and rematches; only a NEW room resets it
+    // Round clock — tracks THIS round's active gameplay, not the room's lifetime.
+    // roundStartedAt is stamped fresh by start_game (see there); roundEndedAt freezes
+    // the displayed elapsed time once the round ends, until the next start_game resets it.
+    roundStartedAt: null, roundEndedAt: null,
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", startTier: "easy", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
@@ -620,13 +623,19 @@ function pub(room) {
   // player-safe snapshot (never leak the current word to non-holders)
   return {
     code: room.code, hostId: room.hostId, running: room.running,
-    ageMs: Date.now() - room.createdAt,   // server-authoritative room age; clients tick locally between broadcasts
+    // Server-authoritative round-elapsed clock: 0 before any round has started,
+    // counts up live while a round is running, and freezes at roundEndedAt once
+    // it's over — clients tick locally between broadcasts off this baseline.
+    roundElapsedMs: room.roundStartedAt == null ? 0
+      : (room.running ? Date.now() : (room.roundEndedAt || Date.now())) - room.roundStartedAt,
+    roundRunning: room.running,
     settings: room.settings, round: room.round, tier: TIERS[room.tier],
     holder: room.holder, players: room.players.map(p => ({
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
       connected: p.connected !== false,
       bot: !!p.bot, botLevel: p.botLevel || null,
-      frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic"
+      frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic",
+      background: p.background || "none"
     })),
     spectatorCount: room.spectators.length,
     spectators: room.spectators.map(s => ({ name: s.name }))
@@ -1046,7 +1055,8 @@ function explodeBomb(room, message) {
 }
 
 function gameOver(room) {
-  room.running = false; endTurn(room);
+  room.running = false; room.roundEndedAt = Date.now(); // freeze the round clock right where it ended
+  endTurn(room);
   stopTicker(room); clearBotTimers(room);
   analytics.gamesCompleted++;
   const winner = alivePlayers(room)[0] || null;
@@ -1056,7 +1066,7 @@ function gameOver(room) {
   // during play (rewardCorrectSpell / submit_answer), nothing new to compute here.
   const standings = order.map(id => playerById(room, id)).filter(Boolean)
     .map(pl => ({ name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null, correct: pl.correct || 0, best: pl.best || 0 }));
-  const matchDurationMs = Date.now() - (room.matchStartedAt || Date.now());
+  const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round });
   grantGameRewards(room);
   promoteSpectators(room); // late arrivals get a real seat for the next game
@@ -1201,7 +1211,8 @@ function promoteSpectators(room) {
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
       bombSkin: bestBombKey(prof),
-      arrowSkin: prof ? prof.equipped.arrow : "classic" };
+      arrowSkin: prof ? prof.equipped.arrow : "classic",
+      background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
     sock.emit("promoted", { name: nm });
     sys(room, `🎟️ ${nm} left the spectator seats and joined the lobby.`);
@@ -1236,7 +1247,7 @@ function makeBot(room, level) {
     avatar: cfg.avatar, color: cfg.color,
     hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
     profileId: null, correct: 0, outRound: null,
-    frame: "none", bombSkin: "classic", arrowSkin: "classic"
+    frame: "none", bombSkin: "classic", arrowSkin: "classic", background: "none"
   };
 }
 
@@ -1385,7 +1396,8 @@ io.on("connection", socket => {
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
       bombSkin: bestBombKey(prof), // lobby always shows a player's priciest bomb
-      arrowSkin: prof ? prof.equipped.arrow : "classic" };
+      arrowSkin: prof ? prof.equipped.arrow : "classic",
+      background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
     socket.emit("joined", { code: room.code, you: socket.id, host: isHost });
@@ -1490,7 +1502,7 @@ io.on("connection", socket => {
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
     room.mastery = 0; room.lobbyStreak = 0; room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
     room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
-    room.matchStartedAt = Date.now(); // match-length stat shown on the results screen
+    room.roundStartedAt = Date.now(); room.roundEndedAt = null; // round clock: 00:00, resumes live for everyone
     // Starting Level picks WHERE the tier ladder begins; growth still paces how fast it climbs
     // from there (see difficultyThreshold). TIERS is the same Easy/Medium/Hard/Evil ladder
     // levelUp() climbs during play, so "evil" growth no longer implicitly starts at Medium —
@@ -1647,6 +1659,7 @@ io.on("connection", socket => {
     const p = room.players.find(pl => pl.id === socket.id); if (!p) return;
     p.avatar = allowedAvatar(prof, prof.equipped.avatar);
     p.frame = prof.equipped.frame; p.bombSkin = bestBombKey(prof); p.arrowSkin = prof.equipped.arrow;
+    p.background = prof.equipped.background;
     broadcastRoom(room);
   }
 

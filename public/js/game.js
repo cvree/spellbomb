@@ -69,6 +69,19 @@ let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, Q
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
 const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
+/* Shared cosmetic-background helper: paints an equipped card background (a
+   .pcbg-* CSS class, no images/URLs — see BG_KEYS) onto any element, with the
+   readability treatment gated behind .has-bg. Used by the profile hero AND
+   every in-game player card, so there's one place that decides what counts
+   as a valid background. Anything not in BG_KEYS (including "none", missing,
+   or a bogus value) falls back to the element's normal default look. */
+function applyCardBackground(el, bg){
+  if(!el) return;
+  BG_KEYS.forEach(k=>el.classList.remove("pcbg-"+k));
+  const has = !!bg && BG_KEYS.includes(bg);
+  if(has) el.classList.add(bgClass(bg));
+  el.classList.toggle("has-bg", has);
+}
 const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
@@ -657,7 +670,7 @@ socket.on("disconnect", ()=>{
 socket.on("rejoin_failed", ()=>{
   // Seat expired (grace window over) or the room is gone — stop trying.
   sessionStorage.removeItem("spellbomb_room");
-  clearRoomTimer();
+  clearRoundTimer();
   clearTimeout(window._reconnShowT);
   const ov=$("reconnectOverlay");
   if(ov.classList.contains("show")){
@@ -712,20 +725,6 @@ $("joinBtn").addEventListener("click",()=>{
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"typed"});
-});
-/* Quick practice: collapses create → add bot → start into one tap for a
-   brand-new player who just wants to see the game work, right now, alone.
-   All three intents are fired in order on the SAME socket — the server
-   handles each socket's messages synchronously and in order, so add_bot
-   and start_game are guaranteed to land after create_room has already set
-   up the room, with no round-trip waiting needed on the client. */
-$("quickPracticeBtn")?.addEventListener("click",()=>{
-  unlockAudio();
-  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
-  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
-  socket.emit("add_bot",{level:"easy"});
-  socket.emit("start_game");
-  toast("🤖 Setting up a quick practice round…");
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
@@ -844,26 +843,34 @@ $("botBar")?.addEventListener("click",e=>{
 });
 
 let lastPlayersForCards=[];
-/* ---- room timer: compact server-synced elapsed clock ----
-   The server stamps every room_update with its authoritative ageMs; the
-   client stores {ageMs, at:Date.now()} and ticks locally between
-   broadcasts. Every broadcast (including the one that follows a reconnect)
-   resyncs the baseline, and Date.now() keeps counting through tab
-   suspension — so rounds, booms, rematches, reconnects, and backgrounding
-   never reset it. Only joining a NEW room does. */
-let roomTimerBase=null, roomTimerIv=null;
-function syncRoomTimer(ageMs){
-  if(!Number.isFinite(ageMs)) return;
-  roomTimerBase={ageMs, atLocalMs:Date.now()};
-  if(!roomTimerIv) roomTimerIv=setInterval(renderRoomTimer,1000);
-  renderRoomTimer();
+/* ---- round timer: compact server-synced elapsed clock for THIS round ----
+   The server stamps every room_update with its authoritative roundElapsedMs
+   (0 before the first round, live while running, frozen once the round
+   ends) plus roundRunning. The client stores {elapsedMs, atLocalMs, running}
+   and ticks locally between broadcasts ONLY while running — a frozen round
+   just displays its last elapsedMs, it never keeps counting on its own.
+   Every broadcast (including the one after a reconnect, explosion, turn
+   change, or bomb pass) resyncs the baseline, so nothing but a genuinely new
+   round (start_game) ever resets it back to 00:00. */
+let roundTimerBase=null, roundTimerIv=null;
+function syncRoundTimer(elapsedMs, running){
+  if(!Number.isFinite(elapsedMs)) return;
+  roundTimerBase={elapsedMs, atLocalMs:Date.now(), running:!!running};
+  if(running){ if(!roundTimerIv) roundTimerIv=setInterval(renderRoundTimer,1000); }
+  else if(roundTimerIv){ clearInterval(roundTimerIv); roundTimerIv=null; }
+  renderRoundTimer();
 }
-function clearRoomTimer(){ roomTimerBase=null; renderRoomTimer(); }
-function renderRoomTimer(){
-  const pill=$("roomTimerPill"), val=$("roomTimerVal"); if(!pill||!val) return;
-  const show = !!ROOM && !!roomTimerBase && (CURRENT_SCREEN==="lobby"||CURRENT_SCREEN==="game");
+function clearRoundTimer(){ roundTimerBase=null; if(roundTimerIv){ clearInterval(roundTimerIv); roundTimerIv=null; } renderRoundTimer(); }
+function renderRoundTimer(){
+  const pill=$("roundTimerPill"), val=$("roundTimerVal"); if(!pill||!val) return;
+  const show = !!ROOM && !!roundTimerBase && (CURRENT_SCREEN==="lobby"||CURRENT_SCREEN==="game");
   pill.style.display = show ? "" : "none";
-  if(show) val.textContent = SBAudioCore.formatElapsed(SBAudioCore.roomTimerElapsed(roomTimerBase, Date.now()));
+  if(show){
+    const elapsed = roundTimerBase.running
+      ? SBAudioCore.roundTimerElapsed(roundTimerBase, Date.now())
+      : roundTimerBase.elapsedMs;
+    val.textContent = SBAudioCore.formatElapsed(elapsed);
+  }
 }
 socket.on("room_update", state=>{
   // After an explicit leave (Daily), a broadcast can still be in flight — if we're
@@ -905,7 +912,7 @@ socket.on("room_update", state=>{
   if(window.FXE && window._lobbyN!==state.players.length && CURRENT_SCREEN==="lobby") FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
   applyHolderCosmetics(state);
-  syncRoomTimer(state.ageMs);
+  syncRoundTimer(state.roundElapsedMs, state.roundRunning);
   updateReturnChip();
   updateMusic();
   renderSettings(state.settings);
@@ -928,7 +935,7 @@ socket.on("kicked",()=>{
   ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   TickEngine.stop();
-  clearRoomTimer();
+  clearRoundTimer();
   document.body.classList.remove("spectating");
   sessionStorage.removeItem("spellbomb_room");
   stopLobbyCountdown();
@@ -1038,6 +1045,10 @@ function buildPlayerCard(p){
   card.className="pcard";
   card.dataset.playerId=p.id;
   card.innerHTML=
+    // Equipped card background — painted behind everything else, same
+    // .pcbg-* helper as the profile view (see applyCardBackground). Falls
+    // back to the card's normal look when nothing is equipped.
+    `<div class="pc-bg" data-role="bg" aria-hidden="true"></div>`+
     `<div class="avatar" data-role="avatar"></div>`+
     `<div class="nm" data-role="name"></div>`+
     `<div class="hearts" data-role="hearts"></div>`+
@@ -1053,6 +1064,8 @@ function patchPlayerCard(card,p,holder){
   card.classList.toggle("dc", p.connected===false);
   card.classList.toggle("is-bot", !!p.bot);
   ["easy","medium","hard"].forEach(lv=>card.classList.toggle(lv, !!p.bot && p.botLevel===lv));
+
+  applyCardBackground(card.querySelector('[data-role="bg"]'), p.background);
 
   const avatar=card.querySelector('[data-role="avatar"]');
   if(avatar){
@@ -1653,7 +1666,7 @@ function leaveRoomForDaily(){
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   TickEngine.stop();
-  clearRoomTimer();
+  clearRoundTimer();
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
   clearTurnVisuals();
@@ -1691,7 +1704,7 @@ function onScreenShown(name){
   navOpen(false);
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
   updateReturnChip();
-  renderRoomTimer();
+  renderRoundTimer();
   updateMusic();
   if(window._screenSeen){ // no sound on first paint
     if(name==="profile") AudioFX.play("profile_open",{vol:.3});
@@ -1893,8 +1906,105 @@ socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); rend
 });
 function updateDailyDot(){ $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday); }
 
+/* ---- horizontal scroller: shop category tabs ----
+   Drop-in enhancement for a horizontally-overflowing row (see .hscroll-wrap
+   in style.css): hides the native scrollbar on `track`, redirects vertical
+   wheel/trackpad input into horizontal movement, adds click-and-drag +
+   touch panning with a short restrained momentum coast, keyboard arrow
+   support, and keeps `prevBtn`/`nextBtn` synced to whether there's more
+   content in that direction (disabled/hidden at the ends via the
+   hscroll-scrollable/hide-fade-l/hide-fade-r classes on `wrap`).
+   A drag past a small pixel threshold is remembered and the very next click
+   on `track` is swallowed — this is what stops a scroll-drag that happens
+   to end over a button from being misread as a tap on it (the same guard
+   that would stop a drag from accidentally "buying" an item, if this were
+   ever wrapped around a row of shop items instead of tabs). */
+function initHScroll(track, wrap, prevBtn, nextBtn){
+  if(!track || !wrap) return;
+  const reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let isDown=false, dragged=false, startX=0, startScroll=0, vel=0, lastX=0, lastT=0, momentumRAF=null;
+
+  function updateEdges(){
+    const max = track.scrollWidth - track.clientWidth;
+    const scrollable = max > 2;
+    wrap.classList.toggle("hscroll-scrollable", scrollable);
+    wrap.classList.toggle("hide-fade-l", track.scrollLeft <= 1);
+    wrap.classList.toggle("hide-fade-r", track.scrollLeft >= max - 1);
+    if(prevBtn) prevBtn.disabled = !scrollable || track.scrollLeft <= 1;
+    if(nextBtn) nextBtn.disabled = !scrollable || track.scrollLeft >= max - 1;
+  }
+  const step = () => Math.max(120, Math.round(track.clientWidth * 0.7));
+  prevBtn?.addEventListener("click", () => track.scrollBy({ left: -step(), behavior: reduceMotion ? "auto" : "smooth" }));
+  nextBtn?.addEventListener("click", () => track.scrollBy({ left: step(), behavior: reduceMotion ? "auto" : "smooth" }));
+
+  track.addEventListener("wheel", e => {
+    // Only hijack a mostly-vertical wheel/trackpad gesture, and only when
+    // there's actually somewhere horizontal to go — a genuinely horizontal
+    // trackpad swipe or a page pinch-zoom passes straight through.
+    if(Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if(track.scrollWidth - track.clientWidth <= 2) return;
+    e.preventDefault();
+    track.scrollLeft += e.deltaY;
+  }, { passive: false });
+
+  function cancelMomentum(){ if(momentumRAF){ cancelAnimationFrame(momentumRAF); momentumRAF=null; } }
+  function pointerX(e){ return e.touches ? e.touches[0].clientX : e.clientX; }
+  function onDown(e){
+    isDown=true; dragged=false; cancelMomentum();
+    startX=pointerX(e); startScroll=track.scrollLeft; lastX=startX; lastT=performance.now(); vel=0;
+    track.classList.add("dragging");
+  }
+  function onMove(e){
+    if(!isDown) return;
+    const x=pointerX(e), dx=x-startX;
+    if(Math.abs(dx) > 6) dragged=true;
+    if(dragged && e.cancelable) e.preventDefault();
+    track.scrollLeft = startScroll - dx;
+    const t=performance.now(), dt=t-lastT;
+    if(dt>0){ vel=(x-lastX)/dt; lastX=x; lastT=t; }
+  }
+  function onUp(){
+    if(!isDown) return;
+    isDown=false; track.classList.remove("dragging");
+    if(dragged){
+      if(!reduceMotion && Math.abs(vel)>0.05){
+        // A few frames of decay — a restrained coast, not a physics sim.
+        let v=vel*16;
+        const coast=()=>{
+          v*=0.92; track.scrollLeft-=v;
+          momentumRAF = Math.abs(v)>0.5 ? requestAnimationFrame(coast) : null;
+        };
+        momentumRAF=requestAnimationFrame(coast);
+      }
+      // Swallow the click a browser fires right after a drag release, so
+      // releasing over a tab never fires it as a stray tap.
+      const swallow=ev=>{ ev.stopPropagation(); ev.preventDefault(); };
+      track.addEventListener("click", swallow, { capture:true, once:true });
+      setTimeout(()=>track.removeEventListener("click", swallow, { capture:true }), 0);
+    }
+  }
+  track.addEventListener("mousedown", onDown);
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+  track.addEventListener("touchstart", onDown, { passive:true });
+  track.addEventListener("touchmove", onMove, { passive:false });
+  track.addEventListener("touchend", onUp);
+  track.addEventListener("keydown", e=>{
+    if(e.key==="ArrowRight"){ track.scrollBy({ left:step(), behavior: reduceMotion?"auto":"smooth" }); e.preventDefault(); }
+    else if(e.key==="ArrowLeft"){ track.scrollBy({ left:-step(), behavior: reduceMotion?"auto":"smooth" }); e.preventDefault(); }
+  });
+  track.addEventListener("scroll", updateEdges, { passive:true });
+  window.addEventListener("resize", updateEdges);
+  updateEdges();
+  return { updateEdges };
+}
+
 /* ---- shop ---- */
 let shopTab="avatars";
+// The tabs are hidden (display:none, clientWidth 0) at page load, so the very
+// first edge check is a guess — refreshed for real every time the shop is
+// actually shown, from renderShop() below.
+const shopTabsScroll = initHScroll($("shopTabs"), $("shopTabsWrap"), $("shopTabsPrev"), $("shopTabsNext"));
 $("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ shopTab=b.dataset.tab;
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
 function shopPreview(it){
@@ -2003,6 +2113,7 @@ function renderShop(){
       AudioFX.play("ui_hover",{vol:.07});
     });
   });
+  shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
 }
 // tap/click anywhere outside the grid clears the armed selection
 document.addEventListener("click",e=>{
@@ -2116,8 +2227,7 @@ function renderProfile(){
   pa.textContent=PROFILE.equipped.avatar||"🧙";
   pa.className="profile-avatar "+frameClass(PROFILE.equipped.frame);
   // The art layer behind the avatar + name: the equipped profile background.
-  const hero=$("profileHero");
-  if(hero){ BG_KEYS.forEach(k=>hero.classList.remove("pcbg-"+k)); const bg=PROFILE.equipped.background; if(bg&&bg!=="none") hero.classList.add(bgClass(bg)); hero.classList.toggle("has-bg", !!(bg&&bg!=="none")); }
+  applyCardBackground($("profileHero"), PROFILE.equipped.background);
   if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
   const s=PROFILE;
   $("profileStats").innerHTML=`
@@ -2835,6 +2945,7 @@ document.addEventListener("visibilitychange",()=>{
 })();
 
 CURRENT_SCREEN="home";
+document.body.classList.add("scr-home"); // mirrors what showScreen() does on every later nav — boot skips showScreen, so this has to happen here too
 onScreenShown("home");
 updateAnswerUI();
 if(window.speechSynthesis) speechSynthesis.getVoices();

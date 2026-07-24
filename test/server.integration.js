@@ -853,31 +853,78 @@ const RULES = require("../lib/rules");
     assert.ok("coins" in prof && "wins" in prof && "daily" in prof);
   });
 
-  /* ================= room timer: server-authoritative ageMs ================= */
-  console.log("\n— room timer —");
-  await t("every room_update carries ageMs that grows and survives a game start (only a new room resets)", async () => {
+  /* ================= round timer: server-authoritative roundElapsedMs ================= */
+  console.log("\n— round timer (elapsed time for THIS round, not the room's lifetime) —");
+  await t("roundElapsedMs stays at 0 in the lobby, starts live on start_game, freezes on game_over, resets on rematch", async () => {
     const host = fakeSocket("sock-timer-1");
     host.fire("profile_hello", { pid: "testpid_timer_01", name: "Timer", avatar: "🧙" });
     await sleep(1600); // create_room throttle
     host.fire("create_room", { name: "Timer", avatar: "🧙", pid: "testpid_timer_01" });
     const first = host.last("room_update");
-    assert.ok(first && Number.isFinite(first.ageMs), "room_update includes numeric ageMs");
-    assert.ok(first.ageMs >= 0 && first.ageMs < 2000, "a fresh room starts near zero: " + first.ageMs);
-    await sleep(700);
+    assert.ok(first && Number.isFinite(first.roundElapsedMs), "room_update includes numeric roundElapsedMs");
+    assert.strictEqual(first.roundElapsedMs, 0, "no round has started yet — clock reads 00:00");
+    assert.strictEqual(first.roundRunning, false, "not running before start_game");
+
+    // Adding a bot (a routine lobby action) must NOT start the clock.
     host.fire("add_bot", { level: "easy" });
-    const later = host.last("room_update");
-    assert.ok(later.ageMs >= first.ageMs + 600, `age grows with real time (${first.ageMs} → ${later.ageMs})`);
-    // starting the game must NOT reset the room clock
+    const afterBot = host.last("room_update");
+    assert.strictEqual(afterBot.roundElapsedMs, 0, "still 00:00 — only active gameplay starts the count");
+    assert.strictEqual(afterBot.roundRunning, false);
+
+    host.fire("update_settings", { hearts: 1 }); // one boom ends the round quickly, below
+    const hooks = global.__spellbombTest;
+    const seq = [0.99, 0.99, 0.0]; let si = 0;
+    hooks.setBotRng(() => seq[(si++) % seq.length]);
+    const realRandom = Math.random;
+    Math.random = () => 0.6; // deterministic first holder = the bot (see the game_over test above)
+    try {
+      host.fire("start_game");
+      await sleep(300);
+      const running = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+      assert.strictEqual(running.roundRunning, true, "start_game sets the round running");
+      assert.ok(running.roundElapsedMs < 2000, "reset to (near) 00:00 by the fresh round, not carried over from the lobby");
+
+      await sleep(700);
+      const later = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+      assert.ok(later.roundElapsedMs >= running.roundElapsedMs + 600, `elapsed grows with real time while running (${running.roundElapsedMs} → ${later.roundElapsedMs})`);
+
+      // Let the bot boom and end the game.
+      await sleep(2500);
+    } finally {
+      Math.random = realRandom;
+      hooks.resetBotRng();
+    }
+    const go = lastBroadcast("game_over");
+    assert.ok(go, "the round ended");
+    const overState = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+    assert.strictEqual(overState.roundRunning, false, "frozen — game_over stops the clock");
+    const frozenAt = overState.roundElapsedMs;
+    assert.ok(Number.isFinite(frozenAt) && frozenAt > 0, "froze at a real elapsed value, not reset to 0");
+    await sleep(400);
+    const stillFrozen = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+    assert.strictEqual(stillFrozen.roundElapsedMs, frozenAt, "a paused round does not keep counting on its own");
+
+    // Rematch: play_again returns to the lobby (host + bot are still seated from
+    // the last game), a fresh start_game resets the clock again.
+    host.fire("play_again");
+    host.fire("update_settings", { hearts: 3 });
     host.fire("start_game");
     await sleep(300);
-    const running = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
-    assert.ok(running.ageMs >= later.ageMs, "game start continues the same clock");
+    const rematch = broadcasts.filter(b => b.ev === "room_update").map(b => b.payload).filter(p => p.code === first.code).pop();
+    assert.strictEqual(rematch.roundRunning, true, "rematch is running again");
+    assert.ok(rematch.roundElapsedMs < 2000, "rematch resets back to (near) 00:00, not continuing the previous round's time");
+
     host.fire("leave_room");
-    // a brand-new room starts a brand-new clock
+  });
+
+  await t("a brand-new room starts its round clock at 0 too (independent per room)", async () => {
+    const host = fakeSocket("sock-timer-2");
+    host.fire("profile_hello", { pid: "testpid_timer_02", name: "Timer2", avatar: "🧙" });
     await sleep(1600);
-    host.fire("create_room", { name: "Timer", avatar: "🧙", pid: "testpid_timer_01" });
+    host.fire("create_room", { name: "Timer2", avatar: "🧙", pid: "testpid_timer_02" });
     const fresh = host.last("room_update");
-    assert.ok(fresh.code !== first.code && fresh.ageMs < 2000, "new room, new near-zero clock");
+    assert.strictEqual(fresh.roundElapsedMs, 0, "new room, round clock at 00:00");
+    assert.strictEqual(fresh.roundRunning, false);
     host.fire("leave_room");
   });
 

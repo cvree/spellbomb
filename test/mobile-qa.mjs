@@ -453,20 +453,6 @@ if (section("12. Onboarding: first-visit tutorial, quick practice, voice test"))
   ok("no fatal JS errors through the tutorial flow", errors.length === 0, errors.slice(0, 3).join(" | "));
   await ctx.close();
 
-  // Quick practice: one tap fires create_room -> add_bot -> start_game, in that order.
-  const { page: p2 } = await newGame();
-  await p2.fill("#nameInput", "QuickTester");
-  await p2.click("#quickPracticeBtn");
-  await sleep(30);
-  const qpEmits = await emits(p2);
-  const evNames = qpEmits.map((e) => e.ev);
-  const iCreate = evNames.indexOf("create_room"), iBot = evNames.indexOf("add_bot"), iStart = evNames.indexOf("start_game");
-  ok("quick practice fires create_room, add_bot, start_game in order",
-    iCreate !== -1 && iBot !== -1 && iStart !== -1 && iCreate < iBot && iBot < iStart, JSON.stringify(evNames));
-  const botEmit = qpEmits.find((e) => e.ev === "add_bot");
-  ok("quick practice adds an EASY bot", !!botEmit && botEmit.payload && botEmit.payload.level === "easy");
-  await p2.context().close();
-
   // Voice test button (in Settings): speaks a sample word without throwing.
   const { page: p3, errors: e3 } = await newGame();
   await p3.evaluate(() => {

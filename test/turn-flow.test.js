@@ -74,6 +74,7 @@ function makeGameDom() {
   w.eval(`
     const $ = id => document.getElementById(id);
     const FRAME_KEYS=["gold","neon","fire","ice","rainbow"];
+    const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
     let ME=null, ROOM=null;
     let currentHolderId=null, lastHolderId=null;
     window.FXE=null; // no GSAP flying-bomb in this harness — guarded in the real code
@@ -84,6 +85,8 @@ function makeGameDom() {
     function updatePassArrow(){}
     ${extractFunction(GAME_JS, "escapeHtml")}
     ${extractFunction(GAME_JS, "frameClass")}
+    ${extractFunction(GAME_JS, "bgClass")}
+    ${extractFunction(GAME_JS, "applyCardBackground")}
     ${extractFunction(GAME_JS, "pulseClass")}
     ${extractFunction(GAME_JS, "showArenaLabel")}
     ${extractFunction(GAME_JS, "buildPlayerCard")}

@@ -30,7 +30,7 @@ async function dismissGates(page) {
 }
 async function gotoShop(page, base) {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => window.PROFILE || window.socket, null, { timeout: 8000 }).catch(() => {});
+  await page.waitForFunction(() => typeof PROFILE !== "undefined" && (PROFILE || typeof socket !== "undefined"), null, { timeout: 8000 }).catch(() => {});
   await sleep(600);
   await dismissGates(page);
   await page.click('[data-nav="shop"]').catch(() => {});
@@ -52,9 +52,13 @@ async function goRich(page) {
   // Directly grant gold server-side via the ALLOW_TEST_CHEATS "rich" name
   // (see server.js), bypassing the (hidden, off-screen-once-in-shop)
   // #nameInput entirely so this works no matter which screen is active.
+  // `socket` and `PROFILE` are top-level `let`/`const` in game.js — visible
+  // as globals to page.evaluate's injected function (same realm, shared
+  // global lexical scope) but NOT as window.socket/window.PROFILE, since
+  // classic-script top-level let/const never become window properties.
   await page.evaluate(() => new Promise(res => {
-    window.socket.once("profile_data", () => res());
-    window.socket.emit("profile_hello", { name: "rich", avatar: "🧙" });
+    socket.once("profile_data", () => res());
+    socket.emit("profile_hello", { name: "rich", avatar: "🧙" });
     setTimeout(res, 1500); // don't hang forever if the event name differs
   }));
   await sleep(400);
@@ -68,7 +72,7 @@ async function shootOpening(label, base) {
     await goRich(page);
     await page.click('#shopTabs [data-tab="chests"]', { timeout: 5000 });
     await sleep(400);
-    const coins = await page.evaluate(() => window.PROFILE ? window.PROFILE.coins : -1);
+    const coins = await page.evaluate(() => (typeof PROFILE !== "undefined" && PROFILE) ? PROFILE.coins : -1);
     console.log(`${label}: coins after rich cheat = ${coins}`);
     const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
     if (buy) { await buy.click({ timeout: 5000 }); await sleep(500); }

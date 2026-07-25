@@ -49,57 +49,45 @@ async function shootShop(label, base, viewport) {
 }
 
 async function goRich(page) {
-  await page.fill("#nameInput", "rich").catch(() => {});
-  await page.evaluate(() => { try { window.socket.emit("profile_hello", { name: "rich", avatar: "🧙" }); } catch {} });
-  await sleep(500);
+  // Directly grant gold server-side via the ALLOW_TEST_CHEATS "rich" name
+  // (see server.js), bypassing the (hidden, off-screen-once-in-shop)
+  // #nameInput entirely so this works no matter which screen is active.
+  await page.evaluate(() => new Promise(res => {
+    window.socket.once("profile_data", () => res());
+    window.socket.emit("profile_hello", { name: "rich", avatar: "🧙" });
+    setTimeout(res, 1500); // don't hang forever if the event name differs
+  }));
+  await sleep(400);
 }
 
-async function shootAfterOpening() {
+async function shootOpening(label, base) {
   const { ctx, page } = await freshPage({ viewport: { width: 1280, height: 900 } });
-  await gotoShop(page, AFTER);
-  await goRich(page);
-  await page.click('#shopTabs [data-tab="chests"]');
-  await sleep(400);
-  // buy + open a golden chest for a lively screenshot
-  const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
-  if (buy) { await buy.click(); await sleep(400); }
-  page.once("dialog", d => d.accept().catch(() => {}));
-  await sleep(300);
-  await page.click('#shopTabs [data-tab="chests"]');
-  await sleep(300);
-  const openBtn = await page.$('.chest-card[data-chest="golden"] [data-open]');
-  if (openBtn) {
-    await openBtn.click();
-    await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 }).catch(() => {});
+  page.on("dialog", d => d.accept().catch(() => {}));
+  try {
+    await gotoShop(page, base);
+    await goRich(page);
+    await page.click('#shopTabs [data-tab="chests"]', { timeout: 5000 });
+    await sleep(400);
+    const coins = await page.evaluate(() => window.PROFILE ? window.PROFILE.coins : -1);
+    console.log(`${label}: coins after rich cheat = ${coins}`);
+    const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
+    if (buy) { await buy.click({ timeout: 5000 }); await sleep(500); }
+    await page.click('#shopTabs [data-tab="chests"]', { timeout: 5000 });
+    await sleep(300);
+    const openBtn = await page.$('.chest-card[data-chest="golden"] [data-open]');
+    if (!openBtn) { console.log(`${label}: no openable golden chest found — skipping cinematic shots`); await ctx.close(); return; }
+    await openBtn.click({ timeout: 5000 });
+    await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
     await sleep(500);
-    await page.screenshot({ path: `${OUT}/after-chest-charging.png` });
-    for (let i = 0; i < 6; i++) { await page.dispatchEvent("#chestArt", "pointerdown").catch(() => {}); await sleep(120); }
-    await page.waitForSelector(".rw-card", { timeout: 8000 }).catch(() => {});
+    await page.screenshot({ path: `${OUT}/${label}-chest-charging.png` });
+    const skip = await page.$("#chestSkip"); // only exists pre-redesign
+    if (skip) { await skip.click(); }
+    else { for (let i = 0; i < 8; i++) { await page.dispatchEvent("#chestArt", "pointerdown").catch(() => {}); await sleep(150); } }
+    await page.waitForSelector(".rw-card", { timeout: 8000 });
     await sleep(1200);
-    await page.screenshot({ path: `${OUT}/after-chest-reveal.png` });
-  }
-  await ctx.close();
-}
-
-async function shootBeforeOpening() {
-  const { ctx, page } = await freshPage({ viewport: { width: 1280, height: 900 } });
-  await gotoShop(page, BEFORE);
-  await goRich(page);
-  await page.click('#shopTabs [data-tab="chests"]');
-  await sleep(400);
-  const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
-  if (buy) { page.once("dialog", d => d.accept().catch(() => {})); await buy.click(); await sleep(400); }
-  await page.click('#shopTabs [data-tab="chests"]');
-  await sleep(300);
-  const openBtn = await page.$('.chest-card[data-chest="golden"] [data-open]');
-  if (openBtn) {
-    await openBtn.click();
-    await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 }).catch(() => {});
-    await sleep(500);
-    await page.screenshot({ path: `${OUT}/before-chest-charging.png` });
-    await page.click("#chestSkip").catch(() => {});
-    await sleep(600);
-    await page.screenshot({ path: `${OUT}/before-chest-reveal.png` });
+    await page.screenshot({ path: `${OUT}/${label}-chest-reveal.png` });
+  } catch (e) {
+    console.log(`${label}: opening-cinematic screenshots skipped (${e.message.split("\n")[0]})`);
   }
   await ctx.close();
 }
@@ -114,8 +102,8 @@ await shootShop("before-tablet", BEFORE, tablet);
 await shootShop("after-tablet", AFTER, tablet);
 await shootShop("before-phone", BEFORE, phone);
 await shootShop("after-phone", AFTER, phone);
-await shootBeforeOpening();
-await shootAfterOpening();
+await shootOpening("before", BEFORE);
+await shootOpening("after", AFTER);
 
 await browser.close();
 console.log("Screenshots written to " + OUT);

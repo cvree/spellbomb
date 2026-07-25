@@ -27,40 +27,44 @@ function makeShopCard(dom, opts = {}) {
   const doc = dom.window.document;
   const owned = opts.owned || opts.equipped; // equipped implies owned, exactly like the real renderShop()
   doc.body.innerHTML = `
-    <div class="shop-item ${opts.equipped ? "equipped" : ""}" id="card">
+    <div class="shop-item ${opts.equipped ? "equipped" : ""}" id="card" data-rarity="rare" tabindex="0">
       <div class="si-preview"><span class="em-icon">🎉</span></div>
       <div class="si-name">Confetti</div>
+      <b class="si-rarity">Rare</b>
+      <span class="si-source">${owned ? "In your collection" : "🥇 or 🪙 12,000"}</span>
       ${owned
-        ? `<span class="si-action equipped-tag">✔ ${opts.equipped ? "Equipped" : "Owned"}</span>`
-        : '<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 150</span><span class="si-buy-label">🛍️ BUY · 🪙 150</span></button>'}
+        ? (opts.equipped
+            ? '<span class="si-action equipped-tag">✔ Equipped</span>'
+            : '<button class="btn ghosty si-action" data-equip="1">Equip</button>')
+        : '<button class="btn si-action si-buy" data-buy="1"><span class="si-buy-label">🛍️ 🪙 12,000</span></button>'}
+      <button class="si-info" data-detail="1">i</button>
     </div>`;
-  return { card: doc.getElementById("card"), buy: doc.querySelector("[data-buy]"), eqb: doc.querySelector("[data-equip]") };
+  return { card: doc.getElementById("card"), buy: doc.querySelector("[data-buy]"),
+    eqb: doc.querySelector("[data-equip]"), info: doc.querySelector("[data-detail]") };
 }
 function click(win, el) { el.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true })); }
 
-// The exact wiring from public/js/game.js's renderShop(), extracted so this
+// The exact wiring from public/js/game.js's wireItemCards(), extracted so this
 // test exercises the real interaction pattern without booting the whole app.
-// V5.5 click model:
-//  - direct click on Buy/Equip acts immediately (first tap)
-//  - click elsewhere on an un-armed card arms it
-//  - click ANYWHERE on an armed card confirms (buy unowned / equip owned)
-function wireCardTheWayGameJsDoes(win, card, buy, eqb, { onBuy, onEquip, owned = false, isEmote = false, coinsEnough = true } = {}) {
-  const deselectAll = () => {};
+//
+// V7 click model — a card is a PREVIEW, never a purchase:
+//   - a click on the card (anywhere that is not an action button) opens the
+//     item detail panel, and NEVER spends gold
+//   - a click on Buy / Equip acts immediately, on the first click
+//   - there is no "armed" state at all, which is precisely what makes
+//     drag-to-scroll safe: a drag that happens to release over a card can no
+//     longer confirm anything, because there is nothing left to confirm
+function wireCardTheWayGameJsDoes(win, card, buy, eqb, { onBuy, onEquip, onDetail, coinsEnough = true } = {}) {
   const doBuy = () => { if (coinsEnough) onBuy && onBuy(); };
   const doEquip = () => { onEquip && onEquip(); };
-  card.addEventListener("click", e => {
-    if (card.classList.contains("equipped")) return;
-    if (e.target.closest("[data-buy],[data-equip]")) return; // let the button's own click run
-    if (!card.classList.contains("selected")) { deselectAll(); card.classList.add("selected"); return; }
-    // already armed → this click confirms
-    if (owned) { if (isEmote) return; doEquip(); return; }
-    doBuy();
-  }, true);
-  if (buy) buy.addEventListener("click", doBuy);
-  if (eqb) eqb.addEventListener("click", doEquip);
+  if (buy) buy.addEventListener("click", e => { e.stopPropagation(); doBuy(); });
+  if (eqb) eqb.addEventListener("click", e => { e.stopPropagation(); doEquip(); });
+  card.querySelectorAll("[data-detail]").forEach(b =>
+    b.addEventListener("click", e => { e.stopPropagation(); onDetail && onDetail(); }));
+  card.addEventListener("click", () => { onDetail && onDetail(); });
 }
 
-console.log("\n— client UI: shop BUY button (regression for the real reported bug) —");
+console.log("\n— client UI: shop card interaction (V7: preview-first, no accidental purchases) —");
 
 t("a single, direct click on BUY purchases immediately — no second click required", () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -71,46 +75,85 @@ t("a single, direct click on BUY purchases immediately — no second click requi
   assert.strictEqual(boughtCount, 1, "exactly one purchase fired on the first direct click");
 });
 
-t("clicking elsewhere on the card (not the button) only arms it — never purchases", () => {
+t("a click on the button's inner label span still counts as a button click", () => {
+  // Buttons contain nested spans — a real tap often lands on the text, not the
+  // <button> element's own bounding edge.
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
   const { card, buy } = makeShopCard(dom);
   let boughtCount = 0;
   wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++ });
+  click(dom.window, buy.querySelector(".si-buy-label"));
+  assert.strictEqual(boughtCount, 1, "a tap on the label inside BUY still purchases");
+});
+
+t("clicking the card body PREVIEWS — it can never spend gold, however many times you click", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card, buy } = makeShopCard(dom);
+  let boughtCount = 0, detailCount = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++, onDetail: () => detailCount++ });
   const preview = card.querySelector(".si-preview");
   click(dom.window, preview);
-  assert.strictEqual(boughtCount, 0, "no purchase from an incidental tap elsewhere on the card");
-  assert.ok(card.classList.contains("selected"), "the card still gets its visual highlight");
+  click(dom.window, preview);
+  click(dom.window, preview);
+  assert.strictEqual(boughtCount, 0, "three taps on the card body, zero purchases");
+  assert.strictEqual(detailCount, 3, "each one opened the preview instead");
 });
 
-t("V5.5: a SECOND click anywhere on the armed card (open space, not the button) confirms the purchase", () => {
-  // This was the second reported bug: after arming, tapping the card's open
-  // space did nothing — the confirm only registered on a pixel-perfect
-  // button hit. Now any tap on an armed card confirms.
+t("a drag that releases over a card cannot buy anything — there is no armed state to confirm", () => {
+  // This is the anti-regression for "no accidental purchases while dragging":
+  // the old model armed a card on the first click and bought on the second, so
+  // a drag-release plus a real tap could purchase. There is no such path now.
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
   const { card, buy } = makeShopCard(dom);
   let boughtCount = 0;
   wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++ });
-  const preview = card.querySelector(".si-preview");
-  click(dom.window, preview); // 1st: arms
-  assert.strictEqual(boughtCount, 0);
-  click(dom.window, preview); // 2nd: open space on the armed card → confirm
-  assert.strictEqual(boughtCount, 1, "armed card + tap anywhere = purchase");
+  for (let i = 0; i < 5; i++) click(dom.window, card);
+  assert.strictEqual(boughtCount, 0, "no amount of card-body clicking ever buys");
+  assert.ok(!card.classList.contains("selected"), "no armed/selected state exists at all");
 });
 
-t("V5.5: second click on an armed OWNED non-emote equips; on an owned emote it does not emit anything", () => {
+t("the buy button's click does not ALSO trigger the card preview (stopPropagation)", () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
-  const { card } = makeShopCard(dom, { owned: true });
-  let equips = 0, buys = 0;
-  wireCardTheWayGameJsDoes(dom.window, card, null, null, { owned: true, onEquip: () => equips++, onBuy: () => buys++ });
-  click(dom.window, card); // arm
-  click(dom.window, card); // confirm → equip
-  assert.strictEqual(equips, 1, "owned non-emote equips on the confirming tap");
-  const dom2 = new JSDOM("<!doctype html><html><body></body></html>");
-  const { card: card2 } = makeShopCard(dom2, { owned: true });
-  let equips2 = 0, buys2 = 0;
-  wireCardTheWayGameJsDoes(dom2.window, card2, null, null, { owned: true, isEmote: true, onEquip: () => equips2++, onBuy: () => buys2++ });
-  click(dom2.window, card2); click(dom2.window, card2);
-  assert.strictEqual(equips2 + buys2, 0, "owned emotes never emit equip or buy — nothing to equip");
+  const { card, buy } = makeShopCard(dom);
+  let boughtCount = 0, detailCount = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++, onDetail: () => detailCount++ });
+  click(dom.window, buy);
+  assert.strictEqual(boughtCount, 1);
+  assert.strictEqual(detailCount, 0, "buying does not also pop the detail panel");
+});
+
+t("an owned item's Equip button equips on the first click", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card, buy, eqb } = makeShopCard(dom, { owned: true });
+  assert.strictEqual(buy, null, "owned items render no buy control at all");
+  let equips = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, null, eqb, { onEquip: () => equips++ });
+  click(dom.window, eqb);
+  assert.strictEqual(equips, 1, "one click, one equip");
+});
+
+t("insufficient gold: the button click still fires, purchase is refused, nothing throws", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card, buy } = makeShopCard(dom);
+  let boughtCount = 0;
+  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++, coinsEnough: false });
+  click(dom.window, buy);
+  assert.strictEqual(boughtCount, 0, "refused, not purchased");
+});
+
+t("an already-equipped item renders neither a buy nor an equip control", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { buy, eqb } = makeShopCard(dom, { equipped: true });
+  assert.strictEqual(buy, null, "equipped items render an 'Equipped' tag, not a buy control");
+  assert.strictEqual(eqb, null, "…and nothing to re-equip either");
+});
+
+t("every card states its rarity and its acquisition source in TEXT, not colour alone", () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>");
+  const { card } = makeShopCard(dom);
+  assert.ok(card.querySelector(".si-rarity").textContent.trim().length > 2, "rarity spelled out");
+  assert.ok(card.querySelector(".si-source").textContent.trim().length > 2, "source spelled out");
+  assert.ok(card.dataset.rarity, "rarity is also a data attribute for styling");
 });
 
 t("V5.5: locked emote styling is a dimmed real icon, never a blacked-out silhouette", () => {
@@ -121,46 +164,6 @@ t("V5.5: locked emote styling is a dimmed real icon, never a blacked-out silhoue
   assert.ok(lockedRule, "locked emote rule exists");
   assert.ok(!/brightness\(\s*0\s*\)/.test(lockedRule), "no brightness(0) blackout");
   assert.ok(/grayscale/.test(lockedRule), "dimmed via grayscale so the emoji stays recognizable");
-});
-
-t("a click that lands on the button's inner label span still counts as a button click", () => {
-  // Buttons contain nested spans (price / buy-label) — a real tap often
-  // lands on the text, not the <button> element's own bounding edge.
-  const dom = new JSDOM("<!doctype html><html><body></body></html>");
-  const { card, buy } = makeShopCard(dom);
-  let boughtCount = 0;
-  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++ });
-  const label = buy.querySelector(".si-buy-label");
-  click(dom.window, label);
-  assert.strictEqual(boughtCount, 1, "a tap on the label inside BUY still purchases");
-});
-
-t("insufficient coins: the button click still fires, purchase is refused, nothing throws", () => {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>");
-  const { card, buy } = makeShopCard(dom);
-  let boughtCount = 0;
-  wireCardTheWayGameJsDoes(dom.window, card, buy, null, { onBuy: () => boughtCount++, coinsEnough: false });
-  click(dom.window, buy);
-  assert.strictEqual(boughtCount, 0, "refused, not purchased");
-});
-
-t("an owned item shows no BUY button at all (nothing to mis-click)", () => {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>");
-  const { buy } = makeShopCard(dom, { owned: true });
-  assert.strictEqual(buy, null, "owned items render an 'Owned' tag, not a buy control");
-});
-
-t("an already-equipped item renders no buy button and never arms, even where a click lands", () => {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>");
-  const { card, buy } = makeShopCard(dom, { equipped: true });
-  assert.strictEqual(buy, null, "equipped items render an 'Equipped' tag, not a buy control");
-  let armed = false;
-  card.addEventListener("click", e => {
-    if (card.classList.contains("equipped")) return;
-    armed = true;
-  }, true);
-  click(dom.window, card);
-  assert.strictEqual(armed, false, "equipped cards don't arm on click");
 });
 
 console.log("\n— client UI: emote equip toggle (V6 progression) —");

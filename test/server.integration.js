@@ -129,6 +129,7 @@ function fakeSocket(id, ip) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const RULES = require("../lib/rules");
+const ECON = require("../lib/economy");
 
 (async () => {
   let passed = 0, failed = 0;
@@ -185,9 +186,13 @@ const RULES = require("../lib/rules");
     assert.strictEqual(res.streak, 1, "6/7 keeps the streak alive → streak 1");
     assert.strictEqual(res.results.length, 7);
     assert.strictEqual(res.results[5].correct, false);
-    // rewards: 8/correct + streak day 1 bonus, no perfect bonus
-    assert.strictEqual(res.coins, res.correct * 8 + res.streakCoins);
-    assert.strictEqual(res.lp, 4, "6/7 = good-run LP");
+    // rewards: gold/correct + streak day 1 bonus, no perfect bonus
+    assert.strictEqual(res.coins, res.correct * ECON.GOLD.dailyPerCorrect + res.streakCoins);
+    assert.strictEqual(res.lp, ECON.LP.dailyGood, "6/7 = good-run LP");
+    // …and the Daily Chest itself: 6 correct clears the 4-of-7 bar.
+    assert.ok(Array.isArray(res.chests) && res.chests.some(c => c.chest === "daily"),
+      "a Daily Chest was awarded immediately on completion: " + JSON.stringify(res.chests));
+    assert.strictEqual(res.profile.chests.daily, 1, "the chest is in the inventory, unopened, with no timer on it");
   });
 
   await t("forged daily_submit / daily_progress events no longer exist", () => {
@@ -290,24 +295,26 @@ const RULES = require("../lib/rules");
     await sleep(200);
     host.fire("create_room", { name: "rich", avatar: "🧙", pid: "testpid_rich_001" });
     const prof = host.last("profile_data").profile;
-    // The dev shortcut mints 10,000 coins — it must never fire in production.
-    assert.notStrictEqual(prof.coins, 10000, "the 10k dev top-up did not fire");
+    // The dev shortcut mints 400,000 gold + chests — it must never fire in production.
+    assert.notStrictEqual(prof.coins, 400000, "the dev top-up did not fire");
+    assert.strictEqual(prof.chests.ultra, 0, "the dev chest grant did not fire either");
   });
 
-  await t("the 'rich' name easter egg grants exactly 1000 coins, once (not farmable)", async () => {
+  await t("the 'rich' name easter egg grants exactly the configured gold, once (not farmable)", async () => {
+    const EGG = RULES.NAME_EASTER_EGGS.rich.coins;
     const s = fakeSocket("sock-rich-egg");
     s.fire("profile_hello", { pid: "testpid_rich_egg", name: "rich", avatar: "🧙" });
     await sleep(200);
     const prof = s.last("profile_data").profile;
-    assert.strictEqual(prof.coins, 1000, "first 'rich' hello grants 1000 coins");
+    assert.strictEqual(prof.coins, EGG, "first 'rich' hello grants the configured gold");
     const egg = s.last("easter_egg");
-    assert.ok(egg && Array.isArray(egg.unlocked) && egg.unlocked.some(x => /1000/.test(x)), "an easter_egg event announced the coins");
+    assert.ok(egg && Array.isArray(egg.unlocked) && egg.unlocked.length, "an easter_egg event announced the gold");
     // Re-sending profile_hello (reconnect, name re-save) must NOT grant again.
     await sleep(600); // clear the profile_hello throttle
     s.fire("profile_hello", { pid: "testpid_rich_egg", name: "rich", avatar: "🧙" });
     await sleep(50);
     const prof2 = s.last("profile_data").profile;
-    assert.strictEqual(prof2.coins, 1000, "a second 'rich' hello does NOT grant again — the coin drop is one-time");
+    assert.strictEqual(prof2.coins, EGG, "a second 'rich' hello does NOT grant again — the gold drop is one-time");
   });
 
   await t("'cvree' and 'kurbo' names unlock secret profile backgrounds (idempotent)", async () => {
@@ -352,7 +359,11 @@ const RULES = require("../lib/rules");
       backup: { coins: 9_999_999, lp: 9_999_999, wins: 9_999_999, daily: { streak: 99999 } }
     });
     const prof = s.last("profile_data").profile;
-    assert.strictEqual(prof.coins, 5000);
+    // No econV on the backup → it is treated as PRE-chest-economy gold: capped
+    // by the legacy cap first, then converted by the same one-time factor a
+    // real legacy profile gets. A stale forged backup is worth no more than a
+    // stale honest one.
+    assert.strictEqual(prof.coins, RULES.RESTORE_CAPS.legacyCoins * ECON.GOLD_MIGRATION_MULTIPLIER);
     assert.strictEqual(prof.lp, 2000);
     assert.strictEqual(prof.wins, 500);
     assert.strictEqual(prof.daily.streak, 365);
@@ -697,10 +708,17 @@ const RULES = require("../lib/rules");
     assert.ok(Array.isArray(migrated.owned.emotes), "legacy owned.emotes array now exists (empty, no purchases to honor)");
     assert.ok(migrated.botWins && typeof migrated.botWins === "object", "botWins stat bucket added");
     assert.deepStrictEqual(migrated.equipped.emotes, ["em_wave", "em_thumbs", "em_heart"], "starter loadout defaulted in");
-    // pre-existing data is byte-identical — migration only ADDS fields
-    assert.strictEqual(migrated.wins, 7); assert.strictEqual(migrated.coins, 233);
+    // pre-existing data is preserved — migration only ADDS fields, with the
+    // single deliberate exception of the one-time gold rescale (prices moved
+    // from a 60–250 range to 2,500–100,000, so purchasing power is carried
+    // across rather than silently deleted).
+    assert.strictEqual(migrated.wins, 7);
+    assert.strictEqual(migrated.coins, 233 * ECON.GOLD_MIGRATION_MULTIPLIER, "legacy gold rescaled exactly once");
+    assert.strictEqual(migrated.econV, ECON.ECON_VERSION, "profile stamped so the rescale can never repeat");
     assert.strictEqual(migrated.lp, 40); assert.strictEqual(migrated.totalCorrect, 88);
-    assert.deepStrictEqual(migrated.owned.avatars, ["av_bee"]);
+    assert.deepStrictEqual(migrated.owned.avatars, ["av_bee"], "owned cosmetics untouched");
+    assert.strictEqual(migrated.equipped.avatar, "av_bee", "equipped cosmetic untouched");
+    assert.strictEqual(migrated.chests.golden, 1, "returning player got the one-time welcome Golden Chest");
     // this profile already has wins:7 and lp:40 — em_confetti (1 win) and em_crown (30 lp) should read as unlocked
     s.fire("create_room", { name: "Legacy", avatar: "🐝", pid });
     const prof = s.last("profile_data").profile;
@@ -711,7 +729,7 @@ const RULES = require("../lib/rules");
   await t("emotes cannot be bought — shop_buy refuses with a clean, specific message", async () => {
     const s = fakeSocket("sock-em-nobuy");
     s.fire("profile_hello", { pid: "testpid_em_nobuy1", name: "NoBuy", avatar: "🐸",
-      backup: { coins: 50000, owned: {}, equipped: {} } }); // even with a lot of coins (capped to 5000 on restore)
+      backup: { coins: 50000, owned: {}, equipped: {} } }); // even with a lot of gold (capped on restore)
     await sleep(1600);
     s.fire("create_room", { name: "NoBuy", avatar: "🐸", pid: "testpid_em_nobuy1" });
     s.fire("shop_buy", { itemId: "em_confetti" });
@@ -719,7 +737,9 @@ const RULES = require("../lib/rules");
     assert.strictEqual(res.ok, false, "purchase refused regardless of balance");
     assert.ok(/can't be bought/i.test(res.error), "clean message: " + res.error);
     assert.ok(/win 1 game/i.test(res.error), "message names the actual unlock condition: " + res.error);
-    assert.strictEqual(profileCoins("testpid_em_nobuy1"), 5000, "coins untouched (still at the capped restore value) — no accidental deduction");
+    assert.strictEqual(profileCoins("testpid_em_nobuy1"),
+      RULES.RESTORE_CAPS.legacyCoins * ECON.GOLD_MIGRATION_MULTIPLIER,
+      "gold untouched (still at the capped restore value) — no accidental deduction");
     assert.ok(!ownsEmote("testpid_em_nobuy1", "em_confetti"), "not granted");
   });
 
@@ -938,6 +958,401 @@ const RULES = require("../lib/rules");
     const fresh = fakeSocket("sock-flood-fresh", "203.0.113.10");
     assert.notStrictEqual(fresh.connected, false, "a socket from a DIFFERENT IP is unaffected by another IP's cap");
     sockets.forEach(s => s.fire("leave_room"));
+  });
+
+  /* ================= CHEST ECONOMY =================
+     Everything below drives the REAL socket handlers and the REAL
+     grantGameRewards(), so what is proven here is what ships. */
+  console.log("\n— chest rewards: placement, bots, and the Chad Bot —");
+
+  /* Build a finished, LEGITIMATELY PLAYED match without waiting a real minute:
+     seats, a match id, enough resolved turns, and a start time far enough in
+     the past to clear the minimum-duration gate. */
+  function stagedMatch({ humans = [], bots = [], winnerIdx = 0, playedMs = 90000, turns = 20 } = {}) {
+    const code = "TST" + Math.random().toString(36).slice(2, 5).toUpperCase();
+    const players = [
+      ...humans.map((h, i) => ({ id: "p" + i, name: h.name, profileId: h.pid, bot: false,
+        alive: true, correct: 5, best: 3, outRound: 3, turnsTaken: 6 })),
+      ...bots.map((lvl, i) => ({ id: "b" + i, name: "Bot" + i, profileId: null, bot: true, botLevel: lvl,
+        alive: true, correct: 4, best: 2, outRound: 3, turnsTaken: 6 }))
+    ];
+    const room = {
+      code, players, matchId: "m_test_" + Math.random().toString(36).slice(2, 10),
+      turnsResolved: turns, round: 3, eliminationOrder: [],
+      roundStartedAt: Date.now() - playedMs, settings: { hearts: 3 }
+    };
+    // Everyone except the winner is eliminated, in reverse podium order.
+    const order = players.map((p, i) => i).filter(i => i !== winnerIdx).reverse();
+    for (const i of order) { players[i].alive = false; room.eliminationOrder.push(players[i].id); }
+    room.eliminationOrder.reverse(); // eliminationOrder is oldest-first
+    return room;
+  }
+  function seedPlayer(pid, name) {
+    const s = fakeSocket("sock-" + pid);
+    s.fire("profile_hello", { pid, name, avatar: "🧙" });
+    return s;
+  }
+
+  await t("3+ humans: 1st gets a Golden Chest, 2nd Silver, 3rd Bronze", async () => {
+    const pids = ["testpid_chest_a", "testpid_chest_b", "testpid_chest_c"];
+    pids.forEach((p, i) => seedPlayer(p, "Pod" + i));
+    await sleep(200);
+    // winner = index 0; eliminationOrder reversed gives 2nd = index 1, 3rd = index 2
+    const room = stagedMatch({ humans: pids.map((pid, i) => ({ pid, name: "Pod" + i })), winnerIdx: 0 });
+    room.eliminationOrder = [room.players[2].id, room.players[1].id]; // 3rd out first, then 2nd
+    grantGameRewardsForTest(room);
+    await sleep(100);
+    assert.strictEqual(profiles().get(pids[0]).chests.golden, 1, "1st place → Golden Chest");
+    assert.strictEqual(profiles().get(pids[1]).chests.silver, 1, "2nd place → Silver Chest");
+    assert.strictEqual(profiles().get(pids[2]).chests.bronze, 1, "3rd place → Bronze Chest");
+  });
+
+  await t("a 2-player lobby pays Silver/Bronze, never a Golden Chest (anti-collusion)", async () => {
+    const pids = ["testpid_duo_a", "testpid_duo_b"];
+    pids.forEach((p, i) => seedPlayer(p, "Duo" + i));
+    await sleep(200);
+    const room = stagedMatch({ humans: pids.map((pid, i) => ({ pid, name: "Duo" + i })), winnerIdx: 0 });
+    grantGameRewardsForTest(room);
+    await sleep(100);
+    assert.strictEqual(profiles().get(pids[0]).chests.golden, 0, "heads-up winner gets NO Golden Chest");
+    assert.strictEqual(profiles().get(pids[0]).chests.silver, 1, "heads-up winner gets a Silver Chest");
+    assert.strictEqual(profiles().get(pids[1]).chests.bronze, 1, "runner-up gets a Bronze Chest");
+  });
+
+  await t("beating normal bots pays a Bronze Chest; beating the Chad Bot pays an Ultra Chest", async () => {
+    seedPlayer("testpid_bot_norm", "BotNorm");
+    seedPlayer("testpid_bot_chad", "BotChad");
+    await sleep(200);
+    const easy = stagedMatch({ humans: [{ pid: "testpid_bot_norm", name: "BotNorm" }], bots: ["easy", "medium"], winnerIdx: 0 });
+    grantGameRewardsForTest(easy);
+    const chad = stagedMatch({ humans: [{ pid: "testpid_bot_chad", name: "BotChad" }], bots: ["hard"], winnerIdx: 0 });
+    grantGameRewardsForTest(chad);
+    await sleep(100);
+    const norm = profiles().get("testpid_bot_norm"), ch = profiles().get("testpid_bot_chad");
+    assert.strictEqual(norm.chests.bronze, 1, "normal bot win → Bronze Chest");
+    assert.strictEqual(norm.chests.ultra, 0, "normal bot win → definitely not Ultra");
+    assert.strictEqual(ch.chests.ultra, 1, "Chad Bot win → Ultra Chest");
+  });
+
+  await t("LOSING to bots pays no chest at all (gold still flows)", async () => {
+    seedPlayer("testpid_bot_lose", "BotLose");
+    await sleep(200);
+    const room = stagedMatch({ humans: [{ pid: "testpid_bot_lose", name: "BotLose" }], bots: ["hard"], winnerIdx: 1 });
+    const before = profileCoins("testpid_bot_lose");
+    grantGameRewardsForTest(room);
+    await sleep(100);
+    const p = profiles().get("testpid_bot_lose");
+    assert.strictEqual(Object.values(p.chests).reduce((a, b) => a + b, 0), 0, "no chest for losing to a bot");
+    assert.ok(p.coins > before, "gold still awarded — losing is not punished");
+  });
+
+  console.log("\n— anti-farming: a chest requires a match that was actually played —");
+
+  await t("an instantly abandoned match awards no chest", async () => {
+    seedPlayer("testpid_short", "Shorty");
+    await sleep(200);
+    const room = stagedMatch({ humans: [{ pid: "testpid_short", name: "Shorty" }], bots: ["easy"], winnerIdx: 0, playedMs: 4000 });
+    grantGameRewardsForTest(room);
+    await sleep(50);
+    const p = profiles().get("testpid_short");
+    assert.strictEqual(Object.values(p.chests).reduce((a, b) => a + b, 0), 0, "a 4-second match mints nothing");
+  });
+
+  await t("a long match with almost no turns awards no chest either", async () => {
+    seedPlayer("testpid_idle", "Idler");
+    await sleep(200);
+    const room = stagedMatch({ humans: [{ pid: "testpid_idle", name: "Idler" }], bots: ["easy"], winnerIdx: 0, turns: 1 });
+    grantGameRewardsForTest(room);
+    await sleep(50);
+    assert.strictEqual(Object.values(profiles().get("testpid_idle").chests).reduce((a, b) => a + b, 0), 0);
+  });
+
+  await t("a player who never took a turn gets no chest even if the match was long", async () => {
+    seedPlayer("testpid_afk", "Afk");
+    await sleep(200);
+    const room = stagedMatch({ humans: [{ pid: "testpid_afk", name: "Afk" }], bots: ["easy"], winnerIdx: 0 });
+    room.players[0].turnsTaken = 0;
+    grantGameRewardsForTest(room);
+    await sleep(50);
+    assert.strictEqual(Object.values(profiles().get("testpid_afk").chests).reduce((a, b) => a + b, 0), 0);
+  });
+
+  await t("REPLAYING a finished match pays nothing twice — rewards are idempotent", async () => {
+    seedPlayer("testpid_replay", "Replayer");
+    await sleep(200);
+    const room = stagedMatch({ humans: [{ pid: "testpid_replay", name: "Replayer" }], bots: ["hard"], winnerIdx: 0 });
+    grantGameRewardsForTest(room);
+    await sleep(50);
+    const after1 = profiles().get("testpid_replay");
+    const gold1 = after1.coins, chests1 = { ...after1.chests }, games1 = after1.gamesPlayed;
+    // Same room object, replayed three more times (reconnect storm / duplicated game_over).
+    grantGameRewardsForTest(room);
+    grantGameRewardsForTest(room);
+    grantGameRewardsForTest(room);
+    await sleep(50);
+    const after2 = profiles().get("testpid_replay");
+    assert.strictEqual(after2.coins, gold1, "gold not paid twice");
+    assert.deepStrictEqual(after2.chests, chests1, "chests not granted twice");
+    assert.strictEqual(after2.gamesPlayed, games1, "the match is not counted twice either");
+  });
+
+  await t("the daily bot-chest budget downgrades the chest but never the gold", async () => {
+    const pid = "testpid_farm";
+    seedPlayer(pid, "Farmer");
+    await sleep(200);
+    let lastGold = 0;
+    for (let i = 0; i < ECON.ANTI_FARM.botChestsPerDay + 3; i++) {
+      const room = stagedMatch({ humans: [{ pid, name: "Farmer" }], bots: ["easy"], winnerIdx: 0 });
+      const before = profileCoins(pid);
+      grantGameRewardsForTest(room);
+      lastGold = profileCoins(pid) - before;
+    }
+    await sleep(50);
+    const p = profiles().get(pid);
+    assert.strictEqual(p.chests.bronze, ECON.ANTI_FARM.botChestsPerDay,
+      `bot chests capped at the published ${ECON.ANTI_FARM.botChestsPerDay}/day`);
+    assert.ok(lastGold > 0, "gold keeps flowing past the cap — the guard never punishes playing");
+  });
+
+  await t("Chad Bot Ultra Chests are capped per day and downgrade to Golden, not to nothing", async () => {
+    const pid = "testpid_chadfarm";
+    seedPlayer(pid, "ChadFarm");
+    await sleep(200);
+    for (let i = 0; i < ECON.ANTI_FARM.ultraChestsPerDay + 2; i++) {
+      grantGameRewardsForTest(stagedMatch({ humans: [{ pid, name: "ChadFarm" }], bots: ["hard"], winnerIdx: 0 }));
+    }
+    await sleep(50);
+    const p = profiles().get(pid);
+    assert.strictEqual(p.chests.ultra, ECON.ANTI_FARM.ultraChestsPerDay, "Ultra capped at the published daily budget");
+    assert.strictEqual(p.chests.golden, 2, "the overflow became Golden Chests instead of nothing");
+  });
+
+  console.log("\n— buying chests —");
+
+  await t("buying one chest deducts exactly its price and adds exactly one chest", async () => {
+    const pid = "testpid_buy1";
+    const s = seedPlayer(pid, "Buyer1");
+    await sleep(200);
+    profiles().get(pid).coins = 100000;
+    s.fire("chest_buy", { chestId: "bronze", qty: 1 });
+    await sleep(50);
+    const res = s.last("chest_result");
+    assert.strictEqual(res.ok, true, res.error);
+    assert.strictEqual(res.cost, ECON.CHESTS.bronze.price);
+    assert.strictEqual(profiles().get(pid).coins, 100000 - ECON.CHESTS.bronze.price);
+    assert.strictEqual(profiles().get(pid).chests.bronze, 1);
+  });
+
+  await t("buying several at once charges price × quantity, capped at the published max", async () => {
+    const pid = "testpid_buyN";
+    const s = seedPlayer(pid, "BuyerN");
+    await sleep(200);
+    profiles().get(pid).coins = 500000;
+    s.fire("chest_buy", { chestId: "silver", qty: 4 });
+    await sleep(50);
+    assert.strictEqual(profiles().get(pid).chests.silver, 4);
+    assert.strictEqual(profiles().get(pid).coins, 500000 - ECON.CHESTS.silver.price * 4);
+    await sleep(350);
+    s.fire("chest_buy", { chestId: "silver", qty: 999 });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_result").ok, false, "an over-cap quantity is refused, not silently clamped");
+    assert.strictEqual(profiles().get(pid).chests.silver, 4, "nothing extra was granted");
+  });
+
+  await t("insufficient gold refuses the purchase and changes nothing", async () => {
+    const pid = "testpid_broke";
+    const s = seedPlayer(pid, "Broke");
+    await sleep(200);
+    profiles().get(pid).coins = 10;
+    s.fire("chest_buy", { chestId: "ultra", qty: 1 });
+    await sleep(50);
+    const res = s.last("chest_result");
+    assert.strictEqual(res.ok, false);
+    assert.match(res.error, /Not enough gold/);
+    assert.strictEqual(profiles().get(pid).coins, 10, "balance untouched");
+    assert.strictEqual(profiles().get(pid).chests.ultra, 0, "no chest granted");
+  });
+
+  await t("the Daily Chest cannot be bought at any price", async () => {
+    const pid = "testpid_nobuydaily";
+    const s = seedPlayer(pid, "NoDaily");
+    await sleep(200);
+    profiles().get(pid).coins = 999999;
+    s.fire("chest_buy", { chestId: "daily", qty: 1 });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_result").ok, false);
+    assert.strictEqual(profiles().get(pid).chests.daily, 0);
+    assert.strictEqual(profiles().get(pid).coins, 999999, "gold untouched");
+  });
+
+  console.log("\n— opening chests —");
+
+  await t("opening one chest consumes exactly one and banks the reward before replying", async () => {
+    const pid = "testpid_open1";
+    const s = seedPlayer(pid, "Opener");
+    await sleep(200);
+    const p = profiles().get(pid);
+    p.chests.golden = 3;
+    const goldBefore = p.coins;
+    s.fire("chest_open", { chestId: "golden", count: 1, nonce: "open-nonce-001" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.ok, true, res.error);
+    assert.strictEqual(res.opened, 1);
+    assert.strictEqual(profiles().get(pid).chests.golden, 2, "exactly one chest consumed");
+    assert.ok(res.openings[0].rewards.length > 0, "the chest produced rewards");
+    // The reward is already applied to the profile the client is handed.
+    assert.ok(res.profile.coins > goldBefore, "gold already banked in the returned profile");
+    const cosmetics = res.openings[0].rewards.filter(r => r.kind === "cosmetic");
+    for (const c of cosmetics) {
+      const bucket = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds" }[c.type];
+      assert.ok(profiles().get(pid).owned[bucket].includes(c.id), c.id + " already in the inventory, before any animation");
+    }
+  });
+
+  await t("REPEATING an open request with the same nonce replays it — it never opens a second chest", async () => {
+    const pid = "testpid_openidem";
+    const s = seedPlayer(pid, "Idem");
+    await sleep(200);
+    profiles().get(pid).chests.silver = 5;
+    s.fire("chest_open", { chestId: "silver", count: 1, nonce: "dupe-nonce-77" });
+    await sleep(50);
+    const first = s.last("chest_opened");
+    const left = profiles().get(pid).chests.silver;
+    const gold = profiles().get(pid).coins;
+    // Three retries — a flaky connection, an impatient double-tap, a reconnect.
+    for (let i = 0; i < 3; i++) { s.fire("chest_open", { chestId: "silver", count: 1, nonce: "dupe-nonce-77" }); await sleep(250); }
+    const again = s.last("chest_opened");
+    assert.strictEqual(again.ok, true);
+    assert.strictEqual(again.replay, true, "the server said it was a replay");
+    assert.deepStrictEqual(again.openings, first.openings, "identical rewards, not new ones");
+    assert.strictEqual(profiles().get(pid).chests.silver, left, "no extra chest consumed");
+    assert.strictEqual(profiles().get(pid).coins, gold, "no extra gold minted");
+  });
+
+  await t("multi-open opens the requested batch and never more than you own", async () => {
+    const pid = "testpid_openmany";
+    const s = seedPlayer(pid, "Many");
+    await sleep(200);
+    profiles().get(pid).chests.bronze = 4;
+    s.fire("chest_open", { chestId: "bronze", count: 10, nonce: "batch-nonce-1" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.opened, 4, "clamped to what the player actually owns");
+    assert.strictEqual(res.openings.length, 4);
+    assert.strictEqual(profiles().get(pid).chests.bronze, 0);
+    await sleep(250);
+    s.fire("chest_open", { chestId: "bronze", count: 1, nonce: "batch-nonce-2" });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_opened").ok, false, "opening with an empty inventory is refused");
+  });
+
+  await t("a forged open for a chest you don't own is refused", async () => {
+    const pid = "testpid_forgeopen";
+    const s = seedPlayer(pid, "Forge");
+    await sleep(200);
+    s.fire("chest_open", { chestId: "ultra", count: 5, nonce: "forged-1" });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_opened").ok, false);
+    assert.strictEqual(profiles().get(pid).chests.ultra, 0);
+    await sleep(250);
+    s.fire("chest_open", { chestId: "definitely_not_a_chest", nonce: "forged-2" });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_opened").ok, false, "unknown chest ids are refused");
+  });
+
+  await t("duplicates convert to gold, and a complete collection still pays out", async () => {
+    const pid = "testpid_dupes";
+    const s = seedPlayer(pid, "Dupes");
+    await sleep(200);
+    const p = profiles().get(pid);
+    // Own everything a Golden Chest could give.
+    for (const c of ECON.chestPool("golden")) {
+      const bucket = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds" }[c.type];
+      if (!p.owned[bucket].includes(c.id)) p.owned[bucket].push(c.id);
+    }
+    p.chests.golden = 1;
+    const before = p.coins;
+    s.fire("chest_open", { chestId: "golden", count: 1, nonce: "dupe-open-1" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.ok, true);
+    assert.ok(res.openings[0].collectionComplete, "the server knows the pool is exhausted");
+    assert.ok(profiles().get(pid).coins > before, "a fully-collected player still gets paid");
+    for (const r of res.openings[0].rewards)
+      if (r.kind === "duplicate") assert.ok(r.gold > 0, "every duplicate carries real gold");
+  });
+
+  console.log("\n— chest-exclusive cosmetics have no purchase path —");
+
+  await t("a chest/daily/ultra-exclusive cosmetic can never be bought, at any balance", async () => {
+    const pid = "testpid_exclusive";
+    const s = seedPlayer(pid, "Excl");
+    await sleep(200);
+    profiles().get(pid).coins = 9999999;
+    for (const id of ["bs_plasma", "fr_chad", "bg_dawn", "av_gem"]) {
+      s.fire("shop_buy", { itemId: id });
+      await sleep(320);
+      const res = s.last("shop_result");
+      assert.strictEqual(res.ok, false, id + " must not be purchasable");
+      assert.ok(res.error && res.error.length > 5, id + " refusal explains how to actually get it: " + res.error);
+      const c = ECON.COSMETIC_BY_ID.get(id);
+      const bucket = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds" }[c.type];
+      assert.ok(!profiles().get(pid).owned[bucket].includes(id), id + " was not granted");
+    }
+    assert.strictEqual(profiles().get(pid).coins, 9999999, "not a single gold piece was deducted");
+  });
+
+  await t("the prestige anchors ARE purchasable at their published prices", async () => {
+    const pid = "testpid_prestige";
+    const s = seedPlayer(pid, "Prestige");
+    await sleep(200);
+    profiles().get(pid).coins = 200000;
+    s.fire("shop_buy", { itemId: "bs_disco" });
+    await sleep(320);
+    assert.strictEqual(s.last("shop_result").ok, true, "the Disco Bomb is buyable");
+    assert.strictEqual(profiles().get(pid).coins, 200000 - 100000, "…for exactly 100,000 gold");
+    s.fire("shop_buy", { itemId: "bs_gold" });
+    await sleep(320);
+    assert.strictEqual(profiles().get(pid).coins, 100000 - 50000, "the Golden Bomb costs exactly 50,000");
+    assert.strictEqual(profiles().get(pid).equipped.bomb, "gold", "a purchase equips instantly");
+  });
+
+  await t("a cosmetic won from a chest can be equipped immediately", async () => {
+    const pid = "testpid_equipnew";
+    const s = seedPlayer(pid, "EquipNew");
+    await sleep(200);
+    profiles().get(pid).chests.golden = 8;
+    // Take whatever the first chest actually gives — the point is that ANY
+    // freshly-won cosmetic is immediately equippable, not that a particular
+    // rarity shows up (that would make this test a coin flip).
+    s.fire("chest_open", { chestId: "golden", count: 8, nonce: "equip-nonce-batch" });
+    await sleep(80);
+    const res = s.last("chest_opened");
+    const won = (res.openings || []).flatMap(o => o.rewards).find(r => r.kind === "cosmetic");
+    assert.ok(won, "a Golden Chest batch produced at least one new cosmetic");
+    const cosmetic = ECON.COSMETIC_BY_ID.get(won.id);
+    const value = cosmetic.type === "avatar" ? cosmetic.emoji : cosmetic.key;
+    s.fire("equip", { type: cosmetic.type, value });
+    await sleep(60);
+    assert.strictEqual(profiles().get(pid).equipped[cosmetic.type], value,
+      `the freshly-won ${cosmetic.type} (${cosmetic.name}) equipped straight away`);
+  });
+
+  await t("the economy payload the client renders is the table the server rolls", async () => {
+    const s = seedPlayer("testpid_econ", "Econ");
+    await sleep(200);
+    s.fire("economy_get");
+    await sleep(50);
+    const econ = s.last("economy_data");
+    assert.ok(econ && Array.isArray(econ.chests), "economy_data delivered");
+    for (const info of econ.chests) {
+      assert.deepStrictEqual(info.odds, ECON.CHESTS[info.id].odds, info.id + " odds match the server's table exactly");
+      assert.strictEqual(info.price, ECON.CHESTS[info.id].price, info.id + " price matches");
+      assert.strictEqual(info.guaranteedMinRarity, ECON.CHESTS[info.id].guaranteedMinRarity, info.id + " guarantee matches");
+    }
+    assert.strictEqual(econ.acquisition.bs_disco.label, ECON.acquisitionLabel("bs_disco"));
+    assert.strictEqual(econ.pity.epicAfter, ECON.PITY.epicAfter, "the published pity threshold is the real one");
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

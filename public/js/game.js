@@ -66,8 +66,16 @@ const rrange = (a,b) => a + Math.random()*(b-a);
 let PID = localStorage.getItem("spellbomb_pid");
 if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
 let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, QUICKS=null;
-const FRAME_KEYS=["gold","neon","fire","ice","rainbow"], BOMB_KEYS=["gold","pumpkin","beach","disco","melon"], ARROW_KEYS=["electric","toxic","candy","royal"];
-const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
+/* ECONOMY is the server's own chest/odds/price table, shipped verbatim with
+   profile_data (see economyPayload in server.js). The client never computes an
+   odd, a price, or an acquisition rule — it only renders what the server sent,
+   which is the same table the server rolls against. */
+let ECONOMY=null;
+const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
+const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core"];
+const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
+const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad"];
+const RARITY_ORDER=["common","uncommon","rare","epic","legendary"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 /* Shared cosmetic-background helper: paints an equipped card background (a
    .pcbg-* CSS class, no images/URLs — see BG_KEYS) onto any element, with the
@@ -1578,14 +1586,19 @@ function emoteUnlockedClient(id){ return !!(PROFILE && PROFILE.emoteState && PRO
 function equippedEmoteIds(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.equipped) || []; }
 function maxEquippedEmotes(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.max) || 3; }
 function roomFlexBombSkin(state){
-  // The bomb everyone sees is the MOST EXPENSIVE bomb skin in the lobby — each
-  // player's bombSkin already arrives as their priciest owned (server-decided).
+  // The bomb everyone sees is the RAREST bomb skin in the lobby — each player's
+  // bombSkin already arrives as their rarest owned (server-decided). Ranking is
+  // by rarity first because chest-exclusive bombs have no price at all.
   if(!state || !Array.isArray(state.players)) return null;
   let best=null, bp=-1;
-  const priceOf=k=>{ const it=CATALOG&&CATALOG.bombs&&CATALOG.bombs.find(b=>b.key===k); return it?it.price:0; };
+  const scoreOf=k=>{
+    const it=CATALOG&&CATALOG.bombs&&CATALOG.bombs.find(b=>b.key===k);
+    if(!it) return 0;
+    return RARITY_ORDER.indexOf(rarityOf(it.id))*1e7 + (it.price||0);
+  };
   state.players.forEach(p=>{
     if(p.bombSkin && p.bombSkin!=="classic" && BOMB_KEYS.includes(p.bombSkin)){
-      const pr=priceOf(p.bombSkin); if(pr>bp){ bp=pr; best=p.bombSkin; }
+      const pr=scoreOf(p.bombSkin); if(pr>bp){ bp=pr; best=p.bombSkin; }
     }
   });
   return best;
@@ -1604,8 +1617,11 @@ function renderHeader(){
   if(!PROFILE) return;
   const c=$("headerCoinsVal"), l=$("headerLpVal");
   const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
+  // Gold reaches six figures in the chest economy — group it, or the header pill
+  // becomes an unreadable run of digits.
+  const group=n=>Math.round(n).toLocaleString("en-US");
   if(window.FXE){ FXE.countTo(c,prevC,PROFILE.coins); FXE.countTo(l,prevL,PROFILE.lp); }
-  else { c.textContent=String(PROFILE.coins); l.textContent=String(PROFILE.lp); }
+  else { c.textContent=group(PROFILE.coins); l.textContent=group(PROFILE.lp); }
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
   // Zero-value clutter suppression: hide the ⭐ LP pill until you've earned any.
@@ -1890,8 +1906,11 @@ $("volumeSlider").addEventListener("input",()=>Music.refresh());
 $("volumeSlider").addEventListener("change",e=>e.target.dispatchEvent(new Event("input")));
 
 /* ---- profile data ---- */
-socket.on("profile_data", ({profile,catalog,freeAvatars,daily,quickResponses})=>{
+socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickResponses,milestones,econWelcome})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily; QUICKS=quickResponses||QUICKS;
+  if(economy) ECONOMY=economy;
+  if(econWelcome) announceEconWelcome(econWelcome);
+  if(milestones && milestones.length) queueMilestoneToasts(milestones);
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
   renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank(); saveProfileBackup();
@@ -1999,14 +2018,44 @@ function initHScroll(track, wrap, prevBtn, nextBtn){
   return { updateEdges };
 }
 
-/* ---- shop ---- */
-let shopTab="avatars";
+/* ---- shop & collection browser ----
+   One screen, nine tabs, one renderer. Every tab is a filtered projection of
+   the same catalog + the same server-sent economy table, so a price, an odd
+   or an acquisition rule can only ever be stated one way.
+
+   Interaction model (V7): a card is a PREVIEW, never a purchase. Tapping a
+   card anywhere opens its detail panel; only the explicit Buy / Equip button
+   on the card acts directly. That is what makes drag-to-scroll safe — there
+   is no "armed" state left for a stray release to confirm — and expensive
+   purchases additionally require a confirm step inside the panel. */
+let shopTab="featured";
+const shopFilters={ q:"", rarity:new Set(), owned:"all", source:"all", sort:"rarity" };
 // The tabs are hidden (display:none, clientWidth 0) at page load, so the very
 // first edge check is a guess — refreshed for real every time the shop is
 // actually shown, from renderShop() below.
 const shopTabsScroll = initHScroll($("shopTabs"), $("shopTabsWrap"), $("shopTabsPrev"), $("shopTabsNext"));
-$("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ shopTab=b.dataset.tab;
-  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderShop(); }));
+$("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ setShopTab(b.dataset.tab); }));
+function setShopTab(tab){
+  shopTab=tab;
+  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
+  const btn=$("shopTabs").querySelector(`[data-tab="${tab}"]`);
+  if(btn && btn.scrollIntoView) btn.scrollIntoView({block:"nearest",inline:"nearest"});
+  renderShop();
+}
+
+/* ---- economy lookups: always the server's numbers, never ours ---- */
+function econOf(id){ return (ECONOMY && ECONOMY.acquisition && ECONOMY.acquisition[id]) || null; }
+function rarityOf(id){ const e=econOf(id); return (e && e.rarity) || "common"; }
+function rarityLabel(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].label) || r; }
+function rarityColor(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].color) || "#9fb0c9"; }
+function chestInfoOf(id){ return (ECONOMY && ECONOMY.chests || []).find(c=>c.id===id) || null; }
+function chestName(id){ const c=chestInfoOf(id); return c ? `${c.emoji} ${c.name}` : id; }
+function gold(n){ return "🪙 " + Number(n||0).toLocaleString("en-US"); }
+function chestsOwned(){ return (PROFILE && PROFILE.chests) || {}; }
+function totalChests(){ return Object.values(chestsOwned()).reduce((a,b)=>a+(b||0),0); }
+
+/* Live-ish previews: light CSS animation only, one element each, nothing that
+   keeps running when the card leaves the DOM. */
 function shopPreview(it){
   if(it.type==="emote"){
     const unlocked=ownsItem(it);
@@ -2017,95 +2066,231 @@ function shopPreview(it){
       ${unlocked?"":'<span class="em-lock">🔒</span>'}</div>`;
   }
   if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
-  if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">🧙</span></div>`;
-  if(it.type==="bomb") return `<div class="si-preview"><span class="mini-bomb bs-${it.key}"></span></div>`;
+  if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">${(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙"}</span></div>`;
+  if(it.type==="bomb") return `<div class="si-preview"><span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span></div>`;
   if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
-  return `<div class="si-preview"><span class="arrow-swatch as-${it.key}">➤</span></div>`;
+  return `<div class="si-preview"><span class="arrow-track"><span class="arrow-swatch as-${it.key}">➤</span></span></div>`;
 }
-function renderShop(){
-  if(!CATALOG||!PROFILE){ $("shopGrid").innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
-  $("shopCoins").textContent="🪙 "+PROFILE.coins;
+
+function isEquipped(it){
+  if(!PROFILE) return false;
   const eq=PROFILE.equipped;
-  // Secret cosmetics (price:null easter-egg unlocks) never appear in the shop —
-  // they surface only in the Profile equip screen once earned.
-  $("shopGrid").innerHTML=(CATALOG[shopTab]||[]).filter(it=>!it.secret && it.price!==null).map(it=>{
-    const owned=ownsItem(it);
-    const equipped = owned && ((it.type==="avatar"&&eq.avatar===it.emoji)||(it.type==="frame"&&eq.frame===it.key)||(it.type==="bomb"&&eq.bomb===it.key)||(it.type==="arrow"&&eq.arrow===it.key)||(it.type==="background"&&eq.background===it.key));
-    const emoteEquipped = it.type==="emote" && equippedEmoteIds().includes(it.id);
-    const action = it.type==="emote"
-      ? (!owned ? `<span class="si-action em-quest">🔒 ${escapeHtml((it.unlock&&it.unlock.label)||"Keep playing")}</span>`
-        : emoteEquipped ? '<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">✔ Equipped</button>'
-        : `<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">Equip ${equippedEmoteIds().length}/${maxEquippedEmotes()}</button>`)
-      : equipped ? '<span class="si-action equipped-tag">✔ Equipped</span>'
-      : owned ? '<button class="btn ghosty si-action" data-equip="1">Equip</button>'
-      : `<button class="btn si-action si-buy" data-buy="1"><span class="si-price">🪙 ${it.price}</span><span class="si-buy-label">🛍️ BUY · 🪙 ${it.price}</span></button>`;
-    if(it.type==="emote" && emoteEquipped) { /* mark card equipped-styled without blocking clicks */ }
-    return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${it.type==="emote"&&emoteEquipped?"em-in-loadout":""}" data-id="${it.id}">${shopPreview(it)}<div class="si-name">${it.name}</div>${action}</div>`;
-  }).join("") || '<div class="empty-note">Nothing here yet.</div>';
+  if(it.type==="avatar") return eq.avatar===it.emoji;
+  if(it.type==="emote") return equippedEmoteIds().includes(it.id);
+  return eq[it.type]===it.key;
+}
+/* Every cosmetic in the catalog, flattened, with its economy facts attached. */
+function allCosmetics(){
+  if(!CATALOG) return [];
+  return ["bombs","avatars","frames","backgrounds","arrows"].flatMap(k=>CATALOG[k]||[]);
+}
+function catalogFor(tab){
+  if(tab==="emotes") return CATALOG.emotes||[];
+  const map={bombs:"bombs",avatars:"avatars",frames:"frames",backgrounds:"backgrounds",arrows:"arrows"};
+  return (CATALOG[map[tab]]||[]);
+}
+/* Secret easter-egg cosmetics never appear in the shop — they surface in the
+   Profile equip screen once earned, and in Collection once owned. */
+function visibleInShop(it){ return !it.secret || ownsItem(it); }
+
+function passesFilters(it){
+  if(!visibleInShop(it)) return false;
+  const e=econOf(it.id);
+  if(shopFilters.q){
+    const q=shopFilters.q.toLowerCase();
+    if(!String(it.name||"").toLowerCase().includes(q)) return false;
+  }
+  if(shopFilters.rarity.size && !shopFilters.rarity.has(e?e.rarity:(it.rarity||"common"))) return false;
+  const owned=ownsItem(it);
+  if(shopFilters.owned==="owned" && !owned) return false;
+  if(shopFilters.owned==="unowned" && owned) return false;
+  if(shopFilters.source!=="all"){
+    const pool=e?e.pool:(it.type==="emote"?"play":"core");
+    if(pool!==shopFilters.source) return false;
+  }
+  return true;
+}
+function sortItems(list){
+  const rank=it=>RARITY_ORDER.indexOf(rarityOf(it.id));
+  const byName=(a,b)=>String(a.name).localeCompare(String(b.name));
+  const s=shopFilters.sort;
+  return [...list].sort((a,b)=>{
+    if(s==="rarity") return (rank(b)-rank(a)) || byName(a,b);
+    if(s==="price")  return ((a.price==null?Infinity:a.price)-(b.price==null?Infinity:b.price)) || byName(a,b);
+    if(s==="owned")  return ((ownsItem(b)?1:0)-(ownsItem(a)?1:0)) || (rank(b)-rank(a)) || byName(a,b);
+    if(s==="newest") return ((econOf(b.id)&&econOf(b.id).pool!=="core"?1:0)-(econOf(a.id)&&econOf(a.id).pool!=="core"?1:0)) || (rank(b)-rank(a)) || byName(a,b);
+    return byName(a,b);
+  });
+}
+
+/* ---- one item card ---- */
+function itemCardHtml(it){
+  const owned=ownsItem(it), equipped=owned&&isEquipped(it);
+  const e=econOf(it.id);
+  const rar=e?e.rarity:(it.rarity||"common");
+  const badge=e?e.badge:"";
+  const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
+  let action;
+  if(it.type==="emote"){
+    action = !owned
+      ? `<span class="si-action em-quest">🔒 ${escapeHtml((it.unlock&&it.unlock.label)||"Keep playing")}</span>`
+      : equipped ? '<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">✔ Equipped</button>'
+      : `<button class="btn ghosty si-action em-eq-toggle" data-emote-eq="1">Equip ${equippedEmoteIds().length}/${maxEquippedEmotes()}</button>`;
+  } else if(equipped){
+    action = '<span class="si-action equipped-tag">✔ Equipped</span>';
+  } else if(owned){
+    action = '<button class="btn ghosty si-action" data-equip="1">Equip</button>';
+  } else if(buyable){
+    action = `<button class="btn si-action si-buy" data-buy="1"><span class="si-buy-label">🛍️ ${gold(e.price)}</span></button>`;
+  } else {
+    action = '<button class="btn ghosty si-action" data-detail="1">🔒 How to get</button>';
+  }
+  // The source line is the whole point of "clearly explain how every locked
+  // item is obtained" — it is generated from the server's acquisition table.
+  const source = owned ? "In your collection"
+    : (e ? shortSource(e) : ((it.unlock&&it.unlock.label)||""));
+  return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""}"
+    data-id="${it.id}" data-rarity="${rar}" tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}">
+    ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
+    ${!owned&&it.type!=="emote"?'<span class="si-lock">🔒</span>':""}
+    ${shopPreview(it)}
+    <div class="si-name">${escapeHtml(it.name)}</div>
+    <b class="si-rarity">${rarityLabel(rar)}</b>
+    <span class="si-source">${escapeHtml(source)}</span>
+    ${action}
+    <button class="si-info" data-detail="1" aria-label="Details for ${escapeHtml(it.name)}" tabindex="-1">i</button>
+  </div>`;
+}
+function shortSource(e){
+  if(e.pool==="secret") return "Secret unlock 🤫";
+  if(e.pool==="shop") return "Prestige purchase only";
+  const chests=(e.chests||[]).map(id=>{const c=chestInfoOf(id);return c?c.emoji:"";}).join(" ");
+  if(e.pool==="core") return `${chests} or ${gold(e.price)}`;
+  if(e.pool==="daily") return `${chests} Daily Chest only`;
+  if(e.pool==="ultra") return `${chests} Ultra Chest only`;
+  return `${chests} Chests only`;
+}
+
+/* ---- the renderer ---- */
+function renderShop(){
+  const grid=$("shopGrid"), empty=$("shopEmpty");
+  if(!CATALOG||!PROFILE){ grid.innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
+  $("shopCoins").textContent=gold(PROFILE.coins);
+  const n=totalChests();
+  $("shopVaultCount").textContent=String(n);
+  $("shopVaultPill").classList.toggle("has-chests", n>0);
+  renderRarityChips();
+  const showToolbar = !["chests","collection"].includes(shopTab);
+  $("shopToolbar").style.display=showToolbar?"":"none";
+  if(!showToolbar) $("shopFilters").hidden=true;
+  if(empty) empty.hidden=true;
+
+  if(shopTab==="chests"){ grid.className="chest-grid"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); return; }
+  if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); return; }
+  grid.className="shop-grid";
+
+  const items = shopTab==="featured" ? featuredItems() : sortItems(catalogFor(shopTab).filter(passesFilters));
+  grid.innerHTML = items.map(itemCardHtml).join("");
+  if(!items.length && empty){
+    empty.hidden=false;
+    empty.textContent = shopFilters.q || shopFilters.rarity.size || shopFilters.owned!=="all" || shopFilters.source!=="all"
+      ? "Nothing matches those filters — try clearing one." : "Nothing here yet.";
+  }
   if(window.FXE) FXE.gridReveal("#shopGrid .shop-item");
-  const deselectAll=()=>$("shopGrid").querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
+  wireItemCards();
+  shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
+}
+
+/* Featured: a curated, HONEST spread — no fake sales, no countdowns, no
+   "best value" claims. Just: what you're closest to, what's brand new, the
+   prestige flexes, and the chest you can actually open right now. */
+function featuredItems(){
+  const all=allCosmetics().filter(visibleInShop);
+  const unowned=all.filter(it=>!ownsItem(it));
+  const newest=unowned.filter(it=>{const e=econOf(it.id);return e&&e.pool!=="core"&&e.pool!=="shop";}).slice(0,4);
+  const prestige=all.filter(it=>{const e=econOf(it.id);return e&&e.pool==="shop";});
+  // "Recommended" = highest-rarity thing you don't own that a chest you ALREADY
+  // hold could actually give you. Genuinely useful, never a nudge to spend.
+  const holdable=new Set();
+  for(const [cid,count] of Object.entries(chestsOwned())) if(count>0){
+    const info=chestInfoOf(cid); if(!info) continue;
+    all.forEach(it=>{ const e=econOf(it.id); if(e && (e.chests||[]).includes(cid)) holdable.add(it.id); });
+  }
+  const recommended=sortItems(unowned.filter(it=>holdable.has(it.id))).slice(0,4);
+  const seen=new Set(), out=[];
+  for(const it of [...recommended,...newest,...prestige,...sortItems(unowned).slice(0,8)]){
+    if(seen.has(it.id)) continue; seen.add(it.id); out.push(it);
+  }
+  return out.slice(0,16);
+}
+
+function renderRarityChips(){
+  const box=$("sfRarity"); if(!box || box.dataset.built) return;
+  box.innerHTML=RARITY_ORDER.map(r=>
+    `<button type="button" data-rarity="${r}" style="--chip:${rarityColor(r)}">${rarityLabel(r)}</button>`).join("");
+  box.dataset.built="1";
+  box.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+    const r=b.dataset.rarity;
+    if(shopFilters.rarity.has(r)) shopFilters.rarity.delete(r); else shopFilters.rarity.add(r);
+    b.classList.toggle("on",shopFilters.rarity.has(r));
+    updateFilterCount(); renderShop();
+  }));
+}
+function updateFilterCount(){
+  const n=shopFilters.rarity.size + (shopFilters.owned!=="all"?1:0) + (shopFilters.source!=="all"?1:0);
+  const el=$("shopFilterCount"); if(!el) return;
+  el.textContent=String(n); el.hidden=n===0;
+}
+$("shopFilterBtn")?.addEventListener("click",()=>{
+  const p=$("shopFilters"); p.hidden=!p.hidden;
+  $("shopFilterBtn").setAttribute("aria-expanded",p.hidden?"false":"true");
+  AudioFX.play(p.hidden?"ui_dropdown_close":"ui_dropdown_open",{vol:.2,lp:4200});
+});
+$("shopFilterReset")?.addEventListener("click",()=>{
+  shopFilters.rarity.clear(); shopFilters.owned="all"; shopFilters.source="all"; shopFilters.q="";
+  $("shopSearch").value=""; $("shopSearchClear").hidden=true;
+  document.querySelectorAll("#sfRarity button").forEach(b=>b.classList.remove("on"));
+  document.querySelectorAll("#sfOwned button").forEach(b=>b.classList.toggle("on",b.dataset.owned==="all"));
+  document.querySelectorAll("#sfSource button").forEach(b=>b.classList.toggle("on",b.dataset.source==="all"));
+  updateFilterCount(); renderShop();
+});
+$("sfOwned")?.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+  shopFilters.owned=b.dataset.owned;
+  $("sfOwned").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  updateFilterCount(); renderShop();
+}));
+$("sfSource")?.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+  shopFilters.source=b.dataset.source;
+  $("sfSource").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  updateFilterCount(); renderShop();
+}));
+$("shopSort")?.addEventListener("change",e=>{ shopFilters.sort=e.target.value; renderShop(); });
+$("shopSearch")?.addEventListener("input",e=>{
+  shopFilters.q=e.target.value.trim();
+  $("shopSearchClear").hidden=!shopFilters.q;
+  clearTimeout(renderShop._searchT);
+  renderShop._searchT=setTimeout(renderShop,120);
+});
+$("shopSearchClear")?.addEventListener("click",()=>{
+  shopFilters.q=""; $("shopSearch").value=""; $("shopSearchClear").hidden=true; renderShop(); $("shopSearch").focus();
+});
+$("shopVaultPill")?.addEventListener("click",()=>{ AudioFX.ensure(); setShopTab("chests"); });
+
+/* ---- card wiring ----
+   A card click PREVIEWS. Only the explicit action button buys or equips, so
+   a drag that happens to end on a card can never spend anybody's gold. */
+function wireItemCards(){
   $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
-    const it=findShopItem(card.dataset.id);
-    const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]");
-    const doEquip=()=>{ AudioFX.ensure(); equipSound(it.type); socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key}); };
-    const doBuy=()=>{
-      AudioFX.ensure();
-      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
-      socket.emit("shop_buy",{itemId:it.id});
-    };
-    // Emotes: single-click equip toggle against the 3-slot loadout. The whole
-    // desired loadout ships to the server, which sanitizes + caps it.
-    const toggleEmoteEquip=()=>{
-      AudioFX.ensure();
-      const eq=[...equippedEmoteIds()];
-      const i=eq.indexOf(it.id);
-      if(i>=0){ eq.splice(i,1); AudioFX.play("ui_click",{vol:.2}); }
-      else{
-        if(eq.length>=maxEquippedEmotes()){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); toast("Loadout full — unequip one first ("+maxEquippedEmotes()+" max)."); AudioFX.deny&&AudioFX.deny(); return; }
-        eq.push(it.id); equipSound("emote");
-      }
-      socket.emit("equip",{type:"emotes", value:eq});
-    };
-    // Click model (V5.5):
-    //  - a tap DIRECTLY on Buy/Equip always acts immediately, first tap
-    //  - a tap elsewhere on an un-armed card arms it (glow + sound)
-    //  - a tap ANYWHERE on an already-armed card CONFIRMS — buys if unowned,
-    //    equips if owned (emotes have nothing to equip, so they just pop).
-    //    Previously this second tap did nothing unless it hit the button
-    //    exactly, which read as "clicking does nothing."
-    card.addEventListener("click",e=>{
-      if(card.classList.contains("equipped")) return;
-      if(e.target.closest("[data-buy],[data-equip],[data-emote-eq]")) return; // let the button's own handler run on THIS click
-      // Unlocked emotes: the WHOLE card is a one-tap equip toggle — no arming
-      // step at all. (Locked emotes just pop their icon as "not yet" feedback.)
-      if(it.type==="emote"){
-        if(ownsItem(it)){ toggleEmoteEquip(); }
-        else { const a=card.querySelector(".em-icon"); if(a){ a.classList.remove("em-icon-pop"); void a.offsetWidth; a.classList.add("em-icon-pop"); } AudioFX.ensure(); AudioFX.play("ui_click",{vol:.15}); }
-        return;
-      }
-      if(!card.classList.contains("selected")){
-        AudioFX.ensure(); AudioFX.play("ui_click",{vol:.2});
-        deselectAll(); card.classList.add("selected");
-        return;
-      }
-      // already armed → this click is the confirmation
-      if(ownsItem(it)){ doEquip(); return; }
-      doBuy();
-    }, true); // capture: still runs first, but never blocks the buttons
-    if(buy) buy.addEventListener("click",doBuy);
-    if(eqb) eqb.addEventListener("click",doEquip);
-    const emEq=card.querySelector("[data-emote-eq]");
-    if(emEq) emEq.addEventListener("click",toggleEmoteEquip);
-    // Double-click: owned non-emote → equip instantly, unowned non-emote → buy
-    // instantly. Emotes are excluded entirely — their single-click already
-    // toggles equip, and a dblclick would double-toggle (equip then unequip).
-    if(!card.classList.contains("equipped") && it.type!=="emote") card.addEventListener("dblclick",()=>{
-      AudioFX.ensure();
-      if(ownsItem(it)){ doEquip(); return; }
-      if(PROFILE.coins<it.price){ card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast("Not enough coins yet — play a game or the daily!"); return; }
-      socket.emit("shop_buy",{itemId:it.id});
+    const it=findShopItem(card.dataset.id); if(!it) return;
+    const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]"), emEq=card.querySelector("[data-emote-eq]");
+    if(buy) buy.addEventListener("click",e=>{ e.stopPropagation(); tryBuy(it,card); });
+    if(eqb) eqb.addEventListener("click",e=>{ e.stopPropagation(); doEquipItem(it); });
+    if(emEq) emEq.addEventListener("click",e=>{ e.stopPropagation(); toggleEmoteEquip(it,card); });
+    card.querySelectorAll("[data-detail]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); openItemDetail(it.id); }));
+    card.addEventListener("click",()=>{ AudioFX.ensure(); AudioFX.play("ui_click",{vol:.18}); openItemDetail(it.id); });
+    card.addEventListener("keydown",e=>{
+      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); openItemDetail(it.id); }
     });
-    // subtle hover tick (throttled globally so a fast sweep isn't a machine gun)
     card.addEventListener("mouseenter",()=>{
       const now=Date.now();
       if(renderShop._hoverAt && now-renderShop._hoverAt<90) return;
@@ -2113,14 +2298,328 @@ function renderShop(){
       AudioFX.play("ui_hover",{vol:.07});
     });
   });
-  shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
 }
-// tap/click anywhere outside the grid clears the armed selection
-document.addEventListener("click",e=>{
-  const grid=$("shopGrid"); if(!grid || grid.contains(e.target)) return;
-  grid.querySelectorAll(".shop-item.selected").forEach(c=>c.classList.remove("selected"));
+function doEquipItem(it){
+  AudioFX.ensure(); equipSound(it.type);
+  socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
+}
+function toggleEmoteEquip(it,card){
+  AudioFX.ensure();
+  const eq=[...equippedEmoteIds()];
+  const i=eq.indexOf(it.id);
+  if(i>=0){ eq.splice(i,1); AudioFX.play("ui_click",{vol:.2}); }
+  else{
+    if(eq.length>=maxEquippedEmotes()){ shakeCard(card); toast("Loadout full — unequip one first ("+maxEquippedEmotes()+" max)."); AudioFX.deny&&AudioFX.deny(); return; }
+    eq.push(it.id); equipSound("emote");
+  }
+  socket.emit("equip",{type:"emotes", value:eq});
+}
+function shakeCard(card){ if(!card) return; card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); }
+/* Expensive purchases get a confirm — elegant, one line, not a nag screen. */
+const BIG_PURCHASE = 25000;
+function tryBuy(it,card){
+  AudioFX.ensure();
+  const e=econOf(it.id);
+  if(!e || typeof e.price!=="number"){ openItemDetail(it.id); return; }
+  if(PROFILE.coins<e.price){
+    shakeCard(card);
+    AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny();
+    toast(`Not enough gold — ${it.name} costs ${gold(e.price)}. Play a match, finish the Daily, or open a chest!`);
+    return;
+  }
+  if(e.price>=BIG_PURCHASE && !window.confirm(`Buy ${it.name} for ${gold(e.price)}?\n\nYou'll have ${gold(PROFILE.coins-e.price)} left.`)) return;
+  socket.emit("shop_buy",{itemId:it.id});
+}
+
+/* ---- CHESTS TAB: the chest store + your vault ---- */
+function chestsTabHtml(){
+  if(!ECONOMY) return '<div class="empty-note">Loading the chest tables…</div>';
+  const owned=chestsOwned();
+  const pity=(PROFILE&&PROFILE.pityStatus)||null;
+  const pityHtml = pity ? `
+    <div class="pity-panel" style="grid-column:1/-1">
+      <h3>🛡️ Your bad-luck protection</h3>
+      <div class="pity-row"><span>${escapeHtml(pity.epicText)}</span>
+        <div class="pity-bar"><i style="width:${Math.round((pity.sinceEpic/(ECONOMY.pity.epicAfter||1))*100)}%"></i></div></div>
+      <div class="pity-row"><span>${escapeHtml(pity.newText)}</span>
+        <div class="pity-bar"><i style="width:${Math.round((pity.sinceNew/(ECONOMY.pity.newItemAfter||1))*100)}%"></i></div></div>
+    </div>` : "";
+  const cards=(ECONOMY.chests||[]).map(c=>{
+    const have=owned[c.id]||0;
+    const buyable=(ECONOMY.buyableChests||[]).includes(c.id);
+    const canAfford=PROFILE && PROFILE.coins>=(c.price||Infinity);
+    const oddsRows=RARITY_ORDER.filter(r=>(c.odds[r]||0)>0).map(r=>`
+      <div class="cc-odd" style="--oc:${rarityColor(r)}"><i></i><span>${rarityLabel(r)}</span><b>${((c.odds[r]||0)*100).toFixed(1)}%</b></div>`).join("");
+    const bar=`<div class="cc-bar">${RARITY_ORDER.filter(r=>(c.odds[r]||0)>0)
+      .map(r=>`<i style="--oc:${rarityColor(r)};width:${(c.odds[r]*100).toFixed(2)}%"></i>`).join("")}</div>`;
+    const guarantees=[
+      c.guaranteedMinRarity?`✔ Always at least one <b>${rarityLabel(c.guaranteedMinRarity)}-or-better</b>`:null,
+      c.guaranteeNew?"✔ Always something you <b>don't own yet</b> (while any remain)":null,
+      `✔ ${gold(c.gold[0])}–${gold(c.gold[1])} gold, always`,
+      c.exclusives.length?`✔ ${c.exclusives.length} cosmetics found <b>only</b> here`:null
+    ].filter(Boolean).join("<br>");
+    // "Recommended" is computed from the player's actual collection gap — it is
+    // never a marketing label.
+    const gap=(c.exclusives||[]).filter(id=>!ownsCosmeticId(id)).length;
+    const rec=gap>0 && have===0 ? `<div class="cc-recommend">💡 ${gap} exclusive cosmetic${gap===1?"":"s"} in here you don't own yet</div>` : "";
+    return `<div class="chest-card" data-chest="${c.id}">
+      <div class="cc-top">
+        <div class="cc-art">${c.emoji}</div>
+        <div>
+          <div class="cc-name">${escapeHtml(c.name)}</div>
+          <div class="cc-count">${have>0?`You have ${have}`:"None yet"}</div>
+        </div>
+      </div>
+      <div class="cc-blurb">${escapeHtml(c.blurb)}</div>
+      ${bar}
+      <div class="cc-odds">${oddsRows}</div>
+      <div class="cc-guarantee">${guarantees}</div>
+      ${rec}
+      <div class="cc-blurb"><b>How to earn it:</b> ${c.sources.map(escapeHtml).join(" · ")}</div>
+      <div class="cc-actions">
+        ${have>0?`<button class="btn good" data-open="${c.id}">Open 1</button>`:""}
+        ${have>1?`<button class="btn ghosty" data-openall="${c.id}">Open all ${Math.min(have,ECONOMY.maxOpenBatch)}</button>`:""}
+        ${buyable?`<div class="cc-qty"><button data-qty="-1" aria-label="Fewer">−</button><b data-qtyval="1">1</b><button data-qty="1" aria-label="More">+</button></div>
+          <button class="btn ${canAfford?"primary":""}" data-buychest="${c.id}">Buy · <span data-cost>${gold(c.price)}</span></button>`:
+          `<span class="si-action">Earned by playing</span>`}
+        <button class="btn ghosty" data-chestinfo="${c.id}">Contents</button>
+      </div>
+    </div>`;
+  }).join("");
+  return pityHtml + cards;
+}
+function ownsCosmeticId(id){
+  if(!PROFILE||!PROFILE.owned) return false;
+  return ["avatars","frames","bombs","arrows","backgrounds"].some(k=>(PROFILE.owned[k]||[]).includes(id));
+}
+function wireChestCards(){
+  $("shopGrid").querySelectorAll(".chest-card").forEach(card=>{
+    const id=card.dataset.chest, info=chestInfoOf(id);
+    const qtyEl=card.querySelector("[data-qtyval]"), costEl=card.querySelector("[data-cost]");
+    let qty=1;
+    const syncQty=()=>{ if(qtyEl) qtyEl.textContent=String(qty); if(costEl&&info) costEl.textContent=gold(info.price*qty); };
+    card.querySelectorAll("[data-qty]").forEach(b=>b.addEventListener("click",()=>{
+      qty=Math.max(1,Math.min(ECONOMY.maxBuyQty||10, qty+Number(b.dataset.qty)));
+      syncQty(); AudioFX.play("ui_click",{vol:.16});
+    }));
+    const buy=card.querySelector("[data-buychest]");
+    if(buy) buy.addEventListener("click",()=>{
+      AudioFX.ensure();
+      const cost=info.price*qty;
+      if(PROFILE.coins<cost){ shakeCard(card); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
+      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${qty} × ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
+      socket.emit("chest_buy",{chestId:id, qty});
+    });
+    const open=card.querySelector("[data-open]");
+    if(open) open.addEventListener("click",()=>openChests(id,1));
+    const openAll=card.querySelector("[data-openall]");
+    if(openAll) openAll.addEventListener("click",()=>openChests(id, Math.min(chestsOwned()[id]||0, ECONOMY.maxOpenBatch||10)));
+    const info2=card.querySelector("[data-chestinfo]");
+    if(info2) info2.addEventListener("click",()=>openChestDetail(id));
+  });
+}
+socket.on("chest_result", res=>{
+  if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't do that."); return; }
+  PROFILE=res.profile; renderHeader(); saveProfileBackup();
+  AudioFX.play("shop_buy",{vol:.38})||AudioFX.correct(1);
+  const info=chestInfoOf(res.chestId);
+  toast(`${res.qty} × ${info?info.name:"chest"} added to your vault — open whenever you like.`);
+  if(CURRENT_SCREEN==="shop") renderShop();
 });
 
+/* ---- COLLECTION TAB ---- */
+function renderCollectionTab(){
+  const grid=$("shopGrid");
+  const c=(PROFILE&&PROFILE.collection)||{owned:0,total:0,pct:0,byCategory:{},byRarity:{},chestExclusive:{owned:0,total:0}};
+  const pity=(PROFILE&&PROFILE.pityStatus)||null;
+  const catLabels={avatars:"😀 Avatars",frames:"🖼️ Frames",bombs:"💣 Bombs",arrows:"➤ Arrows",backgrounds:"🎨 Backgrounds"};
+  const catBars=Object.entries(c.byCategory||{}).map(([k,v])=>`
+    <div class="coll-bar" style="--cbc:var(--cool)"><b>${catLabels[k]||k}</b>
+      <div class="cb-track"><i style="width:${v.total?Math.round(v.owned/v.total*100):0}%"></i></div>
+      <small>${v.owned} / ${v.total}</small></div>`).join("");
+  const rarBars=RARITY_ORDER.map(r=>{
+    const v=(c.byRarity||{})[r]||{owned:0,total:0};
+    return `<div class="coll-bar" style="--cbc:${rarityColor(r)}"><b>${rarityLabel(r)}</b>
+      <div class="cb-track"><i style="width:${v.total?Math.round(v.owned/v.total*100):0}%"></i></div>
+      <small>${v.owned} / ${v.total}</small></div>`;
+  }).join("");
+  const milestones=((ECONOMY&&ECONOMY.milestones)||[]).map(m=>{
+    const done=c.pct>=m.pct;
+    return `<div class="coll-ms ${done?"done":""}"><b class="ms-pct">${m.pct}%</b>
+      <span>${done?"✔ Claimed":"Reward"}: ${gold(m.gold)} + ${chestName(m.chest)}</span></div>`;
+  }).join("");
+  const pityHtml = pity ? `
+    <div class="pity-panel">
+      <h3>🛡️ Upcoming guaranteed rewards</h3>
+      <div class="pity-row"><span>${escapeHtml(pity.epicText)}</span>
+        <div class="pity-bar"><i style="width:${Math.round((pity.sinceEpic/((ECONOMY&&ECONOMY.pity.epicAfter)||1))*100)}%"></i></div></div>
+      <div class="pity-row"><span>${escapeHtml(pity.newText)}</span>
+        <div class="pity-bar"><i style="width:${Math.round((pity.sinceNew/((ECONOMY&&ECONOMY.pity.newItemAfter)||1))*100)}%"></i></div></div>
+    </div>` : "";
+  const missing=sortItems(allCosmetics().filter(it=>visibleInShop(it)&&!ownsItem(it))).slice(0,12);
+  grid.className="shop-grid";
+  grid.innerHTML=`
+    <div style="grid-column:1/-1">
+      <div class="coll-hero">
+        <div class="coll-ring" style="--pct:${c.pct}"><b>${c.pct}%</b></div>
+        <div class="ch-text">
+          <h3>${c.owned} of ${c.total} cosmetics collected</h3>
+          <p>Chest-exclusive: ${c.chestExclusive.owned} / ${c.chestExclusive.total} · Chests in your vault: ${totalChests()}</p>
+        </div>
+      </div>
+      ${pityHtml}
+      <h2 style="margin:14px 0 8px">By category</h2>
+      <div class="coll-bars">${catBars}</div>
+      <h2 style="margin:14px 0 8px">By rarity</h2>
+      <div class="coll-bars">${rarBars}</div>
+      <h2 style="margin:14px 0 8px">Collection milestones</h2>
+      <div class="coll-milestones">${milestones}</div>
+      <h2 style="margin:14px 0 8px">Still missing</h2>
+    </div>
+    ${missing.map(itemCardHtml).join("") || '<div class="empty-note" style="grid-column:1/-1">🏆 You own every cosmetic in the game. Absolute legend.</div>'}`;
+  wireItemCards();
+}
+
+/* ---- ITEM DETAIL PANEL ---- */
+let detailPrevFocus=null;
+function openItemDetail(id){
+  const it=findShopItem(id); if(!it) return;
+  const e=econOf(id);
+  const rar=e?e.rarity:(it.rarity||"common");
+  const owned=ownsItem(it), equipped=owned&&isEquipped(it);
+  const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
+  const chestRows=(e?e.chests:[]||[]).map(cid=>{
+    const info=chestInfoOf(cid); if(!info) return "";
+    return `<div class="id-row"><span>${info.emoji} ${escapeHtml(info.name)}</span><b>${((info.odds[rar]||0)*100).toFixed(1)}% per ${rarityLabel(rar).toLowerCase()} slot</b></div>`;
+  }).join("");
+  // Matching set = same rarity + same source, i.e. things that read as a family.
+  const set=allCosmetics().filter(x=>x.id!==it.id && econOf(x.id) && econOf(x.id).rarity===rar && econOf(x.id).pool===(e?e.pool:"core")).slice(0,8);
+  const catInfo=(PROFILE&&PROFILE.collection&&PROFILE.collection.byRarity&&PROFILE.collection.byRarity[rar])||null;
+  detailPrevFocus=document.activeElement;
+  $("itemDetailCard").innerHTML=`
+    <button class="id-close" id="idClose" aria-label="Close">✕</button>
+    <div class="id-hero" style="--rar:${rarityColor(rar)}">${detailPreviewHtml(it)}</div>
+    <h2 id="idName">${escapeHtml(it.name)}</h2>
+    <b class="id-rar" style="--rar:${rarityColor(rar)}">${rarityLabel(rar)}${e&&e.pool!=="core"&&e.badge?" · "+escapeHtml(e.badge):""}</b>
+    <p class="id-flavor">${escapeHtml(itemFlavor(it,rar))}</p>
+    <div class="id-rows">
+      <div class="id-row"><span>How to get it</span><b>${escapeHtml(e?e.label:((it.unlock&&it.unlock.label)||"Keep playing"))}</b></div>
+      ${buyable?`<div class="id-row"><span>Direct price</span><b>${gold(e.price)}</b></div>`:""}
+      ${owned?'<div class="id-row"><span>Status</span><b style="color:var(--good)">✔ In your collection</b></div>':""}
+      ${catInfo?`<div class="id-row"><span>${rarityLabel(rar)} collected</span><b>${catInfo.owned} / ${catInfo.total}</b></div>`:""}
+      ${!owned&&e&&e.chests&&e.chests.length?`<div class="id-row"><span>Duplicate value</span><b>${gold((ECONOMY&&ECONOMY.duplicateGold&&ECONOMY.duplicateGold[rar])||0)}+</b></div>`:""}
+    </div>
+    ${chestRows?`<h3 style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-bottom:6px">Chest odds for this rarity</h3><div class="id-rows">${chestRows}</div>`:""}
+    <div class="id-actions">
+      ${equipped?'<button class="btn ghosty" disabled>✔ Equipped</button>'
+        : owned&&it.type!=="emote"?'<button class="btn primary" id="idEquip">Equip it</button>'
+        : owned?'<button class="btn primary" id="idEquip">Toggle in loadout</button>'
+        : buyable?`<button class="btn primary" id="idBuy">🛍️ Buy for ${gold(e.price)}</button>`
+        : (e&&e.chests&&e.chests.length?`<button class="btn good" id="idGoChest">🎁 See ${chestName(e.chests[0])}</button>`:"")}
+    </div>
+    ${set.length?`<h3 style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px">Matching set</h3>
+      <div class="id-set">${set.map(x=>`<button class="id-set-item ${ownsItem(x)?"owned":""}" data-jump="${x.id}" title="${escapeHtml(x.name)}">${setIcon(x)}</button>`).join("")}</div>`:""}`;
+  const panel=$("itemDetail");
+  panel.hidden=false;
+  $("itemDetailCard").focus();
+  AudioFX.play("ui_page_open",{vol:.16});
+  $("idClose").addEventListener("click",closeItemDetail);
+  $("idEquip")?.addEventListener("click",()=>{ if(it.type==="emote") toggleEmoteEquip(it,null); else doEquipItem(it); closeItemDetail(); });
+  $("idBuy")?.addEventListener("click",()=>{ tryBuy(it,null); closeItemDetail(); });
+  $("idGoChest")?.addEventListener("click",()=>{ closeItemDetail(); setShopTab("chests"); });
+  panel.querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
+}
+function detailPreviewHtml(it){
+  if(it.type==="avatar"||it.type==="emote") return it.emoji;
+  if(it.type==="frame") return `<span class="equip-swatch ${frameClass(it.key)}" style="width:84px;height:84px;font-size:2.2rem">${(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙"}</span>`;
+  if(it.type==="bomb") return `<span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}" style="width:76px;height:76px"></span></span>`;
+  if(it.type==="background") return `<span class="bg-swatch ${bgClass(it.key)}" style="width:180px;height:84px;border-radius:14px"></span>`;
+  return `<span class="arrow-track" style="width:120px;height:44px"><span class="arrow-swatch as-${it.key}" style="font-size:2.4rem">➤</span></span>`;
+}
+function setIcon(x){
+  if(x.type==="avatar"||x.type==="emote") return x.emoji;
+  if(x.type==="bomb") return `<span class="mini-bomb bs-${x.key}" style="width:28px;height:28px"></span>`;
+  if(x.type==="background") return `<span class="bg-swatch ${bgClass(x.key)}" style="width:28px;height:28px;border-radius:7px"></span>`;
+  if(x.type==="frame") return `<span class="equip-swatch ${frameClass(x.key)}" style="width:30px;height:30px;font-size:.8rem">🧙</span>`;
+  return `<span class="arrow-swatch as-${x.key}" style="font-size:1rem">➤</span>`;
+}
+function itemFlavor(it,rar){
+  const e=econOf(it.id);
+  const byType={avatar:"Your face in every lobby.",frame:"The ring that frames your whole card.",
+    bomb:"The bomb the whole lobby sees when you're holding the rarest one.",
+    arrow:"The trail your pass leaves across the arena.",background:"The art behind your name and avatar.",
+    emote:"A reaction, not a chat message."};
+  const bySource={chest:"Only ever found in chests.",daily:"Only ever found in Daily Chests.",
+    ultra:"Only ever found in Ultra Chests — the Chad Bot's own loot table.",
+    shop:"Prestige purchase. It will never drop from a chest.",secret:"You found something you weren't supposed to."};
+  return [byType[it.type]||"", e&&bySource[e.pool]||"", rar==="legendary"?"People will notice.":""].filter(Boolean).join(" ");
+}
+function closeItemDetail(){
+  $("itemDetail").hidden=true;
+  $("itemDetailCard").innerHTML="";
+  if(detailPrevFocus && detailPrevFocus.focus) detailPrevFocus.focus();
+  detailPrevFocus=null;
+}
+$("itemDetailVeil")?.addEventListener("click",closeItemDetail);
+function openChestDetail(id){
+  const c=chestInfoOf(id); if(!c) return;
+  const pool=(ECONOMY&&ECONOMY.acquisition)||{};
+  const exclusives=(c.exclusives||[]).map(cid=>{
+    const it=findShopItem(cid); if(!it) return "";
+    return `<button class="id-set-item ${ownsCosmeticId(cid)?"owned":""}" data-jump="${cid}" title="${escapeHtml(it.name)}">${setIcon(it)}</button>`;
+  }).join("");
+  detailPrevFocus=document.activeElement;
+  $("itemDetailCard").innerHTML=`
+    <button class="id-close" id="idClose" aria-label="Close">✕</button>
+    <div class="id-hero" style="--rar:${rarityColor("legendary")};font-size:4rem">${c.emoji}</div>
+    <h2 id="idName">${escapeHtml(c.name)}</h2>
+    <b class="id-rar">${c.slots} reward slot${c.slots===1?"":"s"} · ${c.poolSize} possible cosmetics</b>
+    <p class="id-flavor">${escapeHtml(c.blurb)}</p>
+    <div class="id-rows">
+      <div class="id-row"><span>Gold, always</span><b>${gold(c.gold[0])} – ${gold(c.gold[1])}</b></div>
+      ${c.guaranteedMinRarity?`<div class="id-row"><span>Guaranteed</span><b>${rarityLabel(c.guaranteedMinRarity)}-or-better</b></div>`:""}
+      ${c.guaranteeNew?'<div class="id-row"><span>Duplicate rule</span><b>Always something new (while any remain)</b></div>':'<div class="id-row"><span>Duplicate rule</span><b>Unowned items come first, always</b></div>'}
+      ${RARITY_ORDER.filter(r=>(c.odds[r]||0)>0).map(r=>
+        `<div class="id-row"><span style="color:${rarityColor(r)}">${rarityLabel(r)}</span><b>${(c.odds[r]*100).toFixed(1)}% · dupe pays ${gold(c.duplicateGold[r])}</b></div>`).join("")}
+      <div class="id-row"><span>Price</span><b>${c.price?gold(c.price):"Earned by playing only"}</b></div>
+    </div>
+    <div class="id-rows"><div class="id-row"><span>How to earn it</span><b>${c.sources.map(escapeHtml).join("<br>")}</b></div></div>
+    ${exclusives?`<h3 style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:12px 0 6px">Found only in this chest</h3><div class="id-set">${exclusives}</div>`:""}`;
+  $("itemDetail").hidden=false;
+  $("itemDetailCard").focus();
+  $("idClose").addEventListener("click",closeItemDetail);
+  $("itemDetailCard").querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
+}
+
+socket.on("shop_result", res=>{
+  if(res.ok){
+    PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
+    if(CURRENT_SCREEN==="shop") renderShop();
+    if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
+    const price=(econOf(res.item.id)||{}).price||0;
+    if(price>=BIG_PURCHASE) AudioFX.play("rare_unlock",{vol:.42,when:.35});
+    const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
+    const n=Math.min(46, 12+Math.round(price/2500));
+    const ems = price>=BIG_PURCHASE ? ["💎","🪙","✨","👑","🎉","⭐"] : price>=6000 ? ["🪙","✨","🎉","⭐"] : ["✨","🛍️","⭐","🎉"];
+    burstFX(n, ems, card||$("shopGrid"));
+    if(price>=BIG_PURCHASE) setTimeout(()=>burstFX(Math.round(n*.6), ["🪙","💰","✨"], card||$("shopGrid")), 240);
+    toast((res.item.type==="emote" ? "Unlocked: " : "Unlocked & equipped: ")+res.item.name+"!");
+    if(res.milestones && res.milestones.length) queueMilestoneToasts(res.milestones);
+  } else { AudioFX.play("ui_error",{vol:.28})||AudioFX.deny(); toast(res.error||"Couldn't buy that."); }
+});
+
+function queueMilestoneToasts(list){
+  list.forEach((m,i)=>setTimeout(()=>{
+    AudioFX.play("personal_best",{vol:.35});
+    toast(`🏅 Collection ${m.pct}% — ${gold(m.gold)} and a ${(chestInfoOf(m.chest)||{}).name||"chest"}!`);
+  }, 700*i));
+}
+function announceEconWelcome(w){
+  setTimeout(()=>{
+    toast(`✨ New chest economy! Your gold was converted ×${w.multiplier} and a Golden Chest is waiting in your vault.`);
+    AudioFX.play("rare_unlock",{vol:.34});
+  }, 1400);
+}
 /* ---- shop juice: tilt, mouse lighting, magnetic buttons, parallax ----
    One delegated pointermove on the grid (survives re-renders), rAF-throttled,
    transform/opacity only. Skipped entirely on touch or reduced-motion. */
@@ -2203,21 +2702,288 @@ document.addEventListener("click",e=>{
   new MutationObserver(kick).observe(grid,{childList:true});
   kick();
 })();
-socket.on("shop_result", res=>{
-  if(res.ok){
-    PROFILE=res.profile; renderHeader(); renderShop(); renderAvatarPicker(); saveProfileBackup();
-    if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
-    if(res.item.price>=180) AudioFX.play("rare_unlock",{vol:.42,when:.35});
-    const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
-    // Particles scale with how much was spent: a 60-coin avatar sparkles,
-    // a 250-coin rainbow ring detonates.
-    const price=res.item.price||0;
-    const n=Math.min(46, 12+Math.round(price/8));
-    const ems = price>=180 ? ["💎","🪙","✨","👑","🎉","⭐"] : price>=120 ? ["🪙","✨","🎉","⭐"] : ["✨","🛍️","⭐","🎉"];
-    burstFX(n, ems, card||$("shopGrid"));
-    if(price>=180) setTimeout(()=>burstFX(Math.round(n*.6), ["🪙","💰","✨"], card||$("shopGrid")), 240);
-    toast((res.item.type==="emote" ? "Unlocked: " : "Unlocked & equipped: ")+res.item.name+"!");
-  } else toast(res.error||"Couldn't buy that.");
+/* (the shop_result handler now lives with the rest of the shop, above — it
+   needs the economy table for prices and milestone toasts.) */
+
+
+/* ================= CHEST OPENING =================
+   The rules this thing lives by:
+     · The rewards are ALREADY BANKED server-side before the first frame
+       plays. Everything below is presentation — closing the tab, refreshing,
+       or losing the connection mid-burst cannot cost anybody anything.
+     · The player is never trapped. Skip, Reveal all, Quick Open, Escape, the
+       ✕ button and clicking the backdrop all work at every moment.
+     · Spam-clicking is ENCOURAGED and genuinely faster. There is no minimum
+       number of clicks and no fixed timer — charge is a continuous value that
+       clicks, holds, and keypresses all push, and it decays gently so nothing
+       stalls if the player just watches.
+     · Reduced motion and muted audio are respected without losing information:
+       rarity is always spelled out in words on the card, never color alone. */
+const ChestStage=(()=>{
+  const el=id=>$(id);
+  const reduceMotion=()=>window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let queue=[];            // openings still to be shown
+  let current=null;        // the opening being revealed
+  let charge=0, heat=0, opened=false, rafId=0, holding=false, lastTickAt=0, revealTimers=[];
+  let quickOpen=localStorage.getItem("spellbomb_quick_open")==="on";
+  let onEmpty=null;
+
+  function setQuick(v){
+    quickOpen=!!v;
+    localStorage.setItem("spellbomb_quick_open", quickOpen?"on":"off");
+    if(el("chestQuickOpen")) el("chestQuickOpen").checked=quickOpen;
+  }
+  setQuick(quickOpen);
+
+  /* Audio is throttled so spam-clicking never stacks into a painful wall of
+     sound — one charge blip per 70ms, pitched up as the chest heats. */
+  let lastSfxAt=0;
+  function chargeSfx(){
+    const t=performance.now();
+    if(t-lastSfxAt<70) return;
+    lastSfxAt=t;
+    AudioFX.play("type_tick_hi",{vol:.10+heat*.14, rate:.9+heat*.7});
+  }
+
+  function show(openings, chestId){
+    queue=openings.slice();
+    const stage=el("chestStage");
+    stage.hidden=false;
+    stage.dataset.chest=chestId;
+    document.body.classList.add("chest-open");
+    next();
+  }
+  function next(){
+    clearRevealTimers();
+    current=queue.shift()||null;
+    if(!current){ finishAll(); return; }
+    const info=chestInfoOf(current.chestId);
+    el("chestStage").dataset.chest=current.chestId;
+    el("chestTitle").textContent=info?`${info.emoji} ${info.name}`:"Chest";
+    el("chestQueue").textContent=queue.length?`${queue.length} more to open`:"";
+    el("chestRewards").innerHTML="";
+    el("chestGold").hidden=true;
+    el("chestNext").hidden=true;
+    el("chestDone").hidden=true;
+    el("chestSkip").hidden=false;
+    el("chestRevealAll").hidden=true;
+    el("chestArena").style.display="";
+    const art=el("chestArt");
+    art.className="cs-chest";
+    art.style.setProperty("--lid","0deg");
+    art.style.setProperty("--glow","0");
+    art.style.setProperty("--sc","1");
+    art.style.setProperty("--rot","0deg");
+    charge=0; heat=0; opened=false;
+    el("chestChargeFill").style.width="0%";
+    el("chestHint").innerHTML=reduceMotion()
+      ? 'Press <kbd>Enter</kbd> or tap the chest to open it.'
+      : 'Tap, click, or hold <kbd>Space</kbd> — faster is faster.';
+    if(quickOpen || reduceMotion()){ burst(true); return; }
+    art.focus();
+    startLoop();
+  }
+
+  /* ---- the charge loop ---- */
+  function startLoop(){
+    stopLoop();
+    lastTickAt=performance.now();
+    const tick=t=>{
+      const dt=Math.min(120,t-lastTickAt); lastTickAt=t;
+      // Holding pumps steadily; letting go decays slowly so nothing is lost.
+      if(holding) charge+=dt*0.0016;
+      else charge=Math.max(0, charge-dt*0.00025);
+      applyCharge();
+      if(charge>=1 && !opened){ burst(false); return; }
+      rafId=requestAnimationFrame(tick);
+    };
+    rafId=requestAnimationFrame(tick);
+  }
+  function stopLoop(){ if(rafId) cancelAnimationFrame(rafId); rafId=0; }
+  function applyCharge(){
+    heat=Math.min(1,charge);
+    const art=el("chestArt");
+    el("chestChargeFill").style.width=(heat*100).toFixed(1)+"%";
+    if(reduceMotion()) return;
+    art.classList.add("cracking");
+    art.style.setProperty("--heat",heat.toFixed(3));
+    art.style.setProperty("--glow",(heat*0.9).toFixed(2));
+    art.style.setProperty("--lid",(-heat*16).toFixed(1)+"deg");
+    art.style.setProperty("--sc",(1+heat*0.06).toFixed(3));
+    // NOTE: the rotation kick is deliberately NOT re-rolled here. Jittering the
+    // chest on every animation frame reads as a vibration rather than a
+    // reaction, and it means the button is never geometrically still — which
+    // is miserable for anyone using switch/pointer assistance. The kick lands
+    // on input (see bump) and then holds until the next one.
+  }
+  /* One tap = a real, visible chunk of progress. Faster tapping = faster
+     opening, but there is no click quota — three impatient taps get there. */
+  function bump(){
+    if(opened) return;
+    charge+=0.30;
+    chargeSfx();
+    applyCharge();
+    // One tactile kick per input, held until the next one — a reaction, not a buzz.
+    if(!reduceMotion()) el("chestArt").style.setProperty("--rot",((Math.random()-0.5)*heat*3).toFixed(2)+"deg");
+    if(charge>=1) burst(false);
+  }
+
+  function burst(instant){
+    if(opened) return;
+    opened=true; holding=false;
+    stopLoop();
+    const art=el("chestArt");
+    if(!instant && !reduceMotion()){
+      art.classList.add("burst");
+      AudioFX.play("chest_open",{vol:.45})||AudioFX.play("post_boom_pop",{vol:.4});
+      // Restrained shake: 4px for 140ms, and only if the player hasn't turned
+      // screen shake off or asked for reduced motion.
+      if(window.SHAKE_ON && !reduceMotion()){
+        document.body.style.setProperty("--shake","4px");
+        document.body.classList.add("shaking");
+        setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },140);
+      }
+      burstFX(18,["✨","💥","🎉","⭐"], el("chestArena"));
+    } else {
+      art.style.opacity="0";
+    }
+    setTimeout(()=>{
+      el("chestArena").style.display="none";
+      revealRewards();
+    }, instant||reduceMotion() ? 0 : 260);
+  }
+
+  function rewardCardHtml(r,i){
+    if(r.kind==="gold"){
+      return `<div class="rw-card" data-rarity="common" data-i="${i}">
+        <div class="rw-ico">🪙</div><div class="rw-name">${gold(r.gold)}</div>
+        <b class="rw-rar">Bonus gold</b></div>`;
+    }
+    const it=findShopItem(r.id);
+    const icon=it?setIcon(it):"🎁";
+    if(r.kind==="duplicate"){
+      return `<div class="rw-card dupe" data-rarity="${r.rarity}" data-i="${i}">
+        <div class="rw-ico">${icon}</div><div class="rw-name">${escapeHtml(r.name)}</div>
+        <b class="rw-rar">${rarityLabel(r.rarity)}</b>
+        <span class="rw-tag">Duplicate → ${gold(r.gold)}</span></div>`;
+    }
+    return `<div class="rw-card is-new" data-rarity="${r.rarity}" data-i="${i}">
+      <div class="rw-ico">${icon}</div><div class="rw-name">${escapeHtml(r.name)}</div>
+      <b class="rw-rar">${rarityLabel(r.rarity)}</b>
+      <span class="rw-tag">${escapeHtml(typeLabel(r.type))}</span></div>`;
+  }
+  function typeLabel(t){
+    return {avatar:"Avatar",frame:"Frame",bomb:"Bomb skin",arrow:"Arrow skin",background:"Card background"}[t]||"Cosmetic";
+  }
+
+  function revealRewards(){
+    const box=el("chestRewards");
+    box.innerHTML=current.rewards.map(rewardCardHtml).join("");
+    el("chestGold").textContent=`+ ${gold(current.gold)}`;
+    el("chestGold").hidden=false;
+    el("chestSkip").hidden=true;
+    const cards=[...box.querySelectorAll(".rw-card")];
+    const step = (quickOpen||reduceMotion()) ? 0 : 230;
+    if(step) el("chestRevealAll").hidden=false;
+    cards.forEach((c,i)=>{
+      const t=setTimeout(()=>{
+        c.classList.add("in");
+        playRarityStinger(current.rewards[i]);
+        if(i===cards.length-1) showFinish();
+      }, step*i);
+      revealTimers.push(t);
+    });
+    if(!cards.length) showFinish();
+    if(!step) showFinish();
+  }
+  function playRarityStinger(r){
+    if(!r) return;
+    const rar=r.rarity||"common";
+    if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); return; }
+    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); burstFX(22,["👑","✨","🌟","💎"], el("chestRewards")); }
+    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); burstFX(12,["✨","💜","⭐"], el("chestRewards")); }
+    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); }
+    else AudioFX.play("ui_click_hi",{vol:.22});
+  }
+  function revealAll(){
+    clearRevealTimers();
+    el("chestRewards").querySelectorAll(".rw-card").forEach(c=>c.classList.add("in"));
+    el("chestRevealAll").hidden=true;
+    showFinish();
+  }
+  function showFinish(){
+    el("chestRevealAll").hidden=true;
+    el("chestNext").hidden=queue.length===0;
+    el("chestNext").textContent=`Open next 🎁 (${queue.length})`;
+    el("chestDone").hidden=false;
+  }
+  function clearRevealTimers(){ revealTimers.forEach(clearTimeout); revealTimers=[]; }
+
+  function finishAll(){
+    close();
+    if(typeof onEmpty==="function"){ const f=onEmpty; onEmpty=null; f(); }
+  }
+  function close(){
+    clearRevealTimers(); stopLoop();
+    holding=false; opened=true;
+    el("chestStage").hidden=true;
+    document.body.classList.remove("chest-open");
+    // Anything still queued was ALREADY awarded server-side; it just wasn't
+    // animated. Nothing is lost by leaving.
+    queue=[]; current=null;
+    if(CURRENT_SCREEN==="shop") renderShop();
+    renderHeader();
+  }
+
+  /* ---- input: pointer, touch, keyboard, all equal citizens ---- */
+  const art=()=>el("chestArt");
+  function bindInputs(){
+    const a=art(); if(!a) return;
+    a.addEventListener("pointerdown",e=>{ e.preventDefault(); AudioFX.ensure(); holding=true; bump(); });
+    window.addEventListener("pointerup",()=>{ holding=false; });
+    window.addEventListener("pointercancel",()=>{ holding=false; });
+    a.addEventListener("click",e=>e.preventDefault());
+    el("chestSkip").addEventListener("click",()=>{ AudioFX.ensure(); burst(true); });
+    el("chestRevealAll").addEventListener("click",revealAll);
+    el("chestNext").addEventListener("click",()=>{ AudioFX.ensure(); next(); });
+    el("chestDone").addEventListener("click",finishAll);
+    el("chestClose").addEventListener("click",close);
+    el("chestVeil").addEventListener("click",close);
+    el("chestQuickOpen").addEventListener("change",e=>{
+      setQuick(e.target.checked);
+      toast(e.target.checked?"⚡ Quick Open on — chests reveal instantly.":"Quick Open off — the cinematic is back.");
+    });
+    document.addEventListener("keydown",e=>{
+      if(el("chestStage").hidden) return;
+      if(e.key==="Escape"){ e.preventDefault(); close(); return; }
+      if(e.key==="Enter"){ e.preventDefault(); if(!opened) burst(true); else if(!el("chestNext").hidden) next(); else finishAll(); return; }
+      if(e.key===" "){ e.preventDefault(); if(!opened){ holding=true; bump(); } return; }
+      if(e.key==="r"||e.key==="R"){ if(opened) revealAll(); }
+    });
+    document.addEventListener("keyup",e=>{ if(e.key===" ") holding=false; });
+  }
+  bindInputs();
+
+  return { show, close, isOpen:()=>!el("chestStage").hidden, setOnEmpty:f=>{onEmpty=f;}, quickOpen:()=>quickOpen };
+})();
+
+/* Ask the server to open chests. The nonce makes the request idempotent: a
+   retry after a dropped connection replays the same rewards instead of
+   spending a second chest. */
+let pendingChestNonce=null;
+function openChests(chestId, count){
+  AudioFX.ensure();
+  if(!PROFILE || !(chestsOwned()[chestId]>0)){ toast("No chests of that type yet."); return; }
+  if(pendingChestNonce) return; // one request in flight at a time
+  pendingChestNonce = "op" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  socket.emit("chest_open",{chestId, count: Math.max(1,count|0), nonce: pendingChestNonce});
+}
+socket.on("chest_opened", res=>{
+  pendingChestNonce=null;
+  if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest."); return; }
+  PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
+  ChestStage.show(res.openings, res.chestId);
+  if(res.milestones && res.milestones.length) setTimeout(()=>queueMilestoneToasts(res.milestones), 900);
 });
 
 /* ---- profile page ---- */
@@ -2510,11 +3276,28 @@ socket.on("daily_result", res=>{
   DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
   const box=$("dailyResult"); box.style.display="";
+  // The Daily Chest is granted the instant the run completes — no coming back
+  // hours later to "unlock" it, no timer, no slot. It can be opened right here
+  // or left in the vault forever.
+  const chestsHtml=(res.chests||[]).map(c=>{
+    const info=chestInfoOf(c.chest)||{emoji:"🎁",name:"Chest"};
+    return `<div class="reward-chest" data-chest="${c.chest}">
+      <div class="rc-art">${info.emoji}</div>
+      <div class="rc-text">
+        <div class="rc-name">${escapeHtml(info.name)} earned!</div>
+        <div class="rc-sub">${escapeHtml(c.reason)} · saved to your vault</div>
+      </div>
+      <button class="btn good" data-openchest="${c.chest}">Open it 🎁</button>
+    </div>`;
+  }).join("");
+  const missedChest = !chestsHtml && res.chestMinCorrect
+    ? `<div class="reward-chest-note">ℹ️ Spell ${res.chestMinCorrect}+ of ${res.outOf} to earn a Daily Chest — you'll get another shot tomorrow.</div>` : "";
   box.innerHTML=`
     <div class="daily-result-num">${res.perfect?"🌟":"📅"} ${res.correct}/${res.outOf}</div>
     <div class="daily-result-sub">${res.perfect?"PERFECT RUN!":res.correct>=4?"Nice spelling!":"Tomorrow's a new day."}${res.elapsedMs!=null?` · ⚡ ${fmtSolveTime(res.elapsedMs)}`:""}</div>
+    ${chestsHtml}${missedChest}
     <div class="reward-lines">
-      <div class="reward-line">🪙 Word coins <b id="drCoins">0</b></div>
+      <div class="reward-line">🪙 Word gold <b id="drCoins">0</b></div>
       ${res.streakCoins?`<div class="reward-line">🔥 Streak bonus (${res.streak} days) <b>+${res.streakCoins} 🪙</b></div>`:""}
       ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
     </div>
@@ -2523,6 +3306,8 @@ socket.on("daily_result", res=>{
     <button class="btn" id="dailyBackBtn" style="margin-top:8px">Done</button>
     <button class="btn ghosty" id="dailyLbBtn" style="margin-top:8px">🏆 See today's rankings</button>`;
   animateCount($("drCoins"),0,res.coins,900,"+"," 🪙");
+  box.querySelectorAll("[data-openchest]").forEach(b=>b.addEventListener("click",()=>openChests(b.dataset.openchest,1)));
+  if(res.chests && res.chests.length) burstFX(16,["🎁","✨","⭐"], box);
   if(res.correct>0) burstFX(res.perfect?14:8, res.perfect?["🌟","🎉","⭐","✨"]:["✨","⭐"], box);
   // Wordle-style shareable line. The miss positions are included ON PURPOSE —
   // near-misses provoke "which word got you?" replies, and that conversation
@@ -2581,21 +3366,46 @@ socket.on("rewards", r=>{
     renderHeader();
     const rc=$("rewardsCard"); if(!rc) return;
     const b=r.breakdown;
+    // The chest is shown as its OWN beat, next to (never on top of) the normal
+    // match result. Opening it is always optional — it is already in the vault,
+    // and nothing here blocks the rematch button.
+    const ci=r.chestInfo;
+    const chestHtml = ci ? `
+      <div class="reward-chest" data-chest="${r.chest}">
+        <div class="rc-art">${ci.emoji}</div>
+        <div class="rc-text">
+          <div class="rc-name">${escapeHtml(ci.name)} earned!</div>
+          <div class="rc-sub">${r.multi?`For finishing ${["1st","2nd","3rd"][r.place-1]||"#"+r.place}`:"For beating the bots"} · saved to your vault${ci.guaranteedMinRarity?` · guaranteed ${escapeHtml(ci.guaranteedMinRarity)}-or-better`:""}</div>
+        </div>
+        <button class="btn good" id="rwOpenChest">Open it 🎁</button>
+      </div>` : "";
+    const noteHtml = r.chestNote ? `<div class="reward-chest-note">ℹ️ ${escapeHtml(r.chestNote)}</div>`
+      : (r.chestBlocked==="short-match" ? '<div class="reward-chest-note">ℹ️ No chest — that match ended too quickly to count. Play a full one!</div>'
+      : r.chestBlocked==="too-few-turns" ? '<div class="reward-chest-note">ℹ️ No chest — too few turns were actually played.</div>'
+      : r.chestBlocked==="did-not-play" ? '<div class="reward-chest-note">ℹ️ No chest — you need to take a couple of turns to earn one.</div>' : "");
     rc.innerHTML=`
       <div class="rewards-title">${r.isWin?"🏆 Victory rewards":"🎁 Rewards"}</div>
       ${isNewBest?`<div class="personal-record-banner">🌟 NEW PERSONAL BEST — ${PROFILE.bestStreak} in a row!</div>`:""}
+      ${chestHtml}${noteHtml}
       <div class="reward-lines">
         <div class="reward-line">✏️ ${b.correctWords} words spelled <b>+${b.correctCoins} 🪙</b></div>
         <div class="reward-line">🛡️ ${b.roundsSurvived} rounds survived <b>+${b.survivalCoins} 🪙</b></div>
         ${b.winCoins?`<div class="reward-line">👑 Win bonus <b>+${b.winCoins} 🪙</b></div>`:""}
+        ${b.placeCoins?`<div class="reward-line">🎯 Placement bonus <b>+${b.placeCoins} 🪙</b></div>`:""}
       </div>
       <div class="rewards-totals">
-        <div class="rewards-total"><small>Coins earned</small><b id="rwCoins">0</b></div>
+        <div class="rewards-total"><small>Gold earned</small><b id="rwCoins">0</b></div>
         ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Practice game</small><b id="rwLp">0</b></div>`}
       </div>`;
     rc.style.display="";
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
     animateCount($("rwLp"),0,r.lp||0,1000,"+"," ⭐","lp");
+    $("rwOpenChest")?.addEventListener("click",()=>openChests(r.chest,1));
+    if(r.chest==="ultra"){
+      // Beating the Chad Bot is the rarest thing in the game — it gets its own moment.
+      AudioFX.play("rare_unlock",{vol:.5,when:.3});
+      burstFX(34,["🌀","👑","💥","⭐","🔥"], rc);
+    }
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
     if(isNewBest) burstFX(16,["🌟","🔥","✨"], rc);
     if(newlyUnlocked.length) setTimeout(()=>queueUnlockCelebrations(newlyUnlocked),1800);

@@ -726,7 +726,17 @@ if (section("16. Profile-card backgrounds + name easter-egg celebration")) {
   await sleep(60);
   const shopIds = await page.evaluate(() => [...document.querySelectorAll('#shopGrid .shop-item')].map(c => c.dataset.id));
   ok("buyable background is listed in the shop", shopIds.includes("bg_sunset"));
-  ok("secret backgrounds are hidden from the shop", !shopIds.includes("bg_dev") && !shopIds.includes("bg_mexico"));
+  // V7: an UNEARNED secret is still invisible (it would spoil the easter egg),
+  // but one you already own now appears in the browser so it can be equipped
+  // from the same place as everything else — labelled as a secret, with no
+  // price and no buy control anywhere on the card.
+  ok("unearned secret backgrounds stay hidden from the shop", !shopIds.includes("bg_mexico"));
+  ok("an OWNED secret background is browsable and equippable", shopIds.includes("bg_dev"));
+  const secretCard = await page.evaluate(() => {
+    const c = document.querySelector('#shopGrid .shop-item[data-id="bg_dev"]');
+    return c ? { buy: !!c.querySelector("[data-buy]"), src: (c.querySelector(".si-source") || {}).textContent || "" } : null;
+  });
+  ok("…with no buy button and no price", secretCard && !secretCard.buy, JSON.stringify(secretCard));
 
   // The easter_egg event fires the unlock celebration overlay.
   await server(page, "easter_egg", { unlocked: ["🤑 1000 coins"] });

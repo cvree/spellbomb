@@ -85,7 +85,7 @@ t("magic names return their reward descriptor, case/space-insensitively", () => 
   assert.strictEqual(R.nameEasterEgg("cvree").background, "bg_dev");
   assert.strictEqual(R.nameEasterEgg("  CVREE  ").background, "bg_dev");
   assert.strictEqual(R.nameEasterEgg("Kurbo").background, "bg_mexico");
-  assert.strictEqual(R.nameEasterEgg("rich").coins, 1000);
+  assert.strictEqual(R.nameEasterEgg("rich").coins, 25000); // scaled with the chest economy (prices are 40x)
   assert.strictEqual(R.nameEasterEgg("rich").once, "eggRichClaimed", "the coin drop is flagged one-time");
 });
 t("ordinary names (and junk) return null — no accidental eggs", () => {
@@ -151,7 +151,8 @@ t("clock skew (answer before issue) clamps to zero", () => {
 
 console.log("\n— backup restore caps —");
 t("forged riches are clamped to plausible values", () => {
-  assert.strictEqual(R.clampNum(999_999_999, R.RESTORE_CAPS.coins), 5000);
+  assert.strictEqual(R.clampNum(999_999_999, R.RESTORE_CAPS.coins), 50000);
+  assert.strictEqual(R.clampNum(999_999_999, R.RESTORE_CAPS.legacyCoins), 5000); // pre-economy backups keep the ORIGINAL cap, then get converted
   assert.strictEqual(R.clampNum(999_999, R.RESTORE_CAPS.lp), 2000);
   assert.strictEqual(R.clampNum("1e9", R.RESTORE_CAPS.wins), 500);
 });

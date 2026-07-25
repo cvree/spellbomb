@@ -308,25 +308,104 @@
     <div class="spx-layer spx-1">🪙 ⭐ 💣 ✨ 🛍️ 💎</div>
     <div class="spx-layer spx-2">✨ 🪙 🎉 ⭐ 💣 🪙</div>
   </div>
-  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Customize your look.</p></div>
+  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Win chests. Open them. Wear the loot.</p></div>
   <div class="shop-balance">
-    <div class="bal"><small>Your coins</small><span id="shopCoins">🪙 0</span></div>
-    <div class="shop-note">Earn coins from correct words, surviving rounds, wins, and the Daily.</div>
+    <div class="bal"><small>Your gold</small><span id="shopCoins">🪙 0</span></div>
+    <button type="button" class="vault-pill" id="shopVaultPill" aria-label="Open your chest vault">
+      <span class="vp-ico">🎁</span><b id="shopVaultCount">0</b><small>chests waiting</small>
+    </button>
   </div>
+  <p class="shop-note shop-earn-note">Earn gold from correct words, surviving rounds, placing well, the Daily, and every chest you open. Chests come from placing 1st–3rd, beating bots, and the Daily Challenge.</p>
   <div class="hscroll-wrap" id="shopTabsWrap">
     <button type="button" class="hscroll-arrow hscroll-arrow-l" id="shopTabsPrev" aria-label="Scroll categories left">‹</button>
-    <div class="shop-tabs hscroll-track" id="shopTabs" tabindex="0" aria-label="Shop categories — scroll or use arrow keys">
-      <button data-tab="avatars" class="on">😀 Avatars</button>
-      <button data-tab="frames">🖼️ Frames</button>
-      <button data-tab="bombs">💣 Bomb skins</button>
-      <button data-tab="arrows">➤ Arrow skins</button>
-      <button data-tab="backgrounds">🎨 Backgrounds</button>
-      <button data-tab="emotes">😊 Emotes</button>
+    <div class="shop-tabs hscroll-track" id="shopTabs" tabindex="0" role="tablist" aria-label="Shop categories — drag, scroll, or use arrow keys">
+      <button data-tab="featured" class="on" role="tab">✨ Featured</button>
+      <button data-tab="chests" role="tab">🎁 Chests</button>
+      <button data-tab="bombs" role="tab">💣 Bombs</button>
+      <button data-tab="avatars" role="tab">😀 Avatars</button>
+      <button data-tab="frames" role="tab">🖼️ Frames</button>
+      <button data-tab="backgrounds" role="tab">🎨 Backgrounds</button>
+      <button data-tab="arrows" role="tab">➤ Arrows</button>
+      <button data-tab="emotes" role="tab">😊 Emotes</button>
+      <button data-tab="collection" role="tab">📖 Collection</button>
     </div>
     <button type="button" class="hscroll-arrow hscroll-arrow-r" id="shopTabsNext" aria-label="Scroll categories right">›</button>
   </div>
+  <div class="shop-toolbar" id="shopToolbar">
+    <div class="shop-search">
+      <span class="ss-ico" aria-hidden="true">🔎</span>
+      <input id="shopSearch" type="search" placeholder="Search by name…" autocomplete="off" spellcheck="false" aria-label="Search cosmetics by name">
+      <button type="button" class="ss-clear" id="shopSearchClear" aria-label="Clear search" hidden>✕</button>
+    </div>
+    <button type="button" class="btn ghosty shop-filter-btn" id="shopFilterBtn" aria-expanded="false" aria-controls="shopFilters">⚙️ Filters<b class="sf-count" id="shopFilterCount" hidden>0</b></button>
+    <label class="shop-sort" for="shopSort"><span>Sort</span>
+      <select id="shopSort" aria-label="Sort cosmetics">
+        <option value="rarity">Rarity</option>
+        <option value="newest">Newest</option>
+        <option value="price">Price</option>
+        <option value="owned">Owned first</option>
+        <option value="name">Name</option>
+      </select>
+    </label>
+  </div>
+  <div class="shop-filters" id="shopFilters" hidden>
+    <div class="sf-group"><span class="sf-label">Rarity</span><div class="sf-chips" id="sfRarity"></div></div>
+    <div class="sf-group"><span class="sf-label">Ownership</span><div class="sf-chips" id="sfOwned">
+      <button type="button" data-owned="all" class="on">All</button>
+      <button type="button" data-owned="owned">Owned</button>
+      <button type="button" data-owned="unowned">Not owned</button>
+    </div></div>
+    <div class="sf-group"><span class="sf-label">How you get it</span><div class="sf-chips" id="sfSource">
+      <button type="button" data-source="all" class="on">All</button>
+      <button type="button" data-source="core">Shop + chests</button>
+      <button type="button" data-source="chest">Chest exclusive</button>
+      <button type="button" data-source="daily">Daily exclusive</button>
+      <button type="button" data-source="ultra">Ultra exclusive</button>
+      <button type="button" data-source="shop">Prestige</button>
+    </div></div>
+    <button type="button" class="btn ghosty sf-reset" id="shopFilterReset">Reset filters</button>
+  </div>
   <div class="shop-grid" id="shopGrid"></div>
+  <div class="empty-note shop-empty" id="shopEmpty" hidden>Nothing matches those filters.</div>
 </section>
+
+<!-- ITEM DETAIL (shop + collection) -->
+<div class="item-detail" id="itemDetail" role="dialog" aria-modal="true" aria-labelledby="idName" hidden>
+  <div class="id-veil" id="itemDetailVeil"></div>
+  <div class="id-card" id="itemDetailCard" tabindex="-1"></div>
+</div>
+
+<!-- CHEST OPENING -->
+<div class="chest-stage" id="chestStage" role="dialog" aria-modal="true" aria-label="Opening a chest" hidden>
+  <div class="cs-veil" id="chestVeil"></div>
+  <button type="button" class="cs-close" id="chestClose" aria-label="Close — your rewards are already saved">✕</button>
+  <div class="cs-inner">
+    <div class="cs-head">
+      <b class="cs-title" id="chestTitle">Golden Chest</b>
+      <span class="cs-queue" id="chestQueue"></span>
+    </div>
+    <div class="cs-arena" id="chestArena">
+      <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest">
+        <span class="cs-lid"></span><span class="cs-body"></span><span class="cs-lock">🔒</span>
+        <span class="cs-glow"></span>
+      </button>
+      <div class="cs-charge" aria-hidden="true"><i id="chestChargeFill"></i></div>
+      <p class="cs-hint" id="chestHint">Tap, click, or hold <kbd>Space</kbd> — faster is faster.</p>
+    </div>
+    <div class="cs-rewards" id="chestRewards" aria-live="polite"></div>
+    <div class="cs-gold" id="chestGold" hidden></div>
+    <div class="cs-actions" id="chestActions">
+      <button type="button" class="btn ghosty" id="chestSkip">⏩ Skip</button>
+      <button type="button" class="btn ghosty" id="chestRevealAll">👀 Reveal all</button>
+      <button type="button" class="btn good" id="chestNext" hidden>Open next 🎁</button>
+      <button type="button" class="btn primary" id="chestDone" hidden>Done</button>
+    </div>
+    <div class="cs-foot">
+      <label class="cs-toggle"><input type="checkbox" id="chestQuickOpen"> ⚡ Quick Open — skip the cinematic next time</label>
+      <span class="cs-safe">✓ Rewards are saved the instant the chest opens — you can leave anytime.</span>
+    </div>
+  </div>
+</div>
 
 <!-- PROFILE -->
 <section class="screen page" id="screen-profile">
@@ -418,7 +497,8 @@
   <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">SpellBomb — the live multiplayer spelling party game.</p></div>
   <div class="card stack">
     <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Spell words, survive rounds, and finish the Daily Challenge to earn 🪙 coins — then spend them on avatars, frames, bomb skins, and arrow skins in the Shop.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Finish 1st, 2nd or 3rd to earn a 🥇 Golden, 🥈 Silver or 🥉 Bronze Chest; beat the bots for a Bronze, beat the Chad Bot for an 🌀 Ultra Chest, and complete the Daily Challenge for a 📅 Daily Chest. Chests hold cosmetics and 🪙 gold, with published odds, duplicate protection and bad-luck protection — no timers, no chest slots, no paid currency, ever.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Gold also comes from correct words, surviving rounds, placement and the Daily. Spend it on more chests, or save up for prestige flexes like the 50,000-gold Golden Bomb and the 100,000-gold Disco Bomb.</p>
     <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb and Everyone Spells — plus chaos events and spectator seats. Set hearts, difficulty, starting level, and word packs in the room lobby.</p>
   </div>
 </section>

@@ -23,6 +23,9 @@ const {
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
 const { dailyWords } = require("./lib/daily-words");
+/* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
+   in lib/economy.js. Nothing in this file invents an economy number. */
+const ECON = require("./lib/economy");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
@@ -156,59 +159,24 @@ const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4
 const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
 
 /* =====================================================================
-   PROGRESSION — profiles, coins, Leader Points, cosmetics, daily
-   Kept intentionally light: one JSON file, cosmetic-only shop,
-   no ranked / tournament systems.
+   PROGRESSION — profiles, gold, Leader Points, cosmetics, chests, daily
+   The catalog and every economy number now come from lib/economy.js; this
+   file owns only the plumbing (ownership, persistence, sockets).
    ===================================================================== */
 const FREE_AVATARS = AVATARS;
+/* The client-facing catalog keeps its historical shape ({avatars, frames,
+   bombs, arrows, backgrounds, emotes}) so nothing downstream has to change,
+   but every entry — id, key/emoji, name, price — is now sourced from the
+   economy module. Every id that ever existed is still present with the same
+   id and key, which is what makes existing inventories keep working. */
 const SHOP = {
-  avatars: [
-    { id: "av_turtle",  type: "avatar", emoji: "🐢", name: "Turtle",   price: 60 },
-    { id: "av_bee",     type: "avatar", emoji: "🐝", name: "Bee",      price: 60 },
-    { id: "av_dino",    type: "avatar", emoji: "🦖", name: "Dino",     price: 80 },
-    { id: "av_octo",    type: "avatar", emoji: "🐙", name: "Octo",     price: 80 },
-    { id: "av_owl",     type: "avatar", emoji: "🦉", name: "Owl",      price: 80 },
-    { id: "av_pizza",   type: "avatar", emoji: "🍕", name: "Pizza",    price: 100 },
-    { id: "av_cactus",  type: "avatar", emoji: "🌵", name: "Cactus",   price: 100 },
-    { id: "av_pumpkin", type: "avatar", emoji: "🎃", name: "Pumpkin",  price: 100 },
-    { id: "av_ninja",   type: "avatar", emoji: "🥷", name: "Ninja",    price: 120 },
-    { id: "av_vamp",    type: "avatar", emoji: "🧛", name: "Vampire",  price: 120 },
-    { id: "av_shark",   type: "avatar", emoji: "🦈", name: "Shark",    price: 120 },
-    { id: "av_crown",   type: "avatar", emoji: "👑", name: "Royalty",  price: 200 }
-  ],
-  frames: [
-    { id: "fr_neon",    type: "frame", key: "neon",    name: "Neon Glow",    price: 100 },
-    { id: "fr_ice",     type: "frame", key: "ice",     name: "Ice Ring",     price: 100 },
-    { id: "fr_gold",    type: "frame", key: "gold",    name: "Gold Ring",    price: 120 },
-    { id: "fr_fire",    type: "frame", key: "fire",    name: "Fire Ring",    price: 150 },
-    { id: "fr_rainbow", type: "frame", key: "rainbow", name: "Rainbow Ring", price: 250 }
-  ],
-  bombs: [
-    { id: "bs_pumpkin", type: "bomb", key: "pumpkin", name: "Pumpkin Bomb", price: 120 },
-    { id: "bs_beach",   type: "bomb", key: "beach",   name: "Beach Ball",   price: 120 },
-    { id: "bs_melon",   type: "bomb", key: "melon",   name: "Melon Bomb",   price: 140 },
-    { id: "bs_gold",    type: "bomb", key: "gold",    name: "Golden Bomb",  price: 180 },
-    { id: "bs_disco",   type: "bomb", key: "disco",   name: "Disco Bomb",   price: 200 }
-  ],
-  arrows: [
-    { id: "ar_electric", type: "arrow", key: "electric", name: "Electric Arrow", price: 90 },
-    { id: "ar_toxic",    type: "arrow", key: "toxic",    name: "Toxic Arrow",    price: 90 },
-    { id: "ar_candy",    type: "arrow", key: "candy",    name: "Candy Arrow",    price: 90 },
-    { id: "ar_royal",    type: "arrow", key: "royal",    name: "Royal Arrow",    price: 150 }
-  ],
-  // Profile-card backgrounds — the art layer behind your avatar + name.
-  // price:null items are SECRET (name-easter-egg unlocks only, never buyable
-  // and never restorable from a client backup — they must be re-earned).
-  backgrounds: [
-    { id: "bg_sunset", type: "background", key: "sunset", name: "Sunset Fade", price: 120 },
-    { id: "bg_galaxy", type: "background", key: "galaxy", name: "Galaxy",      price: 160 },
-    { id: "bg_grid",   type: "background", key: "grid",   name: "Neon Grid",   price: 160 },
-    { id: "bg_aurora", type: "background", key: "aurora", name: "Aurora",      price: 220 },
-    { id: "bg_dev",    type: "background", key: "dev",    name: "Dev Vibes",   price: null, secret: true },
-    { id: "bg_mexico", type: "background", key: "mexico", name: "¡México!",    price: null, secret: true }
-  ],
-  // Animated reaction emotes (see lib/rules.js). price 0 = free default,
-  // usable by everyone and shown in the shop as FREE; the rest are unlocks.
+  avatars: ECON.AVATARS_CATALOG,
+  frames: ECON.FRAMES_CATALOG,
+  bombs: ECON.BOMBS_CATALOG,
+  arrows: ECON.ARROWS_CATALOG,
+  backgrounds: ECON.BACKGROUNDS_CATALOG,
+  // Animated reaction emotes (see lib/rules.js) — unlocked by playing, never
+  // bought, and never part of the chest economy.
   emotes: EMOTES
 };
 const ALL_SHOP_ITEMS = [...SHOP.avatars, ...SHOP.frames, ...SHOP.bombs, ...SHOP.arrows, ...SHOP.backgrounds, ...SHOP.emotes];
@@ -220,22 +188,20 @@ const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "a
 const SECRET_OWNED_IDS = {
   backgrounds: new Set(SHOP.backgrounds.filter(b => b.secret).map(b => b.id))
 };
+/* Only these two pools may EVER be bought outright. Chest-, daily- and
+   ultra-exclusive cosmetics have no price and no purchase path — the shop
+   says exactly which chest they come from instead. */
+const BUYABLE_POOLS = new Set(["core", "shop"]);
 
-/* Rewards (coins buy cosmetics only — never gameplay advantages). */
-const LP_BY_PLACE = [25, 15, 10];      // 1st / 2nd / 3rd in multiplayer games
-const LP_PARTICIPATION = 5;            // everyone else in a multiplayer game
-const LP_SOLO_FINISH = 1;              // token LP for finishing a practice (vs-bots) game —
-                                       // enough to break lifetime ties, never enough to climb by farming bots
-const COINS_PER_CORRECT = 2;
-const COINS_PER_ROUND_SURVIVED = 2;
-const COINS_WIN_BONUS = 30;
-const MAX_ROUNDS_PAID = 25;            // survival coins cap so marathon lobbies don't print money
-const DAILY_COINS_PER_CORRECT = 8;
-const DAILY_PERFECT_COINS = 20;
-const DAILY_PERFECT_LP = 10;
-const DAILY_GOOD_LP = 4;               // 4+ correct (of 7)
-const DAILY_STREAK_COIN_STEP = 2;      // × streak, capped
-const DAILY_STREAK_CAP = 10;
+/* Rewards (gold buys cosmetics only — never gameplay advantages).
+   Values live in lib/economy.js#GOLD / #LP; these aliases keep the call
+   sites below readable. */
+const GOLD = ECON.GOLD;
+const LP_BY_PLACE = ECON.LP.byPlace;   // 1st / 2nd / 3rd in multiplayer games
+const LP_PARTICIPATION = ECON.LP.participation;
+const LP_SOLO_FINISH = ECON.LP.soloFinish;
+const DAILY_PERFECT_LP = ECON.LP.dailyPerfect;
+const DAILY_GOOD_LP = ECON.LP.dailyGood; // 4+ correct (of 7)
 
 /* ---------------- profile store: Postgres (DATABASE_URL) with JSON-file fallback ----------------
    One table, whole profile as JSONB — the game plays from the in-memory Map either way.
@@ -317,15 +283,26 @@ function flushProfiles() {
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
 /* cleanName + the blocklist live in lib/rules.js so the test suite covers them. */
+/* A brand-new, zeroed chest inventory / stat block. Shared by newProfile and
+   the migration below so the two can never drift apart. */
+function emptyChestInventory() { return ECON.CHEST_IDS.reduce((m, id) => (m[id] = 0, m), {}); }
 function newProfile(pid, name, avatar) {
   return {
-    v: 2,
+    v: 2, econV: ECON.ECON_VERSION,
     id: pid, name: cleanName(name),
     createdAt: Date.now(), lastPlayed: 0,
     wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     survivals: 0, eliminations: 0,
     lp: 0, coins: 0,
     owned: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] }, // .emotes = LEGACY purchases only; unlocks are stat-derived now
+    /* ---- chest economy (see lib/economy.js) ---- */
+    chests: emptyChestInventory(),                 // unopened chests, by id — no slots, no timers, no expiry
+    pity: { sinceEpic: 0, sinceNew: 0 },           // transparent bad-luck protection counters
+    chestStats: { earned: emptyChestInventory(), opened: emptyChestInventory() },
+    claims: [],                                    // idempotency keys for granted rewards (match ids, daily dates…)
+    openLog: [],                                   // recent chest openings — survives refresh/reconnect mid-cinematic
+    milestones: [],                                // collection milestones already paid out
+    botChests: { date: null, bronze: 0, ultra: 0 },// visible, generous daily bot-farming guard
     botWins: { easy: 0, medium: 0, hard: 0 },
     equipped: {
       avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
@@ -337,6 +314,96 @@ function newProfile(pid, name, avatar) {
              progress: null } // { date, results:[{guess,correct}], activeMs, wordAt } — mid-run save, server-graded
   };
 }
+/* ---------------- economy migration (runs once per profile, ever) ----------------
+   The chest economy moved prices from a 60–250 range to a 2,500–100,000 range.
+   Leaving old balances alone would silently delete every existing player's
+   purchasing power, so a legacy balance is converted ONCE by the factor in
+   lib/economy.js and the profile is stamped with econV so it can never happen
+   twice — not on reconnect, not on a server restart, not on a re-deploy.
+
+   NOTHING is ever taken away here: owned cosmetics, equipped cosmetics, LP,
+   stats, daily streaks and secret easter-egg unlocks are all left exactly as
+   they are. The migration only ADDS the new chest fields and rescales gold. */
+function migrateEconomy(p) {
+  if (!p) return p;
+  if (p.econV === ECON.ECON_VERSION) return p;   // already migrated — no-op
+  const before = p.coins;
+  p.coins = Math.max(0, Math.round((Number(p.coins) || 0) * ECON.GOLD_MIGRATION_MULTIPLIER));
+  p.econV = ECON.ECON_VERSION;
+  if (!p.chests || typeof p.chests !== "object") p.chests = emptyChestInventory();
+  for (const id of ECON.CHEST_IDS) if (typeof p.chests[id] !== "number") p.chests[id] = 0;
+  if (!p.pity || typeof p.pity !== "object") p.pity = { sinceEpic: 0, sinceNew: 0 };
+  if (!p.chestStats || typeof p.chestStats !== "object") p.chestStats = { earned: emptyChestInventory(), opened: emptyChestInventory() };
+  if (!Array.isArray(p.claims)) p.claims = [];
+  if (!Array.isArray(p.openLog)) p.openLog = [];
+  if (!Array.isArray(p.milestones)) p.milestones = [];
+  if (!p.botChests || typeof p.botChests !== "object") p.botChests = { date: null, bronze: 0, ultra: 0 };
+  // A returning player gets a welcome-back Golden Chest for the new system —
+  // one, once, keyed so it can never be re-granted. Brand-new accounts (which
+  // are created already stamped with the current econV) never reach this line.
+  if ((p.gamesPlayed || 0) > 0 || before > 0) {
+    p.chests.golden = (p.chests.golden || 0) + 1;
+    p.chestStats.earned.golden = (p.chestStats.earned.golden || 0) + 1;
+    p.econWelcomeChest = true;
+  }
+  console.log(`[econ-migrate] pid=${p.id} gold ${before} → ${p.coins}${p.econWelcomeChest ? " (+1 welcome Golden Chest)" : ""}`);
+  return p;
+}
+
+/* ---------------- chest inventory helpers ---------------- */
+function chestCount(prof, id) { return (prof && prof.chests && prof.chests[id]) || 0; }
+function grantChest(prof, id, n = 1) {
+  if (!prof || !ECON.CHESTS[id] || !(n > 0)) return 0;
+  if (!prof.chests) prof.chests = emptyChestInventory();
+  if (!prof.chestStats) prof.chestStats = { earned: emptyChestInventory(), opened: emptyChestInventory() };
+  prof.chests[id] = (prof.chests[id] || 0) + n;
+  prof.chestStats.earned[id] = (prof.chestStats.earned[id] || 0) + n;
+  return n;
+}
+/* Every id a profile owns, across all cosmetic categories — the input to
+   every duplicate-protection and collection calculation. */
+function ownedCosmeticIds(prof) {
+  if (!prof || !prof.owned) return [];
+  return ["avatars", "frames", "bombs", "arrows", "backgrounds"]
+    .flatMap(k => (Array.isArray(prof.owned[k]) ? prof.owned[k] : []));
+}
+/* IDEMPOTENT REWARD LEDGER. Every reward that could conceivably be requested
+   twice (a match result replayed after a reconnect, a daily finalized twice by
+   a double-tap, a milestone re-checked on every profile load) goes through
+   this. Returns false — and grants nothing — if the key was already paid. */
+function claimOnce(prof, key) {
+  if (!prof || !key) return false;
+  if (!Array.isArray(prof.claims)) prof.claims = [];
+  if (prof.claims.includes(key)) return false;
+  prof.claims.push(key);
+  if (prof.claims.length > ECON.ANTI_FARM.claimHistory) prof.claims.splice(0, prof.claims.length - ECON.ANTI_FARM.claimHistory);
+  return true;
+}
+/* Daily bot-farming guard. Generous, visible in the UI, and it only ever
+   downgrades the chest — gold and stats are untouched, so a legitimate player
+   grinding bots all afternoon still progresses, just not infinitely. */
+function botChestBudget(prof) {
+  const today = todayKey();
+  if (!prof.botChests || prof.botChests.date !== today) prof.botChests = { date: today, bronze: 0, ultra: 0 };
+  return prof.botChests;
+}
+
+/* Award the collection-completion milestones a profile has newly reached.
+   Checked whenever the collection changes; each milestone pays exactly once. */
+function awardCollectionMilestones(prof) {
+  const stats = ECON.collectionStats(ownedCosmeticIds(prof));
+  const earned = [];
+  for (const m of ECON.milestonesReached(stats.pct, prof.milestones || [])) {
+    if (!claimOnce(prof, "milestone:" + m.pct)) continue;
+    prof.milestones = Array.isArray(prof.milestones) ? prof.milestones : [];
+    prof.milestones.push("collection" + m.pct);
+    prof.coins += m.gold;
+    grantChest(prof, m.chest, 1);
+    earned.push({ pct: m.pct, gold: m.gold, chest: m.chest });
+  }
+  return earned;
+}
+
 function getProfile(pid, name, avatar) {
   if (!validPid(pid)) return null;
   let p = profiles.get(pid);
@@ -357,6 +424,7 @@ function getProfile(pid, name, avatar) {
     if (!p.botWins || typeof p.botWins !== "object") p.botWins = { easy: 0, medium: 0, hard: 0 };
     if (p.equipped && !Array.isArray(p.equipped.emotes)) p.equipped.emotes = [...FREE_EMOTE_IDS];
     if (p.equipped && p.equipped.background === undefined) p.equipped.background = "none";
+    migrateEconomy(p);
   }
   if (p && p.daily) {
     const d = p.daily;
@@ -432,19 +500,74 @@ function publicProfile(prof) {
   // equipped is re-sanitized on read so a stat that somehow went backwards
   // (e.g. an old restore) can never leave a locked emote sitting in the loadout.
   const equippedEmotes = sanitizeEquippedEmotes((prof.equipped && prof.equipped.emotes) || [...FREE_EMOTE_IDS], prof);
-  return { ...prof, daily: { ...prof.daily }, owned: { ...prof.owned },
+  // claims/openLog are internal bookkeeping (idempotency keys and the reward
+  // recovery log) — they never leave the server.
+  const { claims, openLog, ...safe } = prof;
+  return { ...safe, daily: { ...prof.daily }, owned: { ...prof.owned },
     equipped: { ...prof.equipped, emotes: equippedEmotes },
     emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
+    // Chest/collection state is DERIVED here too, so the client never has to
+    // (and never gets to) compute what it owns or what it's owed.
+    chests: { ...(prof.chests || {}) },
+    pityStatus: ECON.pityStatus(prof.pity || {}),
+    collection: ECON.collectionStats(ownedCosmeticIds(prof)),
+    botChestBudget: (() => {
+      const b = botChestBudget(prof);
+      return { bronzeLeft: Math.max(0, ECON.ANTI_FARM.botChestsPerDay - b.bronze),
+               ultraLeft: Math.max(0, ECON.ANTI_FARM.ultraChestsPerDay - b.ultra),
+               bronzeMax: ECON.ANTI_FARM.botChestsPerDay, ultraMax: ECON.ANTI_FARM.ultraChestsPerDay };
+    })(),
     bestBomb: bestBombKey(prof) };
 }
 
-/* The most expensive bomb a player OWNS is their flex — it's what the lobby sees.
-   "classic" (price 0) when they own none. */
+/* The economy, exactly as the server rolls it, projected for the client.
+   Odds, guarantees, duplicate values, prices and acquisition labels all come
+   straight out of lib/economy.js — the shop cannot show a number the server
+   doesn't actually use, because there is only one set of numbers. */
+let economyCache = null;
+function economyPayload() {
+  if (economyCache) return economyCache;
+  economyCache = {
+    rarities: ECON.RARITIES,
+    rarityMeta: ECON.RARITY_META,
+    chests: ECON.CHEST_IDS.map(id => ECON.chestInfo(id)),
+    buyableChests: ECON.BUYABLE_CHEST_IDS,
+    maxBuyQty: ECON.MAX_CHEST_PURCHASE_QTY,
+    maxOpenBatch: ECON.MAX_CHEST_OPEN_BATCH,
+    duplicateGold: ECON.DUPLICATE_GOLD,
+    pity: { epicAfter: ECON.PITY.epicAfter, newItemAfter: ECON.PITY.newItemAfter, epicEligible: ECON.PITY.epicEligible },
+    milestones: ECON.COLLECTION_MILESTONES,
+    antiFarm: {
+      minMatchSeconds: Math.round(ECON.ANTI_FARM.minMatchMs / 1000),
+      minRoomTurns: ECON.ANTI_FARM.minRoomTurns,
+      botChestsPerDay: ECON.ANTI_FARM.botChestsPerDay,
+      ultraChestsPerDay: ECON.ANTI_FARM.ultraChestsPerDay
+    },
+    matchChests: ECON.MATCH_CHESTS,
+    dailyStreakMilestones: ECON.DAILY_STREAK_MILESTONES,
+    dailyChestMinCorrect: ECON.DAILY_CHEST_MIN_CORRECT,
+    gold: ECON.GOLD,
+    // Per-cosmetic acquisition truth: rarity, which chests contain it, and the
+    // exact sentence the UI shows on a locked card.
+    acquisition: ECON.ALL_COSMETICS.reduce((m, c) => {
+      m[c.id] = { rarity: c.rarity, pool: c.pool, price: c.price,
+        chests: ECON.chestsContaining(c.id), label: ECON.acquisitionLabel(c.id), badge: ECON.sourceBadge(c.id) };
+      return m;
+    }, {})
+  };
+  return economyCache;
+}
+
+/* The RAREST bomb a player OWNS is their flex — it's what the lobby sees.
+   Rarity first, then price, so a chest-exclusive bomb (which has no price at
+   all) can still out-flex a cheap purchase. "classic" when they own none. */
 function bestBombKey(prof) {
   if (!prof || !prof.owned || !Array.isArray(prof.owned.bombs)) return "classic";
-  let best = "classic", bestPrice = -1;
+  let best = "classic", bestScore = -1;
   for (const it of SHOP.bombs) {
-    if (prof.owned.bombs.includes(it.id) && it.price > bestPrice) { best = it.key; bestPrice = it.price; }
+    if (!prof.owned.bombs.includes(it.id)) continue;
+    const score = ECON.rarityOrder(it.rarity) * 1e7 + (it.price || 0);
+    if (score > bestScore) { best = it.key; bestScore = score; }
   }
   return best;
 }
@@ -457,7 +580,14 @@ function restoreFromBackup(prof, backup) {
   const num = clampNum;
   // Caps are deliberately modest (see RESTORE_CAPS in lib/rules.js): a forged
   // backup on a wiped server should never mint more than a week of honest play.
-  prof.coins = num(backup.coins, RESTORE_CAPS.coins);
+  // A backup written BEFORE the chest economy holds pre-migration gold, so it
+  // is clamped against the OLD cap and then converted by the same one-time
+  // factor real profiles get — a stale backup is never worth more than a
+  // current one, and never less either.
+  const legacyGold = Number(backup.econV) !== ECON.ECON_VERSION;
+  prof.coins = legacyGold
+    ? num(backup.coins, RESTORE_CAPS.legacyCoins) * ECON.GOLD_MIGRATION_MULTIPLIER
+    : num(backup.coins, RESTORE_CAPS.coins);
   prof.lp = num(backup.lp, RESTORE_CAPS.lp);
   prof.wins = num(backup.wins, RESTORE_CAPS.wins);
   prof.gamesPlayed = num(backup.gamesPlayed, RESTORE_CAPS.gamesPlayed);
@@ -498,32 +628,96 @@ function restoreFromBackup(prof, backup) {
    testable). todayKey / yesterdayKey come from lib/rules.js and roll over at a
    fixed UTC-8 boundary (midnight PST) instead of UTC midnight — see rules.js. */
 
-/* ---------------- post-game rewards ---------------- */
+/* ---------------- post-game rewards ----------------
+   CHEST SOURCES (all of them server-decided; the client never says what it
+   placed, what it beat, or what it earned):
+     3+ humans  → 🥇 Golden / 🥈 Silver / 🥉 Bronze for 1st / 2nd / 3rd
+     2 humans   → 🥈 Silver for the winner, 🥉 Bronze for the runner-up. A full
+                  Golden Chest for winning a heads-up match would make "invite
+                  one friend and alternate wins" the most efficient loop in the
+                  game, which is exactly the kind of thing this pass avoids.
+     vs bots    → 🥉 Bronze for winning, 🌀 Ultra for beating the Chad Bot,
+                  nothing at all for losing.
+   Every one of those is gated on the match actually having been played
+   (matchQualifiesForChest) and on a per-day budget for bot farming. */
+function matchChestReason(room, player, { multi, humansN, place, isLastAlive }) {
+  // --- abuse gates: a chest requires a real match ---
+  const durationMs = Date.now() - (room.roundStartedAt || Date.now());
+  if (durationMs < ECON.ANTI_FARM.minMatchMs) return { chest: null, blocked: "short-match" };
+  if ((room.turnsResolved || 0) < ECON.ANTI_FARM.minRoomTurns) return { chest: null, blocked: "too-few-turns" };
+  if ((player.turnsTaken || 0) < ECON.ANTI_FARM.minPlayerTurns) return { chest: null, blocked: "did-not-play" };
+
+  if (multi) {
+    const table = humansN >= 3 ? ECON.MATCH_CHESTS.podium : ECON.MATCH_CHESTS.duo;
+    // Placement is computed against HUMAN placement only, so padding a lobby
+    // with bots can't manufacture a podium finish.
+    return { chest: (place >= 0 && place < table.length) ? table[place] : null };
+  }
+  // Practice (one human + bots): only the last one standing gets anything.
+  if (!isLastAlive) return { chest: null };
+  const beaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
+  if (!beaten.size) return { chest: null };
+  return { chest: beaten.has("hard") ? ECON.MATCH_CHESTS.chadWin : ECON.MATCH_CHESTS.botWin, vsBots: true };
+}
+
 function grantGameRewards(room) {
   // LP and recorded "wins" count only among REAL people — a lobby of one human
-  // plus bots is practice (coins still flow, so cosmetics still progress), which
+  // plus bots is practice (gold still flows, so cosmetics still progress), which
   // keeps the all-time leaderboard honest. Two+ humans = a ranked multiplayer game.
   const humansN = room.players.filter(p => !p.bot).length;
   const multi = humansN >= 2;
   const winner = alivePlayers(room)[0] || null;
   const order = [...(winner ? [winner.id] : []), ...room.eliminationOrder.slice().reverse()]
     .filter(id => playerById(room, id));
+  // Human-only placement: bots occupy seats but never a podium slot.
+  const humanOrder = order.filter(id => { const pl = playerById(room, id); return pl && !pl.bot; });
+  // One match = one reward event, forever. The id is stamped at start_game and
+  // every grant below is keyed on it, so a reconnect, a duplicated gameOver, or
+  // a replayed room object can never pay a player twice.
+  const matchId = room.matchId || ("m" + room.code + (room.roundStartedAt || 0));
   room.players.forEach(p => {
     if (p.bot) return; // bots have no profile and earn no progression
     const prof = p.profileId ? profiles.get(p.profileId) : null;
     if (!prof) return;
-    const place = order.indexOf(p.id); // 0-based, -1 if somehow unplaced
+    const place = humanOrder.indexOf(p.id); // 0-based among humans, -1 if somehow unplaced
     const isWin = multi && place === 0;
     const wasEliminated = room.eliminationOrder.includes(p.id) || !p.alive;
     const correct = p.correct || 0;
-    const rounds = Math.min(MAX_ROUNDS_PAID, Math.max(0, p.outRound || room.round || 1));
+    const rounds = Math.min(GOLD.maxRoundsPaid, Math.max(0, p.outRound || room.round || 1));
     const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : LP_SOLO_FINISH;
-    const correctCoins = correct * COINS_PER_CORRECT;
-    const survivalCoins = rounds * COINS_PER_ROUND_SURVIVED;
-    const winCoins = isWin ? COINS_WIN_BONUS : 0;
-    const coins = correctCoins + survivalCoins + winCoins;
-    prof.gamesPlayed++;
-    if (isWin) prof.wins++;
+    const correctCoins = correct * GOLD.perCorrectWord;
+    const survivalCoins = rounds * GOLD.perRoundSurvived;
+    const winCoins = isWin ? GOLD.winBonus : 0;
+    const placeCoins = multi
+      ? (place >= 0 && place < GOLD.placement.length ? GOLD.placement[place] : GOLD.participation)
+      : (winner && winner.id === p.id ? GOLD.soloFinish : 0);
+    const coins = correctCoins + survivalCoins + winCoins + placeCoins;
+
+    /* ---- chest ---- */
+    const isLastAlive = !!(winner && winner.id === p.id);
+    let { chest, blocked, vsBots } = matchChestReason(room, p, { multi, humansN, place, isLastAlive });
+    let chestNote = null;
+    if (chest && vsBots) {
+      // Generous, visible daily budget on bot farming — it downgrades the
+      // chest, it never touches gold, LP, or stats.
+      const budget = botChestBudget(prof);
+      if (chest === "ultra") {
+        if (budget.ultra >= ECON.ANTI_FARM.ultraChestsPerDay) {
+          chest = "golden";
+          chestNote = `Daily Ultra Chest limit reached (${ECON.ANTI_FARM.ultraChestsPerDay}/day) — here's a Golden Chest instead.`;
+        } else budget.ultra++;
+      } else if (budget.bronze >= ECON.ANTI_FARM.botChestsPerDay) {
+        chest = null;
+        chestNote = `Daily bot-chest limit reached (${ECON.ANTI_FARM.botChestsPerDay}/day). Gold still counts — play a friend for more chests!`;
+      } else budget.bronze++;
+    }
+    // The whole payout is idempotent as one unit.
+    const fresh = claimOnce(prof, matchId + ":" + p.profileId);
+    if (fresh) {
+      prof.gamesPlayed++;
+      if (isWin) prof.wins++;
+      if (chest) grantChest(prof, chest, 1);
+    } else { chest = null; chestNote = null; }
     // Persistent memory: how often this player survives vs gets blown up, and when
     // they last played. Counted for every game (practice included) — it's history.
     if (wasEliminated) prof.eliminations = (prof.eliminations || 0) + 1;
@@ -539,14 +733,16 @@ function grantGameRewards(room) {
       const levelsBeaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
       for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
     }
-    prof.lp += lp;
-    prof.coins += coins;
+    if (fresh) { prof.lp += lp; prof.coins += coins; }
     io.to(p.id).emit("rewards", {
-      lp, coins, place: place >= 0 ? place + 1 : null, isWin, multi,
+      lp: fresh ? lp : 0, coins: fresh ? coins : 0,
+      place: place >= 0 ? place + 1 : null, isWin, multi, humans: humansN,
+      chest, chestNote, chestBlocked: blocked || null,
+      chestInfo: chest ? ECON.chestInfo(chest) : null,
       breakdown: {
         correctWords: correct, correctCoins,
         roundsSurvived: rounds, survivalCoins,
-        winCoins
+        winCoins, placeCoins
       },
       profile: publicProfile(prof)
     });
@@ -606,6 +802,11 @@ function newRoom(code) {
     players: [],           // {id,name,color,hearts,alive,ghost}
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", startTier: "easy", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
+    // Match identity + play-proof counters. matchId is stamped fresh by
+    // start_game and is the idempotency key for every reward this match pays
+    // out; turnsResolved is how the server knows a match was actually PLAYED
+    // rather than started and instantly thrown (see matchChestReason).
+    matchId: null, turnsResolved: 0,
     running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
     difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
     mastery: 0, lobbyStreak: 0, masteryStage: 0,   // hidden skill pressure + lobby-wide correct streak
@@ -944,6 +1145,7 @@ function submitAnswer(room, socketId, guess) {
     const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
     p.correct = (p.correct || 0) + 1;
+    p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play for chest eligibility
     masteryOnCorrect(room, msLeft, t.totalMs);     // V4: fast+correct heats the room up
     io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id, msLeft });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
@@ -964,6 +1166,7 @@ function submitAnswer(room, socketId, guess) {
     passBombCorrect(room);                          // correct spell: pass on, no explosion, timer ramps up
   } else {
     p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
+    p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1;
     t.started = false;
     clearTypingPreview(room);
     const roast = rand(ROASTS);
@@ -979,6 +1182,7 @@ function timeoutTurn(room) {
   const t = room.turn; if (!t) return;
   const p = playerById(room, t.playerId);
   p.streak = 0;
+  p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1;
   t.started = false;
   clearTypingPreview(room);
   const word = t.words[t.wordIdx];
@@ -1122,6 +1326,7 @@ function resolveEveryoneRound(room) {
     const guess = room.es.answers.get(p.id);
     const correct = guess === word.toLowerCase();
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
+    p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play
     if (!correct) { p.streak = 0; loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${rand(ROASTS)}`); }
     else { p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
   });
@@ -1375,11 +1580,14 @@ io.on("connection", socket => {
   function joinRoom(socket, room, name, isHost, avatar, pid) {
     roomCodeRef = room.code; socket.join(room.code);
     const prof = getProfile(pid, name, avatar);
-    // Shop-testing shortcut: joining named "rich" tops the balance up to 10,000
-    // coins. DEV ONLY — it exists so the shop can be exercised without grinding,
+    // Shop-testing shortcut: joining named "rich" tops the balance up to
+    // 400,000 gold and hands over a few of every chest. DEV ONLY — it exists so
+    // the shop and the chest-opening flow can be exercised without grinding,
     // and is dead in production unless ALLOW_TEST_CHEATS=1 is set in the env.
-    if (ALLOW_TEST_CHEATS && prof && /^rich$/i.test((name || "").trim()) && prof.coins < 10000) {
-      prof.coins = 10000; saveProfiles();
+    if (ALLOW_TEST_CHEATS && prof && /^rich$/i.test((name || "").trim()) && prof.coins < 400000) {
+      prof.coins = 400000;
+      for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5);
+      saveProfiles();
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
     // Name easter eggs (production): "rich" +1000 coins one-time, "cvree"/"kurbo"
@@ -1498,7 +1706,11 @@ io.on("connection", socket => {
     promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
     // A lone player can no longer start: they add bots (or wait for a friend).
     if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
-    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; });
+    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; });
+    // One id per match — every chest and every gold payout is keyed on it, so
+    // no reconnect, retry or duplicated game_over can ever pay twice.
+    room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+    room.turnsResolved = 0;
     room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
     room.mastery = 0; room.lobbyStreak = 0; room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
     room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
@@ -1641,13 +1853,23 @@ io.on("connection", socket => {
     if (!existed && backup) { restoreFromBackup(prof, backup); saveProfiles(); }
     const eggs = applyNameEasterEggs(prof, name);
     myPid = prof.id;
+    // Any collection milestone reached before this system existed is paid out
+    // on the first load rather than being silently skipped.
+    const milestones = awardCollectionMilestones(prof);
+    if (milestones.length) saveProfiles();
     socket.emit("profile_data", {
       profile: publicProfile(prof),
       catalog: SHOP,
+      economy: economyPayload(),
       quickResponses: QUICK_RESPONSES,
       freeAvatars: FREE_AVATARS,
-      daily: dailySummary(prof)
+      daily: dailySummary(prof),
+      milestones,
+      // A one-time "welcome to the new economy" note, stamped during migration
+      // and cleared the moment it's delivered so it shows exactly once.
+      econWelcome: prof.econWelcomeChest ? { chest: "golden", gold: prof.coins, multiplier: ECON.GOLD_MIGRATION_MULTIPLIER } : null
     });
+    if (prof.econWelcomeChest) { delete prof.econWelcomeChest; saveProfiles(); }
     if (eggs) socket.emit("easter_egg", { unlocked: eggs });
   });
 
@@ -1670,21 +1892,136 @@ io.on("connection", socket => {
     const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
     if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
     if (item.type === "emote") return socket.emit("shop_result", { ok: false, error: "Emotes can't be bought — unlock them by playing! (" + ((item.unlock && item.unlock.label) || "keep playing") + ")" });
-    // Secret/unlisted items (price:null — e.g. easter-egg backgrounds) are never
-    // purchasable. Guard explicitly: `coins < null` is false and `coins -= null`
-    // is a no-op, so without this a secret item would be granted for zero coins.
-    if (typeof item.price !== "number" || item.price < 0) return socket.emit("shop_result", { ok: false, error: "That item isn't for sale — it's a secret unlock. 🤫" });
+    // Only "core" (shop + chests) and "shop" (prestige) cosmetics have a
+    // purchase path at all. Chest-, daily- and ultra-exclusive items have no
+    // price, and secret easter-egg items have no price either — a forged
+    // shop_buy for any of them is refused with the real acquisition method,
+    // never silently granted. (`coins < null` is false and `coins -= null` is
+    // a no-op, so without this guard they'd be handed over for zero gold.)
+    if (!BUYABLE_POOLS.has(item.pool) || typeof item.price !== "number" || item.price < 0)
+      return socket.emit("shop_result", { ok: false, error: ECON.acquisitionLabel(item.id) });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
-    if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough coins yet — play a game or the daily!" });
+    if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough gold yet — play a game, finish the Daily, or open a chest!" });
     prof.coins -= item.price;
     bucket.push(item.id);
     // instant gratification: equip what you just bought (emotes aren't equipped — they're used)
     if (item.type === "avatar") prof.equipped.avatar = item.emoji;
     else if (item.type !== "emote") prof.equipped[item.type] = item.key;
+    const milestones = awardCollectionMilestones(prof);
     saveProfiles();
     syncRoomCosmetics(prof);
-    socket.emit("shop_result", { ok: true, item, profile: publicProfile(prof) });
+    socket.emit("shop_result", { ok: true, item, milestones, profile: publicProfile(prof) });
+  });
+
+  /* ============ CHESTS ============
+     Everything here is server-authoritative and idempotent:
+       · the client can ask to buy or open, never to RECEIVE
+       · ownership is checked against the profile, never against the request
+       · exactly one chest is consumed per opening, before any reward exists
+       · the reward is generated, applied and SAVED before it is transmitted,
+         so a refresh, crash or reconnect mid-cinematic can neither duplicate
+         nor lose it (the client re-fetches it from openLog on reconnect)
+       · every opening carries a client nonce; a retried request replays the
+         stored result instead of opening a second chest. */
+
+  function chestNonceKey(nonce) {
+    const n = String(nonce || "").slice(0, 64);
+    return /^[A-Za-z0-9_-]{4,64}$/.test(n) ? n : null;
+  }
+  function rememberOpening(prof, entry) {
+    if (!Array.isArray(prof.openLog)) prof.openLog = [];
+    prof.openLog.push(entry);
+    if (prof.openLog.length > ECON.ANTI_FARM.openHistory)
+      prof.openLog.splice(0, prof.openLog.length - ECON.ANTI_FARM.openHistory);
+  }
+
+  /* Roll ONE chest and apply it to the profile. Returns the reward payload.
+     The profile is mutated (gold, cosmetics, pity) but NOT saved — the caller
+     saves once for the whole batch, then transmits. */
+  function rollAndApply(prof, chestId) {
+    const owned = new Set(ownedCosmeticIds(prof));
+    const result = ECON.openChest(chestId, { owned, pity: prof.pity || {} }, Math.random);
+    prof.coins += result.gold;
+    prof.pity = result.pity;
+    prof.chestStats.opened[chestId] = (prof.chestStats.opened[chestId] || 0) + 1;
+    for (const r of result.rewards) {
+      if (r.kind !== "cosmetic") continue;
+      const bucket = prof.owned[OWNED_KEY[r.type]];
+      if (Array.isArray(bucket) && !bucket.includes(r.id)) bucket.push(r.id);
+    }
+    return result;
+  }
+
+  socket.on("chest_buy", ({ chestId, qty } = {}) => {
+    if (tooFast("chest_buy", 300)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("chest_result", { ok: false, error: "No profile loaded." });
+    const chest = ECON.CHESTS[chestId];
+    if (!chest || !ECON.BUYABLE_CHEST_IDS.includes(chestId))
+      return socket.emit("chest_result", { ok: false, error: "That chest isn't for sale — it's earned by playing." });
+    const n = Math.floor(Number(qty) || 1);
+    if (!(n >= 1 && n <= ECON.MAX_CHEST_PURCHASE_QTY))
+      return socket.emit("chest_result", { ok: false, error: `You can buy 1–${ECON.MAX_CHEST_PURCHASE_QTY} chests at a time.` });
+    const cost = chest.price * n;
+    if (prof.coins < cost)
+      return socket.emit("chest_result", { ok: false, error: `Not enough gold — that's 🪙 ${cost.toLocaleString("en-US")}. Play a match or the Daily!` });
+    prof.coins -= cost;
+    grantChest(prof, chestId, n);
+    saveProfiles();
+    socket.emit("chest_result", { ok: true, action: "buy", chestId, qty: n, cost, profile: publicProfile(prof) });
+  });
+
+  socket.on("chest_open", ({ chestId, count, nonce } = {}) => {
+    if (tooFast("chest_open", 200)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("chest_opened", { ok: false, error: "No profile loaded." });
+    if (!ECON.CHESTS[chestId]) return socket.emit("chest_opened", { ok: false, error: "Unknown chest." });
+    const key = chestNonceKey(nonce);
+
+    // Retry / reconnect: an opening we already performed replays verbatim.
+    if (key) {
+      const prior = (prof.openLog || []).find(o => o.nonce === key);
+      if (prior) return socket.emit("chest_opened", { ok: true, replay: true, ...prior.payload, profile: publicProfile(prof) });
+    }
+
+    const want = Math.max(1, Math.min(ECON.MAX_CHEST_OPEN_BATCH, Math.floor(Number(count) || 1)));
+    const have = chestCount(prof, chestId);
+    if (have < 1) return socket.emit("chest_opened", { ok: false, error: "You don't have that chest." });
+    const n = Math.min(want, have);
+
+    // 1. consume, 2. roll, 3. apply — in that order, so a crash between them
+    //    can only ever cost the server a roll, never the player a chest.
+    prof.chests[chestId] = have - n;
+    const openings = [];
+    for (let i = 0; i < n; i++) {
+      const res = rollAndApply(prof, chestId);
+      openings.push({
+        openId: "o_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10),
+        chestId, gold: res.gold, rewards: res.rewards,
+        guarantees: res.guaranteesApplied, collectionComplete: res.collectionComplete
+      });
+    }
+    const milestones = awardCollectionMilestones(prof);
+    const payload = {
+      action: "open", chestId, opened: n, openings, milestones,
+      pityStatus: ECON.pityStatus(prof.pity), chestInfo: ECON.chestInfo(chestId)
+    };
+    // 4. BANK IT BEFORE THE CINEMATIC. Gold, cosmetics and pity are already
+    //    committed to the authoritative profile — and a save is issued — before
+    //    the client is told anything, so the animation is pure presentation.
+    //    Closing the tab mid-burst loses nothing; reconnecting replays it.
+    if (key) rememberOpening(prof, { nonce: key, at: Date.now(), payload });
+    flushProfiles();
+    socket.emit("chest_opened", { ok: true, ...payload, profile: publicProfile(prof) });
+  });
+
+  /* Static economy data for the shop: chest tables, odds, prices, duplicate
+     values, acquisition labels. This is the SAME data the server rolls
+     against — there is no second, prettier table shown to players. */
+  socket.on("economy_get", () => {
+    if (tooFast("economy_get", 1000)) return;
+    socket.emit("economy_data", economyPayload());
   });
 
   socket.on("equip", ({ type, value } = {}) => {
@@ -1807,9 +2144,28 @@ io.on("connection", socket => {
     let elapsedMs = Math.max(0, Math.min(Number(prog.activeMs) || 0, 36e5));
     if (wallMs != null) elapsedMs = Math.min(elapsedMs, wallMs);
     prof.daily.streak = nextStreak(prof.daily.streak, prof.daily.lastDate, correct);
-    const streakCoins = Math.min(prof.daily.streak, DAILY_STREAK_CAP) * DAILY_STREAK_COIN_STEP;
-    const coins = correct * DAILY_COINS_PER_CORRECT + (perfect ? DAILY_PERFECT_COINS : 0) + streakCoins;
+    const streakCoins = Math.min(prof.daily.streak, GOLD.dailyStreakCap) * GOLD.dailyStreakStep;
+    const coins = correct * GOLD.dailyPerCorrect + (perfect ? GOLD.dailyPerfectBonus : 0) + streakCoins;
     const lp = perfect ? DAILY_PERFECT_LP : (correct >= 4 ? DAILY_GOOD_LP : 0);
+    /* ---- Daily Chest ----
+       Awarded IMMEDIATELY on a valid completion (the same 4-of-7 bar that keeps
+       a streak alive), exactly once per calendar day, keyed on the date so a
+       double-submitted final answer or a reconnect mid-result can't mint two.
+       Streak milestones (3/7/14/30) pay an EXTRA chest on top, and repeat every
+       30 days — a missed day costs the streak, never anything already earned. */
+    const chestsAwarded = [];
+    const earnedDaily = correct >= ECON.DAILY_CHEST_MIN_CORRECT;
+    if (earnedDaily && claimOnce(prof, "daily:" + today)) {
+      grantChest(prof, "daily", 1);
+      chestsAwarded.push({ chest: "daily", reason: "Daily Challenge complete" });
+      const streakMark = prof.daily.streak > 30 ? ((prof.daily.streak - 1) % 30) + 1 : prof.daily.streak;
+      for (const m of ECON.DAILY_STREAK_MILESTONES) {
+        if (streakMark !== m.streak) continue;
+        if (!claimOnce(prof, `streak:${today}:${m.streak}`)) continue;
+        grantChest(prof, m.chest, 1);
+        chestsAwarded.push({ chest: m.chest, reason: `🔥 ${prof.daily.streak}-day streak milestone` });
+      }
+    }
     prof.daily.lastDate = today;
     prof.daily.progress = null; // run finished — clear the mid-run save
     prof.daily.total = (prof.daily.total || 0) + 1;
@@ -1828,7 +2184,11 @@ io.on("connection", socket => {
     saveProfiles();
     socket.emit("daily_result", {
       date: today, correct, outOf: words.length, perfect, coins, lp, streakCoins,
-      streak: prof.daily.streak, elapsedMs, results, profile: publicProfile(prof)
+      streak: prof.daily.streak, elapsedMs, results,
+      chests: chestsAwarded,
+      chestInfo: chestsAwarded.length ? ECON.chestInfo(chestsAwarded[0].chest) : null,
+      chestMinCorrect: ECON.DAILY_CHEST_MIN_CORRECT,
+      profile: publicProfile(prof)
     });
   }
 

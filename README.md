@@ -18,7 +18,7 @@ npm start
 Open `http://localhost:3000`. Anyone on your same Wi-Fi can join at
 `http://<your-computer's-local-IP>:3000` (find your IP with `ipconfig`/`ifconfig`).
 
-## Persistent storage (profiles, coins, leaderboard)
+## Persistent storage (profiles, gold, chests, leaderboard)
 
 By default profiles save to `data/profiles.json` on disk. **On Render, that disk
 is wiped every redeploy** — so for anything you want to keep, set a
@@ -38,6 +38,63 @@ table on first boot — no migrations to run by hand.
 2. Render dashboard → your service → **Environment** → add `DATABASE_URL`
    with that connection string as the value.
 3. Redeploy. Check the deploy logs for `Storage: Postgres connected`.
+
+## Economy & chests
+
+Everything about the progression loop — chest tables, drop odds, prices, gold
+rewards, pity thresholds, duplicate values, placement rewards and the
+anti-farming guards — lives in **one file**: [`lib/economy.js`](lib/economy.js).
+Nothing else in the codebase invents an economy number, and the odds table the
+shop renders is literally the same object the server rolls against.
+
+**Chest sources** (all server-decided; the client can never claim a placement,
+a chest, or a reward):
+
+| Source | Chest |
+| --- | --- |
+| 1st place, 3+ human players | 🥇 Golden |
+| 2nd place, 3+ human players | 🥈 Silver |
+| 3rd place, 3+ human players | 🥉 Bronze |
+| Winning a 2-player match | 🥈 Silver (runner-up gets 🥉 Bronze) |
+| Beating Derp / Nerd bots | 🥉 Bronze |
+| **Beating the Chad Bot** | 🌀 **Ultra** |
+| Completing the Daily Challenge (4+ of 7) | 📅 Daily |
+| Daily streak milestones (3 / 7 / 14 / 30) | 🥉 / 🥈 / 🥈 / 🥇 |
+| Collection milestones (25 / 50 / 75 / 100%) | 🥈 / 🥇 / 🥇 / 🌀 |
+
+Bronze, Silver, Golden and Ultra chests can also be bought with earned gold.
+The Daily Chest cannot be bought at any price — that is what keeps its
+exclusive cosmetics meaningful.
+
+**Guarantees, in writing:** Golden Chests always contain Uncommon-or-better.
+Ultra Chests always contain Rare-or-better *and* something you don't already
+own. Duplicates always convert to gold (300–24,000 depending on rarity and
+chest tier). An Epic-or-better is guaranteed within 12 Silver/Golden/Daily/Ultra
+chests, and a brand-new cosmetic within 5 chests of any type. All of it is shown
+to the player in plain language in the Chests and Collection tabs.
+
+**No dark patterns:** no timers, no chest slots, no expiry, no forced opening,
+no paid currency, no fake scarcity, no countdowns, no hidden odds.
+
+### Tuning and simulating
+
+```
+npm run sim               # 1,000 openings of every chest, dupe rates, pity behavior
+npm run sim -- --n 10000  # …at whatever scale you like
+```
+
+The simulator prints average gold per chest, duplicate rates, how many chests a
+full collection actually takes, whether the pity system ever fails to fire, and
+a sanity check over every table. Change a number in `lib/economy.js`, re-run it,
+and the whole economy re-derives.
+
+### Tests
+
+```
+npm test          # unit + integration, including test/economy.test.js
+npm run test:shop # Playwright: the real shop UI + chest cinematic in a browser
+npm run test:mobile
+```
 
 ## Moving your profile to a new device
 

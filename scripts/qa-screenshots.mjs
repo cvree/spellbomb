@@ -70,7 +70,14 @@ async function shootOpening(label, base) {
   try {
     await gotoShop(page, base);
     await goRich(page);
-    await page.click('#shopTabs [data-tab="chests"]', { timeout: 5000 });
+    const diag = await page.evaluate(() => ({
+      activeScreen: document.querySelector(".screen.active")?.id,
+      shopTabsVisible: !!document.getElementById("shopTabs") && getComputedStyle(document.getElementById("shopTabs")).display !== "none",
+      coins: (typeof PROFILE !== "undefined" && PROFILE) ? PROFILE.coins : "no-profile"
+    }));
+    console.log(`${label}: diag`, JSON.stringify(diag));
+    await page.screenshot({ path: `${OUT}/${label}-DEBUG-pre-chests-click.png` });
+    await page.click('#shopTabs [data-tab="chests"]', { timeout: 10000 });
     await sleep(400);
     const coins = await page.evaluate(() => (typeof PROFILE !== "undefined" && PROFILE) ? PROFILE.coins : -1);
     console.log(`${label}: coins after rich cheat = ${coins}`);

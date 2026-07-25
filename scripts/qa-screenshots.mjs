@@ -30,35 +30,42 @@ async function dismissGates(page) {
 }
 async function gotoShop(page, base) {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => typeof PROFILE !== "undefined" && (PROFILE || typeof socket !== "undefined"), null, { timeout: 8000 }).catch(() => {});
+  await page.waitForFunction(() => typeof PROFILE !== "undefined" && !!PROFILE, null, { timeout: 8000 }).catch(() => {});
   await sleep(600);
   await dismissGates(page);
-  await page.click('[data-nav="shop"]').catch(() => {});
-  await page.waitForSelector("#screen-shop.active", { timeout: 8000 }).catch(() => {});
+  // Nav lives inside a slide-out drawer (#navSheet), opened by #menuBtn —
+  // there is no persistent bottom/top nav bar to click directly.
+  await page.click("#menuBtn", { timeout: 5000 });
+  await page.click('.nav-item[data-nav="shop"]', { timeout: 5000 });
+  await page.waitForSelector("#screen-shop.active", { timeout: 8000 });
   await sleep(400);
 }
 
 async function shootShop(label, base, viewport) {
   const { ctx, page } = await freshPage(viewport);
-  await gotoShop(page, base);
-  await page.screenshot({ path: `${OUT}/${label}-shop-featured.png`, fullPage: true });
-  await page.click('#shopTabs [data-tab="chests"]').catch(() => {});
-  await sleep(400);
-  await page.screenshot({ path: `${OUT}/${label}-shop-chests.png`, fullPage: true });
+  try {
+    await gotoShop(page, base);
+    await page.screenshot({ path: `${OUT}/${label}-shop-featured.png`, fullPage: true });
+    await page.click('#shopTabs [data-tab="chests"]', { timeout: 5000 });
+    await sleep(400);
+    await page.screenshot({ path: `${OUT}/${label}-shop-chests.png`, fullPage: true });
+  } catch (e) {
+    console.log(`${label}: shop screenshots failed (${e.message.split("\n")[0]})`);
+  }
   await ctx.close();
 }
 
 async function goRich(page) {
   // Directly grant gold server-side via the ALLOW_TEST_CHEATS "rich" name
-  // (see server.js), bypassing the (hidden, off-screen-once-in-shop)
-  // #nameInput entirely so this works no matter which screen is active.
-  // `socket` and `PROFILE` are top-level `let`/`const` in game.js — visible
-  // as globals to page.evaluate's injected function (same realm, shared
-  // global lexical scope) but NOT as window.socket/window.PROFILE, since
-  // classic-script top-level let/const never become window properties.
+  // (see server.js). `socket`/`PID` are top-level `let`/`const` in game.js —
+  // visible as globals to page.evaluate's injected function (same realm,
+  // shared global lexical scope) but NOT as window.socket/window.PID, since
+  // classic-script top-level let/const never become window properties. The
+  // real client always sends its own PID with profile_hello — omitting it
+  // is what produced "Could not load your profile." earlier.
   await page.evaluate(() => new Promise(res => {
     socket.once("profile_data", () => res());
-    socket.emit("profile_hello", { name: "rich", avatar: "🧙" });
+    socket.emit("profile_hello", { pid: PID, name: "rich", avatar: "🧙" });
     setTimeout(res, 1500); // don't hang forever if the event name differs
   }));
   await sleep(400);
@@ -70,14 +77,12 @@ async function shootOpening(label, base) {
   try {
     await gotoShop(page, base);
     await goRich(page);
-    const diag = await page.evaluate(() => ({
-      activeScreen: document.querySelector(".screen.active")?.id,
-      shopTabsVisible: !!document.getElementById("shopTabs") && getComputedStyle(document.getElementById("shopTabs")).display !== "none",
-      coins: (typeof PROFILE !== "undefined" && PROFILE) ? PROFILE.coins : "no-profile"
-    }));
-    console.log(`${label}: diag`, JSON.stringify(diag));
-    await page.screenshot({ path: `${OUT}/${label}-DEBUG-pre-chests-click.png` });
-    await page.click('#shopTabs [data-tab="chests"]', { timeout: 10000 });
+    // The "rich" name is a name-easter-egg (see lib/rules.js) that pops a
+    // full-screen "NEW UNLOCK!" modal over everything — dismiss it before
+    // touching anything else.
+    await page.click("#ucDismiss", { timeout: 3000 }).catch(() => {});
+    await sleep(200);
+    await page.click('#shopTabs [data-tab="chests"]', { timeout: 8000 });
     await sleep(400);
     const coins = await page.evaluate(() => (typeof PROFILE !== "undefined" && PROFILE) ? PROFILE.coins : -1);
     console.log(`${label}: coins after rich cheat = ${coins}`);

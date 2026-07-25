@@ -319,12 +319,16 @@ window.FXE = (() => {
   }
 
   /* CountUp: number pills roll to their new value instead of snapping */
-  function countTo(el, from, to, ms = 700) {
+  /* Gold balances run to six figures now, so the counter formats with thousands
+     separators — "184,250" reads at a glance, "184250" does not. `fmt` lets a
+     caller opt out (e.g. a rank, where separators would be wrong). */
+  const groupNum = n => Math.round(n).toLocaleString("en-US");
+  function countTo(el, from, to, ms = 700, fmt = groupNum) {
     if (!el) return;
-    if (!G || REDUCED || from === to) { el.textContent = String(to); return; }
+    if (!G || REDUCED || from === to) { el.textContent = fmt(to); return; }
     const o = { v: from };
     G.killTweensOf(o);
-    G.to(o, { v: to, duration: ms / 1000, ease: "power2.out", onUpdate: () => { el.textContent = String(Math.round(o.v)); } });
+    G.to(o, { v: to, duration: ms / 1000, ease: "power2.out", onUpdate: () => { el.textContent = fmt(o.v); } });
   }
 
   /* elastic pill/badge pop — replaces the plain CSS bump when GSAP is around */

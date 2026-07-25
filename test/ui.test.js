@@ -111,7 +111,7 @@ console.log("\n— simplified copy —");
 t("new subtitles are exactly the four requested", () => {
   assert.ok(html.includes("Spell the word. Pass the bomb.</p>"), "home tagline trimmed");
   assert.ok(html.includes("Sound and comfort.</p>"), "settings subtitle");
-  assert.ok(html.includes("Customize your look.</p>"), "shop subtitle");
+  assert.ok(html.includes("Win chests. Open them. Wear the loot.</p>"), "shop subtitle");
   assert.ok(html.includes("See who's on top.</p>"), "leaderboard subtitle");
 });
 
@@ -129,7 +129,9 @@ t("the redundant lines are gone everywhere", () => {
 
 t("useful one-of-a-kind copy stays (rules chips, coin sources, transfer warning)", () => {
   assert.ok(html.includes("Correct spelling throws the bomb"), "lobby rule chips intact");
-  assert.ok(html.includes("Earn coins from correct words"), "how-to-earn note intact");
+  assert.ok(html.includes("Earn gold from correct words"), "how-to-earn note intact");
+  assert.ok(/Chests come from placing 1st.3rd, beating bots, and the Daily Challenge/.test(html),
+    "the shop states where chests actually come from, on the page itself");
   assert.ok(html.includes("share carefully"), "transfer-code warning intact");
 });
 

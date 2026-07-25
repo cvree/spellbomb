@@ -1,3 +1,128 @@
+# SpellBomb V8.0 — chest economy, reward overhaul, shop & collection redesign
+
+Cosmetic progression is now driven by **chests you earn by playing**, not by
+grinding a flat coin balance. Placement, bots, the Chad Bot and the Daily all
+award chests; chests hold cosmetics and gold with published odds, real
+duplicate protection and visible bad-luck protection; and the shop/collection
+browser was rebuilt around it. Direct purchases survive as deliberately
+expensive prestige options (Disco Bomb 100,000 gold, Golden Bomb 50,000).
+
+Verified with `npm test` (271 assertions), `npm run test:shop` (87 browser
+assertions against the real UI) and `npm run test:mobile` (95). No gameplay,
+scoring, timing or difficulty behavior changed.
+
+## 1. One file owns the economy — `lib/economy.js` (new)
+Chest tables, drop odds, rarity ceilings, direct prices, gold rewards, pity
+thresholds, duplicate values, placement/bot/daily rewards, collection
+milestones and every anti-farming constant now live in a single pure module.
+Every random draw goes through an injectable rng, so the whole economy is
+unit-testable and simulatable without sockets, a database or a browser.
+`server.js` reads from it; the client is shipped a projection of the *same
+objects*, so the odds the shop renders cannot drift from the odds the server
+rolls.
+
+## 2. Chests
+Five tiers with distinct identities, sources and reward pools: 🥉 Bronze,
+🥈 Silver, 🥇 Golden, 📅 Daily, 🌀 Ultra.
+
+- **Placement:** 1st/2nd/3rd in a 3+ human match → Golden/Silver/Bronze.
+  A 2-player lobby pays Silver/Bronze instead — a Golden Chest for winning
+  heads-up would make "invite one friend and alternate wins" the most
+  efficient loop in the game.
+- **Bots:** winning pays Bronze; **beating the Chad Bot pays an Ultra Chest**;
+  losing to bots pays no chest (gold still flows).
+- **Daily:** completing the Daily Challenge (4+ of 7) grants a Daily Chest
+  *immediately* — no returning hours later to unlock it. Streak milestones at
+  3/7/14/30 days pay an extra chest, and repeat every 30 days.
+- **Rarity ceilings** (`maxRarity`) are what keep rarity meaningful: a Bronze
+  Chest cannot produce an Epic at any price. The simulator caught the
+  alternative — without ceilings, duplicate protection quietly turned every
+  slot into a guaranteed new item and a fresh account completed the entire
+  collection in ~18 Golden Chests.
+
+## 3. Duplicate, guarantee and pity rules — all stated in the UI
+- Unowned items are always preferred; a duplicate is only ever handed out when
+  the chest's whole reachable band is already owned, and it always converts to
+  gold (300–24,000 by rarity × chest tier).
+- Golden Chests guarantee Uncommon-or-better. Ultra Chests guarantee
+  Rare-or-better **and** something unowned.
+- Bad-luck protection: Epic-or-better guaranteed within 12 Silver/Golden/
+  Daily/Ultra chests; a new cosmetic guaranteed within 5 chests of any type.
+  A pity-forced Epic is passed as a floor into the picker so it can never be
+  silently walked down into a Rare.
+- Owning everything pays *more*, not less (`COLLECTION_COMPLETE_BONUS`).
+
+## 4. Server-authoritative, idempotent rewards
+- Every match stamps a `matchId` at `start_game`; every payout is keyed on it
+  via a per-profile claim ledger, so a reconnect, a retry or a duplicated
+  `game_over` can never pay twice (proven by a test that replays a finished
+  match four times).
+- `chest_open` carries a client nonce: a retried request replays the stored
+  result instead of consuming a second chest.
+- Openings are **consumed → rolled → applied → saved** before the client is
+  told anything, so refreshing or crashing mid-cinematic can neither duplicate
+  nor lose a reward. The animation is pure presentation.
+- Chest-, Daily- and Ultra-exclusive cosmetics have no purchase path at all;
+  a forged `shop_buy` is refused with the real acquisition method.
+
+## 5. Anti-farming (generous, visible, never silent)
+Minimum match length (60s), minimum resolved turns (6), minimum turns taken by
+the player (2), and daily budgets on bot farming (8 Bronze, 2 Ultra). Budgets
+only ever *downgrade the chest* — gold, LP and stats are untouched — and the
+result screen says exactly what happened and why.
+
+## 6. New cosmetics + rarity tiers
+Five tiers (Common → Legendary), 52 tracked cosmetics. 20 new items added,
+including chest-exclusive (Plasma Bomb, Void Ring, Void Arrow, Lava Flow,
+Gemhead, Oracle), Daily-exclusive (Solar Crown, Sunbeam Arrow, First Light,
+Flamingo, Sunrise) and Ultra/Chad-exclusive (Chad Core, Chad Halo, Chad Arena,
+Moai, Trophy). Every legacy item keeps its id, key and emoji.
+
+## 7. Shop & collection redesign
+Nine tabs (Featured, Chests, Bombs, Avatars, Frames, Backgrounds, Arrows,
+Emotes, Collection) with search, rarity/ownership/source filters behind a
+filter button, five sort orders, live previews, a polished detail panel, and a
+Collection tab with completion rings by category and rarity, milestone
+rewards and upcoming pity guarantees.
+
+**Interaction change:** a card is now a *preview*, never a purchase. Tapping a
+card opens its detail panel; only the explicit Buy/Equip button acts. This
+removes the old arm-then-confirm model entirely, which is what makes
+drag-to-scroll safe — there is no longer any armed state for a stray release
+to confirm. Purchases at or above 25,000 gold ask for confirmation and state
+the balance you'll be left with.
+
+Every card states its rarity **and** its acquisition source in words, never by
+colour alone.
+
+## 8. Chest-opening cinematic
+Spam-clickable, hold-to-charge, keyboard-drivable (Space/Enter/Escape/R), with
+Skip, Reveal All, multi-open batches, a persisted Quick Open preference,
+reduced-motion and muted-audio support, throttled audio so fast clicking never
+stacks, and restrained 4px screen shake gated on the existing shake setting.
+There is no click quota and no fixed timer — faster input is genuinely faster.
+The player can leave at any moment without losing anything.
+
+## 9. Migration (existing players lose nothing)
+Direct prices moved from a 60–250 range to 2,500–100,000, so every existing
+gold balance is converted **once** by ×40 and the profile is stamped with
+`econV` so it can never happen twice. Owned cosmetics, equipped cosmetics, LP,
+stats, daily streaks and secret easter-egg unlocks are untouched. Returning
+players get a one-time welcome Golden Chest. Pre-economy browser backups are
+clamped by the *original* restore cap and then converted, so a stale forged
+backup is worth no more than a current one.
+
+## 10. Tests
+- `test/economy.test.js` (new, 32): odds/guarantees/pity/ceilings/duplicates.
+- `test/server.integration.js` (+23, 64 total): placement chests, Chad Ultra,
+  bot budgets, abandonment, idempotent replay, buy/open flows, forged opens.
+- `test/shop-qa.mjs` (new, 87): the real shop UI and chest cinematic driven in
+  Chromium against the real economy tables.
+- `test/client-ui.test.js` rewritten around the new preview-first card model.
+- `scripts/economy-sim.js` (new): `npm run sim`.
+
+---
+
 # SpellBomb V7.0 — production-polish pass: content, onboarding, hardening, docs
 
 The largest single pass in the project's history, spanning eight areas end

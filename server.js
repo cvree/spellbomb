@@ -301,6 +301,7 @@ function newProfile(pid, name, avatar) {
     chestStats: { earned: emptyChestInventory(), opened: emptyChestInventory() },
     claims: [],                                    // idempotency keys for granted rewards (match ids, daily dates…)
     openLog: [],                                   // recent chest openings — survives refresh/reconnect mid-cinematic
+    pendingOpening: null,                          // last opening not yet acknowledged by the client (mid-cinematic refresh recovery)
     milestones: [],                                // collection milestones already paid out
     botChests: { date: null, bronze: 0, ultra: 0 },// visible, generous daily bot-farming guard
     botWins: { easy: 0, medium: 0, hard: 0 },
@@ -336,6 +337,7 @@ function migrateEconomy(p) {
   if (!p.chestStats || typeof p.chestStats !== "object") p.chestStats = { earned: emptyChestInventory(), opened: emptyChestInventory() };
   if (!Array.isArray(p.claims)) p.claims = [];
   if (!Array.isArray(p.openLog)) p.openLog = [];
+  if (p.pendingOpening === undefined) p.pendingOpening = null;
   if (!Array.isArray(p.milestones)) p.milestones = [];
   if (!p.botChests || typeof p.botChests !== "object") p.botChests = { date: null, bronze: 0, ultra: 0 };
   // A returning player gets a welcome-back Golden Chest for the new system —
@@ -416,6 +418,7 @@ function getProfile(pid, name, avatar) {
     if (p.lastPlayed === undefined) p.lastPlayed = 0;
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
+    if (p.pendingOpening === undefined) p.pendingOpening = null;
     // V6: emotes unlock by playing (stat-derived, see lib/rules). owned.emotes
     // survives purely as a legacy record of the brief paid era — anything in
     // it stays unlocked forever, but nothing new is ever added to it.
@@ -2012,8 +2015,25 @@ io.on("connection", socket => {
     //    the client is told anything, so the animation is pure presentation.
     //    Closing the tab mid-burst loses nothing; reconnecting replays it.
     if (key) rememberOpening(prof, { nonce: key, at: Date.now(), payload });
+    // pendingOpening is the same reward, kept around until the client
+    // acknowledges having shown it (chest_ack below). A refresh or dropped
+    // connection mid-cinematic finds it on the next profile_data and the
+    // client jumps straight to the reward summary — no re-roll, no replay
+    // of the buildup, and nothing is ever granted twice.
+    prof.pendingOpening = key ? { nonce: key, chestId, openings } : null;
     flushProfiles();
     socket.emit("chest_opened", { ok: true, ...payload, profile: publicProfile(prof) });
+  });
+
+  // The client calls this once it has actually shown the player a pending
+  // opening (either live or via the refresh-recovery summary screen) — it
+  // only clears the flag, never the reward, which was already banked above.
+  socket.on("chest_ack", ({ nonce } = {}) => {
+    const prof = myProfile();
+    if (!prof || !prof.pendingOpening) return;
+    if (nonce && prof.pendingOpening.nonce !== nonce) return;
+    prof.pendingOpening = null;
+    saveProfiles();
   });
 
   /* Static economy data for the shop: chest tables, odds, prices, duplicate

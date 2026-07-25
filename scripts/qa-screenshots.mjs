@@ -1,0 +1,121 @@
+// One-off visual QA: screenshots the shop + chest-opening cinematic against
+// two REAL running server.js instances (before/after this redesign), across
+// desktop/tablet/phone. Not part of the regular test suite — run manually:
+//   BEFORE_PORT=8811 AFTER_PORT=8812 node scripts/qa-screenshots.mjs
+import { chromium, devices } from "playwright";
+import { setTimeout as sleep } from "node:timers/promises";
+import fs from "node:fs";
+
+const EXE = process.env.QA_CHROMIUM || (() => { try { return chromium.executablePath(); } catch { return undefined; } })();
+const BEFORE = "http://localhost:" + (process.env.BEFORE_PORT || 8811);
+const AFTER = "http://localhost:" + (process.env.AFTER_PORT || 8812);
+const OUT = process.env.OUT_DIR || "/tmp/spellbomb-shots";
+fs.mkdirSync(OUT, { recursive: true });
+
+const browser = await chromium.launch({ executablePath: EXE, args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio"] });
+
+async function freshPage(opts = {}) {
+  const ctx = await browser.newContext({ ...(opts.device || {}), ...(opts.viewport ? { viewport: opts.viewport } : {}) });
+  const page = await ctx.newPage();
+  await ctx.addInitScript(() => { try { localStorage.setItem("spellbomb_tutorial_seen", "1"); localStorage.setItem("spellbomb_sound_armed", "1"); } catch {} });
+  return { ctx, page };
+}
+async function dismissGates(page) {
+  await page.evaluate(() => {
+    for (const id of ["tutorialGate", "soundGate", "reconnectOverlay"]) {
+      const el = document.getElementById(id);
+      if (el) { el.classList.remove("show"); el.style.display = "none"; }
+    }
+  }).catch(() => {});
+}
+async function gotoShop(page, base) {
+  await page.goto(base + "/", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.PROFILE || window.socket, null, { timeout: 8000 }).catch(() => {});
+  await sleep(600);
+  await dismissGates(page);
+  await page.click('[data-nav="shop"]').catch(() => {});
+  await page.waitForSelector("#screen-shop.active", { timeout: 8000 }).catch(() => {});
+  await sleep(400);
+}
+
+async function shootShop(label, base, viewport) {
+  const { ctx, page } = await freshPage(viewport);
+  await gotoShop(page, base);
+  await page.screenshot({ path: `${OUT}/${label}-shop-featured.png`, fullPage: true });
+  await page.click('#shopTabs [data-tab="chests"]').catch(() => {});
+  await sleep(400);
+  await page.screenshot({ path: `${OUT}/${label}-shop-chests.png`, fullPage: true });
+  await ctx.close();
+}
+
+async function goRich(page) {
+  await page.fill("#nameInput", "rich").catch(() => {});
+  await page.evaluate(() => { try { window.socket.emit("profile_hello", { name: "rich", avatar: "🧙" }); } catch {} });
+  await sleep(500);
+}
+
+async function shootAfterOpening() {
+  const { ctx, page } = await freshPage({ viewport: { width: 1280, height: 900 } });
+  await gotoShop(page, AFTER);
+  await goRich(page);
+  await page.click('#shopTabs [data-tab="chests"]');
+  await sleep(400);
+  // buy + open a golden chest for a lively screenshot
+  const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
+  if (buy) { await buy.click(); await sleep(400); }
+  page.once("dialog", d => d.accept().catch(() => {}));
+  await sleep(300);
+  await page.click('#shopTabs [data-tab="chests"]');
+  await sleep(300);
+  const openBtn = await page.$('.chest-card[data-chest="golden"] [data-open]');
+  if (openBtn) {
+    await openBtn.click();
+    await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 }).catch(() => {});
+    await sleep(500);
+    await page.screenshot({ path: `${OUT}/after-chest-charging.png` });
+    for (let i = 0; i < 6; i++) { await page.dispatchEvent("#chestArt", "pointerdown").catch(() => {}); await sleep(120); }
+    await page.waitForSelector(".rw-card", { timeout: 8000 }).catch(() => {});
+    await sleep(1200);
+    await page.screenshot({ path: `${OUT}/after-chest-reveal.png` });
+  }
+  await ctx.close();
+}
+
+async function shootBeforeOpening() {
+  const { ctx, page } = await freshPage({ viewport: { width: 1280, height: 900 } });
+  await gotoShop(page, BEFORE);
+  await goRich(page);
+  await page.click('#shopTabs [data-tab="chests"]');
+  await sleep(400);
+  const buy = await page.$('.chest-card[data-chest="golden"] [data-buychest]');
+  if (buy) { page.once("dialog", d => d.accept().catch(() => {})); await buy.click(); await sleep(400); }
+  await page.click('#shopTabs [data-tab="chests"]');
+  await sleep(300);
+  const openBtn = await page.$('.chest-card[data-chest="golden"] [data-open]');
+  if (openBtn) {
+    await openBtn.click();
+    await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 }).catch(() => {});
+    await sleep(500);
+    await page.screenshot({ path: `${OUT}/before-chest-charging.png` });
+    await page.click("#chestSkip").catch(() => {});
+    await sleep(600);
+    await page.screenshot({ path: `${OUT}/before-chest-reveal.png` });
+  }
+  await ctx.close();
+}
+
+const desktop = { viewport: { width: 1440, height: 960 } };
+const tablet = { viewport: { width: 834, height: 1112 } };
+const phone = { device: devices["iPhone 13"] };
+
+await shootShop("before-desktop", BEFORE, desktop);
+await shootShop("after-desktop", AFTER, desktop);
+await shootShop("before-tablet", BEFORE, tablet);
+await shootShop("after-tablet", AFTER, tablet);
+await shootShop("before-phone", BEFORE, phone);
+await shootShop("after-phone", AFTER, phone);
+await shootBeforeOpening();
+await shootAfterOpening();
+
+await browser.close();
+console.log("Screenshots written to " + OUT);

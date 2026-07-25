@@ -385,23 +385,18 @@
       <span class="cs-queue" id="chestQueue"></span>
     </div>
     <div class="cs-arena" id="chestArena">
-      <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest">
-        <span class="cs-lid"></span><span class="cs-body"></span><span class="cs-lock">🔒</span>
-        <span class="cs-glow"></span>
-      </button>
+      <canvas class="cs-particles" id="chestParticles" aria-hidden="true"></canvas>
+      <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest"></button>
       <div class="cs-charge" aria-hidden="true"><i id="chestChargeFill"></i></div>
-      <p class="cs-hint" id="chestHint">Tap, click, or hold <kbd>Space</kbd> — faster is faster.</p>
+      <p class="cs-hint" id="chestHint">Tap, click, or hold <kbd>Space</kbd> — it charges on its own too.</p>
     </div>
     <div class="cs-rewards" id="chestRewards" aria-live="polite"></div>
     <div class="cs-gold" id="chestGold" hidden></div>
     <div class="cs-actions" id="chestActions">
-      <button type="button" class="btn ghosty" id="chestSkip">⏩ Skip</button>
-      <button type="button" class="btn ghosty" id="chestRevealAll">👀 Reveal all</button>
       <button type="button" class="btn good" id="chestNext" hidden>Open next 🎁</button>
       <button type="button" class="btn primary" id="chestDone" hidden>Done</button>
     </div>
     <div class="cs-foot">
-      <label class="cs-toggle"><input type="checkbox" id="chestQuickOpen"> ⚡ Quick Open — skip the cinematic next time</label>
       <span class="cs-safe">✓ Rewards are saved the instant the chest opens — you can leave anytime.</span>
     </div>
   </div>

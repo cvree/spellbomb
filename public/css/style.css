@@ -1696,37 +1696,57 @@ body.kb-open .turn-zone{padding:9px}
   .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
 }
 
+/* ---- chest artwork rig (shared silhouette, see /img/chests.svg) ---- */
+.chest-art{display:block;overflow:visible;filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}
+.chest-art-fallback{display:flex;align-items:center;justify-content:center;font-size:2.4rem;width:100%;height:100%}
+[data-tier="bronze"]{--ct:#cd7f32}
+[data-tier="silver"]{--ct:#c9d4e4}
+[data-tier="golden"]{--ct:#ffb703}
+[data-tier="daily"]{--ct:#ff8f6b}
+[data-tier="ultra"]{--ct:#c084fc}
+/* subtle always-on life: seams pulse, sparks flicker, core throbs — reads as
+   "this thing is charged", not decoration for its own sake. Off entirely
+   under reduced motion (see the blanket rule at the bottom of this file). */
+.chest-art .chest-seam-glow{animation:chestSeamPulse 2.4s ease-in-out infinite}
+.chest-art .chest-sparks circle{animation:chestSparkFlicker 1.6s ease-in-out infinite}
+.chest-art .chest-sparks circle:nth-child(2){animation-delay:.4s}
+.chest-art .chest-sparks circle:nth-child(3){animation-delay:.9s}
+.chest-art .chest-core-glow{animation:chestCorePulse 1.8s ease-in-out infinite}
+.chest-art .chest-tendrils,.chest-art .chest-cracks{animation:chestSeamPulse 2.8s ease-in-out infinite}
+.chest-art .chest-gem{animation:chestSparkFlicker 2.2s ease-in-out infinite}
+.chest-art .chest-streak-arc{stroke-dasharray:34;animation:chestStreakDraw 3s ease-in-out infinite}
+@keyframes chestSeamPulse{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes chestSparkFlicker{0%,100%{opacity:.4;transform:scale(.85)}50%{opacity:1;transform:scale(1.15)}}
+@keyframes chestCorePulse{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:1;transform:scale(1.08)}}
+@keyframes chestStreakDraw{0%,100%{stroke-dashoffset:34}50%{stroke-dashoffset:0}}
+
 /* ---- chest cards ---- */
-.chest-card{position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
-  border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:8px;border-top:3px solid var(--ct,var(--fuse))}
-.chest-card[data-chest="bronze"]{--ct:#cd7f32}
-.chest-card[data-chest="silver"]{--ct:#c9d4e4}
-.chest-card[data-chest="golden"]{--ct:#ffb703}
-.chest-card[data-chest="daily"]{--ct:#4cc9f0}
-.chest-card[data-chest="ultra"]{--ct:#ff4d6d}
-.chest-card .cc-top{display:flex;align-items:center;gap:10px}
-.chest-card .cc-art{width:62px;height:62px;flex:none;border-radius:16px;display:flex;align-items:center;justify-content:center;
-  font-size:2rem;background:radial-gradient(circle at 34% 28%,color-mix(in srgb,var(--ct) 55%,#000) 0%,#120a22 78%);
-  border:2px solid color-mix(in srgb,var(--ct) 60%,transparent);box-shadow:0 0 20px color-mix(in srgb,var(--ct) 28%,transparent)}
-.chest-card .cc-name{font-weight:1000;font-size:1rem;color:var(--ct)}
-.chest-card .cc-blurb{font-size:.72rem;color:var(--dim);font-weight:700;line-height:1.4}
-.chest-card .cc-count{font-size:.66rem;font-weight:1000;letter-spacing:.08em;text-transform:uppercase;color:var(--good)}
-.chest-card .cc-odds{display:flex;flex-direction:column;gap:3px;margin-top:2px}
-.chest-card .cc-odd{display:flex;align-items:center;gap:6px;font-size:.66rem;font-weight:900}
-.chest-card .cc-odd i{width:8px;height:8px;border-radius:2px;flex:none;background:var(--oc)}
-.chest-card .cc-odd span{flex:1;color:var(--dim)}
-.chest-card .cc-odd b{color:var(--text);font-variant-numeric:tabular-nums}
-.chest-card .cc-bar{height:5px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.08);display:flex}
-.chest-card .cc-bar i{display:block;height:100%;background:var(--oc)}
-.chest-card .cc-guarantee{font-size:.66rem;font-weight:900;color:var(--good);line-height:1.35}
-.chest-card .cc-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}
-.chest-card .cc-actions .btn{flex:1 1 auto;padding:9px 12px;font-size:.78rem}
-.chest-card .cc-qty{display:flex;align-items:center;gap:4px;background:#180f2c;border:1px solid var(--line);border-radius:12px;padding:2px}
-.chest-card .cc-qty button{width:26px;height:26px;border:none;background:transparent;color:var(--text);font-weight:1000;cursor:pointer;font-size:1rem;line-height:1}
-.chest-card .cc-qty b{min-width:20px;text-align:center;font-size:.85rem}
-.chest-card .cc-recommend{font-size:.62rem;font-weight:1000;color:var(--sky);letter-spacing:.05em}
-.chest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.chest-tab-note{font-size:.74rem;font-weight:800;color:var(--dim);margin:0 0 12px;line-height:1.4}
+.chest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-items:stretch}
 @media(max-width:520px){.chest-grid{grid-template-columns:1fr}}
+.chest-card{position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
+  border-radius:22px;padding:16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
+  border-top:3px solid var(--ct,var(--fuse));transition:border-color .18s,transform .18s}
+.chest-card:hover{border-color:color-mix(in srgb,var(--ct,var(--fuse)) 55%,var(--line))}
+.chest-card .cc-art-wrap{width:100%;display:flex;justify-content:center;padding:6px 0 2px}
+.chest-card .cc-art-wrap .chest-art{width:104px;height:104px}
+.chest-card .cc-body{display:flex;flex-direction:column;gap:4px;width:100%}
+.chest-card .cc-name{font-weight:1000;font-size:1.05rem;color:var(--ct)}
+.chest-card .cc-tier{font-size:.64rem;font-weight:1000;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.chest-card .cc-blurb{font-size:.74rem;color:var(--dim);font-weight:700;line-height:1.4;min-height:2.6em}
+.chest-card .cc-highlight{font-size:.76rem;font-weight:900;color:var(--text)}
+.chest-card .cc-actions{display:flex;flex-direction:column;gap:7px;width:100%;margin-top:auto;padding-top:6px}
+.chest-card .cc-actions .btn{width:100%;padding:10px 12px;font-size:.82rem}
+.chest-card .cc-view{opacity:.85}
+/* the drawer's bulk-buy stepper, shared look with the old card control */
+.cc-qty{display:flex;align-items:center;gap:4px;background:#180f2c;border:1px solid var(--line);border-radius:12px;padding:2px}
+.cc-qty button{width:26px;height:26px;border:none;background:transparent;color:var(--text);font-weight:1000;cursor:pointer;font-size:1rem;line-height:1}
+.cc-qty b{min-width:20px;text-align:center;font-size:.85rem}
+.id-buy-row{display:flex;align-items:center;gap:8px}
+.id-buy-row .btn{flex:1}
+.id-subhead{font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:1000;margin:12px 0 6px}
+.id-hero-chest{background:radial-gradient(circle at 50% 40%,color-mix(in srgb,var(--rar,var(--cool)) 20%,transparent),transparent 70%)}
+.id-hero-chest .chest-art{width:110px;height:110px}
 
 /* ---- pity / protection panel ---- */
 .pity-panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:12px}
@@ -1807,26 +1827,20 @@ body.kb-open .turn-zone{padding:9px}
 .chest-stage[data-chest="golden"]{--ct:#ffb703}
 .chest-stage[data-chest="daily"]{--ct:#4cc9f0}
 .chest-stage[data-chest="ultra"]{--ct:#ff4d6d}
-.cs-arena{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0}
-.cs-chest{position:relative;width:150px;height:132px;border:none;background:none;cursor:pointer;padding:0;
+.cs-arena{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0;width:100%}
+/* the particle canvas sits over the whole arena, sized to it in JS (see
+   ChestStage.Particles) — never intercepts input */
+.cs-particles{position:absolute;inset:0;pointer-events:none;z-index:1}
+.cs-chest{position:relative;z-index:2;width:220px;height:220px;border:none;background:none;cursor:pointer;padding:0;
   transform:translateY(var(--drop,0px)) scale(var(--sc,1)) rotate(var(--rot,0deg));
-  transition:transform .09s cubic-bezier(.3,1.6,.5,1);touch-action:manipulation;-webkit-user-select:none;user-select:none}
-.cs-chest:focus-visible{outline:2px solid var(--sky);outline-offset:6px;border-radius:18px}
-.cs-chest .cs-body{position:absolute;left:8%;right:8%;bottom:0;height:58%;border-radius:10px 10px 14px 14px;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--ct) 70%,#000) 0%,color-mix(in srgb,var(--ct) 30%,#0a0614) 100%);
-  border:3px solid color-mix(in srgb,var(--ct) 75%,#000);box-shadow:inset 0 -8px 18px rgba(0,0,0,.55)}
-.cs-chest .cs-lid{position:absolute;left:4%;right:4%;top:12%;height:38%;border-radius:16px 16px 6px 6px;
-  background:linear-gradient(180deg,color-mix(in srgb,var(--ct) 92%,#fff) 0%,color-mix(in srgb,var(--ct) 55%,#000) 100%);
-  border:3px solid color-mix(in srgb,var(--ct) 75%,#000);transform-origin:50% 100%;
-  transform:rotate(var(--lid,0deg));transition:transform .16s cubic-bezier(.3,1.7,.5,1)}
-.cs-chest .cs-lock{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);font-size:1.15rem;z-index:2;
-  filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
-.cs-chest .cs-glow{position:absolute;inset:-24%;border-radius:50%;pointer-events:none;
-  background:radial-gradient(circle,color-mix(in srgb,var(--ct) 55%,transparent) 0%,transparent 65%);
+  touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.cs-chest:focus-visible{outline:2px solid var(--sky);outline-offset:10px;border-radius:18px}
+.cs-chest::before{content:"";position:absolute;inset:-30%;border-radius:50%;pointer-events:none;z-index:-1;
+  background:radial-gradient(circle,color-mix(in srgb,var(--ct) 60%,transparent) 0%,transparent 68%);
   opacity:var(--glow,0);transition:opacity .12s}
-.cs-chest.cracking .cs-body,.cs-chest.cracking .cs-lid{filter:brightness(calc(1 + var(--heat,0)*.75))}
-.cs-chest.burst{animation:chestBurst .42s cubic-bezier(.2,1.6,.4,1) forwards}
-@keyframes chestBurst{0%{transform:scale(1)}35%{transform:scale(1.22)}100%{transform:scale(.2);opacity:0}}
+.cs-chest .cs-chest-body,.cs-chest .cs-chest-lidcap{position:absolute;inset:0;display:block}
+.cs-chest .cs-chest-lidcap{transform-origin:50% 55%;transform:rotate(var(--lid,0deg));transition:transform .1s linear}
+.cs-chest .chest-art{width:100%;height:100%}
 .cs-charge{width:min(260px,72vw);height:9px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
 .cs-charge i{display:block;height:100%;width:0;border-radius:999px;
   background:linear-gradient(90deg,var(--ct,var(--fuse)),#fff);transition:width .09s linear}
@@ -1859,12 +1873,11 @@ body.kb-open .turn-zone{padding:9px}
 .cs-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .cs-actions .btn{padding:10px 16px;font-size:.85rem}
 .cs-foot{display:flex;flex-direction:column;gap:5px;align-items:center;font-size:.68rem;color:var(--dim);font-weight:800}
-.cs-toggle{display:flex;align-items:center;gap:7px;cursor:pointer}
-.cs-toggle input{width:16px;height:16px;accent-color:var(--fuse)}
 .cs-safe{opacity:.8}
 @media(prefers-reduced-motion:reduce){
-  .cs-chest,.cs-chest .cs-lid{transition:none}
-  .cs-chest.burst{animation:none;opacity:0}
+  .cs-chest,.cs-chest .cs-chest-lidcap{transition:none}
+  .chest-art .chest-seam-glow,.chest-art .chest-sparks circle,.chest-art .chest-core-glow,
+  .chest-art .chest-tendrils,.chest-art .chest-cracks,.chest-art .chest-gem,.chest-art .chest-streak-arc{animation:none}
   .rw-card{transition:opacity .12s}
   .rw-card[data-rarity="legendary"]{animation:none}
   .id-card{animation:none}
@@ -1878,7 +1891,7 @@ body.kb-open .turn-zone{padding:9px}
 .reward-chest[data-chest="golden"]{--ct:#ffb703}
 .reward-chest[data-chest="daily"]{--ct:#4cc9f0}
 .reward-chest[data-chest="ultra"]{--ct:#ff4d6d;box-shadow:0 0 30px rgba(255,77,109,.4)}
-.reward-chest .rc-art{font-size:2.2rem;flex:none;animation:rcBob 2.2s ease-in-out infinite}
+.reward-chest .rc-art{flex:none;width:54px;height:54px;animation:rcBob 2.2s ease-in-out infinite}
 @keyframes rcBob{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-5px) rotate(3deg)}}
 .reward-chest .rc-text{flex:1;min-width:0}
 .reward-chest .rc-name{font-weight:1000;color:var(--ct);font-size:.95rem}
@@ -1890,7 +1903,7 @@ body.kb-open .turn-zone{padding:9px}
 @media(max-width:520px){
   .shop-toolbar{gap:6px}
   .shop-sort span{display:none}
-  .cs-chest{width:120px;height:106px}
+  .cs-chest{width:168px;height:168px}
   .rw-card{width:108px}
   .coll-ring{width:78px;height:78px}
 }

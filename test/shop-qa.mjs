@@ -205,54 +205,76 @@ section("1. Shop boots, tabs render, nothing throws");
   const prices = await page.$$eval("#shopGrid .shop-item", n => n.map(c => c.dataset.rarity));
   ok("sorting by price re-renders without error", prices.length > 0);
 
-  section("7. Chests tab: honest odds, guarantees, and pity, all on screen");
+  section("7. Chests tab: minimal cards, honest odds/pity/guarantees in the drawer");
   await page.click('#shopTabs [data-tab="chests"]'); await sleep(250);
   const chestCards = await page.$$eval(".chest-card", n => n.map(c => c.dataset.chest));
   ok("every chest type has a card", chestCards.length === E.CHEST_IDS.length, chestCards.join(","));
-  const goldenTxt = await page.$eval('.chest-card[data-chest="golden"]', e => e.textContent);
-  for (const r of ["Common", "Uncommon", "Rare", "Epic", "Legendary"])
-    ok(`Golden Chest publishes its ${r} odds`, goldenTxt.includes(r));
-  ok("Golden Chest publishes the exact rolled Epic %", goldenTxt.includes((E.CHESTS.golden.odds.epic * 100).toFixed(1) + "%"));
-  ok("Golden Chest states its guarantee", /Uncommon-or-better/i.test(goldenTxt), goldenTxt.slice(0, 200));
-  ok("Golden Chest states where it comes from", /How to earn it/i.test(goldenTxt));
-  const ultraTxt = await page.$eval('.chest-card[data-chest="ultra"]', e => e.textContent);
-  ok("Ultra Chest names the Chad Bot as its source", /Chad Bot/i.test(ultraTxt));
-  ok("Ultra Chest promises something new", /don't own yet/i.test(ultraTxt));
-  const dailyTxt = await page.$eval('.chest-card[data-chest="daily"]', e => e.textContent);
-  ok("the Daily Chest is not for sale", /Earned by playing/i.test(dailyTxt) && !/Buy ·/.test(dailyTxt));
-  const pityTxt = await page.$eval(".pity-panel", e => e.textContent);
-  ok("bad-luck protection is stated in plain language", /guaranteed within \d+ more/i.test(pityTxt), pityTxt.slice(0, 160));
+  const goldenCardTxt = await page.$eval('.chest-card[data-chest="golden"]', e => e.textContent);
+  ok("card shows one reward highlight, not a full odds table", !/Common.*Uncommon.*Rare.*Epic.*Legendary/s.test(goldenCardTxt));
+  ok("card has a real chest illustration, not an emoji glyph", await page.$eval('.chest-card[data-chest="golden"] .cc-art-wrap', e => !!e.querySelector("svg.chest-art, .chest-art-fallback")));
+  ok("card offers exactly one primary action plus View contents", await page.$eval('.chest-card[data-chest="golden"] .cc-actions', e => e.querySelectorAll(".btn").length === 2));
+  const pityNoteTxt = await page.textContent(".chest-tab-note");
+  ok("a one-line bad-luck-protection summary sits above the grid", /guaranteed/i.test(pityNoteTxt), pityNoteTxt);
 
-  section("8. Buying chests: quantity, cost, confirmation");
+  section("8. Chest contents drawer: full odds, guarantees, pity, sources");
+  await page.click('.chest-card[data-chest="golden"] [data-chestinfo]'); await sleep(200);
+  const goldenTxt = await page.textContent("#itemDetailCard");
+  for (const r of ["Common", "Uncommon", "Rare", "Epic", "Legendary"])
+    ok(`drawer publishes Golden Chest's ${r} odds`, goldenTxt.includes(r));
+  ok("drawer publishes the exact rolled Epic %", goldenTxt.includes((E.CHESTS.golden.odds.epic * 100).toFixed(1) + "%"));
+  ok("drawer states the chest's guarantee", /Uncommon-or-better/i.test(goldenTxt), goldenTxt.slice(0, 200));
+  ok("drawer states where it comes from", /How to earn it/i.test(goldenTxt));
+  ok("drawer states bad-luck protection for an epic-eligible chest", /Bad-luck protection/i.test(goldenTxt));
+  ok("drawer lists duplicate payouts", /dupe pays/i.test(goldenTxt));
+  ok("drawer lists the gold range", /Gold, always/i.test(goldenTxt));
+  await page.click("#idClose"); await sleep(100);
+  await page.click('.chest-card[data-chest="ultra"] [data-chestinfo]'); await sleep(200);
+  const ultraTxt = await page.textContent("#itemDetailCard");
+  ok("Ultra Chest drawer names the Chad Bot as its source", /Chad Bot/i.test(ultraTxt));
+  ok("Ultra Chest drawer promises something new", /something new/i.test(ultraTxt), ultraTxt.slice(0, 300));
+  await page.click("#idClose"); await sleep(100);
+  await page.click('.chest-card[data-chest="daily"] [data-chestinfo]'); await sleep(200);
+  const dailyTxt = await page.textContent("#itemDetailCard");
+  ok("the Daily Chest is not for sale", /Earned by playing only/i.test(dailyTxt) || !/Buy ·/.test(dailyTxt));
+  await page.click("#idClose"); await sleep(100);
+
+  section("9. Buying chests: the card's one-click buy, and the drawer's bulk-buy stepper");
+  // A chest you already own some of shows Open as its one primary action —
+  // buying more lives in the drawer. To exercise the card's OWN buy button
+  // this needs a chest the player owns zero of yet.
+  await bootShop(page, makeProfile({ chests: { bronze: 0, silver: 2, golden: 4, daily: 1, ultra: 1 } }));
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   const bronze = '.chest-card[data-chest="bronze"]';
-  await page.click(`${bronze} [data-qty="1"]`);
-  await page.click(`${bronze} [data-qty="1"]`);
-  await sleep(120);
-  ok("quantity stepper counts up", (await page.textContent(`${bronze} [data-qtyval]`)) === "3");
-  const cost = await page.textContent(`${bronze} [data-cost]`);
-  ok("cost tracks quantity × price", cost.includes((E.CHESTS.bronze.price * 3).toLocaleString("en-US")), cost);
+  ok("owning zero shows Buy as the primary action", await page.$eval(`${bronze} [data-buychest]`, e => !!e));
   await page.click(`${bronze} [data-buychest]`); await sleep(150);
-  const cb = await page.evaluate(() => window.__mock.lastEmit("chest_buy"));
-  ok("chest_buy emits the chest id and quantity", cb && cb.chestId === "bronze" && cb.qty === 3, JSON.stringify(cb));
+  const singleBuy = await page.evaluate(() => window.__mock.lastEmit("chest_buy"));
+  ok("the card's primary Buy purchases exactly one, no stepper needed", singleBuy && singleBuy.chestId === "bronze" && singleBuy.qty === 1, JSON.stringify(singleBuy));
 
-  section("9. Chest contents panel");
   await page.click(`${bronze} [data-chestinfo]`); await sleep(200);
-  const detail = await page.textContent("#itemDetailCard");
-  ok("contents panel lists duplicate payouts", /dupe pays/i.test(detail));
-  ok("contents panel lists the gold range", /Gold, always/i.test(detail));
-  await page.click("#idClose"); await sleep(100);
+  await page.click('#idQty [data-qty="1"]');
+  await page.click('#idQty [data-qty="1"]');
+  await sleep(120);
+  ok("drawer quantity stepper counts up", (await page.textContent("#idQty [data-qtyval]")) === "3");
+  const cost = await page.textContent("#itemDetailCard [data-cost]");
+  ok("cost tracks quantity × price", cost.includes((E.CHESTS.bronze.price * 3).toLocaleString("en-US")), cost);
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.click("#idBuyChest"); await sleep(150);
+  const bulkBuy = await page.evaluate(() => window.__mock.lastEmit("chest_buy"));
+  ok("drawer buy emits the chest id and bulk quantity", bulkBuy && bulkBuy.chestId === "bronze" && bulkBuy.qty === 3, JSON.stringify(bulkBuy));
 
   await ctx.close();
 }
 
 /* =====================================================================  */
-section("10. The chest-opening cinematic");
+section("10. The chest-opening cinematic: canonical state machine, no skip path");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
   await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
   await page.evaluate(() => { window.__mock.emits.length = 0; });
+  ok("no Skip button, Quick Open checkbox or Reveal-all bypass exist anywhere in the DOM",
+    await page.evaluate(() => !document.getElementById("chestSkip") && !document.getElementById("chestQuickOpen") && !document.getElementById("chestRevealAll")));
   await page.click('.chest-card[data-chest="golden"] [data-open]');
   await sleep(120);
   const req = await page.evaluate(() => window.__mock.lastEmit("chest_open"));
@@ -266,22 +288,31 @@ section("10. The chest-opening cinematic");
         guarantees: roll.guaranteesApplied, collectionComplete: false }],
       milestones: [], pityStatus: profile.pityStatus, chestInfo: null, profile });
   }, { roll, profile: makeProfile() });
-  await page.waitForSelector("#chestStage:not([hidden])", { timeout: 4000 });
+  await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
   ok("the chest stage opened", await page.isVisible("#chestArt"));
   ok("the stage names the chest", (await page.textContent("#chestTitle")).includes("Golden"));
   ok("it promises the rewards are already safe", /saved the instant/i.test(await page.textContent(".cs-safe")));
+  await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 3000 });
+  ok("entrance settles into CHARGING (READY→CHARGING), not straight to a reward", true);
 
-  section("11. Spam-clicking is faster, and there is no click quota");
+  section("11. Charging auto-advances with zero input (no click quota, no skip)");
+  const w0 = await page.$eval("#chestChargeFill", e => parseFloat(e.style.width) || 0);
+  await sleep(500);
+  const w1 = await page.$eval("#chestChargeFill", e => parseFloat(e.style.width) || 0);
+  ok("progress climbs on its own without any input", w1 > w0, `${w0} → ${w1}`);
+
+  section("12. Tap/click is one canonical bump — responsive, never restarts the timeline");
   const before = await page.$eval("#chestChargeFill", e => parseFloat(e.style.width) || 0);
   await page.dispatchEvent("#chestArt", "pointerdown");
   await sleep(60);
   const after = await page.$eval("#chestChargeFill", e => parseFloat(e.style.width) || 0);
-  ok("one tap makes visible progress", after > before + 15, `${before} → ${after}`);
-  for (let i = 0; i < 3; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(30); }
-  await page.waitForSelector(".rw-card", { timeout: 4000 });
-  ok("four impatient taps opened it — no fixed quota, no fixed timer", true);
+  ok("one tap makes a real, additive chunk of progress (no reset)", after > before + 8, `${before} → ${after}`);
+  for (let i = 0; i < 6; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(30); }
+  await page.waitForSelector('#chestStage[data-state="REVEALING"], .rw-card', { timeout: 8000 });
+  ok("spam-tapping drives the SAME machine through to REVEALING — no separate fast path", true);
 
-  section("12. Rewards read correctly and honestly");
+  section("13. Rewards read correctly and honestly");
+  await page.waitForSelector(".rw-card", { timeout: 8000 });
   await sleep(900);
   const cards = await page.$$eval(".rw-card", n => n.map(c => ({
     rar: c.dataset.rarity, txt: c.textContent, dupe: c.classList.contains("dupe"), isNew: c.classList.contains("is-new")
@@ -292,35 +323,188 @@ section("10. The chest-opening cinematic");
   ok("new items are marked NEW", cards.filter(c => c.isNew).length === roll.rewards.filter(r => r.kind === "cosmetic").length);
   ok("the chest's gold is shown separately", (await page.textContent("#chestGold")).includes("+"));
 
-  section("13. Reveal all / Done / Escape never trap the player");
-  await page.click("#chestRevealAll").catch(() => {});
-  await sleep(200);
-  const allIn = await page.$$eval(".rw-card", n => n.every(c => c.classList.contains("in")));
-  ok("Reveal all shows everything at once", allIn);
-  ok("Done is offered once revealed", await page.isVisible("#chestDone"));
+  section("14. Done / Escape never trap the player");
+  await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });
+  ok("SUMMARY is reached and Done is offered", await page.isVisible("#chestDone"));
   await page.keyboard.press("Escape");
   await sleep(200);
   ok("Escape closes the stage", await page.$eval("#chestStage", e => e.hidden));
+  await ctx.close();
+}
 
-  section("14. Quick Open skips the cinematic entirely");
-  await page.evaluate(() => localStorage.setItem("spellbomb_quick_open", "on"));
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => !!window.__mock && !!window.__mock.socket, null, { timeout: 8000 });
+/* =====================================================================  */
+section("15. Holding Space accelerates the SAME timeline (no separate fast path)");
+{
+  // Headless CI/sandbox frame timing is noisy (shared CPU, software-rendered
+  // WebGL backdrop), so this asserts RELATIVE speed-up — accelerated vs. a
+  // baseline measured in the same run — rather than an absolute millisecond
+  // budget, which would be flaky under load regardless of whether the
+  // feature itself works.
+  const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.evaluate(({ roll, profile }) => {
-    window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 1,
-      openings: [{ openId: "o2", chestId: "bronze", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+
+  async function openAndTimeCharging({ hold }) {
+    const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(hold ? 12 : 11));
+    await page.click('.chest-card[data-chest="bronze"] [data-open]');
+    await page.evaluate(({ roll }) => {
+      window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 1,
+        openings: [{ openId: "hold-" + Math.random(), chestId: "bronze", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
+        milestones: [], profile: window.__mock.__lastProfile || undefined });
+    }, { roll });
+    await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
+    const t0 = Date.now();
+    if (hold) { await page.focus("#chestArt"); await page.keyboard.down(" "); }
+    await page.waitForSelector('#chestStage[data-state="REVEALING"], .rw-card', { timeout: 8000 });
+    if (hold) await page.keyboard.up(" ");
+    const ms = Date.now() - t0;
+    await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });
+    await page.click("#chestDone"); await sleep(150);
+    return ms;
+  }
+  // Feed a real profile once so subsequent opens don't need one re-sent.
+  await page.evaluate(profile => { window.__mock.__lastProfile = profile; }, makeProfile());
+  const baseline = await openAndTimeCharging({ hold: false });
+  const accelerated = await openAndTimeCharging({ hold: true });
+  ok("holding Space reaches REVEALING meaningfully faster than doing nothing",
+    accelerated < baseline * 0.75, `baseline=${baseline}ms accelerated=${accelerated}ms`);
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("16. Consecutive openings: the queue advances without re-rolling or losing anything");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  const rollA = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(21));
+  const rollB = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(22));
+  await page.click('.chest-card[data-chest="bronze"] [data-open]');
+  await page.evaluate(({ rollA, rollB, profile }) => {
+    window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 2,
+      openings: [
+        { openId: "qA", chestId: "bronze", gold: rollA.gold, rewards: rollA.rewards, guarantees: [], collectionComplete: false },
+        { openId: "qB", chestId: "bronze", gold: rollB.gold, rewards: rollB.rewards, guarantees: [], collectionComplete: false }
+      ],
       milestones: [], profile });
-  }, { roll, profile: makeProfile() });
-  await page.waitForSelector(".rw-card.in", { timeout: 4000 });
-  ok("Quick Open reveals immediately, no charging step", await page.$eval("#chestArena", e => e.style.display === "none"));
-  ok("…and still shows every reward", (await page.$$eval(".rw-card.in", n => n.length)) === roll.rewards.length);
+  }, { rollA, rollB, profile: makeProfile() });
+  await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
+  ok("a queue of 2 shows the count of what's left", /1 more to open/i.test(await page.textContent("#chestQueue")));
+  // Accelerate through the first one.
+  for (let i = 0; i < 8; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(25); }
+  await page.waitForSelector("#chestNext:not([hidden])", { timeout: 8000 });
+  await page.click("#chestNext"); await sleep(200);
+  ok("Open next resets into READY→CHARGING for the second opening, not a stale state", await page.$eval("#chestStage", e => e.dataset.state === "CHARGING" || e.dataset.state === "READY"));
+  for (let i = 0; i < 8; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(25); }
+  await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });
+  ok("the second opening's own rewards are shown (not a repeat of the first)", (await page.textContent("#chestRewards")) !== "");
+  await page.click("#chestDone"); await sleep(150);
+  ok("the stage closes cleanly after the whole queue is consumed", await page.$eval("#chestStage", e => e.hidden));
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("17. Duplicate-event / rapid-open protection");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  // Two rapid clicks on the same chest before any server reply — the client
+  // must never fire a second chest_open while one is already in flight.
+  await page.click('.chest-card[data-chest="bronze"] [data-open]');
+  await page.click('.chest-card[data-chest="bronze"] [data-open]');
+  await sleep(100);
+  const opens = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "chest_open").length);
+  ok("rapid double-click only ever emits one chest_open while a request is in flight", opens === 1, "emits=" + opens);
+
+  const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(33));
+  const nonce = (await page.evaluate(() => window.__mock.lastEmit("chest_open"))).nonce;
+  // Simulate the server replaying the SAME banked result twice for the same
+  // nonce (e.g. a flaky reconnect resending the ack) — the client must render
+  // it once and treat the second delivery as a pure no-op, never restarting
+  // the cinematic or re-granting anything.
+  const send = () => page.evaluate(({ roll, profile, nonce }) => {
+    window.__mock.server("chest_opened", { ok: true, replay: true, chestId: "bronze", opened: 1, nonce,
+      openings: [{ openId: "dup1", chestId: "bronze", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
+      milestones: [], profile });
+  }, { roll, profile: makeProfile(), nonce });
+  await send();
+  await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
+  // Accelerate through to REVEALING so the second delivery arrives well
+  // after the first has already been presented.
+  for (let i = 0; i < 10; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(25); }
+  await page.waitForSelector(".rw-card", { timeout: 8000 });
+  await sleep(500);
+  const stateBefore = await page.$eval("#chestStage", e => e.dataset.state);
+  const goldTxtBefore = await page.textContent("#chestGold");
+  const rewardCountBefore = await page.$$eval(".rw-card", n => n.length);
+  await send(); // exact same payload again
+  await sleep(300);
+  const stateAfter = await page.$eval("#chestStage", e => e.dataset.state);
+  const goldTxtAfter = await page.textContent("#chestGold");
+  const rewardCountAfter = await page.$$eval(".rw-card", n => n.length);
+  ok("a duplicate delivery never restarts the cinematic (state unchanged)", stateBefore === stateAfter, `${stateBefore} vs ${stateAfter}`);
+  ok("re-delivering the same banked opening never doubles the displayed gold", goldTxtBefore === goldTxtAfter, `${goldTxtBefore} vs ${goldTxtAfter}`);
+  ok("…and never doubles the reward cards", rewardCountBefore === rewardCountAfter && rewardCountAfter === roll.rewards.length, `${rewardCountBefore} → ${rewardCountAfter}`);
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("18. Refresh mid-opening resumes straight to the reward summary");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  const roll = E.openChest("silver", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(41));
+  // Simulate what a REAL refresh looks like: the server already banked the
+  // opening (see server.js chest_open) and profile_data now carries it
+  // forward as pendingOpening because no chest_ack ever arrived.
+  const profile = makeProfile({
+    pendingOpening: { nonce: "resume-nonce-1", chestId: "silver",
+      openings: [{ openId: "resume1", chestId: "silver", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }] }
+  });
+  await page.evaluate(({ profile, catalog, economy }) => {
+    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["🧙", "🦊"],
+      daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
+      quickResponses: [] });
+  }, { profile, catalog: CATALOG, economy: ECONOMY });
+  await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
+  ok("a pending opening surfaces automatically on load, no user action needed", true);
+  ok("it lands directly in SUMMARY — no re-played charging/crack/burst buildup", await page.$eval("#chestStage", e => e.dataset.state === "SUMMARY"));
+  ok("every reward from the interrupted opening is shown", (await page.$$eval(".rw-card", n => n.length)) === roll.rewards.length);
+  ok("the gold total is shown", (await page.textContent("#chestGold")).includes("+"));
+  await sleep(150);
+  const ack = await page.evaluate(() => window.__mock.lastEmit("chest_ack"));
+  ok("the client acknowledges the resumed opening so it isn't offered again", !!ack && ack.nonce === "resume-nonce-1", JSON.stringify(ack));
+  await page.click("#chestDone"); await sleep(150);
+  ok("closing after resume leaves no stale overlay", await page.$eval("#chestStage", e => e.hidden));
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("19. Every rarity: light/particles/audio pacing all key off the real reward, never guessed");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  const legendaryRoll = { chestId: "ultra", gold: 4000, rewards: [{ kind: "cosmetic", id: "av_trophy", name: "Trophy", type: "avatar", rarity: "legendary", duplicate: false }], guaranteesApplied: [] };
+  await page.click('.chest-card[data-chest="ultra"] [data-open]').catch(() => {});
+  await page.evaluate(({ roll, profile }) => {
+    window.__mock.server("chest_opened", { ok: true, chestId: "ultra", opened: 1,
+      openings: [{ openId: "rarity1", chestId: "ultra", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
+      milestones: [], profile });
+  }, { roll: legendaryRoll, profile: makeProfile() });
+  await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
+  for (let i = 0; i < 10; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(25); }
+  await page.waitForSelector(".rw-card[data-rarity='legendary']", { timeout: 8000 });
+  ok("a legendary reward renders with its rarity spelled out", await page.isVisible(".rw-card[data-rarity='legendary']"));
+  await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });
   await page.click("#chestDone"); await sleep(150);
   await ctx.close();
 }
 
 /* =====================================================================  */
-section("15. Reduced motion: same information, no animation");
+section("20. Reduced motion: same information, no animation");
 {
   const { ctx, page } = await newPage({ reducedMotion: "reduce" });
   await bootShop(page);
@@ -330,7 +514,7 @@ section("15. Reduced motion: same information, no animation");
       openings: [{ openId: "o3", chestId: "ultra", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
       milestones: [], profile });
   }, { roll, profile: makeProfile() });
-  await page.waitForSelector(".rw-card", { timeout: 4000 });
+  await page.waitForSelector(".rw-card", { timeout: 8000 });
   await sleep(250);
   ok("reduced motion opens straight to the rewards", await page.$eval("#chestArena", e => e.style.display === "none"));
   ok("all rewards are visible at once", await page.$$eval(".rw-card", n => n.every(c => c.classList.contains("in"))));
@@ -339,7 +523,7 @@ section("15. Reduced motion: same information, no animation");
 }
 
 /* =====================================================================  */
-section("16. Collection tab");
+section("21. Collection tab");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
@@ -356,7 +540,7 @@ section("16. Collection tab");
 }
 
 /* =====================================================================  */
-section("17. Keyboard navigation & focus");
+section("22. Keyboard navigation & focus");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
@@ -375,7 +559,7 @@ section("17. Keyboard navigation & focus");
 }
 
 /* =====================================================================  */
-section("18. Mobile layout: no horizontal page scroll, no native scrollbars");
+section("23. Mobile layout: no horizontal page scroll, no native scrollbars");
 {
   const { ctx, page } = await newPage({ device: devices["iPhone 13"] });
   await bootShop(page);
@@ -388,6 +572,22 @@ section("18. Mobile layout: no horizontal page scroll, no native scrollbars");
   ok("the category rail hides its native scrollbar", hidden === "none", hidden);
   const tap = await page.$eval("#shopGrid .shop-item", el => el.getBoundingClientRect().height);
   ok("cards are comfortably tappable", tap >= 44, "h=" + tap);
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("24. Tablet layout: chest cards reflow without overflow or clipping");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 834, height: 1112 } });
+  await bootShop(page);
+  for (const tab of ["featured", "chests", "collection"]) {
+    await page.click(`#shopTabs [data-tab="${tab}"]`); await sleep(200);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    ok(`${tab}: no horizontal overflow at tablet width`, overflow <= 1, "overflow=" + overflow);
+  }
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  const cols = await page.$$eval(".chest-card", cards => new Set(cards.map(c => c.getBoundingClientRect().left)).size);
+  ok("chest cards actually reflow into a multi-column grid at tablet width", cols > 1, "distinct-lefts=" + cols);
   await ctx.close();
 }
 

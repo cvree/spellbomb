@@ -1917,6 +1917,7 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
+  resumePendingChestOpening();
 });
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
@@ -2050,6 +2051,36 @@ function rarityLabel(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarity
 function rarityColor(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].color) || "#9fb0c9"; }
 function chestInfoOf(id){ return (ECONOMY && ECONOMY.chests || []).find(c=>c.id===id) || null; }
 function chestName(id){ const c=chestInfoOf(id); return c ? `${c.emoji} ${c.name}` : id; }
+/* Real chest artwork lives in one shared SVG rig (/img/chests.svg) so every
+   tier keeps the same silhouette, perspective and lighting — only the fills
+   and ornament groups differ (see that file's header comment). Any chest id
+   without a matching <symbol> falls back to its catalog emoji so a future
+   chest never renders blank. */
+const CHEST_ART_TIERS=new Set(["bronze","silver","golden","daily","ultra"]);
+function chestArtHtml(id, extraClass){
+  if(CHEST_ART_TIERS.has(id))
+    return `<svg class="chest-art ${extraClass||""}" data-tier="${id}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/chests.svg#chest-${id}"></use></svg>`;
+  const c=chestInfoOf(id);
+  return `<div class="chest-art chest-art-fallback ${extraClass||""}" data-tier="${id}" aria-hidden="true">${c?c.emoji:"🎁"}</div>`;
+}
+/* The chest-stage rig: full artwork plus an independently-rotatable lid cap
+   overlaid at the same coordinates (see /img/chests.svg's "LID CAPS" symbols)
+   so the opening beat can swing a real lid open instead of just fading. Falls
+   back to the plain art (no separate lid) for any tier without a lid cap. */
+function chestRigHtml(id){
+  const body=`<span class="cs-chest-body">${chestArtHtml(id)}</span>`;
+  if(!CHEST_ART_TIERS.has(id)) return body;
+  const cap=`<svg class="chest-art" data-tier="${id}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/chests.svg#chest-${id}-lidcap"></use></svg>`;
+  return `${body}<span class="cs-chest-lidcap">${cap}</span>`;
+}
+const CHEST_TIER_LABEL={bronze:"Starter Chest",silver:"Mid-Tier Chest",golden:"Premium Chest",daily:"Daily Reward",ultra:"Endgame Chest"};
+function chestTierLabel(id){ return CHEST_TIER_LABEL[id]||"Chest"; }
+/* The single highest rarity a chest's published odds table can ever roll —
+   drives the card's one-line reward highlight. */
+function chestTopRarity(c){
+  for(let i=RARITY_ORDER.length-1;i>=0;i--) if((c.odds[RARITY_ORDER[i]]||0)>0) return RARITY_ORDER[i];
+  return "common";
+}
 function gold(n){ return "🪙 " + Number(n||0).toLocaleString("en-US"); }
 function chestsOwned(){ return (PROFILE && PROFILE.chests) || {}; }
 function totalChests(){ return Object.values(chestsOwned()).reduce((a,b)=>a+(b||0),0); }
@@ -2185,7 +2216,7 @@ function renderShop(){
   if(!showToolbar) $("shopFilters").hidden=true;
   if(empty) empty.hidden=true;
 
-  if(shopTab==="chests"){ grid.className="chest-grid"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); return; }
+  if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); return; }
   if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); return; }
   grid.className="shop-grid";
 
@@ -2331,62 +2362,52 @@ function tryBuy(it,card){
   socket.emit("shop_buy",{itemId:it.id});
 }
 
-/* ---- CHESTS TAB: the chest store + your vault ---- */
+/* ---- CHESTS TAB: the chest store + your vault ----
+   Cards are deliberately minimal — art, name/tier/flavor, ONE reward
+   highlight, one primary action, and a secondary "View contents" that opens
+   the full odds/pity/sources drawer (openChestDetail). Everything that used
+   to live on the card (odds bars, guarantee list, sources, pity meters) is
+   still there — it just lives in the drawer now instead of six lines deep
+   on every card. */
 function chestsTabHtml(){
   if(!ECONOMY) return '<div class="empty-note">Loading the chest tables…</div>';
   const owned=chestsOwned();
   const pity=(PROFILE&&PROFILE.pityStatus)||null;
-  const pityHtml = pity ? `
-    <div class="pity-panel" style="grid-column:1/-1">
-      <h3>🛡️ Your bad-luck protection</h3>
-      <div class="pity-row"><span>${escapeHtml(pity.epicText)}</span>
-        <div class="pity-bar"><i style="width:${Math.round((pity.sinceEpic/(ECONOMY.pity.epicAfter||1))*100)}%"></i></div></div>
-      <div class="pity-row"><span>${escapeHtml(pity.newText)}</span>
-        <div class="pity-bar"><i style="width:${Math.round((pity.sinceNew/(ECONOMY.pity.newItemAfter||1))*100)}%"></i></div></div>
-    </div>` : "";
+  // One honest sentence, not a two-bar panel — the full pity breakdown lives
+  // in each chest's "View contents" drawer now.
+  const pityNote = pity ? `<p class="chest-tab-note">🛡️ ${escapeHtml(pity.sinceEpic>=pity.sinceNew?pity.epicText:pity.newText)}</p>` : "";
   const cards=(ECONOMY.chests||[]).map(c=>{
     const have=owned[c.id]||0;
     const buyable=(ECONOMY.buyableChests||[]).includes(c.id);
     const canAfford=PROFILE && PROFILE.coins>=(c.price||Infinity);
-    const oddsRows=RARITY_ORDER.filter(r=>(c.odds[r]||0)>0).map(r=>`
-      <div class="cc-odd" style="--oc:${rarityColor(r)}"><i></i><span>${rarityLabel(r)}</span><b>${((c.odds[r]||0)*100).toFixed(1)}%</b></div>`).join("");
-    const bar=`<div class="cc-bar">${RARITY_ORDER.filter(r=>(c.odds[r]||0)>0)
-      .map(r=>`<i style="--oc:${rarityColor(r)};width:${(c.odds[r]*100).toFixed(2)}%"></i>`).join("")}</div>`;
-    const guarantees=[
-      c.guaranteedMinRarity?`✔ Always at least one <b>${rarityLabel(c.guaranteedMinRarity)}-or-better</b>`:null,
-      c.guaranteeNew?"✔ Always something you <b>don't own yet</b> (while any remain)":null,
-      `✔ ${gold(c.gold[0])}–${gold(c.gold[1])} gold, always`,
-      c.exclusives.length?`✔ ${c.exclusives.length} cosmetics found <b>only</b> here`:null
-    ].filter(Boolean).join("<br>");
-    // "Recommended" is computed from the player's actual collection gap — it is
-    // never a marketing label.
     const gap=(c.exclusives||[]).filter(id=>!ownsCosmeticId(id)).length;
-    const rec=gap>0 && have===0 ? `<div class="cc-recommend">💡 ${gap} exclusive cosmetic${gap===1?"":"s"} in here you don't own yet</div>` : "";
+    const topRar=chestTopRarity(c);
+    // "Recommended" is computed from the player's actual collection gap — it
+    // is never a marketing label. Falls back to the chest's rarity ceiling.
+    const highlight = gap>0 && have===0
+      ? `💡 ${gap} exclusive cosmetic${gap===1?"":"s"} waiting inside`
+      : `Up to <b style="color:${rarityColor(topRar)}">${rarityLabel(topRar)}</b> rewards`;
+    const openN=Math.min(have, ECONOMY.maxOpenBatch||10);
+    const primary = have>0
+      ? `<button class="btn good cc-primary" data-open="${c.id}" data-n="${openN}">${have>1?`Open all ${openN}`:"Open"}</button>`
+      : buyable
+        ? `<button class="btn ${canAfford?"primary":""} cc-primary" data-buychest="${c.id}">Buy · ${gold(c.price)}</button>`
+        : `<span class="btn ghosty cc-primary" aria-disabled="true">Earned by playing</span>`;
     return `<div class="chest-card" data-chest="${c.id}">
-      <div class="cc-top">
-        <div class="cc-art">${c.emoji}</div>
-        <div>
-          <div class="cc-name">${escapeHtml(c.name)}</div>
-          <div class="cc-count">${have>0?`You have ${have}`:"None yet"}</div>
-        </div>
+      <div class="cc-art-wrap">${chestArtHtml(c.id)}</div>
+      <div class="cc-body">
+        <div class="cc-name">${escapeHtml(c.name)}</div>
+        <div class="cc-tier">${chestTierLabel(c.id)}${have>0?` · ${have} in vault`:""}</div>
+        <p class="cc-blurb">${escapeHtml(c.blurb)}</p>
+        <p class="cc-highlight">${highlight}</p>
       </div>
-      <div class="cc-blurb">${escapeHtml(c.blurb)}</div>
-      ${bar}
-      <div class="cc-odds">${oddsRows}</div>
-      <div class="cc-guarantee">${guarantees}</div>
-      ${rec}
-      <div class="cc-blurb"><b>How to earn it:</b> ${c.sources.map(escapeHtml).join(" · ")}</div>
       <div class="cc-actions">
-        ${have>0?`<button class="btn good" data-open="${c.id}">Open 1</button>`:""}
-        ${have>1?`<button class="btn ghosty" data-openall="${c.id}">Open all ${Math.min(have,ECONOMY.maxOpenBatch)}</button>`:""}
-        ${buyable?`<div class="cc-qty"><button data-qty="-1" aria-label="Fewer">−</button><b data-qtyval="1">1</b><button data-qty="1" aria-label="More">+</button></div>
-          <button class="btn ${canAfford?"primary":""}" data-buychest="${c.id}">Buy · <span data-cost>${gold(c.price)}</span></button>`:
-          `<span class="si-action">Earned by playing</span>`}
-        <button class="btn ghosty" data-chestinfo="${c.id}">Contents</button>
+        ${primary}
+        <button type="button" class="btn ghosty cc-view" data-chestinfo="${c.id}">View contents</button>
       </div>
     </div>`;
   }).join("");
-  return pityHtml + cards;
+  return pityNote + `<div class="chest-grid">${cards}</div>`;
 }
 function ownsCosmeticId(id){
   if(!PROFILE||!PROFILE.owned) return false;
@@ -2395,27 +2416,24 @@ function ownsCosmeticId(id){
 function wireChestCards(){
   $("shopGrid").querySelectorAll(".chest-card").forEach(card=>{
     const id=card.dataset.chest, info=chestInfoOf(id);
-    const qtyEl=card.querySelector("[data-qtyval]"), costEl=card.querySelector("[data-cost]");
-    let qty=1;
-    const syncQty=()=>{ if(qtyEl) qtyEl.textContent=String(qty); if(costEl&&info) costEl.textContent=gold(info.price*qty); };
-    card.querySelectorAll("[data-qty]").forEach(b=>b.addEventListener("click",()=>{
-      qty=Math.max(1,Math.min(ECONOMY.maxBuyQty||10, qty+Number(b.dataset.qty)));
-      syncQty(); AudioFX.play("ui_click",{vol:.16});
-    }));
     const buy=card.querySelector("[data-buychest]");
     if(buy) buy.addEventListener("click",()=>{
       AudioFX.ensure();
-      const cost=info.price*qty;
+      const cost=info.price;
       if(PROFILE.coins<cost){ shakeCard(card); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
-      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${qty} × ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
-      socket.emit("chest_buy",{chestId:id, qty});
+      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
+      socket.emit("chest_buy",{chestId:id, qty:1});
     });
     const open=card.querySelector("[data-open]");
-    if(open) open.addEventListener("click",()=>openChests(id,1));
-    const openAll=card.querySelector("[data-openall]");
-    if(openAll) openAll.addEventListener("click",()=>openChests(id, Math.min(chestsOwned()[id]||0, ECONOMY.maxOpenBatch||10)));
+    if(open) open.addEventListener("click",()=>openChests(id, Math.max(1, Number(open.dataset.n)||1)));
     const info2=card.querySelector("[data-chestinfo]");
     if(info2) info2.addEventListener("click",()=>openChestDetail(id));
+    card.addEventListener("mouseenter",()=>{
+      const now=Date.now();
+      if(wireChestCards._hoverAt && now-wireChestCards._hoverAt<90) return;
+      wireChestCards._hoverAt=now;
+      AudioFX.play("ui_hover",{vol:.07});
+    });
   });
 }
 socket.on("chest_result", res=>{
@@ -2563,7 +2581,10 @@ function closeItemDetail(){
 $("itemDetailVeil")?.addEventListener("click",closeItemDetail);
 function openChestDetail(id){
   const c=chestInfoOf(id); if(!c) return;
-  const pool=(ECONOMY&&ECONOMY.acquisition)||{};
+  const buyable=(ECONOMY.buyableChests||[]).includes(id);
+  const have=chestsOwned()[id]||0;
+  const pity=(PROFILE&&PROFILE.pityStatus)||null;
+  const epicEligible=(ECONOMY.pity&&ECONOMY.pity.epicEligible||[]).includes(id);
   const exclusives=(c.exclusives||[]).map(cid=>{
     const it=findShopItem(cid); if(!it) return "";
     return `<button class="id-set-item ${ownsCosmeticId(cid)?"owned":""}" data-jump="${cid}" title="${escapeHtml(it.name)}">${setIcon(it)}</button>`;
@@ -2571,11 +2592,12 @@ function openChestDetail(id){
   detailPrevFocus=document.activeElement;
   $("itemDetailCard").innerHTML=`
     <button class="id-close" id="idClose" aria-label="Close">✕</button>
-    <div class="id-hero" style="--rar:${rarityColor("legendary")};font-size:4rem">${c.emoji}</div>
+    <div class="id-hero id-hero-chest" style="--rar:${rarityColor("legendary")}">${chestArtHtml(c.id)}</div>
     <h2 id="idName">${escapeHtml(c.name)}</h2>
-    <b class="id-rar">${c.slots} reward slot${c.slots===1?"":"s"} · ${c.poolSize} possible cosmetics</b>
+    <b class="id-rar">${chestTierLabel(c.id)} · ${c.slots} reward slot${c.slots===1?"":"s"} · ${c.poolSize} possible cosmetics</b>
     <p class="id-flavor">${escapeHtml(c.blurb)}</p>
     <div class="id-rows">
+      <div class="id-row"><span>You have</span><b>${have}</b></div>
       <div class="id-row"><span>Gold, always</span><b>${gold(c.gold[0])} – ${gold(c.gold[1])}</b></div>
       ${c.guaranteedMinRarity?`<div class="id-row"><span>Guaranteed</span><b>${rarityLabel(c.guaranteedMinRarity)}-or-better</b></div>`:""}
       ${c.guaranteeNew?'<div class="id-row"><span>Duplicate rule</span><b>Always something new (while any remain)</b></div>':'<div class="id-row"><span>Duplicate rule</span><b>Unowned items come first, always</b></div>'}
@@ -2583,12 +2605,40 @@ function openChestDetail(id){
         `<div class="id-row"><span style="color:${rarityColor(r)}">${rarityLabel(r)}</span><b>${(c.odds[r]*100).toFixed(1)}% · dupe pays ${gold(c.duplicateGold[r])}</b></div>`).join("")}
       <div class="id-row"><span>Price</span><b>${c.price?gold(c.price):"Earned by playing only"}</b></div>
     </div>
+    ${pity?`<div class="id-rows"><h3 class="id-subhead">🛡️ Bad-luck protection</h3>
+      ${epicEligible?`<div class="id-row"><span>Epic-or-better</span><b>${escapeHtml(pity.epicText)}</b></div>`:""}
+      <div class="id-row"><span>New cosmetic</span><b>${escapeHtml(pity.newText)}</b></div>
+    </div>`:""}
     <div class="id-rows"><div class="id-row"><span>How to earn it</span><b>${c.sources.map(escapeHtml).join("<br>")}</b></div></div>
-    ${exclusives?`<h3 style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:12px 0 6px">Found only in this chest</h3><div class="id-set">${exclusives}</div>`:""}`;
+    ${exclusives?`<h3 class="id-subhead">Found only in this chest</h3><div class="id-set">${exclusives}</div>`:""}
+    <div class="id-actions">
+      ${have>0?`<button class="btn good" id="idOpenChest">Open ${have>1?`all ${Math.min(have,ECONOMY.maxOpenBatch||10)}`:""}</button>`:""}
+      ${buyable?`<div class="id-buy-row">
+        <div class="cc-qty" id="idQty"><button type="button" data-qty="-1" aria-label="Fewer">−</button><b data-qtyval="1">1</b><button type="button" data-qty="1" aria-label="More">+</button></div>
+        <button class="btn primary" id="idBuyChest">Buy · <span data-cost>${gold(c.price)}</span></button>
+      </div>`:""}
+    </div>`;
   $("itemDetail").hidden=false;
   $("itemDetailCard").focus();
   $("idClose").addEventListener("click",closeItemDetail);
   $("itemDetailCard").querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
+  $("idOpenChest")?.addEventListener("click",()=>{ closeItemDetail(); openChests(id, Math.min(have,ECONOMY.maxOpenBatch||10)); });
+  if(buyable){
+    let qty=1;
+    const qtyEl=$("itemDetailCard").querySelector("[data-qtyval]"), costEl=$("itemDetailCard").querySelector("[data-cost]");
+    const syncQty=()=>{ qtyEl.textContent=String(qty); costEl.textContent=gold(c.price*qty); };
+    $("itemDetailCard").querySelectorAll("[data-qty]").forEach(b=>b.addEventListener("click",()=>{
+      qty=Math.max(1,Math.min(ECONOMY.maxBuyQty||10, qty+Number(b.dataset.qty))); syncQty(); AudioFX.play("ui_click",{vol:.16});
+    }));
+    $("idBuyChest").addEventListener("click",()=>{
+      AudioFX.ensure();
+      const cost=c.price*qty;
+      if(!PROFILE || PROFILE.coins<cost){ AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
+      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${qty} × ${c.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.`)) return;
+      socket.emit("chest_buy",{chestId:id, qty});
+      closeItemDetail();
+    });
+  }
 }
 
 socket.on("shop_result", res=>{
@@ -2707,36 +2757,114 @@ function announceEconWelcome(w){
 
 
 /* ================= CHEST OPENING =================
-   The rules this thing lives by:
-     · The rewards are ALREADY BANKED server-side before the first frame
-       plays. Everything below is presentation — closing the tab, refreshing,
-       or losing the connection mid-burst cannot cost anybody anything.
-     · The player is never trapped. Skip, Reveal all, Quick Open, Escape, the
-       ✕ button and clicking the backdrop all work at every moment.
-     · Spam-clicking is ENCOURAGED and genuinely faster. There is no minimum
-       number of clicks and no fixed timer — charge is a continuous value that
-       clicks, holds, and keypresses all push, and it decays gently so nothing
-       stalls if the player just watches.
-     · Reduced motion and muted audio are respected without losing information:
-       rarity is always spelled out in words on the card, never color alone. */
+   Canonical state machine — every opening moves through the SAME seven
+   states in the SAME order, and tap/click/hold-Space are the only inputs
+   that exist: they all just push the SAME progress value harder. There is
+   no second "skip" path and nothing ever jumps straight to the reward.
+
+     READY → CHARGING → BREAKING_SEAL → OPENING → REVEALING → SUMMARY → COMPLETE
+
+   · Rewards are ALREADY BANKED server-side before the first frame plays
+     (see chest_open in server.js) — everything below is presentation.
+     Closing the tab, refreshing, or losing the connection mid-cinematic
+     cannot cost or duplicate anything. A refresh mid-opening resumes
+     straight into SUMMARY via `pendingOpening` on the profile (see
+     socket.on("profile_data") below) instead of replaying the animation.
+   · CHARGING auto-advances even with zero input (~2.3–3.1s baseline
+     depending on tier) so the cinematic always resolves on its own —
+     holding Space or tapping/clicking just gets there faster (floor
+     ~1.3–2s total). REVEALING accelerates the same way: a tap reveals the
+     next card immediately instead of waiting out its stagger.
+   · Reduced motion gets a short, deliberate reveal (not a blank instant
+     state) — rarity is always spelled out in words on the card too, never
+     color alone. */
 const ChestStage=(()=>{
   const el=id=>$(id);
+  const art=()=>el("chestArt");
   const reduceMotion=()=>window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:3100};
   let queue=[];            // openings still to be shown
   let current=null;        // the opening being revealed
-  let charge=0, heat=0, opened=false, rafId=0, holding=false, lastTickAt=0, revealTimers=[];
-  let quickOpen=localStorage.getItem("spellbomb_quick_open")==="on";
+  let state="COMPLETE";
+  // Mirrored onto #chestStage's [data-state] so devtools/QA can observe the
+  // machine directly instead of guessing from timers.
+  function setState(s){ state=s; const st=el("chestStage"); if(st) st.dataset.state=s; }
+  let progress=0, heat=0, holding=false;
+  let revealed=0, revealTimer=0;
+  let chargeTick=null, revealHoldTick=null;
   let onEmpty=null;
 
-  function setQuick(v){
-    quickOpen=!!v;
-    localStorage.setItem("spellbomb_quick_open", quickOpen?"on":"off");
-    if(el("chestQuickOpen")) el("chestQuickOpen").checked=quickOpen;
-  }
-  setQuick(quickOpen);
+  /* ---- pooled canvas particle burst — the ONLY particle system in the
+     cinematic; rarity drives count/color/spread, nothing else spawns DOM
+     nodes per-frame. Pool is fixed-size and reused, never reallocated. */
+  const Particles=(()=>{
+    const POOL_SIZE=160;
+    let canvas=null, ctx=null, pool=null, running=false, lastT=0, dpr=1;
+    function ensure(){
+      if(pool) return;
+      canvas=el("chestParticles"); if(!canvas) return;
+      ctx=canvas.getContext("2d");
+      pool=Array.from({length:POOL_SIZE},()=>({x:0,y:0,vx:0,vy:0,life:0,maxLife:0,size:0,color:"#fff",active:false}));
+      resize();
+      window.addEventListener("resize",resize);
+    }
+    function resize(){
+      if(!canvas) return;
+      dpr=Math.min(2,window.devicePixelRatio||1);
+      const r=canvas.parentElement.getBoundingClientRect();
+      canvas.width=Math.max(1,Math.round(r.width*dpr)); canvas.height=Math.max(1,Math.round(r.height*dpr));
+      canvas.style.width=r.width+"px"; canvas.style.height=r.height+"px";
+    }
+    function burst(n,{colors=["#fff"],x=.5,y=.42,speed=1,size=1}={}){
+      ensure(); if(!ctx||!pool) return;
+      const ox=x*canvas.width, oy=y*canvas.height;
+      let spawned=0;
+      for(const p of pool){
+        if(p.active || spawned>=n) continue;
+        const a=Math.random()*Math.PI*2, sp=(0.6+Math.random()*1.5)*speed*dpr;
+        p.x=ox; p.y=oy; p.vx=Math.cos(a)*sp; p.vy=Math.sin(a)*sp-1.1*dpr;
+        p.life=0; p.maxLife=380+Math.random()*360;
+        p.size=(1.6+Math.random()*2.4)*size*dpr;
+        p.color=colors[Math.floor(Math.random()*colors.length)];
+        p.active=true; spawned++;
+      }
+      if(!running){ running=true; lastT=0; gsap.ticker.add(tick); }
+    }
+    function tick(){
+      if(!ctx) return;
+      const now2=performance.now(); const dt=lastT?Math.min(48,now2-lastT):16; lastT=now2;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      let any=false;
+      for(const p of pool){
+        if(!p.active) continue;
+        p.life+=dt;
+        if(p.life>=p.maxLife){ p.active=false; continue; }
+        any=true;
+        p.vy+=0.0026*dt; p.x+=p.vx*dt*.06; p.y+=p.vy*dt*.06;
+        const k=1-p.life/p.maxLife;
+        ctx.globalAlpha=Math.max(0,k); ctx.fillStyle=p.color;
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.size*Math.max(.3,k),0,Math.PI*2); ctx.fill();
+      }
+      ctx.globalAlpha=1;
+      if(!any){ running=false; lastT=0; gsap.ticker.remove(tick); }
+    }
+    function clear(){ if(ctx&&canvas) ctx.clearRect(0,0,canvas.width,canvas.height); }
+    return { burst, clear };
+  })();
 
-  /* Audio is throttled so spam-clicking never stacks into a painful wall of
-     sound — one charge blip per 70ms, pitched up as the chest heats. */
+  function rarityOfOpening(o){
+    const order=RARITY_ORDER;
+    return (o.rewards||[]).reduce((best,r)=>{
+      if(r.kind==="gold") return best;
+      return (!best || order.indexOf(r.rarity)>order.indexOf(best)) ? r.rarity : best;
+    }, null) || "common";
+  }
+  function tierColor(){ const v=getComputedStyle(art()).getPropertyValue("--ct"); return (v&&v.trim())||"#ffb703"; }
+  function particleCountFor(rar){ return {common:14,uncommon:18,rare:26,epic:36,legendary:54}[rar]||14; }
+  function particleColorsFor(rar){ return [rarityColor(rar), tierColor(), "#ffffff"]; }
+
+  /* Charge blips are throttled so spam-clicking never stacks into a wall of
+     sound — pitched up as the chest heats. */
   let lastSfxAt=0;
   function chargeSfx(){
     const t=performance.now();
@@ -2744,6 +2872,7 @@ const ChestStage=(()=>{
     lastSfxAt=t;
     AudioFX.play("type_tick_hi",{vol:.10+heat*.14, rate:.9+heat*.7});
   }
+  function duckFor(ms){ Music.setDuck(.4); AudioFX.duckTicks(true,{to:.4,ms:90}); setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:220}); }, ms); }
 
   function show(openings, chestId){
     queue=openings.slice();
@@ -2753,104 +2882,157 @@ const ChestStage=(()=>{
     document.body.classList.add("chest-open");
     next();
   }
+
+  /* Jump straight to SUMMARY for an opening that was already granted and
+     banked server-side before a refresh/reconnect interrupted the cinematic
+     (see chest_pending in socket.on("profile_data")). No re-roll, no replay
+     of the buildup — the player just lands where they'd have ended up. */
+  function showSummary(opening, chestId){
+    queue=[];
+    current=opening;
+    current.topRarity=rarityOfOpening(opening);
+    const stage=el("chestStage");
+    stage.hidden=false;
+    stage.dataset.chest=chestId;
+    document.body.classList.add("chest-open");
+    const info=chestInfoOf(chestId);
+    el("chestTitle").textContent=info?info.name:"Chest";
+    el("chestQueue").textContent="Welcome back — here's what you got";
+    el("chestArena").style.display="none";
+    const box=el("chestRewards");
+    box.innerHTML=current.rewards.map(rewardCardHtml).join("");
+    box.querySelectorAll(".rw-card").forEach(c=>c.classList.add("in"));
+    el("chestGold").textContent=`+ ${gold(current.gold)}`;
+    el("chestGold").hidden=false;
+    setState("SUMMARY");
+    el("chestNext").hidden=true;
+    el("chestDone").hidden=false;
+    ackPending();
+  }
+
   function next(){
-    clearRevealTimers();
+    clearTimeout(revealTimer); stopCharging(); stopRevealHold();
     current=queue.shift()||null;
     if(!current){ finishAll(); return; }
+    current.topRarity=rarityOfOpening(current);
     const info=chestInfoOf(current.chestId);
     el("chestStage").dataset.chest=current.chestId;
-    el("chestTitle").textContent=info?`${info.emoji} ${info.name}`:"Chest";
+    el("chestTitle").textContent=info?info.name:"Chest";
     el("chestQueue").textContent=queue.length?`${queue.length} more to open`:"";
-    el("chestRewards").innerHTML="";
-    el("chestGold").hidden=true;
-    el("chestNext").hidden=true;
-    el("chestDone").hidden=true;
-    el("chestSkip").hidden=false;
-    el("chestRevealAll").hidden=true;
+    el("chestRewards").innerHTML=""; el("chestGold").hidden=true;
+    el("chestNext").hidden=true; el("chestDone").hidden=true;
     el("chestArena").style.display="";
-    const art=el("chestArt");
-    art.className="cs-chest";
-    art.style.setProperty("--lid","0deg");
-    art.style.setProperty("--glow","0");
-    art.style.setProperty("--sc","1");
-    art.style.setProperty("--rot","0deg");
-    charge=0; heat=0; opened=false;
+    Particles.clear();
+    const a=art();
+    a.className="cs-chest"; a.style.opacity="1";
+    a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg"); a.style.setProperty("--lid","0deg");
+    a.innerHTML = chestRigHtml(current.chestId);
+    progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
-    el("chestHint").innerHTML=reduceMotion()
-      ? 'Press <kbd>Enter</kbd> or tap the chest to open it.'
-      : 'Tap, click, or hold <kbd>Space</kbd> — faster is faster.';
-    if(quickOpen || reduceMotion()){ burst(true); return; }
-    art.focus();
-    startLoop();
+    el("chestHint").textContent = reduceMotion()
+      ? "Settling…"
+      : "Tap, click, or hold Space — it charges on its own too.";
+    AudioFX.play("ui_page_open",{vol:.22})||AudioFX.whoosh();
+    if(reduceMotion()){
+      gsap.set(a,{opacity:0});
+      gsap.to(a,{opacity:1,duration:.25,onComplete:startCharging});
+      return;
+    }
+    gsap.set(a,{opacity:0});
+    gsap.timeline({onComplete:startCharging})
+      .to(a,{opacity:1,duration:.22,ease:"power1.out"})
+      .to(a,{"--sc":1,duration:.32,ease:"back.out(1.8)"},"<");
   }
 
-  /* ---- the charge loop ---- */
-  function startLoop(){
-    stopLoop();
-    lastTickAt=performance.now();
-    const tick=t=>{
-      const dt=Math.min(120,t-lastTickAt); lastTickAt=t;
-      // Holding pumps steadily; letting go decays slowly so nothing is lost.
-      if(holding) charge+=dt*0.0016;
-      else charge=Math.max(0, charge-dt*0.00025);
+  /* ---- CHARGING: auto-drifts to completion on its own; input just adds
+     more per frame. One progress value, one driver — nothing restarts it. ---- */
+  function startCharging(){
+    setState("CHARGING");
+    art().focus();
+    if(reduceMotion()){ // short, deliberate — not a blank instant skip
+      progress=1; applyCharge();
+      setTimeout(enterBreakingSeal, 160);
+      return;
+    }
+    const baseMs=CHARGE_MS[current.chestId]||2400;
+    let last=performance.now();
+    chargeTick=()=>{
+      const t=performance.now(); const dt=Math.min(90,t-last); last=t;
+      progress=Math.min(1, progress + dt/baseMs + (holding?dt*0.0021:0));
       applyCharge();
-      if(charge>=1 && !opened){ burst(false); return; }
-      rafId=requestAnimationFrame(tick);
+      if(progress>=1) enterBreakingSeal();
     };
-    rafId=requestAnimationFrame(tick);
+    gsap.ticker.add(chargeTick);
   }
-  function stopLoop(){ if(rafId) cancelAnimationFrame(rafId); rafId=0; }
+  function stopCharging(){ if(chargeTick){ gsap.ticker.remove(chargeTick); chargeTick=null; } holding=false; }
   function applyCharge(){
-    heat=Math.min(1,charge);
-    const art=el("chestArt");
+    heat=Math.min(1,progress);
     el("chestChargeFill").style.width=(heat*100).toFixed(1)+"%";
     if(reduceMotion()) return;
-    art.classList.add("cracking");
-    art.style.setProperty("--heat",heat.toFixed(3));
-    art.style.setProperty("--glow",(heat*0.9).toFixed(2));
-    art.style.setProperty("--lid",(-heat*16).toFixed(1)+"deg");
-    art.style.setProperty("--sc",(1+heat*0.06).toFixed(3));
-    // NOTE: the rotation kick is deliberately NOT re-rolled here. Jittering the
-    // chest on every animation frame reads as a vibration rather than a
-    // reaction, and it means the button is never geometrically still — which
-    // is miserable for anyone using switch/pointer assistance. The kick lands
-    // on input (see bump) and then holds until the next one.
+    const a=art();
+    a.style.setProperty("--heat",heat.toFixed(3));
+    a.style.setProperty("--glow",(heat*0.85).toFixed(2));
+    a.style.setProperty("--sc",(0.92+heat*0.12).toFixed(3));
   }
-  /* One tap = a real, visible chunk of progress. Faster tapping = faster
-     opening, but there is no click quota — three impatient taps get there. */
+  /* One tap = a real, visible chunk of progress, added — never a restart.
+     Same handler drives REVEALING too: there, a tap just advances the next
+     card instead of waiting out its stagger. */
   function bump(){
-    if(opened) return;
-    charge+=0.30;
-    chargeSfx();
-    applyCharge();
-    // One tactile kick per input, held until the next one — a reaction, not a buzz.
-    if(!reduceMotion()) el("chestArt").style.setProperty("--rot",((Math.random()-0.5)*heat*3).toFixed(2)+"deg");
-    if(charge>=1) burst(false);
+    if(state==="CHARGING"){
+      progress=Math.min(1, progress+0.15);
+      chargeSfx(); applyCharge();
+      art().style.setProperty("--rot",((Math.random()-0.5)*heat*4).toFixed(2)+"deg");
+      if(progress>=1) enterBreakingSeal();
+    } else if(state==="REVEALING"){
+      clearTimeout(revealTimer);
+      revealStep();
+    }
   }
 
-  function burst(instant){
-    if(opened) return;
-    opened=true; holding=false;
-    stopLoop();
-    const art=el("chestArt");
-    if(!instant && !reduceMotion()){
-      art.classList.add("burst");
-      AudioFX.play("chest_open",{vol:.45})||AudioFX.play("post_boom_pop",{vol:.4});
-      // Restrained shake: 4px for 140ms, and only if the player hasn't turned
-      // screen shake off or asked for reduced motion.
-      if(window.SHAKE_ON && !reduceMotion()){
-        document.body.style.setProperty("--shake","4px");
-        document.body.classList.add("shaking");
-        setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },140);
-      }
-      burstFX(18,["✨","💥","🎉","⭐"], el("chestArena"));
-    } else {
-      art.style.opacity="0";
+  /* ---- BREAKING_SEAL: short, automatic, non-interruptible crack beat ---- */
+  function enterBreakingSeal(){
+    stopCharging();
+    setState("BREAKING_SEAL");
+    AudioFX.crack();
+    duckFor(300);
+    Particles.burst(Math.round(particleCountFor(current.topRarity)*.35),
+      {colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8});
+    const a=art(), lid=a.querySelector(".cs-chest-lidcap");
+    if(reduceMotion()){ setTimeout(enterOpening,90); return; }
+    const tl=gsap.timeline({onComplete:enterOpening})
+      .to(a,{"--rot":"-4deg",duration:.08,ease:"power1.inOut"})
+      .to(a,{"--rot":"4deg",duration:.08,ease:"power1.inOut"})
+      .to(a,{"--rot":"-2deg",duration:.07,ease:"power1.inOut"})
+      .to(a,{"--rot":"0deg",duration:.07,ease:"power1.inOut"});
+    if(lid) tl.to(lid,{"--lid":"-6deg",duration:.14,ease:"power1.out"},0);
+  }
+
+  /* ---- OPENING: lid pops, light burst, camera punch — rarity-scaled ---- */
+  function enterOpening(){
+    setState("OPENING");
+    AudioFX.play("chest_open",{vol:.48})||AudioFX.play("post_boom_pop",{vol:.42});
+    duckFor(420);
+    const rar=current.topRarity;
+    const a=art(), lid=a.querySelector(".cs-chest-lidcap"), body=a.querySelector(".cs-chest-body");
+    const big=rar==="epic"||rar==="legendary";
+    if(window.SHAKE_ON && !reduceMotion() && big){
+      document.body.style.setProperty("--shake", big?"6px":"4px");
+      document.body.classList.add("shaking");
+      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },160);
     }
-    setTimeout(()=>{
-      el("chestArena").style.display="none";
-      revealRewards();
-    }, instant||reduceMotion() ? 0 : 260);
+    if(reduceMotion()){
+      Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.1});
+      gsap.to(a,{opacity:0,duration:.14,onComplete:enterRevealing});
+      return;
+    }
+    const dur = rar==="legendary"?.56 : rar==="epic"?.46 : .38;
+    const tl=gsap.timeline({onComplete:enterRevealing})
+      .to(a,{"--glow":1,"--sc":1.14,duration:dur*.4,ease:"power2.out"})
+      .call(()=>Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.5+ (big?.5:0), size:big?1.5:1.1}))
+      .to(a,{"--sc":.98,duration:dur*.25,ease:"power1.in"})
+      .to(a,{opacity:0,duration:dur*.35,ease:"power1.in"},`+=${big?.12:.04}`);
+    if(lid) tl.to(lid,{"--lid":"-118deg",duration:dur*.5,ease:"back.out(1.4)"},0);
+    if(body) tl.to(body,{opacity:.85,duration:dur*.2},0);
   }
 
   function rewardCardHtml(r,i){
@@ -2876,101 +3058,139 @@ const ChestStage=(()=>{
     return {avatar:"Avatar",frame:"Frame",bomb:"Bomb skin",arrow:"Arrow skin",background:"Card background"}[t]||"Cosmetic";
   }
 
-  function revealRewards(){
+  /* ---- REVEALING: cards stagger in; a tap/hold advances the same queue
+     faster instead of a separate "reveal all" bypass. ---- */
+  function enterRevealing(){
+    setState("REVEALING");
+    el("chestArena").style.display="none";
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
     el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
-    el("chestSkip").hidden=true;
-    const cards=[...box.querySelectorAll(".rw-card")];
-    const step = (quickOpen||reduceMotion()) ? 0 : 230;
-    if(step) el("chestRevealAll").hidden=false;
-    cards.forEach((c,i)=>{
-      const t=setTimeout(()=>{
-        c.classList.add("in");
-        playRarityStinger(current.rewards[i]);
-        if(i===cards.length-1) showFinish();
-      }, step*i);
-      revealTimers.push(t);
-    });
-    if(!cards.length) showFinish();
-    if(!step) showFinish();
+    revealed=0;
+    scheduleNextReveal(true);
+  }
+  function scheduleNextReveal(first){
+    const cards=el("chestRewards").querySelectorAll(".rw-card");
+    if(revealed>=cards.length){ enterSummary(); return; }
+    const stepMs=reduceMotion()?70:230;
+    clearTimeout(revealTimer);
+    revealTimer=setTimeout(revealStep, first?(reduceMotion()?60:180):stepMs);
+  }
+  function revealStep(){
+    const cards=[...el("chestRewards").querySelectorAll(".rw-card")];
+    const c=cards[revealed];
+    if(!c){ enterSummary(); return; }
+    c.classList.add("in");
+    playRarityStinger(current.rewards[revealed]);
+    revealed++;
+    scheduleNextReveal(false);
   }
   function playRarityStinger(r){
     if(!r) return;
     const rar=r.rarity||"common";
     if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); return; }
-    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); burstFX(22,["👑","✨","🌟","💎"], el("chestRewards")); }
-    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); burstFX(12,["✨","💜","⭐"], el("chestRewards")); }
+    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(20,{colors:[rarityColor("legendary"),"#fff"],speed:1.3}); }
+    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); Particles.burst(12,{colors:[rarityColor("epic"),"#fff"],speed:1.1}); }
     else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); }
     else AudioFX.play("ui_click_hi",{vol:.22});
+    // A duplicate is always converted to gold — a soft coin blip right after
+    // its rarity stinger marks that conversion without stacking two big cues.
+    if(r.kind==="duplicate") AudioFX.play("coin",{vol:.16,when:.12});
   }
-  function revealAll(){
-    clearRevealTimers();
-    el("chestRewards").querySelectorAll(".rw-card").forEach(c=>c.classList.add("in"));
-    el("chestRevealAll").hidden=true;
-    showFinish();
+  function maybeStartRevealHold(){
+    if(revealHoldTick) return;
+    let acc=0,last=performance.now();
+    revealHoldTick=()=>{
+      const t=performance.now(); acc+=t-last; last=t;
+      if(!holding||state!=="REVEALING"){ stopRevealHold(); return; }
+      if(acc>=140){ acc=0; clearTimeout(revealTimer); revealStep(); }
+    };
+    gsap.ticker.add(revealHoldTick);
   }
-  function showFinish(){
-    el("chestRevealAll").hidden=true;
+  function stopRevealHold(){ if(revealHoldTick){ gsap.ticker.remove(revealHoldTick); revealHoldTick=null; } }
+
+  /* ---- SUMMARY ---- */
+  // Tell the server this opening has actually been shown, so pendingOpening
+  // stops offering it back on the next refresh/reconnect. The reward itself
+  // was banked long before this — ack only retires the "show it again" flag.
+  function ackPending(){
+    if(!window.__chestPendingNonce) return;
+    socket.emit("chest_ack",{nonce:window.__chestPendingNonce});
+    window.__chestPendingNonce=null;
+  }
+  function enterSummary(){
+    setState("SUMMARY");
     el("chestNext").hidden=queue.length===0;
     el("chestNext").textContent=`Open next 🎁 (${queue.length})`;
     el("chestDone").hidden=false;
+    if(!current.rewards.some(r=>r.kind==="cosmetic")) AudioFX.play("ui_success",{vol:.2});
+    ackPending();
   }
-  function clearRevealTimers(){ revealTimers.forEach(clearTimeout); revealTimers=[]; }
 
   function finishAll(){
     close();
     if(typeof onEmpty==="function"){ const f=onEmpty; onEmpty=null; f(); }
   }
   function close(){
-    clearRevealTimers(); stopLoop();
-    holding=false; opened=true;
+    clearTimeout(revealTimer); stopCharging(); stopRevealHold(); Particles.clear();
+    setState("COMPLETE");
     el("chestStage").hidden=true;
     document.body.classList.remove("chest-open");
     // Anything still queued was ALREADY awarded server-side; it just wasn't
     // animated. Nothing is lost by leaving.
     queue=[]; current=null;
+    ackPending();
     if(CURRENT_SCREEN==="shop") renderShop();
     renderHeader();
   }
 
-  /* ---- input: pointer, touch, keyboard, all equal citizens ---- */
-  const art=()=>el("chestArt");
+  /* ---- input: pointer, touch, keyboard, all equal citizens, all driving
+     the one state machine above (see bump()). ---- */
   function bindInputs(){
     const a=art(); if(!a) return;
-    a.addEventListener("pointerdown",e=>{ e.preventDefault(); AudioFX.ensure(); holding=true; bump(); });
+    a.addEventListener("pointerdown",e=>{ e.preventDefault(); AudioFX.ensure(); holding=true; bump(); if(state==="REVEALING") maybeStartRevealHold(); });
     window.addEventListener("pointerup",()=>{ holding=false; });
     window.addEventListener("pointercancel",()=>{ holding=false; });
     a.addEventListener("click",e=>e.preventDefault());
-    el("chestSkip").addEventListener("click",()=>{ AudioFX.ensure(); burst(true); });
-    el("chestRevealAll").addEventListener("click",revealAll);
     el("chestNext").addEventListener("click",()=>{ AudioFX.ensure(); next(); });
     el("chestDone").addEventListener("click",finishAll);
     el("chestClose").addEventListener("click",close);
     el("chestVeil").addEventListener("click",close);
-    el("chestQuickOpen").addEventListener("change",e=>{
-      setQuick(e.target.checked);
-      toast(e.target.checked?"⚡ Quick Open on — chests reveal instantly.":"Quick Open off — the cinematic is back.");
-    });
     document.addEventListener("keydown",e=>{
       if(el("chestStage").hidden) return;
       if(e.key==="Escape"){ e.preventDefault(); close(); return; }
-      if(e.key==="Enter"){ e.preventDefault(); if(!opened) burst(true); else if(!el("chestNext").hidden) next(); else finishAll(); return; }
-      if(e.key===" "){ e.preventDefault(); if(!opened){ holding=true; bump(); } return; }
-      if(e.key==="r"||e.key==="R"){ if(opened) revealAll(); }
+      if(e.key==="Enter"){ e.preventDefault();
+        if(state==="SUMMARY"){ if(!el("chestNext").hidden) next(); else finishAll(); }
+        else bump();
+        return;
+      }
+      if(e.key===" "){ e.preventDefault(); if(e.repeat) return; holding=true; bump(); if(state==="REVEALING") maybeStartRevealHold(); return; }
     });
     document.addEventListener("keyup",e=>{ if(e.key===" ") holding=false; });
   }
   bindInputs();
 
-  return { show, close, isOpen:()=>!el("chestStage").hidden, setOnEmpty:f=>{onEmpty=f;}, quickOpen:()=>quickOpen };
+  return { show, showSummary, close, isOpen:()=>!el("chestStage").hidden, setOnEmpty:f=>{onEmpty=f;} };
 })();
 
 /* Ask the server to open chests. The nonce makes the request idempotent: a
    retry after a dropped connection replays the same rewards instead of
    spending a second chest. */
 let pendingChestNonce=null;
+// Every openId we've ever handed to ChestStage.show() this session — a
+// belt-and-suspenders guard against a duplicated/replayed chest_opened
+// (flaky reconnect, resent ack, etc.) restarting the whole cinematic for an
+// opening already presented. The server already never grants it twice; this
+// just stops the CLIENT from re-playing the animation for it twice.
+const shownChestOpenIds=new Set();
+function rememberShownOpenIds(openings){
+  for(const o of (openings||[])){
+    if(!o.openId) continue;
+    shownChestOpenIds.add(o.openId);
+    if(shownChestOpenIds.size>100) shownChestOpenIds.delete(shownChestOpenIds.values().next().value);
+  }
+}
 function openChests(chestId, count){
   AudioFX.ensure();
   if(!PROFILE || !(chestsOwned()[chestId]>0)){ toast("No chests of that type yet."); return; }
@@ -2979,12 +3199,28 @@ function openChests(chestId, count){
   socket.emit("chest_open",{chestId, count: Math.max(1,count|0), nonce: pendingChestNonce});
 }
 socket.on("chest_opened", res=>{
-  pendingChestNonce=null;
+  const nonce=pendingChestNonce; pendingChestNonce=null;
   if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest."); return; }
   PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
+  window.__chestPendingNonce = res.profile && res.profile.pendingOpening ? res.profile.pendingOpening.nonce : (nonce||null);
+  const ids=(res.openings||[]).map(o=>o.openId).filter(Boolean);
+  const alreadyShown = ids.length>0 && ids.every(id=>shownChestOpenIds.has(id));
+  if(alreadyShown) return; // a duplicate delivery of an opening already presented — nothing new to animate
+  rememberShownOpenIds(res.openings);
   ChestStage.show(res.openings, res.chestId);
   if(res.milestones && res.milestones.length) setTimeout(()=>queueMilestoneToasts(res.milestones), 900);
 });
+/* Refresh/reconnect mid-opening: the reward was already banked before the
+   disconnect (see server.js chest_open), so profile_data simply carries it
+   forward as `pendingOpening` until the client acknowledges having shown it.
+   Land straight on SUMMARY — the buildup already happened for nobody to see. */
+function resumePendingChestOpening(){
+  const p=PROFILE && PROFILE.pendingOpening;
+  if(!p || ChestStage.isOpen()) return;
+  window.__chestPendingNonce=p.nonce;
+  rememberShownOpenIds(p.openings);
+  ChestStage.showSummary({ rewards: (p.openings||[]).flatMap(o=>o.rewards||[]), gold: (p.openings||[]).reduce((s,o)=>s+(o.gold||0),0) }, p.chestId);
+}
 
 /* ---- profile page ---- */
 function renderProfile(){
@@ -3282,7 +3518,7 @@ socket.on("daily_result", res=>{
   const chestsHtml=(res.chests||[]).map(c=>{
     const info=chestInfoOf(c.chest)||{emoji:"🎁",name:"Chest"};
     return `<div class="reward-chest" data-chest="${c.chest}">
-      <div class="rc-art">${info.emoji}</div>
+      <div class="rc-art">${chestArtHtml(c.chest)}</div>
       <div class="rc-text">
         <div class="rc-name">${escapeHtml(info.name)} earned!</div>
         <div class="rc-sub">${escapeHtml(c.reason)} · saved to your vault</div>
@@ -3372,7 +3608,7 @@ socket.on("rewards", r=>{
     const ci=r.chestInfo;
     const chestHtml = ci ? `
       <div class="reward-chest" data-chest="${r.chest}">
-        <div class="rc-art">${ci.emoji}</div>
+        <div class="rc-art">${chestArtHtml(r.chest)}</div>
         <div class="rc-text">
           <div class="rc-name">${escapeHtml(ci.name)} earned!</div>
           <div class="rc-sub">${r.multi?`For finishing ${["1st","2nd","3rd"][r.place-1]||"#"+r.place}`:"For beating the bots"} · saved to your vault${ci.guaranteedMinRarity?` · guaranteed ${escapeHtml(ci.guaranteedMinRarity)}-or-better`:""}</div>

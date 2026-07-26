@@ -497,24 +497,50 @@ function heartLossFx(playerId, hearts){
   if(playerId===currentHolderId) showArenaLabel("-1 HEART","damage",1200);
 }
 function setFeedCount(){ const c=$("feedCount"), f=$("feed"); if(c&&f) c.textContent=String(f.children.length); }
-function slotAngles(count){
-  if(count===1) return [-90];
-  if(count===2) return [180,0];
-  if(count===3) return [-90,150,30];
-  if(count===4) return [-90,0,90,180];
-  return Array.from({length:count},(_,i)=>-90+i*(360/count));
+/* Top-center exclusion corridor: a permanent no-go strip directly above the
+   bomb, sized to swallow a full player card (plus safe spacing) so nobody
+   can be placed where they'd visually merge with the centered typing
+   preview. `theta` is the half-angle (in degrees, measured from straight up)
+   a card needs to clear the corridor at the arena's actual radius — every
+   formation below is built to always stay outside it, never a fixed guess. */
+function topExclusionHalfAngle(rx,cardW,spacing){
+  const k=Math.min(1,(cardW+spacing)/Math.max(1,rx));
+  return Math.asin(k)*180/Math.PI;
+}
+function slotAngles(count,theta=24){
+  const clear=theta+6; // small safety pad past the corridor's edge
+  if(count<=1) return [90];                              // solo: bottom, never 12 o'clock
+  if(count===2) return [180,0];                           // left / right
+  if(count===3){ const d=Math.min(80,Math.max(60,clear)); return [-90-d,-90+d,90]; } // upper-left, upper-right, bottom
+  if(count===4){ const d=Math.min(80,Math.max(45,clear)); return [-90-d,-90+d,90-d,90+d]; } // four corners
+  // 5+: fan out around the ellipse, entirely skipping the top-center corridor
+  const start=-90+clear, span=360-2*clear, step=span/count;
+  return Array.from({length:count},(_,i)=>start+step*(i+0.5));
 }
 function arrangeArena(state=ROOM){
   const arena=$("arena"); if(!arena || !state || !state.players) return;
   const rect=arena.getBoundingClientRect();
   if(rect.width<20 || rect.height<20){ requestAnimationFrame(()=>arrangeArena(state)); return; }
-  const count=state.players.length, angles=slotAngles(count), small=rect.width<520;
+  const count=state.players.length, small=rect.width<520;
   const cx=rect.width/2, cy=rect.height/2;
   const rx=Math.max(small?112:150, rect.width/2 - (small?50:76));
   const ry=Math.max(small?110:140, rect.height/2 - (small?52:68));
+  // offsetWidth (not getBoundingClientRect) on purpose: it's the resting box
+  // width, untouched by the .current glow scale-up or by the entrance/pass
+  // transform animations that can be mid-flight on any given frame — reading
+  // a live, animating transform here would make the safe margin flicker with
+  // whatever keyframe happened to be on screen at layout time. The turn
+  // rotates through every seat, so every slot must stay clear of the LARGEST
+  // a card ever gets — the current-turn glow (scale 1.09) — not just its
+  // resting size, so that factor is applied as a fixed known constant instead.
+  const sampleCard=document.querySelector(".arena-players .pcard");
+  const cardW=(sampleCard ? sampleCard.offsetWidth : (small?84:122))*1.1;
+  const spacing=small?26:40;
+  const theta=topExclusionHalfAngle(rx,cardW,spacing);
+  const angles=slotAngles(count,theta);
   state.players.forEach((p,i)=>{
     const card=$("pc-"+p.id); if(!card) return;
-    const a=(angles[i]??(-90+i*60))*Math.PI/180;
+    const a=(angles[i]??90)*Math.PI/180;
     const x=cx+Math.cos(a)*rx;
     const y=cy+Math.sin(a)*ry;
     card.style.left=x+"px"; card.style.top=y+"px";

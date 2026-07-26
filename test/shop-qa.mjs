@@ -164,6 +164,38 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0i. Scroll choreography: sticky rail, one drift trigger, no leaks");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 1280, height: 700 } });
+  await bootShop(page);
+  ok("the category rail is sticky",
+    (await page.$eval("#shopTabsWrap", e => getComputedStyle(e).position)) === "sticky");
+  ok("…and carries no chrome until it is actually stuck",
+    !(await page.$eval("#shopTabsWrap", e => e.classList.contains("stuck"))));
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await sleep(400);
+  ok("scrolling sticks the rail and fades its border in",
+    await page.$eval("#shopTabsWrap", e => e.classList.contains("stuck")));
+  ok("card art drifts with scroll", await page.evaluate(() => {
+    const v = getComputedStyle(document.getElementById("shopGrid")).getPropertyValue("--drift").trim();
+    return !!v && v !== "0px";
+  }));
+  ok("…by no more than the 8px budget", await page.evaluate(() => {
+    const v = parseFloat(getComputedStyle(document.getElementById("shopGrid")).getPropertyValue("--drift"));
+    return Math.abs(v) <= 8.1;
+  }));
+  // The grid rebuilds on every filter keystroke; triggers must not accumulate.
+  const before = await page.evaluate(() => ScrollTrigger.getAll().length);
+  for (const t of ["bombs", "avatars", "frames", "bombs"]) {
+    await page.click(`#shopTabs [data-tab="${t}"]`); await sleep(320);
+  }
+  const after = await page.evaluate(() => ScrollTrigger.getAll().length);
+  ok("re-rendering the grid never accumulates scroll triggers", after <= before + 1,
+    `before=${before} after=${after}`);
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0h. Atmosphere: no emoji parallax, shop has its own backdrop mood");
 {
   const { ctx, page } = await newPage();

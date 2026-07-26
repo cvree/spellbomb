@@ -1735,6 +1735,30 @@ body.kb-open .turn-zone{padding:9px}
   .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
 }
 
+/* ---- sticky category rail ----
+   The border and blur appear only once the rail is actually stuck (class set
+   by a ScrollTrigger), so a rail at rest carries no floating chrome. */
+#shopTabsWrap{position:sticky;top:56px;z-index:20;
+  transition:background-color .22s ease-out,box-shadow .22s ease-out}
+#shopTabsWrap.stuck{
+  background:color-mix(in srgb,var(--bg) 82%,transparent);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  box-shadow:0 8px 22px rgba(0,0,0,.28),inset 0 -1px 0 var(--line);
+  border-radius:0 0 14px 14px;
+}
+/* ---- card-art drift (see fx.js:refreshShopScroll) ----
+   One scrubbed trigger writes --drift on the grid; the depth multiplier is
+   per-column here, so the parallax varies by card without any per-card JS.
+   Composed with the existing hover tilt via a separate translate on the
+   preview layer, so the two never fight. */
+.shop-grid > .shop-item .si-preview{transform:translate3d(0,calc(var(--drift,0px) * var(--depth,.35)),0)}
+.shop-grid > .shop-item:nth-child(3n+2) .si-preview{--depth:.7}
+.shop-grid > .shop-item:nth-child(3n+3) .si-preview{--depth:1}
+@media(prefers-reduced-motion:reduce){
+  #shopTabsWrap{position:static}
+  .shop-grid > .shop-item .si-preview{transform:none}
+}
+
 /* ---- GridLight: one spotlight across the whole grid (see fx.js:bootGridLight)
    Painted on a pseudo-element of the GRID, not per card, so the cost is one
    layer for the entire surface. pointer-events:none so it never eats a click. */

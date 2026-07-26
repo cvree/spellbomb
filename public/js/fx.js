@@ -607,6 +607,50 @@ window.FXE = (() => {
     } catch (e) { mutate(); }
   }
 
+  /* ---------------- scroll choreography (ScrollTrigger + Lenis) ----------------
+     Restraint is the whole game here: parallax on a shopping grid goes wrong
+     fast. The budget is 8px of drift on the card artwork and nothing else.
+
+     Everything runs through ONE ScrollTrigger.batch rather than a trigger per
+     card — 40 triggers on a grid that re-renders on every filter keystroke is
+     how a scroll system starts costing more than it delivers. */
+  let shopScrollBuilt = false;
+  function shopScroll() {
+    if (!G || REDUCED || !window.ScrollTrigger) return;
+    const wrap = document.getElementById("shopTabsWrap");
+    // Sticky category rail: the border only appears once it is actually stuck,
+    // so a rail at rest has no floating chrome around it.
+    if (wrap && !shopScrollBuilt) {
+      ScrollTrigger.create({
+        trigger: wrap, start: "top 60px", end: 99999,
+        onToggle: self => wrap.classList.toggle("stuck", self.isActive)
+      });
+      shopScrollBuilt = true;
+    }
+    refreshShopScroll();
+  }
+  /* Card-art drift. ONE scrubbed trigger writes a single custom property on
+     the grid; CSS gives alternating columns different depth multipliers, so
+     the parallax is per-card visually but costs one trigger and zero per-card
+     JavaScript. That matters because the grid is rebuilt on every filter
+     keystroke — anything holding per-card references would have to be torn
+     down and rebuilt each time.
+
+     Total travel is +/-8px. It reads as depth; more reads as drunk. */
+  let driftTrigger = null;
+  function refreshShopScroll() {
+    if (!G || REDUCED || !window.ScrollTrigger) return;
+    const grid = document.getElementById("shopGrid");
+    if (!grid) return;
+    if (driftTrigger) { try { driftTrigger.kill(); } catch (e) {} driftTrigger = null; }
+    if (!grid.querySelector(".shop-item")) { ScrollTrigger.refresh(); return; }
+    driftTrigger = ScrollTrigger.create({
+      trigger: grid, start: "top bottom", end: "bottom top", scrub: 0.5,
+      onUpdate: self => grid.style.setProperty("--drift", ((self.progress - 0.5) * 16).toFixed(2) + "px")
+    });
+    ScrollTrigger.refresh();
+  }
+
   /* correct-word celebration: sparks off the bomb, sized by streak */
   function correct(streak = 1) {
     if (!G || REDUCED) return;
@@ -650,6 +694,8 @@ window.FXE = (() => {
     gridReveal: on(gridReveal),
     gridExit: (sel) => { try { return gridExit(sel); } catch (e) { return Promise.resolve(); } },
     flipTabs: on(flipTabs),
+    shopScroll: on(shopScroll),
+    refreshShopScroll: on(refreshShopScroll),
     sparkBurst: on(sparkBurst),
     setBackdrop: on(setBackdrop),
     backdropOn: () => bgWanted,

@@ -1733,7 +1733,7 @@ function onScreenShown(name){
   window._screenSeen=true;
   if(name==="leaderboard") loadLeaderboard();
   if(name==="daily") socket.emit("daily_get");
-  if(name==="shop") renderShop();
+  if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
   if(name==="settings" && window.FXE){
@@ -2319,6 +2319,9 @@ function renderShop(){
   // highlight — restore it rather than leaving the rail pointing at nothing.
   if(RAIL_ID) grid.querySelector(`.shop-item[data-id="${CSS.escape(RAIL_ID)}"]`)?.classList.add("selected");
   shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
+  // The cards are brand-new nodes; any scroll trigger still pointing at the
+  // old ones is measuring a detached element.
+  if(window.FXE && FXE.refreshShopScroll) FXE.refreshShopScroll();
 }
 
 /* Featured: a curated, HONEST spread — no fake sales, no countdowns, no

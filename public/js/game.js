@@ -1922,7 +1922,7 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
-    if(n==="shop") renderShop(); if(n==="profile") renderProfile(); }
+    if(n==="shop"){ renderShop(); refreshRail(); } if(n==="profile") renderProfile(); }
 });
 function updateDailyDot(){ $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday); }
 
@@ -2229,6 +2229,9 @@ function renderShop(){
   }
   if(window.FXE) FXE.gridReveal("#shopGrid .shop-item");
   wireItemCards();
+  // The grid was rebuilt from scratch, so the previewed card lost its
+  // highlight — restore it rather than leaving the rail pointing at nothing.
+  if(RAIL_ID) grid.querySelector(`.shop-item[data-id="${CSS.escape(RAIL_ID)}"]`)?.classList.add("selected");
   shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
 }
 
@@ -2307,9 +2310,119 @@ $("shopSearchClear")?.addEventListener("click",()=>{
 });
 $("shopVaultPill")?.addEventListener("click",()=>{ AudioFX.ensure(); setShopTab("chests"); });
 
+/* ================= LIVE PREVIEW RAIL =================
+   The shop's centrepiece: one large, animated render of whatever is selected.
+   Desktop parks it as a sticky column beside the grid; touch turns it into a
+   bottom sheet that slides over the grid without blocking it (browsing must
+   continue underneath — it is deliberately not a modal).
+
+   Everything it shows is derived from the SAME helpers the cards use
+   (findShopItem / econOf / ownsItem / isEquipped / rarityLabel), so the rail
+   can never disagree with the card it was opened from. */
+let RAIL_ID = null;                 // currently previewed cosmetic id
+const railEl = () => $("shopRail");
+
+/* Oversized, animated version of shopPreview(). Same CSS primitives the small
+   card previews use (.live-bomb, .arrow-track, .equip-swatch, .bg-swatch) —
+   scaled up by .sr-stage rather than reimplemented, so a skin fix in one place
+   fixes both sizes. */
+function railStageHtml(it){
+  if(it.type==="avatar"){
+    // shown inside the player's OWN equipped frame — this is what it will
+    // actually look like on their card, not a decontextualised emoji
+    const fr=(PROFILE&&PROFILE.equipped&&PROFILE.equipped.frame)||"none";
+    return `<span class="equip-swatch sr-avatar ${frameClass(fr)}">${it.emoji}</span>`;
+  }
+  if(it.type==="frame"){
+    const av=(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙";
+    return `<span class="equip-swatch sr-avatar ${frameClass(it.key)}">${av}</span>`;
+  }
+  if(it.type==="bomb")
+    return `<span class="live-bomb sr-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span>`;
+  if(it.type==="background")
+    return `<span class="bg-swatch sr-bg ${bgClass(it.key)}"><b class="sr-bg-name">${escapeHtml((PROFILE&&PROFILE.name)||"You")}</b></span>`;
+  if(it.type==="emote")
+    return `<span class="sr-emote ${ownsItem(it)?"":"em-locked"}">${it.emoji}</span>`;
+  return `<span class="arrow-track sr-arrow"><span class="arrow-swatch as-${it.key}">➤</span></span>`;
+}
+
+function railHtml(it){
+  const e=econOf(it.id), rar=it.rarity||rarityOf(it.id)||"common";
+  const owned=ownsItem(it), equipped=isEquipped(it);
+  const buyable=!owned && e && typeof e.price==="number" && (e.pool==="core"||e.pool==="shop");
+  const canAfford=PROFILE && e && PROFILE.coins>=(e.price||0);
+  // Exactly ONE primary action, chosen by state — never a row of competing CTAs.
+  let action;
+  if(it.type==="emote")      action=`<span class="sr-note">${owned?"Unlocked — equip it from the Emotes tab.":escapeHtml((it.unlock&&it.unlock.label)||"Unlocked by playing.")}</span>`;
+  else if(equipped)          action=`<span class="btn ghosty sr-act" aria-disabled="true">✓ Equipped</span>`;
+  else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip</button>`;
+  else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(e.price)}</button>`;
+  else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">Earned, not sold</span>`;
+  const how = owned ? "In your collection" : (e ? (e.label||shortSource(e)) : ((it.unlock&&it.unlock.label)||""));
+  return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" style="--rar:${rarityColor(rar)}">
+    <div class="sr-stage" data-type="${it.type}">${railStageHtml(it)}</div>
+    <div class="sr-name">${escapeHtml(it.name)}</div>
+    <b class="sr-rarity">${rarityLabel(rar)}</b>
+    <p class="sr-how">${escapeHtml(how)}</p>
+    <div class="sr-actions">${action}
+      <button class="btn ghosty sr-more" data-rail-detail="${it.id}">Full details</button>
+    </div>
+  </div>`;
+}
+
+/* Cross-fade rather than a hard innerHTML cut (Framer Motion AnimatePresence,
+   ported): out is faster than in, so the panel never feels like it stalled. */
+function swapRail(html){
+  const box=$("shopRailInner"); if(!box) return;
+  const M=window.FXE && FXE.MOTION;
+  if(!window.gsap || !M || (window.FXE && FXE.reduced())){ box.innerHTML=html; wireRail(); return; }
+  gsap.killTweensOf(box);
+  gsap.timeline()
+    .to(box,{opacity:0,y:6,duration:M.instant.d,ease:"power2.in"})
+    .add(()=>{ box.innerHTML=html; wireRail(); })
+    .fromTo(box,{opacity:0,y:-6},{opacity:1,y:0,duration:M.panel.d,ease:M.panel.e,clearProps:"transform"});
+}
+
+function selectForPreview(id){
+  const it=findShopItem(id); if(!it) return;
+  if(RAIL_ID===id && railEl() && railEl().classList.contains("open")) return; // already showing it
+  RAIL_ID=id;
+  const rail=railEl(); if(!rail) return;
+  rail.classList.add("open");
+  rail.dataset.rarity=it.rarity||rarityOf(it.id)||"common";
+  document.querySelectorAll("#shopGrid .shop-item.selected").forEach(c=>c.classList.remove("selected"));
+  $("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
+  swapRail(railHtml(it));
+  AudioFX.play("ui_click_hi",{vol:.12});
+  // A legendary selection warms the living backdrop for a beat (see fx.js).
+  if((it.rarity||rarityOf(it.id))==="legendary" && window.FXE && FXE.rarityFlash) FXE.rarityFlash("legendary");
+}
+function closeRail(){
+  RAIL_ID=null;
+  const rail=railEl(); if(!rail) return;
+  rail.classList.remove("open");
+  document.querySelectorAll("#shopGrid .shop-item.selected").forEach(c=>c.classList.remove("selected"));
+  $("shopRailInner").innerHTML=`<div class="sr-empty" id="shopRailEmpty">
+    <span class="sr-empty-ico" aria-hidden="true">👀</span><p>Pick anything to preview it here.</p></div>`;
+}
+function wireRail(){
+  const box=$("shopRailInner"); if(!box) return;
+  box.querySelector("[data-rail-buy]")?.addEventListener("click",e=>{
+    const it=findShopItem(e.currentTarget.dataset.railBuy); if(it) tryBuy(it, railEl());
+  });
+  box.querySelector("[data-rail-equip]")?.addEventListener("click",e=>{
+    const it=findShopItem(e.currentTarget.dataset.railEquip); if(it) doEquipItem(it);
+  });
+  box.querySelector("[data-rail-detail]")?.addEventListener("click",e=>openItemDetail(e.currentTarget.dataset.railDetail));
+}
+$("shopRailClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); });
+/* Keep the rail truthful after a buy/equip changes ownership state. */
+function refreshRail(){ if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swapRail(railHtml(it)); } }
+
 /* ---- card wiring ----
-   A card click PREVIEWS. Only the explicit action button buys or equips, so
-   a drag that happens to end on a card can never spend anybody's gold. */
+   A card click PREVIEWS into the rail. Only the explicit action button buys or
+   equips, so a drag that happens to end on a card can never spend anybody's
+   gold. The "i" button still opens the full details drawer. */
 function wireItemCards(){
   $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
     const it=findShopItem(card.dataset.id); if(!it) return;
@@ -2318,9 +2431,9 @@ function wireItemCards(){
     if(eqb) eqb.addEventListener("click",e=>{ e.stopPropagation(); doEquipItem(it); });
     if(emEq) emEq.addEventListener("click",e=>{ e.stopPropagation(); toggleEmoteEquip(it,card); });
     card.querySelectorAll("[data-detail]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); openItemDetail(it.id); }));
-    card.addEventListener("click",()=>{ AudioFX.ensure(); AudioFX.play("ui_click",{vol:.18}); openItemDetail(it.id); });
+    card.addEventListener("click",()=>{ AudioFX.ensure(); selectForPreview(it.id); });
     card.addEventListener("keydown",e=>{
-      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); openItemDetail(it.id); }
+      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); selectForPreview(it.id); }
     });
     card.addEventListener("mouseenter",()=>{
       const now=Date.now();
@@ -2644,7 +2757,7 @@ function openChestDetail(id){
 socket.on("shop_result", res=>{
   if(res.ok){
     PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
-    if(CURRENT_SCREEN==="shop") renderShop();
+    if(CURRENT_SCREEN==="shop"){ renderShop(); refreshRail(); }
     if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
     const price=(econOf(res.item.id)||{}).price||0;
     if(price>=BIG_PURCHASE) AudioFX.play("rare_unlock",{vol:.42,when:.35});

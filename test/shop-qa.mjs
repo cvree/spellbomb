@@ -83,7 +83,13 @@ const browser = await chromium.launch({
 });
 
 async function newPage(opts = {}) {
-  const ctx = await browser.newContext({ ...(opts.device || {}), reducedMotion: opts.reducedMotion || "no-preference" });
+  // NB: `viewport` must be honoured explicitly — spreading only `opts.device`
+  // silently ran every "tablet" assertion at the default 1280px width.
+  const ctx = await browser.newContext({
+    ...(opts.device || {}),
+    ...(opts.viewport ? { viewport: opts.viewport } : {}),
+    reducedMotion: opts.reducedMotion || "no-preference"
+  });
   const page = await ctx.newPage();
   page.on("pageerror", e => { fail++; fails.push("PAGE ERROR: " + e.message); console.log("  ✗ page error: " + e.message); });
   // Expensive purchases open a native confirm; accept it unless a test says otherwise.
@@ -196,16 +202,34 @@ section("1. Shop boots, tabs render, nothing throws");
   const chadBomb = await page.$$eval('#shopGrid [data-id="bs_core"] .si-action', e => e.map(x => x.textContent));
   ok("an ultra-exclusive bomb offers 'How to get', never a buy button", chadBomb.some(t => /How to get/i.test(t)), chadBomb.join("|"));
 
-  section("4. Clicking a card previews — it never buys");
+  section("4. Clicking a card previews into the rail — it never buys");
+  // Interaction model changed in P2: a card click now selects into the live
+  // preview rail (fast, non-blocking, keeps browsing). The explicit "i"
+  // button still opens the full details drawer.
   await page.click("#shopGrid .shop-item .si-preview");
-  await page.waitForSelector("#itemDetail:not([hidden])", { timeout: 3000 });
-  ok("the detail panel opened", await page.isVisible("#itemDetailCard"));
+  await page.waitForSelector("#shopRail.open", { timeout: 3000 });
+  // content arrives after the deliberate cross-fade (out 150ms, then swap)
+  await page.waitForSelector("#shopRailInner .sr-card", { timeout: 3000 });
+  ok("the preview rail opened", await page.isVisible("#shopRailInner .sr-card"));
+  ok("the drawer did NOT open on a plain card click", await page.$eval("#itemDetail", e => e.hidden));
   const emits = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "shop_buy").length);
   ok("no shop_buy was emitted by previewing", emits === 0, "emits=" + emits);
+  ok("the rail names the item", (await page.textContent(".sr-name")).trim().length > 1);
+  ok("the rail spells out rarity in words", /Common|Uncommon|Rare|Epic|Legendary/.test(await page.textContent(".sr-rarity")));
+  ok("the rail offers exactly one primary action", (await page.$$eval(".sr-actions .btn, .sr-actions .sr-note", n => n.length)) === 2);
+  ok("the previewed card is highlighted in the grid", (await page.$$eval("#shopGrid .shop-item.selected", n => n.length)) === 1);
+  // the rail's own "Full details" is the route to the drawer
+  await page.click("[data-rail-detail]");
+  await page.waitForSelector("#itemDetail:not([hidden])", { timeout: 3000 });
+  ok("the rail can still reach the full details drawer", await page.isVisible("#itemDetailCard"));
   ok("detail states how to get it", (await page.textContent("#itemDetailCard")).includes("How to get it"));
   await page.click("#idClose");
   await sleep(120);
   ok("the panel closes instantly", await page.$eval("#itemDetail", e => e.hidden));
+  await page.click("#shopRailClose"); await sleep(200);
+  ok("the rail closes and clears its selection", await page.evaluate(() =>
+    !document.getElementById("shopRail").classList.contains("open") &&
+    document.querySelectorAll("#shopGrid .shop-item.selected").length === 0));
 
   section("5. Buy button buys, on the first click");
   await page.evaluate(() => { window.__mock.emits.length = 0; });
@@ -590,10 +614,11 @@ section("22. Keyboard navigation & focus");
   await page.click('#shopTabs [data-tab="avatars"]'); await sleep(200);
   await page.focus("#shopGrid .shop-item");
   await page.keyboard.press("Enter");
-  await sleep(250);
-  ok("Enter on a focused card opens its detail", !(await page.$eval("#itemDetail", e => e.hidden)));
-  await page.keyboard.press("Escape").catch(() => {});
-  await page.click("#idClose"); await sleep(120);
+  await sleep(300);
+  ok("Enter on a focused card selects it into the preview rail", await page.isVisible("#shopRailInner .sr-card"));
+  ok("the rail's controls are keyboard reachable",
+    await page.$$eval("#shopRail button", bs => bs.every(b => b.tabIndex >= 0)));
+  await page.click("#shopRailClose"); await sleep(150);
   await page.focus("#shopSearch");
   await page.keyboard.type("owl");
   await sleep(280);

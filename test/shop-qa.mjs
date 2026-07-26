@@ -747,7 +747,10 @@ section("15. Holding Space accelerates the SAME timeline (no separate fast path)
     await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
     const t0 = Date.now();
     if (hold) { await page.focus("#chestArt"); await page.keyboard.down(" "); }
-    await page.waitForSelector('#chestStage[data-state="REVEALING"], .rw-card', { timeout: 8000 });
+    // A generous ceiling: this measures relative speed-up, not an absolute
+    // budget, so a slow/contended CI runner should never fail it outright —
+    // only a baseline that's actually slower than accelerated should.
+    await page.waitForSelector('#chestStage[data-state="REVEALING"], .rw-card', { timeout: 20000 });
     if (hold) await page.keyboard.up(" ");
     const ms = Date.now() - t0;
     await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });

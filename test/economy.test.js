@@ -399,5 +399,60 @@ t("1,000 openings of every chest produce sane, non-degenerate output", () => {
   }
 });
 
+console.log("\n— Featured tab: rotating daily deals —");
+
+t("the same UTC day always rolls the same picks and prices", () => {
+  const now = Date.UTC(2026, 0, 15, 9, 30); // mid-day, arbitrary
+  const a = E.dailyFeaturedDeals(now);
+  const b = E.dailyFeaturedDeals(now + 3600000); // three hours later, same UTC day
+  assert.deepStrictEqual(a, b, "identical selection + discounts within the same day");
+});
+
+t("crossing midnight UTC rolls a new set", () => {
+  const day1 = Date.UTC(2026, 0, 15, 23, 59);
+  const day2 = Date.UTC(2026, 0, 16, 0, 1);
+  const a = E.dailyFeaturedDeals(day1);
+  const b = E.dailyFeaturedDeals(day2);
+  assert.notStrictEqual(a.day, b.day, "day number advances");
+  assert.strictEqual(b.resetAt, (b.day + 1) * 86400000, "resetAt is always the next UTC midnight");
+  assert.notDeepStrictEqual(a.items, b.items, "a new day should not (in practice) roll an identical spread");
+});
+
+t("only directly-buyable cosmetics can ever be featured — never chest-only, Daily-only, Ultra-only or secret", () => {
+  for (let d = 0; d < 60; d++) {
+    const deals = E.dailyFeaturedDeals(d * 86400000);
+    for (const item of deals.items) {
+      const c = E.COSMETIC_BY_ID.get(item.id);
+      assert.ok(c, item.id + " is a real cosmetic");
+      assert.ok(c.pool === "core" || c.pool === "shop", item.id + " must be directly purchasable, got pool=" + c.pool);
+      assert.ok(!c.secret, item.id + " must not be a secret unlock");
+    }
+  }
+});
+
+t("every deal is a genuine discount within the published range, off the real catalog price", () => {
+  for (let d = 0; d < 60; d++) {
+    const deals = E.dailyFeaturedDeals(d * 86400000);
+    assert.ok(deals.items.length > 0, "at least one deal every day");
+    const ids = new Set();
+    for (const item of deals.items) {
+      const c = E.COSMETIC_BY_ID.get(item.id);
+      assert.strictEqual(item.originalPrice, c.price, item.id + " original price matches the catalog");
+      assert.ok(item.price > 0 && item.price < item.originalPrice, item.id + " is strictly cheaper, never free");
+      assert.ok(item.discountPct >= 15 && item.discountPct <= 40, item.id + " discount within the published band");
+      assert.ok(!ids.has(item.id), item.id + " does not repeat within the same day's spread");
+      ids.add(item.id);
+    }
+  }
+});
+
+t("featuredDealFor() agrees exactly with dailyFeaturedDeals() for the same instant", () => {
+  const now = Date.now();
+  const deals = E.dailyFeaturedDeals(now);
+  for (const item of deals.items)
+    assert.deepStrictEqual(E.featuredDealFor(item.id, now), item, item.id + " lookup matches the full list");
+  assert.strictEqual(E.featuredDealFor("bg_dev", now), null, "a secret unlock is never featured");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;

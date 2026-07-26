@@ -529,7 +529,10 @@ function publicProfile(prof) {
    doesn't actually use, because there is only one set of numbers. */
 let economyCache = null;
 function economyPayload() {
-  if (economyCache) return economyCache;
+  // Everything below is static — computed once and reused forever — EXCEPT
+  // `featured`, which rotates once a day and must be recomputed on every call
+  // so a server that's been up for a week still hands out today's deals.
+  if (economyCache) return { ...economyCache, featured: ECON.dailyFeaturedDeals() };
   economyCache = {
     rarities: ECON.RARITIES,
     rarityMeta: ECON.RARITY_META,
@@ -558,7 +561,7 @@ function economyPayload() {
       return m;
     }, {})
   };
-  return economyCache;
+  return { ...economyCache, featured: ECON.dailyFeaturedDeals() };
 }
 
 /* The RAREST bomb a player OWNS is their flex — it's what the lobby sees.
@@ -1888,7 +1891,7 @@ io.on("connection", socket => {
     broadcastRoom(room);
   }
 
-  socket.on("shop_buy", ({ itemId } = {}) => {
+  socket.on("shop_buy", ({ itemId, featured } = {}) => {
     if (tooFast("shop_buy", 300)) return;
     const prof = myProfile();
     if (!prof) return socket.emit("shop_result", { ok: false, error: "No profile loaded." });
@@ -1905,8 +1908,16 @@ io.on("connection", socket => {
       return socket.emit("shop_result", { ok: false, error: ECON.acquisitionLabel(item.id) });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
-    if (prof.coins < item.price) return socket.emit("shop_result", { ok: false, error: "Not enough gold yet — play a game, finish the Daily, or open a chest!" });
-    prof.coins -= item.price;
+    // The Featured-tab discount only applies when the client actually bought
+    // it FROM the Featured tab (the `featured` flag) — the same item still
+    // costs its normal price everywhere else in the shop, exactly like
+    // before this existed. The flag alone grants nothing: it only matters if
+    // the item is genuinely in ECON.dailyFeaturedDeals() RIGHT NOW, so there
+    // is no way to fake a discount by sending the flag on an off-sale item.
+    const deal = featured ? ECON.featuredDealFor(item.id) : null;
+    const price = deal ? deal.price : item.price;
+    if (prof.coins < price) return socket.emit("shop_result", { ok: false, error: "Not enough gold yet — play a game, finish the Daily, or open a chest!" });
+    prof.coins -= price;
     bucket.push(item.id);
     // instant gratification: equip what you just bought (emotes aren't equipped — they're used)
     if (item.type === "avatar") prof.equipped.avatar = item.emoji;
@@ -1914,7 +1925,7 @@ io.on("connection", socket => {
     const milestones = awardCollectionMilestones(prof);
     saveProfiles();
     syncRoomCosmetics(prof);
-    socket.emit("shop_result", { ok: true, item, milestones, profile: publicProfile(prof) });
+    socket.emit("shop_result", { ok: true, item: { ...item, price }, milestones, profile: publicProfile(prof) });
   });
 
   /* ============ CHESTS ============

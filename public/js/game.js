@@ -413,7 +413,16 @@ document.addEventListener("keydown",e=>{
 },true);
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape") return;
+  // Popup menus (vault, item detail, chest opening, emote tray) own their
+  // own Escape handling and close themselves — don't also fight over nav/settings.
+  if((typeof Vault!=="undefined" && Vault.isOpen())
+     || (typeof ChestStage!=="undefined" && ChestStage.isOpen())
+     || !$("itemDetail").hidden
+     || $("emoteTray")?.classList.contains("open")) return;
   if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  if($("navSheet").classList.contains("open")){ navOpen(false); return; }
+  if(CURRENT_SCREEN==="game" || CURRENT_SCREEN==="lobby"){ goNav("settings"); return; }
+  if(CURRENT_SCREEN==="settings" && ROOM){ goNav("rooms"); return; }
   navOpen(!$("navSheet").classList.contains("open"));
 });
 let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
@@ -2242,6 +2251,15 @@ function setShopTab(tab){
 
 /* ---- economy lookups: always the server's numbers, never ours ---- */
 function econOf(id){ return (ECONOMY && ECONOMY.acquisition && ECONOMY.acquisition[id]) || null; }
+/* Today's Featured deal for one cosmetic, if it's on sale — same rotating
+   set and same prices ECON.dailyFeaturedDeals() picked server-side, so the
+   card and the eventual shop_buy charge can never disagree. */
+function featuredDealFor(id){ return (ECONOMY && ECONOMY.featured && ECONOMY.featured.items || []).find(d=>d.id===id) || null; }
+/* The discount is a Featured-TAB thing, not a shop-wide one: the same item
+   still costs full price on its own category tab. Every buy/preview path
+   must ask THIS, never featuredDealFor() directly, so a card never shows (or
+   charges) a sale price outside the tab that promised it. */
+function activeDealFor(id){ return shopTab==="featured" ? featuredDealFor(id) : null; }
 function rarityOf(id){ const e=econOf(id); return (e && e.rarity) || "common"; }
 function rarityLabel(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].label) || r; }
 function rarityColor(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].color) || "#9fb0c9"; }
@@ -2362,8 +2380,9 @@ function itemCardHtml(it){
   const owned=ownsItem(it), equipped=owned&&isEquipped(it);
   const e=econOf(it.id);
   const rar=e?e.rarity:(it.rarity||"common");
-  const badge=e?e.badge:"";
   const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
+  const deal=(buyable && !owned) ? activeDealFor(it.id) : null;
+  const badge=deal ? `-${deal.discountPct}%` : (e?e.badge:"");
   let action;
   if(it.type==="emote"){
     action = !owned
@@ -2374,6 +2393,8 @@ function itemCardHtml(it){
     action = '<span class="si-action equipped-tag">✔ Equipped</span>';
   } else if(owned){
     action = '<button class="btn ghosty si-action" data-equip="1">Equip</button>';
+  } else if(deal){
+    action = `<button class="btn si-action si-buy si-sale" data-buy="1"><span class="si-buy-label"><s class="si-was">${gold(deal.originalPrice)}</s>🛍️ ${gold(deal.price)}</span></button>`;
   } else if(buyable){
     action = `<button class="btn si-action si-buy" data-buy="1"><span class="si-buy-label">🛍️ ${gold(e.price)}</span></button>`;
   } else {
@@ -2382,9 +2403,10 @@ function itemCardHtml(it){
   // The source line is the whole point of "clearly explain how every locked
   // item is obtained" — it is generated from the server's acquisition table.
   const source = owned ? "In your collection"
+    : deal ? "🔥 Featured deal — today only"
     : (e ? shortSource(e) : ((it.unlock&&it.unlock.label)||""));
-  return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""}"
-    data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}">
+  return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
+    data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
     ${!owned&&it.type!=="emote"?'<span class="si-lock">🔒</span>':""}
     ${shopPreview(it)}
@@ -2417,6 +2439,12 @@ function shortSource(e){
 const SKELETON_ROLES=["hero","wide","","","","","",""];
 function renderShopSkeleton(){
   const grid=$("shopGrid"); if(!grid) return;
+  // The skeleton always renders the Featured layout (tabs are inert until
+  // data lands), so the Featured deals banner is reserved here too — same
+  // markup shape updateFeaturedHead() falls back to before ECONOMY exists —
+  // so real content lands in its exact footprint, no reflow.
+  const head=$("featuredHead");
+  if(head){ head.hidden=false; head.innerHTML='<span class="fh-title">🔥 Today\'s Deals</span>'; }
   grid.className="shop-grid is-featured";
   grid.innerHTML=SKELETON_ROLES.map(role=>
     `<div class="shop-item sk" ${role?`data-feature="${role}"`:""} aria-hidden="true">
@@ -2433,6 +2461,7 @@ function renderShopSkeleton(){
    Mirrors the living-background Retry control in Settings. */
 function renderShopError(){
   const grid=$("shopGrid"); if(!grid) return;
+  const head=$("featuredHead"); if(head) head.hidden=true;
   grid.className="shop-grid";
   grid.innerHTML=`<div class="shop-fail" role="alert">
     <div class="sf-ico" aria-hidden="true">📡</div>
@@ -2458,11 +2487,31 @@ function armShopLoadTimeout(){
   }, 8000);
 }
 
+/* Today's Featured deals reset at a fixed UTC instant (ECONOMY.featured.resetAt)
+   rather than a countdown the client owns, so the banner always agrees with
+   whatever the server will actually hand out on the next call.
+
+   Shown/hidden purely by TAB, never by whether the economy payload has
+   landed yet — the skeleton state renders this same bar (just without a
+   countdown), so it already occupies its final height before real content
+   arrives and swapping in the real cards never shifts the grid down. */
+function updateFeaturedHead(){
+  const head=$("featuredHead"); if(!head) return;
+  if(shopTab!=="featured"){ head.hidden=true; return; }
+  head.hidden=false;
+  if(!ECONOMY || !ECONOMY.featured){ head.innerHTML=`<span class="fh-title">🔥 Today's Deals</span>`; return; }
+  const msLeft=Math.max(0, ECONOMY.featured.resetAt-Date.now());
+  const h=Math.floor(msLeft/3600000), m=Math.floor((msLeft%3600000)/60000);
+  head.innerHTML=`<span class="fh-title">🔥 Today's Deals</span><span class="fh-reset">New deals in ${h}h ${m}m</span>`;
+}
+setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeaturedHead(); }, 60000);
+
 /* ---- the renderer ---- */
 function renderShop(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
   if(!CATALOG||!PROFILE){ renderShopSkeleton(); armShopLoadTimeout(); return; }
   clearTimeout(shopLoadTimer);
+  updateFeaturedHead();
   const sc=$("shopCoins");
   const prevShopCoins=parseInt(String(sc.textContent).replace(/\D/g,""))||0;
   if(window.FXE) FXE.odometer(sc, prevShopCoins, PROFILE.coins, {prefix:"🪙 "});
@@ -2509,32 +2558,27 @@ function renderShop(){
   if(window.FXE && FXE.refreshShopScroll) FXE.refreshShopScroll();
 }
 
-/* Featured: a curated, HONEST spread — no fake sales, no countdowns, no
-   "best value" claims. Just: what you're closest to, what's brand new, the
-   prestige flexes, and the chest you can actually open right now. */
+/* Featured: today's rotating discount shelf. ECON.dailyFeaturedDeals() on the
+   server already picked WHICH items (only ones you can actually buy — never
+   a chest-only, Daily-only, Ultra-only or secret item nobody could unlock
+   through this screen) and by how much, identical for every player until the
+   next UTC day. This just orders them (biggest deal first) and lays them out. */
 function featuredItems(){
-  const all=allCosmetics().filter(visibleInShop);
-  const unowned=all.filter(it=>!ownsItem(it));
-  const newest=unowned.filter(it=>{const e=econOf(it.id);return e&&e.pool!=="core"&&e.pool!=="shop";}).slice(0,4);
-  const prestige=all.filter(it=>{const e=econOf(it.id);return e&&e.pool==="shop";});
-  // "Recommended" = highest-rarity thing you don't own that a chest you ALREADY
-  // hold could actually give you. Genuinely useful, never a nudge to spend.
-  const holdable=new Set();
-  for(const [cid,count] of Object.entries(chestsOwned())) if(count>0){
-    const info=chestInfoOf(cid); if(!info) continue;
-    all.forEach(it=>{ const e=econOf(it.id); if(e && (e.chests||[]).includes(cid)) holdable.add(it.id); });
+  const deals=[...((ECONOMY && ECONOMY.featured && ECONOMY.featured.items) || [])]
+    .sort((a,b)=>b.discountPct-a.discountPct);
+  const items=[];
+  for(const d of deals){
+    const it=findShopItem(d.id);
+    if(it && visibleInShop(it)) items.push(it);
   }
-  const recommended=sortItems(unowned.filter(it=>holdable.has(it.id))).slice(0,4);
-  const seen=new Set(), out=[];
-  for(const it of [...recommended,...newest,...prestige,...sortItems(unowned).slice(0,8)]){
-    if(seen.has(it.id)) continue; seen.add(it.id); out.push(it);
-  }
-  // Editorial roles for the Featured tab only. The catalog objects are shared
-  // with every other tab, so the role rides on a shallow COPY — tagging the
-  // originals would leak a "hero" span into the bombs grid.
-  const prestigeIds=new Set(prestige.map(p=>p.id));
-  return out.slice(0,16).map((it,i)=>{
-    const feature = i===0 ? "hero" : (prestigeIds.has(it.id) ? "wide" : null);
+  // Editorial roles for the Featured tab only, ranked purely by discount
+  // (biggest deal = hero, next two = wide, everything else uniform) so the
+  // hierarchy exists every single day regardless of what the random discounts
+  // happen to roll. The catalog objects are shared with every other tab, so
+  // the role rides on a shallow COPY — tagging the originals would leak a
+  // "hero"/"wide" span into the bombs grid.
+  return items.map((it,i)=>{
+    const feature = i===0 ? "hero" : i<=2 ? "wide" : null;
     return feature ? {...it, feature} : it;
   });
 }
@@ -2879,14 +2923,16 @@ function tryBuy(it,card){
   lastSpendPt = spendOrigin(card);
   const e=econOf(it.id);
   if(!e || typeof e.price!=="number"){ openItemDetail(it.id); return; }
-  if(PROFILE.coins<e.price){
+  const deal=activeDealFor(it.id);
+  const price=deal?deal.price:e.price;
+  if(PROFILE.coins<price){
     shakeCard(card);
     AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny();
-    toast(`Not enough gold — ${it.name} costs ${gold(e.price)}. Play a match, finish the Daily, or open a chest!`);
+    toast(`Not enough gold — ${it.name} costs ${gold(price)}. Play a match, finish the Daily, or open a chest!`);
     return;
   }
-  if(e.price>=BIG_PURCHASE && !window.confirm(`Buy ${it.name} for ${gold(e.price)}?\n\nYou'll have ${gold(PROFILE.coins-e.price)} left.`)) return;
-  socket.emit("shop_buy",{itemId:it.id});
+  if(price>=BIG_PURCHASE && !window.confirm(`Buy ${it.name} for ${gold(price)}?\n\nYou'll have ${gold(PROFILE.coins-price)} left.`)) return;
+  socket.emit("shop_buy",{itemId:it.id, featured:!!deal});
 }
 
 /* ---- CHESTS TAB: the chest store + your vault ----
@@ -3037,6 +3083,7 @@ function openItemDetail(id){
   const rar=e?e.rarity:(it.rarity||"common");
   const owned=ownsItem(it), equipped=owned&&isEquipped(it);
   const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
+  const deal=(buyable && !owned) ? activeDealFor(id) : null;
   const chestRows=(e?e.chests:[]||[]).map(cid=>{
     const info=chestInfoOf(cid); if(!info) return "";
     return `<div class="id-row"><span>${info.emoji} ${escapeHtml(info.name)}</span><b>${((info.odds[rar]||0)*100).toFixed(1)}% per ${rarityLabel(rar).toLowerCase()} slot</b></div>`;
@@ -3053,7 +3100,8 @@ function openItemDetail(id){
     <p class="id-flavor">${escapeHtml(itemFlavor(it,rar))}</p>
     <div class="id-rows">
       <div class="id-row"><span>How to get it</span><b>${escapeHtml(e?e.label:((it.unlock&&it.unlock.label)||"Keep playing"))}</b></div>
-      ${buyable?`<div class="id-row"><span>Direct price</span><b>${gold(e.price)}</b></div>`:""}
+      ${deal?`<div class="id-row"><span>🔥 Featured deal, today only</span><b><s style="opacity:.55;font-weight:600">${gold(deal.originalPrice)}</s> ${gold(deal.price)} <small>(-${deal.discountPct}%)</small></b></div>`
+        : buyable?`<div class="id-row"><span>Direct price</span><b>${gold(e.price)}</b></div>`:""}
       ${owned?'<div class="id-row"><span>Status</span><b style="color:var(--good)">✔ In your collection</b></div>':""}
       ${catInfo?`<div class="id-row"><span>${rarityLabel(rar)} collected</span><b>${catInfo.owned} / ${catInfo.total}</b></div>`:""}
       ${!owned&&e&&e.chests&&e.chests.length?`<div class="id-row"><span>Duplicate value</span><b>${gold((ECONOMY&&ECONOMY.duplicateGold&&ECONOMY.duplicateGold[rar])||0)}+</b></div>`:""}
@@ -3063,7 +3111,7 @@ function openItemDetail(id){
       ${equipped?'<button class="btn ghosty" disabled>✔ Equipped</button>'
         : owned&&it.type!=="emote"?'<button class="btn primary" id="idEquip">Equip it</button>'
         : owned?'<button class="btn primary" id="idEquip">Toggle in loadout</button>'
-        : buyable?`<button class="btn primary" id="idBuy">🛍️ Buy for ${gold(e.price)}</button>`
+        : buyable?`<button class="btn primary" id="idBuy">🛍️ Buy for ${gold(deal?deal.price:e.price)}</button>`
         : (e&&e.chests&&e.chests.length?`<button class="btn good" id="idGoChest">🎁 See ${chestName(e.chests[0])}</button>`:"")}
     </div>
     ${set.length?`<h3 style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:14px 0 6px">Matching set</h3>
@@ -3178,7 +3226,10 @@ socket.on("shop_result", res=>{
     PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
     if(CURRENT_SCREEN==="shop"){ renderShop(); refreshRail(); }
     if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
-    const price=(econOf(res.item.id)||{}).price||0;
+    // The server echoes back whatever it actually charged — which is the
+    // Featured sale price when the item was on sale, and the catalog price
+    // otherwise — so the spend chip and FX never disagree with the receipt.
+    const price=res.item.price||0;
     if(window.FXE && price>0)
       FXE.deltaChip(lastSpendPt || $("shopGrid"), $("headerCoins"), "− " + gold(price), "spend");
     lastSpendPt=null;

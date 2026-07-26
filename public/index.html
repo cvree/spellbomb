@@ -46,7 +46,7 @@
 <div class="nav-veil" id="navVeil"></div>
 <nav class="nav-sheet" id="navSheet" aria-label="Main menu">
   <div class="nav-title">💣 SpellBomb</div>
-  <div class="nav-items">
+  <div class="nav-items" data-lenis-prevent>
     <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
     <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
@@ -318,7 +318,7 @@
   <p class="shop-note shop-earn-note">Earn gold from correct words, surviving rounds, placing well, the Daily, and every chest you open. Chests come from placing 1st–3rd, beating bots, and the Daily Challenge.</p>
   <div class="hscroll-wrap" id="shopTabsWrap">
     <button type="button" class="hscroll-arrow hscroll-arrow-l" id="shopTabsPrev" aria-label="Scroll categories left">‹</button>
-    <div class="shop-tabs hscroll-track" id="shopTabs" tabindex="0" role="tablist" aria-label="Shop categories — drag, scroll, or use arrow keys">
+    <div class="shop-tabs hscroll-track" id="shopTabs" data-lenis-prevent tabindex="0" role="tablist" aria-label="Shop categories — drag, scroll, or use arrow keys">
       <button data-tab="featured" class="on" role="tab">✨ Featured</button>
       <button data-tab="chests" role="tab">🎁 Chests</button>
       <button data-tab="bombs" role="tab">💣 Bombs</button>
@@ -372,14 +372,14 @@
 <!-- ITEM DETAIL (shop + collection) -->
 <div class="item-detail" id="itemDetail" role="dialog" aria-modal="true" aria-labelledby="idName" hidden>
   <div class="id-veil" id="itemDetailVeil"></div>
-  <div class="id-card" id="itemDetailCard" tabindex="-1"></div>
+  <div class="id-card" id="itemDetailCard" data-lenis-prevent tabindex="-1"></div>
 </div>
 
 <!-- CHEST OPENING -->
 <div class="chest-stage" id="chestStage" role="dialog" aria-modal="true" aria-label="Opening a chest" hidden>
   <div class="cs-veil" id="chestVeil"></div>
   <button type="button" class="cs-close" id="chestClose" aria-label="Close — your rewards are already saved">✕</button>
-  <div class="cs-inner">
+  <div class="cs-inner" data-lenis-prevent>
     <div class="cs-head">
       <b class="cs-title" id="chestTitle">Golden Chest</b>
       <span class="cs-queue" id="chestQueue"></span>
@@ -500,6 +500,9 @@
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
+<!-- GSAP plugins must load AFTER the core and BEFORE fx.js, which registers them. -->
+<script src="/vendor/ScrollTrigger.min.js"></script>
+<script src="/vendor/Flip.min.js"></script>
 <script src="/vendor/lenis.min.js"></script>
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>

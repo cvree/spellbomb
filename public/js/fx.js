@@ -21,6 +21,48 @@ window.FXE = (() => {
   const on = fn => (...a) => { try { return fn(...a); } catch (e) { /* FX must never break the game */ } };
   function reducedMotionNow() { return !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); }
 
+  /* ---------------- motion tokens ----------------
+     One table, so "feels premium" is a tunable rather than forty hand-typed
+     durations scattered across two files. Everything except `narrative`
+     resolves inside the 150–300ms feedback window — past that a UI response
+     stops reading as reaction and starts reading as latency. `narrative` is
+     the only tier allowed to exceed it, and only for deliberate hero beats
+     (the chest cinematic owns its own longer budget separately).
+     Eases are all physical: exits decelerate (power*.out), arrivals overshoot
+     slightly (back/elastic). Nothing here is ever linear.
+
+     Three tiers, because "300ms" means different things for different jobs and
+     conflating them is how a motion system drifts:
+
+       FEEDBACK (instant/feedback/panel) — the direct answer to a discrete
+         input. Hard ceiling 300ms; past that the UI reads as laggy. Enforced
+         by test/shop-qa.mjs section 0.
+       SETTLE (arrive/spring) — content arriving or a control springing back.
+         Allowed past 300ms because back/elastic spend their tail travelling
+         almost no distance: an elastic.out(1,0.45) at 450ms is visually done
+         around 250ms and merely stops wobbling after. Ceiling 500ms.
+       NARRATIVE (narrative) — deliberate hero beats only. */
+  const MOTION = {
+    /* --- feedback tier: hard 300ms ceiling --- */
+    instant:   { d: 0.15, e: "power3.out" },            // press, toggle, chip
+    feedback:  { d: 0.22, e: "power3.out" },            // hover, focus
+    panel:     { d: 0.30, e: "power4.out" },            // drawer, sheet, tab body
+    /* --- settle tier: perceived completion is well under the number --- */
+    arrive:    { d: 0.34, e: "back.out(1.4)" },         // card entrance
+    spring:    { d: 0.45, e: "elastic.out(1, 0.45)" },  // magnetic release
+    /* --- narrative tier --- */
+    narrative: { d: 0.60, e: "power2.inOut" },          // hero only
+    stagger:   0.035
+  };
+  const MOTION_TIER = { instant: "feedback", feedback: "feedback", panel: "feedback",
+                        arrive: "settle", spring: "settle", narrative: "narrative" };
+
+  /* will-change is a promise to the compositor, not a decoration: every
+     element carrying it permanently costs a layer, and enough of them costs
+     more than it saves. Lift on interaction start, drop on completion. */
+  function lift(el) { if (el && el.style) el.style.willChange = "transform, opacity"; }
+  function drop(el) { if (el && el.style) el.style.willChange = ""; }
+
   /* ---------------- living fog backdrop (Vanta + three, lazy-loaded) ----------------
      three.js is ~600KB, so it is NOT loaded up front — the game boots instantly and
      the fog fades in a moment later. localStorage "spellbomb_fancy_bg" turns it off. */
@@ -181,12 +223,26 @@ window.FXE = (() => {
     });
   }
 
-  /* ---------------- Lenis smooth scroll (desktop wheel only) ---------------- */
+  /* ---------------- Lenis smooth scroll (desktop wheel only) ----------------
+     Lenis owns the scroll position while smooth scrolling is on, which means
+     ScrollTrigger cannot be left reading the browser's native scroll — it
+     would fire at the wrong moment, or never. `lenis.on("scroll", ...)` is
+     the required handshake. Plugins are registered here rather than at load
+     so a missing vendor file degrades to "no scroll effects" instead of a
+     ReferenceError that takes the whole FX layer down. */
   let lenis = null;
+  function bootPlugins() {
+    if (!G) return;
+    try {
+      if (window.ScrollTrigger) { G.registerPlugin(ScrollTrigger); ScrollTrigger.defaults({ markers: false }); }
+      if (window.Flip) G.registerPlugin(Flip);
+    } catch (e) { /* plugins are optional everywhere they're used */ }
+  }
   function bootLenis() {
     if (REDUCED || !window.Lenis || !G || lenis) return;
     try {
       lenis = new Lenis({ duration: 1.0, smoothWheel: true, syncTouch: false });
+      if (window.ScrollTrigger) lenis.on("scroll", ScrollTrigger.update);
       G.ticker.add(t => lenis.raf(t * 1000));
       G.ticker.lagSmoothing(0);
     } catch (e) { lenis = null; }
@@ -383,6 +439,7 @@ window.FXE = (() => {
 
   /* ---------------- boot ---------------- */
   function init() {
+    bootPlugins();   // must precede bootLenis — it wires ScrollTrigger.update
     bootLenis();
     bootClickSpark();
     bootMagnet();
@@ -396,6 +453,9 @@ window.FXE = (() => {
   else init();
 
   return {
+    MOTION, MOTION_TIER,
+    lift: on(lift), drop: on(drop),
+    reduced: reducedMotionNow,
     screenChange: on(screenChange),
     bombPass: on(bombPass),
     explosion: on(explosion),

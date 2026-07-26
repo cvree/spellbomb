@@ -115,6 +115,49 @@ async function bootShop(page, profile = makeProfile()) {
 }
 
 /* =====================================================================  */
+section("0. Motion foundations: plugins registered, Lenis wired, tokens exported");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  const motion = await page.evaluate(() => ({
+    gsap: !!window.gsap,
+    scrollTrigger: !!window.ScrollTrigger,
+    flip: !!window.Flip,
+    tokens: window.FXE && window.FXE.MOTION ? Object.keys(window.FXE.MOTION) : null
+  }));
+  ok("GSAP core is present", motion.gsap);
+  ok("ScrollTrigger is vendored and global", motion.scrollTrigger);
+  ok("Flip is vendored and global", motion.flip);
+  ok("FXE exports the shared MOTION token table", !!motion.tokens && motion.tokens.includes("panel"), JSON.stringify(motion.tokens));
+  // Design law L2 governs the FEEDBACK tier — the direct answer to a discrete
+  // input (hover/press/panel/tab). Settle-tier tokens (card arrival, elastic
+  // spring-back) are deliberately allowed past 300ms: back/elastic eases spend
+  // their tail covering almost no distance, so they read as finished well
+  // before the number says so. Each tier is still capped so neither can drift.
+  const overBudget = await page.evaluate(() => {
+    const { MOTION, MOTION_TIER } = window.FXE;
+    const CEIL = { feedback: 0.3, settle: 0.5, narrative: 0.8 };
+    return Object.entries(MOTION)
+      .filter(([k, v]) => v && typeof v === "object")
+      .filter(([k, v]) => v.d > (CEIL[MOTION_TIER[k]] ?? 0.3))
+      .map(([k, v]) => `${k}=${v.d}(${MOTION_TIER[k]})`);
+  });
+  ok("no motion token exceeds its tier's ceiling", overBudget.length === 0, overBudget.join(","));
+  ok("every token is assigned a tier", await page.evaluate(() =>
+    Object.entries(window.FXE.MOTION).filter(([k, v]) => v && typeof v === "object")
+      .every(([k]) => !!window.FXE.MOTION_TIER[k])));
+  const linear = await page.evaluate(() => Object.entries(window.FXE.MOTION)
+    .filter(([, v]) => v && typeof v === "object" && /^(none|linear)$/.test(String(v.e))).map(([k]) => k));
+  ok("no token uses a linear ease", linear.length === 0, linear.join(","));
+  // Lenis hijacks wheel events globally; a nested scroller without this
+  // attribute silently scrolls the page behind it instead of itself.
+  ok("every nested scroller opts out of Lenis",
+    await page.$$eval("#chestStage .cs-inner, #itemDetailCard, #shopTabs, .nav-items",
+      els => els.length === 4 && els.every(e => e.hasAttribute("data-lenis-prevent"))));
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("1. Shop boots, tabs render, nothing throws");
 {
   const { ctx, page } = await newPage();

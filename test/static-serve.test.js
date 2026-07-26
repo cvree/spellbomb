@@ -76,7 +76,9 @@ async function main() {
     // 2) Every asset the living background needs, plus branding/PWA/font assets
     for (const url of ["/js/fx.js", "/js/game.js", "/css/style.css",
                        "/vendor/gsap.min.js", "/vendor/lenis.min.js",
+                       "/vendor/ScrollTrigger.min.js", "/vendor/Flip.min.js",
                        "/vendor/three.min.js", "/vendor/vanta.fog.min.js",
+                       "/img/chests.svg",
                        "/manifest.json", "/css/fonts.css",
                        "/fonts/baloo2-variable-latin.woff2", "/fonts/nunito-variable-latin.woff2",
                        "/icons/icon.svg", "/icons/icon-32.png", "/icons/icon-192.png",

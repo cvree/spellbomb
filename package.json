@@ -21,6 +21,7 @@
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
+    "gsap": "^3.13.0",
     "jsdom": "^29.1.1",
     "playwright": "^1.61.1",
     "socket.io-client": "^4.8.3"

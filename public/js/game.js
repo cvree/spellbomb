@@ -2039,12 +2039,28 @@ const shopFilters={ q:"", rarity:new Set(), owned:"all", source:"all", sort:"rar
 // actually shown, from renderShop() below.
 const shopTabsScroll = initHScroll($("shopTabs"), $("shopTabsWrap"), $("shopTabsPrev"), $("shopTabsNext"));
 $("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ setShopTab(b.dataset.tab); }));
+/* Tab switching is the one render path that gets a full exit → swap → enter.
+   Every OTHER caller of renderShop (a profile update, a purchase confirmation)
+   deliberately re-renders in place: animating the grid out because someone
+   else's socket event arrived would be motion without input, which is exactly
+   what design law L1 forbids.
+
+   The active pill is morphed with Flip rather than cross-faded, so the
+   highlight travels between tabs instead of blinking out and in. */
+let shopTabSwitching=false;
 function setShopTab(tab){
-  shopTab=tab;
-  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
+  if(shopTabSwitching || tab===shopTab){ if(tab!==shopTab) shopTab=tab; else return; }
+  shopTabSwitching=true;
+  const applyActive=()=>{
+    shopTab=tab;
+    $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
+  };
   const btn=$("shopTabs").querySelector(`[data-tab="${tab}"]`);
   if(btn && btn.scrollIntoView) btn.scrollIntoView({block:"nearest",inline:"nearest"});
-  renderShop();
+  if(window.FXE) FXE.flipTabs("#shopTabs button.on", applyActive); else applyActive();
+  const swap=()=>{ renderShop(); shopTabSwitching=false; };
+  if(window.FXE && FXE.gridExit) FXE.gridExit("#shopGrid > *").then(swap);
+  else swap();
 }
 
 /* ---- economy lookups: always the server's numbers, never ours ---- */

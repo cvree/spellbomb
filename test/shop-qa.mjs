@@ -164,6 +164,42 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0d. State-driven transitions: exit -> swap -> enter, one active pill");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  // The grid must never be observed empty mid-switch: the old content animates
+  // out and the new content is swapped in only once it has gone.
+  await page.click('#shopTabs [data-tab="avatars"]');
+  let sawEmpty = false;
+  for (let i = 0; i < 14; i++) {
+    if ((await page.$$eval("#shopGrid > *", n => n.length)) === 0) { sawEmpty = true; break; }
+    await sleep(20);
+  }
+  await sleep(400);
+  ok("a tab switch never flashes an empty grid", !sawEmpty);
+  ok("the new tab's content arrived", (await page.$$eval("#shopGrid .shop-item", n => n.length)) > 0);
+  ok("exactly one tab pill is active after switching",
+    (await page.$$eval("#shopTabs button.on", n => n.length)) === 1);
+  const active = await page.$eval("#shopTabs button.on", b => b.dataset.tab);
+  ok("…and it is the tab that was clicked", active === "avatars", active);
+  // Flip leaves no orphan clones or absolutely-positioned leftovers behind
+  ok("the tab morph leaves no orphaned clones",
+    (await page.$$eval("#shopTabs button", bs =>
+      bs.filter(b => getComputedStyle(b).position === "absolute").length)) === 0);
+  // Rapid switching must settle on the last tab, not interleave renders
+  await page.click('#shopTabs [data-tab="bombs"]');
+  await page.click('#shopTabs [data-tab="frames"]');
+  await page.click('#shopTabs [data-tab="arrows"]');
+  await sleep(700);
+  ok("rapid tab mashing settles on the last tab chosen",
+    (await page.$eval("#shopTabs button.on", b => b.dataset.tab)) === "arrows");
+  ok("…with exactly one active pill still", (await page.$$eval("#shopTabs button.on", n => n.length)) === 1);
+  ok("…and a populated grid", (await page.$$eval("#shopGrid .shop-item", n => n.length)) > 0);
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
 {
   const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
@@ -178,10 +214,10 @@ section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
   ok("the grid is a real 12-column bed",
     (await page.$eval("#shopGrid", e => getComputedStyle(e).gridTemplateColumns.split(" ").length)) === 12);
   // roles must NOT leak into other tabs — they ride on shallow copies
-  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(250);
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
   ok("category tabs stay uniform — no roles leak from Featured",
     (await page.$$eval("#shopGrid .shop-item[data-feature]", n => n.length)) === 0);
-  await page.click('#shopTabs [data-tab="featured"]'); await sleep(250);
+  await page.click('#shopTabs [data-tab="featured"]'); await sleep(320);
   ok("returning to Featured still has exactly one hero (no catalog mutation)",
     (await page.$$eval('#shopGrid .shop-item[data-feature="hero"]', n => n.length)) === 1);
   // the Collection tab shares #shopGrid; its panels must stay full width
@@ -193,7 +229,7 @@ section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
   });
   ok("Collection panels still span the full grid width", collFull > 0.95, "ratio=" + collFull.toFixed(2));
   // will-change must not be parked on every card permanently (design law L4)
-  await page.click('#shopTabs [data-tab="featured"]'); await sleep(250);
+  await page.click('#shopTabs [data-tab="featured"]'); await sleep(320);
   ok("no card carries will-change while idle",
     (await page.$$eval("#shopGrid .shop-item", els =>
       els.filter(e => getComputedStyle(e).willChange !== "auto").length)) === 0);
@@ -235,7 +271,7 @@ section("0b. Dynamic delta displays: odometer digits + spend chip");
     (await page.$eval("#shopCoins .odo-sr", e => e.textContent)).includes("97,500"),
     await page.$eval("#shopCoins .odo-sr", e => e.textContent));
   // a confirmed purchase flies a spend chip from the control to the balance
-  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
   await page.click('#shopGrid [data-id="bs_bubble"] [data-buy]');
   await page.evaluate(profile => window.__mock.server("shop_result",
     { ok: true, item: { id: "bs_bubble", type: "bomb", name: "Bubble Bomb", key: "bubble" }, milestones: [], profile }),
@@ -278,13 +314,13 @@ section("1. Shop boots, tabs render, nothing throws");
   section("2. Every category tab renders without error");
   for (const tab of ["bombs", "avatars", "frames", "backgrounds", "arrows", "emotes"]) {
     await page.click(`#shopTabs [data-tab="${tab}"]`);
-    await sleep(120);
+    await sleep(320);   // tab switch is an exit -> swap -> enter sequence
     const n = await page.$$eval("#shopGrid .shop-item", x => x.length);
     ok(`${tab}: cards render`, n > 0, "count=" + n);
   }
 
   section("3. Cards state rarity + acquisition in words, not colour alone");
-  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(150);
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
   const info = await page.$$eval("#shopGrid .shop-item", cards => cards.map(c => ({
     rar: (c.querySelector(".si-rarity") || {}).textContent || "",
     src: (c.querySelector(".si-source") || {}).textContent || "",
@@ -371,7 +407,7 @@ section("1. Shop boots, tabs render, nothing throws");
   ok("sorting by price re-renders without error", prices.length > 0);
 
   section("7. Chests tab: minimal cards, honest odds/pity/guarantees in the drawer");
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(250);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const chestCards = await page.$$eval(".chest-card", n => n.map(c => c.dataset.chest));
   ok("every chest type has a card", chestCards.length === E.CHEST_IDS.length, chestCards.join(","));
   const goldenCardTxt = await page.$eval('.chest-card[data-chest="golden"]', e => e.textContent);
@@ -408,7 +444,7 @@ section("1. Shop boots, tabs render, nothing throws");
   // buying more lives in the drawer. To exercise the card's OWN buy button
   // this needs a chest the player owns zero of yet.
   await bootShop(page, makeProfile({ chests: { bronze: 0, silver: 2, golden: 4, daily: 1, ultra: 1 } }));
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   const bronze = '.chest-card[data-chest="bronze"]';
   ok("owning zero shows Buy as the primary action", await page.$eval(`${bronze} [data-buychest]`, e => !!e));
@@ -436,7 +472,7 @@ section("10. The chest-opening cinematic: canonical state machine, no skip path"
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   ok("no Skip button, Quick Open checkbox or Reveal-all bypass exist anywhere in the DOM",
     await page.evaluate(() => !document.getElementById("chestSkip") && !document.getElementById("chestQuickOpen") && !document.getElementById("chestRevealAll")));
@@ -507,7 +543,7 @@ section("15. Holding Space accelerates the SAME timeline (no separate fast path)
   // feature itself works.
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
 
   async function openAndTimeCharging({ hold }) {
     const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(hold ? 12 : 11));
@@ -541,7 +577,7 @@ section("16. Consecutive openings: the queue advances without re-rolling or losi
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const rollA = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(21));
   const rollB = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(22));
   await page.click('.chest-card[data-chest="bronze"] [data-open]');
@@ -573,7 +609,7 @@ section("17. Duplicate-event / rapid-open protection");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   // Two rapid clicks on the same chest before any server reply — the client
   // must never fire a second chest_open while one is already in flight.
@@ -651,7 +687,7 @@ section("19. Every rarity: light/particles/audio pacing all key off the real rew
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const legendaryRoll = { chestId: "ultra", gold: 4000, rewards: [{ kind: "cosmetic", id: "av_trophy", name: "Trophy", type: "avatar", rarity: "legendary", duplicate: false }], guaranteesApplied: [] };
   await page.click('.chest-card[data-chest="ultra"] [data-open]').catch(() => {});
   await page.evaluate(({ roll, profile }) => {
@@ -692,7 +728,7 @@ section("21. Collection tab");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="collection"]'); await sleep(250);
+  await page.click('#shopTabs [data-tab="collection"]'); await sleep(320);
   const txt = await page.textContent("#shopGrid");
   ok("shows overall completion", /cosmetics collected/i.test(txt));
   ok("breaks down by category", /Avatars/.test(txt) && /Bombs/.test(txt));
@@ -709,7 +745,7 @@ section("22. Keyboard navigation & focus");
 {
   const { ctx, page } = await newPage();
   await bootShop(page);
-  await page.click('#shopTabs [data-tab="avatars"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="avatars"]'); await sleep(320);
   await page.focus("#shopGrid .shop-item");
   await page.keyboard.press("Enter");
   await sleep(300);
@@ -730,7 +766,7 @@ section("23. Mobile layout: no horizontal page scroll, no native scrollbars");
   const { ctx, page } = await newPage({ device: devices["iPhone 13"] });
   await bootShop(page);
   for (const tab of ["featured", "chests", "collection", "bombs"]) {
-    await page.click(`#shopTabs [data-tab="${tab}"]`); await sleep(200);
+    await page.click(`#shopTabs [data-tab="${tab}"]`); await sleep(320);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     ok(`${tab}: the page never scrolls sideways`, overflow <= 1, "overflow=" + overflow);
   }
@@ -747,11 +783,11 @@ section("24. Tablet layout: chest cards reflow without overflow or clipping");
   const { ctx, page } = await newPage({ viewport: { width: 834, height: 1112 } });
   await bootShop(page);
   for (const tab of ["featured", "chests", "collection"]) {
-    await page.click(`#shopTabs [data-tab="${tab}"]`); await sleep(200);
+    await page.click(`#shopTabs [data-tab="${tab}"]`); await sleep(320);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     ok(`${tab}: no horizontal overflow at tablet width`, overflow <= 1, "overflow=" + overflow);
   }
-  await page.click('#shopTabs [data-tab="chests"]'); await sleep(200);
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const cols = await page.$$eval(".chest-card", cards => new Set(cards.map(c => c.getBoundingClientRect().left)).size);
   ok("chest cards actually reflow into a multi-column grid at tablet width", cols > 1, "distinct-lefts=" + cols);
   await ctx.close();

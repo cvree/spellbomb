@@ -508,12 +508,52 @@ window.FXE = (() => {
     if (rows.length) G.fromTo(rows, { opacity: 0, x: -26 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out", stagger: 0.09, clearProps: "opacity,transform" });
   }
 
-  /* stagger-pop for freshly rendered grids (shop cards, lobby list, leaderboard) */
+  /* stagger-pop for freshly rendered grids (shop cards, lobby list, leaderboard)
+     The clip-path wipe rides along with the y/scale so cards resolve rather
+     than simply appearing; clip-path composites, so this stays within L4. */
   function gridReveal(sel, y = 12) {
     if (!G || REDUCED) return;
     const els = document.querySelectorAll(sel);
     if (!els.length) return;
-    G.fromTo(els, { opacity: 0, y, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: "back.out(1.4)", stagger: { each: 0.035, from: "start" }, clearProps: "opacity,transform" });
+    G.fromTo(els,
+      { opacity: 0, y, scale: 0.97, clipPath: "inset(0 0 12% 0 round 16px)" },
+      { opacity: 1, y: 0, scale: 1, clipPath: "inset(0 0 0% 0 round 16px)",
+        duration: MOTION.arrive.d, ease: MOTION.arrive.e,
+        stagger: { each: MOTION.stagger, from: "start" },
+        clearProps: "opacity,transform,clipPath" });
+  }
+
+  /* The missing half of gridReveal: content used to be replaced by a hard
+     innerHTML cut and then animated IN, so a tab switch flashed an empty grid.
+     Exits are deliberately faster than entrances — a slow exit reads as the UI
+     hesitating. Returns a promise so the caller can swap at the right moment;
+     resolves immediately when there is nothing to animate. */
+  function gridExit(sel) {
+    return new Promise(resolve => {
+      if (!G || REDUCED) return resolve();
+      const els = document.querySelectorAll(sel);
+      if (!els.length) return resolve();
+      G.killTweensOf(els);
+      G.to(els, {
+        opacity: 0, y: -10, scale: 0.985,
+        duration: 0.14, ease: "power2.in",
+        stagger: { each: 0.018, from: "end" },
+        onComplete: resolve
+      });
+      // never let a dropped frame strand the grid mid-exit
+      setTimeout(resolve, 320);
+    });
+  }
+
+  /* Flip the active-tab pill so it MORPHS between tabs instead of two
+     unrelated fades. Caller mutates the DOM inside `mutate`. */
+  function flipTabs(sel, mutate) {
+    if (!G || REDUCED || !window.Flip) { mutate(); return; }
+    try {
+      const state = Flip.getState(sel);
+      mutate();
+      Flip.from(state, { duration: MOTION.panel.d, ease: MOTION.panel.e, absolute: true });
+    } catch (e) { mutate(); }
   }
 
   /* correct-word celebration: sparks off the bomb, sized by streak */
@@ -555,6 +595,8 @@ window.FXE = (() => {
     pulse: on(pulse),
     confetti: on(confetti),
     gridReveal: on(gridReveal),
+    gridExit: (sel) => { try { return gridExit(sel); } catch (e) { return Promise.resolve(); } },
+    flipTabs: on(flipTabs),
     sparkBurst: on(sparkBurst),
     setBackdrop: on(setBackdrop),
     backdropOn: () => bgWanted,

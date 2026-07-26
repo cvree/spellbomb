@@ -889,9 +889,14 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
   .shop-grid > .shop-item,
   .shop-grid > .shop-item[data-feature]{grid-column:span 6}
 }
+/* Phones keep TWO columns: the old auto-fill grid fitted two cards at 390px
+   and dropping to one halves how much of the catalog is visible per screen,
+   which is a real browsing regression dressed up as "responsive". Only the
+   hero card goes full width. */
 @media(max-width:430px){
   .shop-grid > .shop-item,
-  .shop-grid > .shop-item[data-feature]{grid-column:span 12}
+  .shop-grid > .shop-item[data-feature="wide"]{grid-column:span 6}
+  .shop-grid > .shop-item[data-feature="hero"]{grid-column:span 12}
 }
 /* The hero card earns its extra room: bigger preview, room to breathe. */
 .shop-item[data-feature="hero"] .si-preview{height:112px;font-size:3.4rem}
@@ -1062,7 +1067,10 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
   .currency-pill{padding:5px 8px;font-size:.72rem}
   .screen{padding-top:62px}
   .audio-control{top:58px}
-  .shop-grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+  /* Keep the 12-column bed on phones — overriding it with auto-fill here
+     produced a 6-track grid that the span-6 cards then overflowed (394px
+     cards inside a 370px grid). Only the gutter tightens. */
+  .shop-grid{gap:8px}
   .shop-item .si-preview{height:48px;font-size:1.7rem}
   .page-head h1{font-size:1.25rem}
 }
@@ -1726,7 +1734,7 @@ body.kb-open .turn-zone{padding:9px}
 .shop-item .si-info:hover{background:var(--cool);border-color:transparent}
 
 /* live previews */
-.si-preview .live-bomb{position:relative;display:inline-block}
+.si-preview .live-bomb,.sr-stage .live-bomb{position:relative;display:inline-block}
 .si-preview .live-fuse{position:absolute;top:-9px;left:50%;width:2px;height:10px;background:#c9b28a;transform:translateX(-50%)}
 .si-preview .live-fuse::after{content:"🔥";position:absolute;top:-11px;left:50%;transform:translateX(-50%);font-size:.6rem;
   animation:fuseFlick .7s steps(2) infinite}
@@ -1851,9 +1859,14 @@ body.kb-open .turn-zone{padding:9px}
 .odo-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 .odo-wheels{display:inline-flex;align-items:flex-end}
+/* .odo-d is the WINDOW (clips to one digit); .odo-strip is what moves. They
+   must stay separate elements — translating the clipping box moves the window
+   and its contents together and no digit is ever selected. */
 .odo-d{display:inline-block;height:1em;line-height:1;overflow:hidden;vertical-align:bottom;
   font-variant-numeric:tabular-nums}
-.odo-d i{display:block;height:1em;line-height:1;font-style:normal;font-variant-numeric:tabular-nums}
+.odo-strip{display:block}
+.odo-d i{display:block;height:1em;line-height:1;font-style:normal;font-variant-numeric:tabular-nums;
+  text-align:center}
 .odo-s{display:inline-block;vertical-align:bottom;line-height:1}
 
 /* ---- delta chip (see fx.js:deltaChip) ---- */
@@ -2177,7 +2190,7 @@ body.kb-open .turn-zone{padding:9px}
 
 /* The bomb preview wraps its swatch in a positioned .live-bomb, which makes the
    swatch an inline child (width/height ignored) instead of a flex item. */
-.si-preview .live-bomb .mini-bomb,.id-hero .live-bomb .mini-bomb{display:block}
+.si-preview .live-bomb .mini-bomb,.id-hero .live-bomb .mini-bomb,.sr-stage .live-bomb .mini-bomb{display:block}
 
 /* The shop's "how you earn gold" line is a full-width explainer, not the small
    right-aligned aside .shop-note was written for. */

@@ -424,6 +424,30 @@ section("0b. Dynamic delta displays: odometer digits + spend chip");
   ok("the gold balance renders as rolling digit wheels", odo.wheels === 6, "wheels=" + odo.wheels);
   ok("each wheel is a full 0-9 strip", odo.strip === 10, "strip=" + odo.strip);
   ok("each wheel clips to one digit", odo.clipped === "hidden", odo.clipped);
+  // The window and the moving strip MUST be separate elements: translating the
+  // element that owns overflow:hidden moves the window with its contents and
+  // selects no digit at all (this shipped broken once — the balance rendered
+  // as "0â°,000" because every wheel sat offset showing a stray zero).
+  await sleep(900);
+  const geometry = await page.evaluate(() => {
+    const w = document.querySelector("#shopCoins .odo-d");
+    const strip = w && w.querySelector(".odo-strip");
+    if (!w || !strip) return null;
+    const wr = w.getBoundingClientRect(), sr = strip.getBoundingClientRect();
+    return { winH: Math.round(wr.height), stripH: Math.round(sr.height),
+             winTop: Math.round(wr.top), stripTop: Math.round(sr.top),
+             transformed: getComputedStyle(w).transform };
+  });
+  ok("the moving strip is a separate element inside the clipping window", !!geometry);
+  ok("the strip is ten digits tall inside a one-digit window",
+    geometry && geometry.stripH > geometry.winH * 8, JSON.stringify(geometry));
+  ok("the clipping window itself is never transformed",
+    geometry && (geometry.transformed === "none" || geometry.transformed === ""), geometry && geometry.transformed);
+  // With value 120,000 the leading wheel shows "1": the strip must be pulled
+  // up by exactly one digit height relative to its window.
+  ok("the strip is offset to select the correct digit",
+    geometry && Math.abs((geometry.winTop - geometry.stripTop) - geometry.winH) <= 2,
+    JSON.stringify(geometry));
   ok("the decorative wheels are hidden from assistive tech", odo.wheelsHidden);
   ok("the real value is exposed to screen readers", odo.srText.includes("120,000"), odo.srText);
   // the value must remain correct after a change, not just on first paint
@@ -549,7 +573,11 @@ section("1. Shop boots, tabs render, nothing throws");
 
   section("6. Search, filters and sort");
   await page.fill("#shopSearch", "melon");
-  await sleep(250);
+  // wait for the debounced re-render rather than guessing at a sleep — 250ms
+  // against a 120ms debounce is thin margin on a loaded CI box, and it flaked
+  await page.waitForFunction(
+    () => document.querySelectorAll("#shopGrid .shop-item").length === 1,
+    null, { timeout: 5000 }).catch(() => {});
   const found = await page.$$eval("#shopGrid .shop-item .si-name", n => n.map(x => x.textContent));
   ok("search narrows to matching names", found.length === 1 && /Melon/i.test(found[0]), found.join(","));
   await page.click("#shopSearchClear"); await sleep(200);
@@ -918,7 +946,9 @@ section("22. Keyboard navigation & focus");
   await page.click("#shopRailClose"); await sleep(150);
   await page.focus("#shopSearch");
   await page.keyboard.type("owl");
-  await sleep(280);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#shopGrid .shop-item").length === 1,
+    null, { timeout: 5000 }).catch(() => {});
   ok("typing in search filters live", (await page.$$eval("#shopGrid .shop-item", n => n.length)) === 1);
   await ctx.close();
 }
@@ -937,6 +967,14 @@ section("23. Mobile layout: no horizontal page scroll, no native scrollbars");
   ok("the category rail hides its native scrollbar", hidden === "none", hidden);
   const tap = await page.$eval("#shopGrid .shop-item", el => el.getBoundingClientRect().height);
   ok("cards are comfortably tappable", tap >= 44, "h=" + tap);
+  // Density: a phone should still show two cards per row. Dropping to one is a
+  // browsing regression dressed up as responsiveness.
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
+  const perRow = await page.$$eval("#shopGrid .shop-item", els => {
+    const tops = els.map(e => Math.round(e.getBoundingClientRect().top));
+    return tops.filter(t => t === tops[0]).length;
+  });
+  ok("phones still fit two cards per row", perRow === 2, "perRow=" + perRow);
   await ctx.close();
 }
 

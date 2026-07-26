@@ -451,8 +451,13 @@ window.FXE = (() => {
      ("0123456789012..."), which is exactly what a screen reader would read
      out. So the visible wheels are aria-hidden and the real, formatted value
      is carried alongside them in a visually-hidden span. Never remove that
-     span to "simplify" the markup — it is the only thing assistive tech sees. */
-  const ODO_DIGITS = "<i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i>";
+     span to "simplify" the markup — it is the only thing assistive tech sees.
+
+     STRUCTURE MATTERS: the translated element must be an INNER strip, not the
+     .odo-d window itself. Translating the element that owns `overflow:hidden`
+     moves the window and its contents together, so no digit is ever selected —
+     every wheel just sits offset showing a stray "0". */
+  const ODO_DIGITS = '<span class="odo-strip"><i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i></span>';
   function odometer(el, from, to, { ms = 650, prefix = "" } = {}) {
     if (!el) return;
     const target = Math.round(Number(to) || 0);
@@ -473,12 +478,13 @@ window.FXE = (() => {
     const sr = el.querySelector(".odo-sr");
     if (sr) sr.textContent = prefix + s;
     const digits = [...s].filter(c => /\d/.test(c));
-    const wheels = el.querySelectorAll(".odo-d");
-    wheels.forEach((d, i) => {
+    const strips = el.querySelectorAll(".odo-d > .odo-strip");
+    strips.forEach((strip, i) => {
       const v = Number(digits[i]);
       if (Number.isNaN(v)) return;
-      G.to(d, { yPercent: -10 * v, duration: ms / 1000, ease: "power4.out",
-                delay: Math.min(0.12, i * 0.025), overwrite: "auto" });
+      // the strip is 10 digits tall, so -10% per digit lands exactly one digit
+      G.to(strip, { yPercent: -10 * v, duration: ms / 1000, ease: "power4.out",
+                    delay: Math.min(0.12, i * 0.025), overwrite: "auto" });
     });
   }
 

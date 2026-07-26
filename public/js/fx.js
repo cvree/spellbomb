@@ -139,8 +139,15 @@ window.FXE = (() => {
   let moodNow = "home";
   function setMood(name) {
     pendingMood = name;
-    if (!vanta || name === moodNow) return;
+    if (name === moodNow) return;
+    dropRarityHold();          // a held rarity atmosphere belongs to the shop only
+    // moodNow is updated whether or not the fog is running. It used to be set
+    // only inside the vanta branch, which meant that on any machine without
+    // WebGL the mood was permanently stuck at "home" — and everything gated on
+    // "are we on the shop screen" (the rarity atmospheres) silently never fired
+    // for exactly the players who most needed the non-WebGL fallback.
     moodNow = name;
+    if (!vanta) return;
     try { vanta.setOptions(moodFor(name)); } catch (e) {}
   }
   /* fuse heat: as the bomb gets angrier the fog reddens & churns. Throttled hard. */
@@ -162,48 +169,112 @@ window.FXE = (() => {
       });
     } catch (e) {}
   }
-  /* One warm pulse through the fog when a legendary is selected into the
-     preview rail, then back to the shop mood. Throttled exactly like danger()
-     — setOptions rebuilds uniforms, so this runs at a capped ~30fps rather
-     than every rAF tick, and rapid re-selection is ignored for 1200ms.
-     The colours themselves are tweened (ease in, hold, ease out) instead of
-     being set once and snapped back — a straight cut read as a glitch, not
-     an effect. */
-  let lastFlashAt = 0, flashRAF = 0;
+  /* ---------------- rarity atmospheres ----------------
+     Picking a legendary out of the grid used to fire one warm pulse that
+     immediately drained back to the shop mood — the payoff was over before
+     you had finished looking at the thing you selected. Now the backdrop
+     TAKES ON the item's atmosphere and stays there for as long as it is
+     selected, and drains only when you let it go.
+
+     Three of them, and the top one is deliberately unlike anything else in
+     the game: `ultra` is the ultra-exclusive signature — an iridescent
+     violet/magenta bloom lit from inside with cyan, churning at nearly
+     triple the shop's resting speed. Nothing else on any screen looks or
+     moves like it, which is the entire point of a chest that drops one item
+     in a hundred.
+
+     Transitions are tweened at a ~30fps cap rather than every rAF tick:
+     setOptions rebuilds shader uniforms, so a 60fps colour ramp costs far
+     more than it looks. */
+  const RARITY_MOODS = {
+    legendary: { highlightColor: 0xffd166, midtoneColor: 0xffb703, lowlightColor: 0x3a2405, speed: 1.5, zoom: 0.95, veil: "legendary" },
+    prestige:  { highlightColor: 0xff5db1, midtoneColor: 0x7c5cff, lowlightColor: 0x25073f, speed: 1.8, zoom: 0.9,  veil: "prestige" },
+    ultra:     { highlightColor: 0xff2e88, midtoneColor: 0x00e5ff, lowlightColor: 0x1a0033, speed: 2.6, zoom: 0.72, veil: "ultra" }
+  };
   const easeInOutQuad = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
   const mixColor = (a, b, k) => {
     const A = [(a >> 16) & 255, (a >> 8) & 255, a & 255], B = [(b >> 16) & 255, (b >> 8) & 255, b & 255];
     return (Math.round(A[0] + (B[0] - A[0]) * k) << 16) | (Math.round(A[1] + (B[1] - A[1]) * k) << 8) | Math.round(A[2] + (B[2] - A[2]) * k);
   };
-  function rarityFlash(rarity) {
-    if (!vanta || moodNow !== "shop" || rarity !== "legendary") return;
+  let holdKind = null, holdK = 0, holdTarget = 0, holdRAF = 0, holdLastAt = 0;
+  /* The veil is the half of the effect that does NOT need WebGL: a fixed
+     colour wash over the page, driven by a data attribute. Without it, a
+     player on a machine that can't run the fog gets no response at all from
+     selecting the rarest item in the game. */
+  function setVeil(kind) {
+    const b = document.body;
+    if (!b) return;
+    if (kind) b.dataset.rarityVeil = kind; else delete b.dataset.rarityVeil;
+  }
+  function holdStep() {
+    holdRAF = 0;
     const now = performance.now();
-    if (now - lastFlashAt < 1200) return;
-    lastFlashAt = now;
-    if (flashRAF) cancelAnimationFrame(flashRAF);
+    const dt = holdLastAt ? Math.min(64, now - holdLastAt) : 16;
+    holdLastAt = now;
+    // in fast (260ms), out slower (520ms) — arrivals should feel eager, exits calm
+    const rate = dt / (holdTarget > holdK ? 260 : 520);
+    holdK = holdTarget > holdK ? Math.min(holdTarget, holdK + rate) : Math.max(holdTarget, holdK - rate);
     const base = moodFor("shop");
-    const peak = { highlightColor: 0xffd166, midtoneColor: 0xffb703, speed: 1.4 };
-    const IN = 260, HOLD = 260, OUT = 420, total = IN + HOLD + OUT;
-    const start = performance.now();
-    let lastStepAt = 0;
-    const step = now2 => {
-      const t = now2 - start, done = t >= total;
-      if (done || now2 - lastStepAt >= 32) {          // ~30fps cap, not 60
-        lastStepAt = now2;
-        const k = t < IN ? easeInOutQuad(t / IN)
-          : t < IN + HOLD ? 1
-          : easeInOutQuad(Math.max(0, 1 - (t - IN - HOLD) / OUT));
-        try {
-          vanta.setOptions({
-            highlightColor: mixColor(base.highlightColor, peak.highlightColor, k),
-            midtoneColor: mixColor(base.midtoneColor, peak.midtoneColor, k),
-            speed: base.speed + (peak.speed - base.speed) * k
-          });
-        } catch (e) {}
-      }
-      flashRAF = done ? 0 : requestAnimationFrame(step);
-    };
-    flashRAF = requestAnimationFrame(step);
+    const peak = RARITY_MOODS[holdKind] || RARITY_MOODS.legendary;
+    const k = easeInOutQuad(holdK);
+    if (vanta) {
+      try {
+        vanta.setOptions({
+          highlightColor: mixColor(base.highlightColor, peak.highlightColor, k),
+          midtoneColor: mixColor(base.midtoneColor, peak.midtoneColor, k),
+          lowlightColor: mixColor(base.lowlightColor, peak.lowlightColor, k),
+          speed: base.speed + (peak.speed - base.speed) * k,
+          zoom: base.zoom + (peak.zoom - base.zoom) * k
+        });
+      } catch (e) {}
+    }
+    if (holdK !== holdTarget) setTimeout(() => { holdRAF = requestAnimationFrame(holdStep); }, 32);
+    else { holdLastAt = 0; if (holdTarget === 0) holdKind = null; }
+  }
+  function pumpHold() {
+    if (holdRAF) return;
+    holdLastAt = 0;
+    holdRAF = requestAnimationFrame(holdStep);
+  }
+  /* Hold the atmosphere until released. `kind` is one of RARITY_MOODS; any
+     other value releases, so callers can pass a plain rarity through without
+     branching. Safe with no WebGL — the veil still runs. */
+  function rarityHold(kind) {
+    if (moodNow !== "shop") return;
+    if (!RARITY_MOODS[kind]) { rarityRelease(); return; }
+    if (holdKind === kind && holdTarget === 1) return;
+    holdKind = kind; holdTarget = 1;
+    setVeil(RARITY_MOODS[kind].veil);
+    if (reducedMotionNow()) { holdK = 1; if (vanta) holdStep(); return; }
+    pumpHold();
+  }
+  function rarityRelease() {
+    // The veil drops on the spot and lets its own CSS transition carry the
+    // fade. Waiting for the colour tween below to finish tied a purely visual
+    // fade-out to a JS loop that a slow machine can stretch well past it.
+    setVeil(null);
+    if (holdTarget === 0 && holdK === 0) return;
+    holdTarget = 0;
+    if (reducedMotionNow()) { holdK = 0; holdKind = null; setVeil(null); if (vanta) { try { vanta.setOptions(moodFor("shop")); } catch (e) {} } return; }
+    pumpHold();
+  }
+  /* Back-compat one-shot: hold, then let go on its own. Nothing in the shop
+     calls this any more (selection holds, deselection releases), but a flash
+     is still the right shape for a momentary event like a purchase landing. */
+  let flashTimer = 0;
+  function rarityFlash(rarity, ms = 900) {
+    if (!RARITY_MOODS[rarity]) return;
+    rarityHold(rarity);
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(rarityRelease, ms);
+  }
+  /* Hard reset, used when the screen changes out from under a hold: no tween,
+     no veil, nothing left running behind a screen that no longer exists. */
+  function dropRarityHold() {
+    clearTimeout(flashTimer);
+    if (holdRAF) { cancelAnimationFrame(holdRAF); holdRAF = 0; }
+    holdK = 0; holdTarget = 0; holdKind = null; holdLastAt = 0;
+    setVeil(null);
   }
 
   function setBackdrop(onOff) {
@@ -723,6 +794,8 @@ window.FXE = (() => {
     correct: on(correct),
     danger: on(danger),
     rarityFlash: on(rarityFlash),
+    rarityHold: on(rarityHold),
+    rarityRelease: on(rarityRelease),
     countTo: on(countTo),
     odometer: on(odometer),
     deltaChip: on(deltaChip),

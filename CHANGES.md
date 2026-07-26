@@ -1,3 +1,88 @@
+# SpellBomb V8.1 — the reward layer
+
+Everything the shop does when it hands you something now has weight behind it:
+the chest opens like a chest, the rarest items change the room around them, and
+the categories stop moving out from under your finger.
+
+Verified with `npm test` (271 assertions), `npm run test:shop` (203 browser
+assertions against the real UI) and `npm run test:mobile` (95). No gameplay,
+scoring, timing, odds or difficulty behavior changed.
+
+## Category tabs stay put
+Picking a category used to morph the active pill with GSAP Flip, which works by
+absolutely positioning the element it morphs. For the length of every tween the
+active tab left the flex row, its neighbours slid over to close the gap, and the
+pill visibly passed *behind* the tab next to it before landing. The highlight is
+now its own element sliding underneath a row of buttons that never move — and
+each category plays a two-note flick that steps up the row, so moving right
+walks up a scale and moving left walks back down.
+
+## One lid
+The chest rig overlaid a rotatable lid cap on the *full* chest artwork, so the
+body kept its own painted-on lid: the cap swung open and an identical second lid
+stayed behind. `chests.svg` now ships three symbols per tier — the full closed
+chest, a **lidless base** with the cavity that the lid was hiding, and the one
+real, fully decorated lid with its latch. The lock is split at the seam: the
+plate belongs to the body, the hasp swings away with the lid.
+
+## Good loot flies out
+Rare-or-better keeps the opened chest on stage with light pouring out of the
+cavity, throws the actual reward icons up out of the mouth, and flies every
+reward card out of the chest into its place. Epic and above blow the lid clean
+off — it tumbles away and does not come back. Quiet rolls keep the short version;
+if every open is a spectacle, none of them are.
+
+## The chest sounds like a chest
+Five scored moments — riser, seal, lid, reveal, payoff — all built from the
+tier's own root note, so a Bronze open and an Ultra open are recognisably the
+same ceremony at different stakes. Rarity picks the chord voicing, gold pours
+out as a cascade rather than one flat blip, and the sample pack now layers
+*under* the synth instead of carrying a twelve-second cinematic by itself.
+
+## Rarity atmospheres that hold
+Selecting a legendary used to fire one warm pulse through the fog that drained
+before you had finished looking at it. The backdrop now takes on the item's
+atmosphere and **stays there** until you deselect. Ultra-exclusive items get
+their own signature — an iridescent violet/magenta bloom lit from inside with
+cyan, churning at nearly triple the shop's resting speed, unlike anything else
+in the game. A colour wash carries the same effect on machines without WebGL,
+which also fixed a real bug: the fog mood was only ever updated inside the vanta
+branch, so on any machine without WebGL it was stuck at "home" forever.
+
+## The vault
+"12 chests waiting" used to jump to the store shelf, where the chests you
+already own were scattered across the ones you don't. It now opens a viewer of
+exactly what you're holding, openable on the spot, with "Open everything"
+chaining richest tier first through the cinematic's own completion hook.
+
+## More shine on epic
+Epic carried one hover sweep and otherwise read as a card. It now has a live
+aura and a slow travelling sheen; legendary has a brighter one plus a rotating
+conic rim on the preview rail; a legendary purchase flashes its atmosphere and
+the prestige anchors take confetti.
+
+## Twelve new backgrounds
+Backgrounds are the one cosmetic slot with room to say something about the
+person wearing it, so these are drawn from real interests rather than five more
+gradients: Vitals, Ribeye, Game Jam, Neural Net, Overtime, Contour, XP Bar, Lap
+Lane, Trailhead, Talavera, Wireframe and Swatches. Roughly half animate, weighted
+toward the rarer tiers, and every one of them stops under reduced motion.
+
+## Copy
+"Earned, not sold" and friends are gone — locked items say what they are, an
+unlock. The shop subtitle, the chest blurbs, the source labels and the item
+flavor lines were rewritten to stop sounding written by a machine.
+
+## One economy fix
+A chest slot with a published rarity floor (Ultra's first slot, and any
+guaranteed-minimum re-roll) cannot reach beneath it, so it can be forced into a
+duplicate while unowned Commons remain. That was always true and indistinguishable
+from ordinary bad luck; the reward now records the floor that caused it, and the
+duplicate-protection test asserts against the *reachable* band rather than the
+whole pool.
+
+---
+
 # SpellBomb V8.0 — chest economy, reward overhaul, shop & collection redesign
 
 Cosmetic progression is now driven by **chests you earn by playing**, not by

@@ -111,7 +111,7 @@ console.log("\n— simplified copy —");
 t("new subtitles are exactly the four requested", () => {
   assert.ok(html.includes("Spell the word. Pass the bomb.</p>"), "home tagline trimmed");
   assert.ok(html.includes("Sound and comfort.</p>"), "settings subtitle");
-  assert.ok(html.includes("Win chests. Open them. Wear the loot.</p>"), "shop subtitle");
+  assert.ok(html.includes("Everything in here is unlocked by playing.</p>"), "shop subtitle");
   assert.ok(html.includes("See who's on top.</p>"), "leaderboard subtitle");
 });
 

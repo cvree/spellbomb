@@ -74,7 +74,8 @@ let ECONOMY=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
 const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core"];
 const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
-const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad"];
+const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad",
+  "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch"];
 const RARITY_ORDER=["common","uncommon","rare","epic","legendary"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 /* Shared cosmetic-background helper: paints an equipped card background (a
@@ -179,15 +180,52 @@ const AudioFX = (() => {
     g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
     o.connect(g); g.connect(bus==="tick"?tickBus:master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
   }
-  function noise(dur,{vol=.5,when=0,lp=null}={}){
+  function noise(dur,{vol=.5,when=0,lp=null,hp=null,rise=false}={}){
     if(muted) return; ensure();
     const t=ctx.currentTime+when, len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
-    const d=buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*(1-i/len);
+    const d=buf.getChannelData(0);
+    // `rise` inverts the envelope: a swell into the hit instead of a decay away
+    // from it — the difference between a riser and a crash.
+    for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*(rise? i/len : 1-i/len);
     const src=ctx.createBufferSource(); src.buffer=buf;
-    const g=ctx.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
-    let node=src; if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); node=f; }
+    const g=ctx.createGain();
+    if(rise){ g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+dur); }
+    else { g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
+    let node=src;
+    if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; node.connect(f); node=f; }
+    if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=hp; node.connect(f); node=f; }
     node.connect(g).connect(master); src.start(t);
   }
+  /* A chord, struck or rolled. `spread` is the per-note delay, so the same
+     call covers a stab (0) and an arpeggio (0.06) without a second helper. */
+  function chord(freqs,{type="triangle",vol=.1,dur=.5,spread=0,when=0,wet=false,detune=1}={}){
+    freqs.forEach((f,i)=>tone(f*detune,dur,{type,vol,when:when+i*spread,wet}));
+  }
+  /* A filtered sweep — the "whoomph" under a lid flying open. Separate from
+     noise() because it is pitched: an oscillator swept through a moving
+     lowpass reads as air moving, white noise alone reads as static. */
+  function sweep(from,to,dur,{vol=.16,type="sawtooth",when=0,lp=2600}={}){
+    if(muted) return; ensure();
+    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain(), f=ctx.createBiquadFilter();
+    o.type=type; o.frequency.setValueAtTime(from,t); o.frequency.exponentialRampToValueAtTime(Math.max(30,to),t+dur);
+    f.type="lowpass"; f.frequency.setValueAtTime(Math.min(lp,from*4),t); f.frequency.exponentialRampToValueAtTime(lp,t+dur);
+    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+dur*.28); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(f); f.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.05);
+  }
+  /* ---- chest scoring ----
+     One place decides what a chest SOUNDS like at each beat, so the cinematic
+     never has to hand-pick frequencies inline. Every tier and rarity is the
+     same five moments — riser, seal, lid, reveal, payoff — transposed and
+     re-voiced rather than reinvented, which is what makes a Bronze open and
+     an Ultra open feel like the same ceremony at different stakes. */
+  const CHEST_ROOT={bronze:196,silver:220,daily:233.08,golden:261.63,ultra:174.61}; // G3 A3 A#3 C4 F3
+  const RARITY_CHORD={
+    common:    [1, 1.5, 2],                 // root–fifth–octave: plain, resolved
+    uncommon:  [1, 1.25, 1.5, 2],           // major triad
+    rare:      [1, 1.25, 1.5, 2, 2.5],      // add the ninth up top
+    epic:      [1, 1.2, 1.5, 1.8, 2, 2.4],  // minor-ish stack, wider and richer
+    legendary: [1, 1.25, 1.5, 2, 2.5, 3, 4] // full overtone tower
+  };
   return {
     ensure, play, playV,
     /* one bomb tick, routed to the duckable tick bus; TickEngine owns the cadence */
@@ -209,6 +247,78 @@ const AudioFX = (() => {
       tone(220,.3,{type:"sawtooth",vol:.16,slide:95}); tone(160,.45,{type:"square",vol:.1,slide:60,when:.08}); },
     deny(){ if(play("ui_error",{vol:.38})) return; tone(220,.25,{type:"square",vol:.12,slide:120}); },
     crack(){ noise(.12,{vol:.35,lp:1800}); tone(180,.15,{type:"square",vol:.2,slide:80}); },
+
+    /* ---- chest ceremony ----
+       Five scored moments, all built from the tier's root note so a Bronze
+       open and an Ultra open are recognisably the same ritual at different
+       stakes. Samples are layered UNDER the synth (never instead of it) —
+       the wav pack has one chest_open hit, and one hit cannot carry a
+       twelve-second cinematic on its own. */
+    chestCharge(tier,heat){                       // per-tap/tick blip, climbing with the charge
+      const root=CHEST_ROOT[tier]||220;
+      const step=Math.floor(heat*7);              // walks a pentatonic ladder as it heats
+      const ladder=[1,1.125,1.25,1.5,1.6875,2,2.25,2.5];
+      tone(root*ladder[Math.min(step,ladder.length-1)]*2,.09,{type:"triangle",vol:.05+heat*.05,wet:true});
+      if(heat>.55) tone(root*4,.05,{type:"sine",vol:.02+heat*.03,when:.02});
+    },
+    chestRiser(tier,ms){                          // the bed under CHARGING: air pulling inward
+      const root=CHEST_ROOT[tier]||220, s=Math.max(.4,ms/1000);
+      noise(s,{vol:.055,lp:1200,hp:200,rise:true});
+      sweep(root*.5,root*3,s,{vol:.05,type:"sawtooth",lp:1800});
+    },
+    chestSeal(tier){                              // the seal giving way — wood/metal, not a click
+      const root=CHEST_ROOT[tier]||220;
+      noise(.16,{vol:.34,lp:2200,hp:120});
+      tone(root*.5,.22,{type:"square",vol:.16,slide:root*.34});
+      tone(root*1.5,.1,{type:"triangle",vol:.09,when:.04});
+      noise(.09,{vol:.14,lp:5200,when:.07});
+    },
+    chestLid(tier,rar){                           // the lid leaves the chest
+      const root=CHEST_ROOT[tier]||220, big=rar==="epic"||rar==="legendary";
+      if(!play("chest_open",{vol:big?.5:.4})) noise(.3,{vol:.3,lp:3000});
+      sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"sawtooth",lp:3200});   // the whoomph of it swinging
+      tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});                  // body thump
+      if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,spread:.03,wet:true});
+    },
+    chestReveal(rar,i=0){                         // one card landing
+      const root=440, m=RARITY_CHORD[rar]||RARITY_CHORD.common;
+      const lift=Math.pow(1.06,Math.min(i,6));    // each card in a run lands a touch higher
+      tone(root*m[Math.min(i,m.length-1)]*lift,.18,{type:"triangle",vol:.09,wet:true});
+      if(rar==="epic"||rar==="legendary"){
+        chord(m.map(x=>root*x*lift),{type:"sine",vol:.045,dur:.6,spread:.035,wet:true});
+        noise(.12,{vol:.06,hp:4000,when:.02});
+      }
+    },
+    chestPayoff(rar,tier){                        // the summary sting once everything has landed
+      const root=CHEST_ROOT[tier]||220, m=RARITY_CHORD[rar]||RARITY_CHORD.common;
+      if(rar==="legendary"){
+        chord(m.map(x=>root*x*2),{type:"triangle",vol:.075,dur:1.5,spread:.055,wet:true});
+        chord([root*2,root*3,root*4],{type:"sine",vol:.05,dur:1.8,spread:.09,when:.3,wet:true});
+        tone(root*.5,1.4,{type:"sine",vol:.14});
+      } else if(rar==="epic"){
+        chord(m.map(x=>root*x*2),{type:"triangle",vol:.065,dur:1.1,spread:.045,wet:true});
+        tone(root*.5,.9,{type:"sine",vol:.1});
+      } else {
+        chord([root*2,root*2.5,root*3],{type:"triangle",vol:.05,dur:.7,spread:.05,wet:true});
+      }
+    },
+    coinCascade(n=6){                             // gold pouring out, not one flat coin blip
+      for(let i=0;i<n;i++){
+        const when=i*.055+Math.random()*.02;
+        if(!play("coin"+(i%3===1?"_hi":i%3===2?"_lo":""),{vol:.13,when,rate:.94+Math.random()*.2}))
+          tone(880+Math.random()*500,.08,{type:"triangle",vol:.05,when,wet:true});
+      }
+    },
+    /* Category tabs: a two-note flick that steps up the row, so moving right
+       along the tabs walks up a scale and moving left walks back down. Cheap,
+       playful, and impossible to confuse with the generic UI click. */
+    tabSwitch(i=0){
+      const scale=[523.25,587.33,659.25,783.99,880,987.77,1046.5,1174.66,1318.5];
+      const f=scale[Math.max(0,Math.min(scale.length-1,i|0))];
+      tone(f,.09,{type:"triangle",vol:.085,wet:true});
+      tone(f*1.5,.13,{type:"sine",vol:.05,when:.045,wet:true});
+      noise(.05,{vol:.05,hp:3500});
+    },
     explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
       tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
@@ -2064,27 +2174,68 @@ const shopFilters={ q:"", rarity:new Set(), owned:"all", source:"all", sort:"rar
 // first edge check is a guess — refreshed for real every time the shop is
 // actually shown, from renderShop() below.
 const shopTabsScroll = initHScroll($("shopTabs"), $("shopTabsWrap"), $("shopTabsPrev"), $("shopTabsNext"));
+const shopTabOrder = [...$("shopTabs").querySelectorAll("button")].map(b=>b.dataset.tab);
 $("shopTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{ setShopTab(b.dataset.tab); }));
+
+/* ---- the active-tab glider ----
+   The highlight under the active category is its OWN element, slid between
+   buttons. It used to BE the button, morphed with GSAP Flip — and Flip works
+   by absolutely positioning the thing it morphs, so for the length of every
+   tween the active tab left the flex row, its neighbours slid across to close
+   the gap, and the pill visibly travelled *behind* the tab next to it before
+   landing. Buttons must never move when you pick one. Now they don't: they
+   only change colour, and the pill is the sole thing in motion. */
+let tabGlider=null;
+function ensureTabGlider(){
+  const track=$("shopTabs"); if(!track) return null;
+  if(!tabGlider || !tabGlider.isConnected){
+    tabGlider=document.createElement("i");
+    tabGlider.className="tab-glider";
+    tabGlider.setAttribute("aria-hidden","true");
+    track.insertBefore(tabGlider, track.firstChild);
+  }
+  return tabGlider;
+}
+/* offsetLeft/offsetTop are measured against the track, which is also the
+   scroll container — so the pill scrolls with the tabs for free and never
+   needs re-syncing on scroll. */
+function moveTabGlider(animate){
+  const track=$("shopTabs"), g=ensureTabGlider(); if(!track||!g) return;
+  // renderShop() re-syncs the pill on every render, including the one that
+  // lands mid-switch — snapping it there would cut the travel in half.
+  if(!animate && window.gsap && gsap.isTweening && gsap.isTweening(g)) return;
+  const btn=track.querySelector("button.on");
+  if(!btn || !btn.offsetWidth){ g.style.opacity="0"; return; }
+  const box={x:btn.offsetLeft, y:btn.offsetTop, width:btn.offsetWidth, height:btn.offsetHeight};
+  g.style.opacity="1";
+  const M=window.FXE && FXE.MOTION;
+  const moving=animate && window.gsap && M && !(window.FXE && FXE.reduced()) && g.style.transform;
+  if(moving) gsap.to(g,{...box,duration:M.panel.d,ease:M.panel.e,overwrite:true});
+  else if(window.gsap) gsap.set(g,box);
+  else { g.style.transform=`translate(${box.x}px,${box.y}px)`; g.style.width=box.width+"px"; g.style.height=box.height+"px"; }
+}
+window.addEventListener("resize",()=>moveTabGlider(false));
+
 /* Tab switching is the one render path that gets a full exit → swap → enter.
    Every OTHER caller of renderShop (a profile update, a purchase confirmation)
    deliberately re-renders in place: animating the grid out because someone
    else's socket event arrived would be motion without input, which is exactly
-   what design law L1 forbids.
-
-   The active pill is morphed with Flip rather than cross-faded, so the
-   highlight travels between tabs instead of blinking out and in. */
+   what design law L1 forbids. */
 let shopTabSwitching=false;
 function setShopTab(tab){
   if(shopTabSwitching || tab===shopTab){ if(tab!==shopTab) shopTab=tab; else return; }
   shopTabSwitching=true;
-  const applyActive=()=>{
-    shopTab=tab;
-    $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
-  };
+  shopTab=tab;
+  $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
   const btn=$("shopTabs").querySelector(`[data-tab="${tab}"]`);
   if(btn && btn.scrollIntoView) btn.scrollIntoView({block:"nearest",inline:"nearest"});
-  if(window.FXE) FXE.flipTabs("#shopTabs button.on", applyActive); else applyActive();
-  const swap=()=>{ renderShop(); shopTabSwitching=false; };
+  moveTabGlider(true);
+  // The sound is fired AFTER the grid has swapped, never before it. Waking the
+  // AudioContext is the single most expensive thing the first tab press does,
+  // and doing it ahead of the render puts that cost in front of the one thing
+  // the player is waiting to see.
+  const tabIndex=Math.max(0, shopTabOrder.indexOf(tab));
+  const swap=()=>{ renderShop(); shopTabSwitching=false; AudioFX.ensure(); AudioFX.tabSwitch(tabIndex); };
   if(window.FXE && FXE.gridExit) FXE.gridExit("#shopGrid > *").then(swap);
   else swap();
 }
@@ -2108,15 +2259,22 @@ function chestArtHtml(id, extraClass){
   const c=chestInfoOf(id);
   return `<div class="chest-art chest-art-fallback ${extraClass||""}" data-tier="${id}" aria-hidden="true">${c?c.emoji:"🎁"}</div>`;
 }
-/* The chest-stage rig: full artwork plus an independently-rotatable lid cap
-   overlaid at the same coordinates (see /img/chests.svg's "LID CAPS" symbols)
-   so the opening beat can swing a real lid open instead of just fading. Falls
-   back to the plain art (no separate lid) for any tier without a lid cap. */
+/* The chest-stage rig: a LIDLESS base plus the one real lid, overlaid at the
+   same coordinates and rotated independently during the OPENING beat (see
+   /img/chests.svg). The base deliberately uses the `-base` symbol, not the
+   full chest: overlaying the cap on a chest that still had its own painted-on
+   lid produced two lids the moment the cap swung away.
+
+   Between them sits the light layer — the glow that pours out of the cavity
+   once the lid lifts. It is a plain element rather than SVG so its intensity
+   can be driven straight off the same --glow custom property the charge uses.
+   Falls back to the plain art (no separate lid) for any tier without a rig. */
 function chestRigHtml(id){
-  const body=`<span class="cs-chest-body">${chestArtHtml(id)}</span>`;
-  if(!CHEST_ART_TIERS.has(id)) return body;
-  const cap=`<svg class="chest-art" data-tier="${id}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/chests.svg#chest-${id}-lidcap"></use></svg>`;
-  return `${body}<span class="cs-chest-lidcap">${cap}</span>`;
+  if(!CHEST_ART_TIERS.has(id)) return `<span class="cs-chest-body">${chestArtHtml(id)}</span>`;
+  const sym=(name)=>`<svg class="chest-art" data-tier="${id}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/chests.svg#chest-${id}-${name}"></use></svg>`;
+  return `<span class="cs-chest-body">${sym("base")}</span>`
+    + `<span class="cs-chest-light" aria-hidden="true"><i class="cs-beam"></i><i class="cs-mouth"></i></span>`
+    + `<span class="cs-chest-lidcap">${sym("lidcap")}</span>`;
 }
 const CHEST_TIER_LABEL={bronze:"Starter Chest",silver:"Mid-Tier Chest",golden:"Premium Chest",daily:"Daily Reward",ultra:"Endgame Chest"};
 function chestTierLabel(id){ return CHEST_TIER_LABEL[id]||"Chest"; }
@@ -2239,7 +2397,7 @@ function itemCardHtml(it){
 }
 function shortSource(e){
   if(e.pool==="secret") return "Secret unlock 🤫";
-  if(e.pool==="shop") return "Prestige purchase only";
+  if(e.pool==="shop") return "Bought outright, never dropped";
   const chests=(e.chests||[]).map(id=>{const c=chestInfoOf(id);return c?c.emoji:"";}).join(" ");
   if(e.pool==="core") return `${chests} or ${gold(e.price)}`;
   if(e.pool==="daily") return `${chests} Daily Chest only`;
@@ -2312,14 +2470,15 @@ function renderShop(){
   const n=totalChests();
   $("shopVaultCount").textContent=String(n);
   $("shopVaultPill").classList.toggle("has-chests", n>0);
+  if(typeof Vault!=="undefined" && Vault.isOpen()) Vault.render();
   renderRarityChips();
   const showToolbar = !["chests","collection"].includes(shopTab);
   $("shopToolbar").style.display=showToolbar?"":"none";
   if(!showToolbar) $("shopFilters").hidden=true;
   if(empty) empty.hidden=true;
 
-  if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); return; }
-  if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); return; }
+  if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
+  if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
   grid.className = shopTab==="featured" ? "shop-grid is-featured" : "shop-grid";
 
   const items = shopTab==="featured" ? featuredItems() : sortItems(catalogFor(shopTab).filter(passesFilters));
@@ -2344,7 +2503,7 @@ function renderShop(){
   // The grid was rebuilt from scratch, so the previewed card lost its
   // highlight — restore it rather than leaving the rail pointing at nothing.
   if(RAIL_ID) grid.querySelector(`.shop-item[data-id="${CSS.escape(RAIL_ID)}"]`)?.classList.add("selected");
-  shopTabsScroll?.updateEdges(); // tabs are only ever really visible once the shop is open
+  shopTabsScroll?.updateEdges(); moveTabGlider(false); // tabs are only ever really visible once the shop is open
   // The cards are brand-new nodes; any scroll trigger still pointing at the
   // old ones is measuring a detached element.
   if(window.FXE && FXE.refreshShopScroll) FXE.refreshShopScroll();
@@ -2430,7 +2589,110 @@ $("shopSearch")?.addEventListener("input",e=>{
 $("shopSearchClear")?.addEventListener("click",()=>{
   shopFilters.q=""; $("shopSearch").value=""; $("shopSearchClear").hidden=true; renderShop(); $("shopSearch").focus();
 });
-$("shopVaultPill")?.addEventListener("click",()=>{ AudioFX.ensure(); setShopTab("chests"); });
+/* ================= THE VAULT =================
+   The "N chests waiting" pill used to just jump to the Chests tab, where the
+   thing you actually wanted — the chests you already own — was scattered
+   across five store cards mixed in with the ones you don't. The vault is the
+   answer to one question only: what am I holding, and can I open it right
+   now. Store shelves stay where they were.
+
+   Opening from here never leaves the vault behind: the sheet closes, the
+   cinematic runs, and "Open everything" chains one tier into the next
+   through ChestStage's onEmpty hook rather than firing five requests at a
+   server that only ever answers one at a time. */
+const Vault=(()=>{
+  let chain=[];                       // [chestId, count] still to open in an "open everything" run
+  const sheet=()=>$("vaultSheet");
+
+  function rows(){
+    const owned=chestsOwned();
+    return (ECONOMY&&ECONOMY.chests||[])
+      .map(c=>({c, n:owned[c.id]||0}))
+      .filter(r=>r.n>0)
+      .sort((a,b)=>(b.c.tier||0)-(a.c.tier||0));
+  }
+  function render(){
+    const list=$("vaultList"); if(!list) return;
+    const rs=rows(), total=totalChests();
+    $("vaultSub").textContent = total
+      ? `${total} chest${total===1?"":"s"} waiting · everything inside is yours the moment it opens`
+      : "Empty for now — place well, beat a bot, or finish the Daily.";
+    $("vaultOpenAll").hidden = rs.length===0;
+    $("vaultOpenAll").textContent = rs.length>1 ? `Open everything (${total})` : `Open all ${total}`;
+    if(!rs.length){
+      list.innerHTML=`<div class="vs-empty"><span aria-hidden="true">🕳️</span>
+        <p>No chests yet. Placing 1st–3rd, beating a bot and finishing the Daily all pay one out.</p></div>`;
+      return;
+    }
+    list.innerHTML=rs.map(({c,n})=>{
+      const batch=Math.min(n, ECONOMY.maxOpenBatch||10);
+      return `<div class="vs-row" data-chest="${c.id}">
+        <div class="vs-art">${chestArtHtml(c.id)}<b class="vs-count">×${n}</b></div>
+        <div class="vs-text">
+          <div class="vs-name">${escapeHtml(c.name)}</div>
+          <div class="vs-tier">${chestTierLabel(c.id)} · up to <b style="color:${rarityColor(chestTopRarity(c))}">${rarityLabel(chestTopRarity(c))}</b></div>
+        </div>
+        <div class="vs-acts">
+          <button type="button" class="btn good vs-open" data-vopen="${c.id}" data-n="1">Open one</button>
+          ${n>1?`<button type="button" class="btn ghosty vs-open-all" data-vopen="${c.id}" data-n="${batch}">Open ${batch}</button>`:""}
+        </div>
+      </div>`;
+    }).join("");
+    list.querySelectorAll("[data-vopen]").forEach(b=>b.addEventListener("click",()=>{
+      chain=[];
+      openFrom(b.dataset.vopen, Math.max(1,Number(b.dataset.n)||1));
+    }));
+    if(window.gsap && window.FXE && !FXE.reduced())
+      gsap.fromTo(list.querySelectorAll(".vs-row"),{opacity:0,y:14},
+        {opacity:1,y:0,duration:.32,ease:"back.out(1.4)",stagger:.05,clearProps:"opacity,transform"});
+  }
+  function openFrom(chestId,count){
+    close();
+    openChests(chestId,count);
+  }
+  /* Chain every tier, richest first, so the run ends on the best thing you
+     owned instead of opening the Ultra Chest and then five Bronzes. */
+  function openEverything(){
+    const rs=rows(); if(!rs.length) return;
+    chain=rs.map(({c,n})=>[c.id, Math.min(n, ECONOMY.maxOpenBatch||10)]);
+    ChestStage.setOnEmpty(nextInChain);
+    const [id,n]=chain.shift();
+    openFrom(id,n);
+  }
+  function nextInChain(){
+    if(!chain.length) return;
+    const [id,n]=chain.shift();
+    if(chain.length) ChestStage.setOnEmpty(nextInChain);
+    setTimeout(()=>openChests(id,n),180);
+  }
+  function open(){
+    AudioFX.ensure();
+    if(!PROFILE||!ECONOMY){ toast("Still loading your vault…"); return; }
+    chain=[];
+    render();
+    const s=sheet(); if(!s) return;
+    s.hidden=false;
+    document.body.classList.add("vault-open");
+    AudioFX.play("ui_page_open",{vol:.26})||AudioFX.whoosh();
+    $("vaultCard").focus();
+    if(window.gsap && window.FXE && !FXE.reduced())
+      gsap.fromTo($("vaultCard"),{opacity:0,y:26,scale:.96},{opacity:1,y:0,scale:1,duration:.34,ease:"back.out(1.5)",clearProps:"transform,opacity"});
+  }
+  function close(){
+    const s=sheet(); if(!s||s.hidden) return;
+    s.hidden=true;
+    document.body.classList.remove("vault-open");
+  }
+  $("vaultClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); chain=[]; close(); });
+  $("vaultVeil")?.addEventListener("click",()=>{ chain=[]; close(); });
+  $("vaultOpenAll")?.addEventListener("click",openEverything);
+  $("vaultBrowse")?.addEventListener("click",()=>{ close(); showScreen("shop"); setShopTab("chests"); });
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && !sheet()?.hidden){ e.preventDefault(); chain=[]; close(); }
+  });
+  return { open, close, render, isOpen:()=>!sheet()?.hidden };
+})();
+$("shopVaultPill")?.addEventListener("click",()=>{ Vault.open(); });
 
 /* ================= LIVE PREVIEW RAIL =================
    The shop's centrepiece: one large, animated render of whatever is selected.
@@ -2479,7 +2741,7 @@ function railHtml(it){
   else if(equipped)          action=`<span class="btn ghosty sr-act" aria-disabled="true">✓ Equipped</span>`;
   else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip</button>`;
   else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(e.price)}</button>`;
-  else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">Earned, not sold</span>`;
+  else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">🔒 Unlock by playing</span>`;
   const how = owned ? "In your collection" : (e ? (e.label||shortSource(e)) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" style="--rar:${rarityColor(rar)}">
     <div class="sr-stage" data-type="${it.type}">${railStageHtml(it)}</div>
@@ -2516,13 +2778,32 @@ function selectForPreview(id){
   $("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
   swapRail(railHtml(it));
   AudioFX.play("ui_click_hi",{vol:.12});
-  // A legendary selection warms the living backdrop for a beat (see fx.js).
-  if((it.rarity||rarityOf(it.id))==="legendary" && window.FXE && FXE.rarityFlash) FXE.rarityFlash("legendary");
+  // The living backdrop takes on the item's atmosphere and HOLDS it for as
+  // long as the item is selected (see fx.js) — the ultra-exclusive one is its
+  // own signature, unlike any other screen in the game.
+  const atmo=rarityAtmosphereFor(it);
+  rail.dataset.atmo=atmo||"";
+  if(window.FXE && FXE.rarityHold){ if(atmo) FXE.rarityHold(atmo); else FXE.rarityRelease(); }
+  if(atmo==="ultra") AudioFX.play("rare_unlock",{vol:.16});
+}
+/* Which backdrop atmosphere an item is worth, in descending order of rarity
+   of the SOURCE rather than of the item: an Ultra-Chest legendary is a much
+   rarer thing to be holding than a legendary you can simply buy. Anything
+   that isn't at least legendary gets nothing — an atmosphere that fires for
+   a Common is not an atmosphere, it's a strobe. */
+function rarityAtmosphereFor(it){
+  const e=econOf(it.id), rar=it.rarity||rarityOf(it.id);
+  if(e && e.pool==="ultra") return "ultra";
+  if(rar!=="legendary") return null;
+  if(e && (e.pool==="shop"||e.pool==="secret")) return "prestige";
+  return "legendary";
 }
 function closeRail(){
   RAIL_ID=null;
+  if(window.FXE && FXE.rarityRelease) FXE.rarityRelease();
   const rail=railEl(); if(!rail) return;
   rail.classList.remove("open");
+  rail.dataset.atmo="";
   document.querySelectorAll("#shopGrid .shop-item.selected").forEach(c=>c.classList.remove("selected"));
   $("shopRailInner").innerHTML=`<div class="sr-empty" id="shopRailEmpty">
     <span class="sr-empty-ico" aria-hidden="true">👀</span><p>Pick anything to preview it here.</p></div>`;
@@ -2638,7 +2919,7 @@ function chestsTabHtml(){
       ? `<button class="btn good cc-primary" data-open="${c.id}" data-n="${openN}">${have>1?`Open all ${openN}`:"Open"}</button>`
       : buyable
         ? `<button class="btn ${canAfford?"primary":""} cc-primary" data-buychest="${c.id}">Buy · ${gold(c.price)}</button>`
-        : `<span class="btn ghosty cc-primary" aria-disabled="true">Earned by playing</span>`;
+        : `<span class="btn ghosty cc-primary" aria-disabled="true">🔒 Win one to open it</span>`;
     return `<div class="chest-card" data-chest="${c.id}">
       <div class="cc-art-wrap">${chestArtHtml(c.id)}</div>
       <div class="cc-body">
@@ -2813,13 +3094,13 @@ function setIcon(x){
 }
 function itemFlavor(it,rar){
   const e=econOf(it.id);
-  const byType={avatar:"Your face in every lobby.",frame:"The ring that frames your whole card.",
-    bomb:"The bomb the whole lobby sees when you're holding the rarest one.",
+  const byType={avatar:"Your face in every lobby.",frame:"The ring around your card.",
+    bomb:"What the lobby watches while you hold it.",
     arrow:"The trail your pass leaves across the arena.",background:"The art behind your name and avatar.",
     emote:"A reaction, not a chat message."};
-  const bySource={chest:"Only ever found in chests.",daily:"Only ever found in Daily Chests.",
-    ultra:"Only ever found in Ultra Chests — the Chad Bot's own loot table.",
-    shop:"Prestige purchase. It will never drop from a chest.",secret:"You found something you weren't supposed to."};
+  const bySource={chest:"Only found in chests.",daily:"Only found in Daily Chests.",
+    ultra:"Only in Ultra Chests, from the Chad Bot's own loot table.",
+    shop:"Bought outright. No chest will ever drop it.",secret:"You were not meant to find this one."};
   return [byType[it.type]||"", e&&bySource[e.pool]||"", rar==="legendary"?"People will notice.":""].filter(Boolean).join(" ");
 }
 function closeItemDetail(){
@@ -2853,7 +3134,7 @@ function openChestDetail(id){
       ${c.guaranteeNew?'<div class="id-row"><span>Duplicate rule</span><b>Always something new (while any remain)</b></div>':'<div class="id-row"><span>Duplicate rule</span><b>Unowned items come first, always</b></div>'}
       ${RARITY_ORDER.filter(r=>(c.odds[r]||0)>0).map(r=>
         `<div class="id-row"><span style="color:${rarityColor(r)}">${rarityLabel(r)}</span><b>${(c.odds[r]*100).toFixed(1)}% · dupe pays ${gold(c.duplicateGold[r])}</b></div>`).join("")}
-      <div class="id-row"><span>Price</span><b>${c.price?gold(c.price):"Earned by playing only"}</b></div>
+      <div class="id-row"><span>Price</span><b>${c.price?gold(c.price):"Not for sale — win it"}</b></div>
     </div>
     ${pity?`<div class="id-rows"><h3 class="id-subhead">🛡️ Bad-luck protection</h3>
       ${epicEligible?`<div class="id-row"><span>Epic-or-better</span><b>${escapeHtml(pity.epicText)}</b></div>`:""}
@@ -2907,6 +3188,15 @@ socket.on("shop_result", res=>{
     const ems = price>=BIG_PURCHASE ? ["💎","🪙","✨","👑","🎉","⭐"] : price>=6000 ? ["🪙","✨","🎉","⭐"] : ["✨","🛍️","⭐","🎉"];
     burstFX(n, ems, card||$("shopGrid"));
     if(price>=BIG_PURCHASE) setTimeout(()=>burstFX(Math.round(n*.6), ["🪙","💰","✨"], card||$("shopGrid")), 240);
+    // A legendary landing in your collection is the loudest moment the shop
+    // has outside a chest: the backdrop flashes its atmosphere and, for the
+    // prestige anchors, the whole screen celebrates.
+    const rar=(econOf(res.item.id)||{}).rarity;
+    if(window.FXE && rar==="legendary"){
+      FXE.rarityFlash(rarityAtmosphereFor(res.item)||"legendary", 1600);
+      if(price>=BIG_PURCHASE) FXE.confetti(40);
+    }
+    AudioFX.chestPayoff(rar||"common","golden");
     toast((res.item.type==="emote" ? "Unlocked: " : "Unlocked & equipped: ")+res.item.name+"!");
     if(res.milestones && res.milestones.length) queueMilestoneToasts(res.milestones);
   } else { AudioFX.play("ui_error",{vol:.28})||AudioFX.deny(); toast(res.error||"Couldn't buy that."); }
@@ -3108,8 +3398,13 @@ const ChestStage=(()=>{
     }, null) || "common";
   }
   function tierColor(){ const v=getComputedStyle(art()).getPropertyValue("--ct"); return (v&&v.trim())||"#ffb703"; }
-  function particleCountFor(rar){ return {common:14,uncommon:18,rare:26,epic:36,legendary:54}[rar]||14; }
+  function particleCountFor(rar){ return {common:22,uncommon:30,rare:44,epic:64,legendary:96}[rar]||22; }
   function particleColorsFor(rar){ return [rarityColor(rar), tierColor(), "#ffffff"]; }
+  /* "Good" loot is what earns the full treatment: the chest stays on stage
+     with its lid gone and the rewards physically fly out of it. Anything
+     below Rare gets the short, tidy version — if every open is a spectacle,
+     none of them are. */
+  function isGoodLoot(rar){ return rar==="rare"||rar==="epic"||rar==="legendary"; }
 
   /* Charge blips are throttled so spam-clicking never stacks into a wall of
      sound — pitched up as the chest heats. */
@@ -3118,7 +3413,8 @@ const ChestStage=(()=>{
     const t=performance.now();
     if(t-lastSfxAt<70) return;
     lastSfxAt=t;
-    AudioFX.play("type_tick_hi",{vol:.10+heat*.14, rate:.9+heat*.7});
+    AudioFX.play("type_tick_hi",{vol:.08+heat*.10, rate:.9+heat*.7});
+    AudioFX.chestCharge(current?current.chestId:"bronze", heat);
   }
   function duckFor(ms){ Music.setDuck(.4); AudioFX.duckTicks(true,{to:.4,ms:90}); setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:220}); }, ms); }
 
@@ -3171,11 +3467,13 @@ const ChestStage=(()=>{
     el("chestQueue").textContent=queue.length?`${queue.length} more to open`:"";
     el("chestRewards").innerHTML=""; el("chestGold").hidden=true;
     el("chestNext").hidden=true; el("chestDone").hidden=true;
-    el("chestArena").style.display="";
+    el("chestArena").style.display=""; el("chestArena").classList.remove("opened");
+    clearLoot();
     Particles.clear();
     const a=art();
     a.className="cs-chest"; a.style.opacity="1";
-    a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg"); a.style.setProperty("--lid","0deg");
+    a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
+    a.style.setProperty("--open","0"); a.style.setProperty("--heat","0");
     a.innerHTML = chestRigHtml(current.chestId);
     progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
@@ -3205,6 +3503,7 @@ const ChestStage=(()=>{
       return;
     }
     const baseMs=CHARGE_MS[current.chestId]||2400;
+    AudioFX.chestRiser(current.chestId, baseMs);   // one swell under the whole charge, not a loop
     let last=performance.now();
     chargeTick=()=>{
       // Cap only guards against a pathological gap (tab backgrounded for
@@ -3249,7 +3548,7 @@ const ChestStage=(()=>{
   function enterBreakingSeal(){
     stopCharging();
     setState("BREAKING_SEAL");
-    AudioFX.crack();
+    AudioFX.chestSeal(current.chestId);
     duckFor(300);
     Particles.burst(Math.round(particleCountFor(current.topRarity)*.35),
       {colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8});
@@ -3260,35 +3559,100 @@ const ChestStage=(()=>{
       .to(a,{"--rot":"4deg",duration:.08,ease:"power1.inOut"})
       .to(a,{"--rot":"-2deg",duration:.07,ease:"power1.inOut"})
       .to(a,{"--rot":"0deg",duration:.07,ease:"power1.inOut"});
-    if(lid) tl.to(lid,{"--lid":"-6deg",duration:.14,ease:"power1.out"},0);
+    // the latch strains against the hinge before it gives
+    if(lid) tl.to(lid,{rotation:-7,transformOrigin:"50% 55%",duration:.14,ease:"power1.out"},0);
   }
 
-  /* ---- OPENING: lid pops, light burst, camera punch — rarity-scaled ---- */
+  /* ---- OPENING: the lid LEAVES the chest, light pours out of the cavity,
+     and on a good roll the loot itself is thrown out of the mouth.
+
+     The lid is animated as a real object here (rotation/x/y on the cap
+     element), not as a CSS variable: on an Epic or better it tumbles clear
+     off the stage entirely and never comes back, which is only legible
+     because the rig has exactly one lid to throw (see chestRigHtml). ---- */
   function enterOpening(){
     setState("OPENING");
-    AudioFX.play("chest_open",{vol:.48})||AudioFX.play("post_boom_pop",{vol:.42});
-    duckFor(420);
     const rar=current.topRarity;
-    const a=art(), lid=a.querySelector(".cs-chest-lidcap"), body=a.querySelector(".cs-chest-body");
-    const big=rar==="epic"||rar==="legendary";
-    if(window.SHAKE_ON && !reduceMotion() && big){
-      document.body.style.setProperty("--shake", big?"6px":"4px");
+    const good=isGoodLoot(rar), big=rar==="epic"||rar==="legendary";
+    AudioFX.chestLid(current.chestId, rar);
+    duckFor(big?700:460);
+    const a=art(), lid=a.querySelector(".cs-chest-lidcap");
+    if(window.SHAKE_ON && !reduceMotion() && good){
+      document.body.style.setProperty("--shake", big?"8px":"4px");
       document.body.classList.add("shaking");
-      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },160);
+      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); }, big?260:160);
     }
     if(reduceMotion()){
+      a.style.setProperty("--open","1");
       Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.1});
-      gsap.to(a,{opacity:0,duration:.14,onComplete:enterRevealing});
+      gsap.to(a,{opacity:0,duration:.14,onComplete:()=>enterRevealing(false)});
       return;
     }
-    const dur = rar==="legendary"?.56 : rar==="epic"?.46 : .38;
-    const tl=gsap.timeline({onComplete:enterRevealing})
-      .to(a,{"--glow":1,"--sc":1.14,duration:dur*.4,ease:"power2.out"})
-      .call(()=>Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.5+ (big?.5:0), size:big?1.5:1.1}))
-      .to(a,{"--sc":.98,duration:dur*.25,ease:"power1.in"})
-      .to(a,{opacity:0,duration:dur*.35,ease:"power1.in"},`+=${big?.12:.04}`);
-    if(lid) tl.to(lid,{"--lid":"-118deg",duration:dur*.5,ease:"back.out(1.4)"},0);
-    if(body) tl.to(body,{opacity:.85,duration:dur*.2},0);
+    const dur = big?.6 : good?.5 : .4;
+    const tl=gsap.timeline({onComplete:()=>enterRevealing(good)})
+      .to(a,{"--glow":1,"--open":1,"--sc":1.16,duration:dur*.38,ease:"power2.out"})
+      .call(()=>{
+        Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.7+(big?.7:0), size:big?1.7:1.2});
+        lootBurst(rar);
+      })
+      .to(a,{"--sc":good?1.04:.98,duration:dur*.3,ease:"power2.out"});
+    if(lid){
+      tl.to(lid,{rotation:big?-132:-112, y:big?-14:-5, transformOrigin:"50% 55%",
+                 duration:dur*.55, ease:"back.out(1.5)"},0);
+      // a big roll blows the lid clean off — it tumbles away and is gone
+      if(big) tl.to(lid,{x:-180,y:-300,rotation:-500,opacity:0,duration:.8,ease:"power2.out"}, dur*.55);
+    }
+    // Only a quiet chest gets faded out; a good one stays on stage, open,
+    // and the rewards fly out of it.
+    if(!good) tl.to(a,{opacity:0,duration:dur*.35,ease:"power1.in"},`+=${.04}`);
+  }
+
+  /* ---- loot burst: the actual reward icons thrown up out of the mouth ----
+     Deliberately the REAL icons (and coins for the gold), not generic
+     confetti: the first thing you see leaving the chest is the thing you
+     won. They are decorative doubles — the cards below are the record — so
+     they clean themselves up and never block a click. */
+  let lootNodes=[];
+  function clearLoot(){
+    lootNodes.forEach(n=>{ try{ gsap.killTweensOf(n); n.remove(); }catch(e){} });
+    lootNodes=[];
+  }
+  function lootBurst(rar){
+    if(reduceMotion()||!window.gsap) return;
+    const arena=el("chestArena"), a=art();
+    if(!arena||!a) return;
+    const ar=arena.getBoundingClientRect(), cr=a.getBoundingClientRect();
+    if(!ar.width||!cr.width) return;
+    const cx=cr.left+cr.width/2-ar.left, cy=cr.top+cr.height*0.42-ar.top;   // the mouth, not the middle
+    const icons=(current.rewards||[]).map(r=>{
+      if(r.kind==="gold") return "🪙";
+      const it=findShopItem(r.id);
+      return it?setIcon(it):"✨";
+    });
+    const filler=["✨","🪙","⭐","💫"];
+    const n=Math.min(18, 6 + icons.length*2 + (rar==="legendary"?8:rar==="epic"?5:0));
+    for(let i=0;i<n;i++){
+      const s=document.createElement("span");
+      s.className="cs-loot";
+      // setIcon returns MARKUP for every non-avatar cosmetic (a bomb swatch, a
+      // frame ring, a background chip), so this has to be innerHTML — as
+      // textContent it printed the raw <span ...> across the stage. The markup
+      // is generated from the catalog, never from player input.
+      s.innerHTML = i<icons.length ? icons[i] : filler[i%filler.length];
+      s.style.left=cx+"px"; s.style.top=cy+"px";
+      arena.appendChild(s); lootNodes.push(s);
+      const ang=(-Math.PI/2)+(Math.random()-0.5)*1.5;      // fanning upward out of the lid
+      const power=90+Math.random()*130+(rar==="legendary"?70:0);
+      const dx=Math.cos(ang)*power, up=Math.abs(Math.sin(ang))*power;
+      gsap.set(s,{scale:.3,opacity:0});
+      gsap.timeline({onComplete:()=>{ s.remove(); lootNodes=lootNodes.filter(x=>x!==s); }})
+        .to(s,{opacity:1,scale:i<icons.length?1.25:.9,duration:.18,ease:"back.out(2.4)"})
+        .to(s,{x:dx,duration:1.0,ease:"power1.out"},0)
+        .to(s,{y:-up,duration:.42,ease:"power2.out"},0)
+        .to(s,{y:up*.55+40,duration:.6,ease:"power1.in"},.42)
+        .to(s,{rotation:(Math.random()*720-360),duration:1.0,ease:"none"},0)
+        .to(s,{opacity:0,duration:.28,ease:"power1.in"},.72);
+    }
   }
 
   function rewardCardHtml(r,i){
@@ -3315,18 +3679,46 @@ const ChestStage=(()=>{
   }
 
   /* ---- REVEALING: cards stagger in; a tap/hold advances the same queue
-     faster instead of a separate "reveal all" bypass. ---- */
-  function enterRevealing(){
+     faster instead of a separate "reveal all" bypass.
+
+     On a good roll the opened chest STAYS on stage and every card is flown
+     out of its mouth into place, so the reward visibly comes from the thing
+     you just opened rather than materialising in a row underneath it. On a
+     quiet roll the chest steps aside and the cards simply arrive. ---- */
+  let lootOrigin=null;
+  function enterRevealing(keepChest){
     setState("REVEALING");
-    el("chestArena").style.display="none";
+    const arena=el("chestArena");
+    // measured BEFORE any layout change, so the flight starts at the mouth
+    const cr=art().getBoundingClientRect();
+    lootOrigin = (keepChest && cr.width) ? {x:cr.left+cr.width/2, y:cr.top+cr.height*0.45} : null;
+    if(keepChest){ arena.classList.add("opened"); }
+    else { arena.style.display="none"; arena.classList.remove("opened"); }
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
     // reward gold rolls up on wheels rather than appearing fully formed
     if(window.FXE) FXE.odometer(el("chestGold"), 0, current.gold, {prefix:"+ 🪙 "});
     else el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
+    if(current.gold>0) AudioFX.coinCascade(current.gold>=1500?8:5);
     revealed=0;
     scheduleNextReveal(true);
+  }
+  /* One card, launched from the chest mouth. `.flew` kills the CSS transition
+     for the duration — leaving it on would have the stylesheet and GSAP
+     animating the same transform against each other. */
+  function flyCardIn(c,i){
+    c.classList.add("in");
+    if(reduceMotion()||!window.gsap||!lootOrigin) return;
+    const r=c.getBoundingClientRect();
+    if(!r.width) return;
+    c.classList.add("flew");
+    const dx=lootOrigin.x-(r.left+r.width/2), dy=lootOrigin.y-(r.top+r.height/2);
+    gsap.fromTo(c,
+      {x:dx, y:dy, scale:.25, rotation:(Math.random()*80-40), opacity:0},
+      {x:0, y:0, scale:1, rotation:0, opacity:1, duration:.66, ease:"back.out(1.5)",
+       delay:Math.min(.12,i*.03), clearProps:"transform",
+       onComplete:()=>c.classList.remove("flew")});
   }
   function scheduleNextReveal(first){
     const cards=el("chestRewards").querySelectorAll(".rw-card");
@@ -3339,18 +3731,19 @@ const ChestStage=(()=>{
     const cards=[...el("chestRewards").querySelectorAll(".rw-card")];
     const c=cards[revealed];
     if(!c){ enterSummary(); return; }
-    c.classList.add("in");
-    playRarityStinger(current.rewards[revealed]);
+    flyCardIn(c, revealed);
+    playRarityStinger(current.rewards[revealed], revealed);
     revealed++;
     scheduleNextReveal(false);
   }
-  function playRarityStinger(r){
+  function playRarityStinger(r,i){
     if(!r) return;
     const rar=r.rarity||"common";
-    if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); return; }
-    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(20,{colors:[rarityColor("legendary"),"#fff"],speed:1.3}); }
-    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); Particles.burst(12,{colors:[rarityColor("epic"),"#fff"],speed:1.1}); }
-    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); }
+    if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); AudioFX.chestReveal("common",i); return; }
+    AudioFX.chestReveal(rar,i);
+    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(30,{colors:[rarityColor("legendary"),"#fff"],speed:1.4}); }
+    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); Particles.burst(18,{colors:[rarityColor("epic"),"#fff"],speed:1.2}); }
+    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); Particles.burst(10,{colors:[rarityColor("rare"),"#fff"],speed:1}); }
     else AudioFX.play("ui_click_hi",{vol:.22});
     // A duplicate is always converted to gold — a soft coin blip right after
     // its rarity stinger marks that conversion without stacking two big cues.
@@ -3380,9 +3773,17 @@ const ChestStage=(()=>{
   function enterSummary(){
     setState("SUMMARY");
     el("chestNext").hidden=queue.length===0;
-    el("chestNext").textContent=`Open next 🎁 (${queue.length})`;
+    el("chestNext").textContent=`Open next \u{1F381} (${queue.length})`;
     el("chestDone").hidden=false;
+    const rar=current.topRarity;
+    AudioFX.chestPayoff(rar, current.chestId);
     if(!current.rewards.some(r=>r.kind==="cosmetic")) AudioFX.play("ui_success",{vol:.2});
+    // The payoff beat: the whole stage celebrates once, at the end, rather
+    // than every card trying to be the finale.
+    if(!reduceMotion() && (rar==="epic"||rar==="legendary")){
+      Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), y:.6, speed:1.3, size:1.4});
+      if(window.FXE && rar==="legendary") FXE.confetti(38);
+    }
     ackPending();
   }
 
@@ -3391,7 +3792,7 @@ const ChestStage=(()=>{
     if(typeof onEmpty==="function"){ const f=onEmpty; onEmpty=null; f(); }
   }
   function close(){
-    clearTimeout(revealTimer); stopCharging(); stopRevealHold(); Particles.clear();
+    clearTimeout(revealTimer); stopCharging(); stopRevealHold(); Particles.clear(); clearLoot();
     setState("COMPLETE");
     el("chestStage").hidden=true;
     document.body.classList.remove("chest-open");

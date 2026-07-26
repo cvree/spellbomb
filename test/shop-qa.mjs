@@ -517,7 +517,7 @@ section("1. Shop boots, tabs render, nothing throws");
   ok("every card spells out how it's obtained", info.every(i => i.src.trim().length > 3), JSON.stringify(info[0]));
   ok("rarity is also a data attribute", info.every(i => i.data));
   const disco = await page.$eval('#shopGrid [data-id="bs_disco"] .si-source', e => e.textContent);
-  ok("the Disco Bomb is labelled prestige-purchase-only", /Prestige/i.test(disco), disco);
+  ok("the Disco Bomb is labelled as gold-only, never a drop", /never dropped|bought outright/i.test(disco), disco);
   const plasma = await page.$eval('#shopGrid [data-id="bs_plasma"] .si-source', e => e.textContent);
   ok("a chest-exclusive bomb names its chests instead of a price", /Chest/i.test(plasma) && !/🪙/.test(plasma), plasma);
   const chadBomb = await page.$$eval('#shopGrid [data-id="bs_core"] .si-action', e => e.map(x => x.textContent));

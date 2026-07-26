@@ -260,9 +260,17 @@ t("a fresh account never receives a duplicate while unowned items remain", () =>
       for (const rw of res.rewards) {
         if (rw.kind === "cosmetic") { seen.add(rw.id); continue; }
         if (rw.kind !== "duplicate") continue;
-        const sameBand = E.chestPool(id).filter(c => !seen.has(c.id) && E.rarityOrder(c.rarity) <= E.rarityOrder(rw.rarity));
+        // A slot with a published rarity FLOOR (Ultra's first slot, and any
+        // guaranteed-minimum re-roll) cannot reach beneath it — handing you a
+        // Common there would break the guarantee the chest UI just made. When
+        // that is what forced the duplicate, openChest says so on the reward,
+        // and the reachable band starts at the floor rather than at Common.
+        const floor = rw.floor || null;
+        const sameBand = E.chestPool(id).filter(c => !seen.has(c.id)
+          && E.rarityOrder(c.rarity) <= E.rarityOrder(rw.rarity)
+          && (!floor || E.rarityOrder(c.rarity) >= E.rarityOrder(floor)));
         assert.strictEqual(sameBand.length, 0,
-          `${id} handed a duplicate ${rw.rarity} while ${sameBand.length} unowned item(s) at or below that rarity remained`);
+          `${id} handed a duplicate ${rw.rarity} while ${sameBand.length} unowned item(s) in its reachable band remained`);
       }
       const grantedIds = res.rewards.filter(x => x.kind === "cosmetic").map(x => x.id);
       assert.strictEqual(new Set(grantedIds).size, grantedIds.length, id + " granted the same item twice in one chest");

@@ -387,6 +387,94 @@ window.FXE = (() => {
     G.to(o, { v: to, duration: ms / 1000, ease: "power2.out", onUpdate: () => { el.textContent = fmt(o.v); } });
   }
 
+  /* ---------------- Odometer: rolling digits ----------------
+     A balance that snaps from 120,000 to 117,500 tells you the number changed
+     but not that you SPENT something. Each digit is a 0-9 strip translated on
+     the Y axis, so the change reads as physical wheels. Trailing digits are
+     delayed slightly so the number settles right-to-left the way a real
+     odometer does, instead of every wheel stopping on the same frame.
+
+     Rebuilds its DOM only when the digit COUNT changes — re-rendering ten
+     spans per digit on every tick would cost more than the effect is worth.
+
+     ACCESSIBILITY: a wheel stack's textContent is every digit of every strip
+     ("0123456789012..."), which is exactly what a screen reader would read
+     out. So the visible wheels are aria-hidden and the real, formatted value
+     is carried alongside them in a visually-hidden span. Never remove that
+     span to "simplify" the markup — it is the only thing assistive tech sees. */
+  const ODO_DIGITS = "<i>0</i><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i>";
+  function odometer(el, from, to, { ms = 650, prefix = "" } = {}) {
+    if (!el) return;
+    const target = Math.round(Number(to) || 0);
+    const s = target.toLocaleString("en-US");
+    if (!G || REDUCED) { el.textContent = prefix + s; el.removeAttribute("data-odo-sig"); return; }
+    const sig = prefix + "|" + s.length;
+    if (el.dataset.odoSig !== sig) {
+      el.dataset.odoSig = sig;
+      el.innerHTML = `<span class="odo-sr"></span><span class="odo-wheels" aria-hidden="true">`
+        + (prefix ? `<span class="odo-s">${prefix}</span>` : "")
+        + [...s].map(ch => /\d/.test(ch)
+            ? `<span class="odo-d">${ODO_DIGITS}</span>`
+            : `<span class="odo-s">${ch}</span>`).join("")
+        + `</span>`;
+    }
+    // the accessible value is updated every time, even when the wheel count
+    // (and therefore the DOM) is unchanged
+    const sr = el.querySelector(".odo-sr");
+    if (sr) sr.textContent = prefix + s;
+    const digits = [...s].filter(c => /\d/.test(c));
+    const wheels = el.querySelectorAll(".odo-d");
+    wheels.forEach((d, i) => {
+      const v = Number(digits[i]);
+      if (Number.isNaN(v)) return;
+      G.to(d, { yPercent: -10 * v, duration: ms / 1000, ease: "power4.out",
+                delay: Math.min(0.12, i * 0.025), overwrite: "auto" });
+    });
+  }
+
+  /* Delta chip: a "-🪙 2,500" token that physically flies from the control you
+     pressed to the balance it changed, so the cause and the effect are visibly
+     the same event. Reuses bombPass's quadratic-bezier lob rather than
+     inventing a second arc.
+
+     `from` may be an element OR a plain {x,y} point. The point form matters:
+     a purchase re-renders the grid, so by the time the server confirms, the
+     card that was clicked is a detached node whose rect is all zeroes. Callers
+     capture the origin at click time and pass the point. */
+  function deltaChip(from, toEl, text, kind = "spend") {
+    if (!G || REDUCED || !from || !toEl) return;
+    const tr = toEl.getBoundingClientRect();
+    if (!tr.width) return;
+    let x0, y0;
+    if (typeof from.x === "number" && typeof from.y === "number") { x0 = from.x; y0 = from.y; }
+    else {
+      const fr = from.getBoundingClientRect();
+      if (!fr.width) return;
+      x0 = fr.left + fr.width / 2; y0 = fr.top + fr.height / 2;
+    }
+    const x1 = tr.left + tr.width / 2, y1 = tr.top + tr.height / 2;
+    const c = document.createElement("div");
+    c.className = "delta-chip " + (kind === "gain" ? "gain" : "spend");
+    c.textContent = text;
+    sparkLayer().appendChild(c);
+    G.set(c, { x: x0, y: y0, xPercent: -50, yPercent: -50, scale: 0.7, opacity: 0 });
+    const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - Math.max(70, Math.hypot(x1 - x0, y1 - y0) * 0.28);
+    const p = { t: 0 };
+    G.timeline({ onComplete: () => c.remove() })
+      .to(c, { opacity: 1, scale: 1, duration: 0.16, ease: "back.out(2)" })
+      .to(p, {
+        t: 1, duration: 0.62, ease: "power2.inOut",
+        onUpdate: () => {
+          const k = p.t, ik = 1 - k;
+          G.set(c, {
+            x: ik * ik * x0 + 2 * ik * k * mx + k * k * x1,
+            y: ik * ik * y0 + 2 * ik * k * my + k * k * y1
+          });
+        }
+      }, "-=0.04")
+      .to(c, { opacity: 0, scale: 0.55, duration: 0.18, ease: "power2.in" }, "-=0.18");
+  }
+
   /* elastic pill/badge pop — replaces the plain CSS bump when GSAP is around */
   function pulse(el, scale = 1.22) {
     if (!el) return;
@@ -462,6 +550,8 @@ window.FXE = (() => {
     correct: on(correct),
     danger: on(danger),
     countTo: on(countTo),
+    odometer: on(odometer),
+    deltaChip: on(deltaChip),
     pulse: on(pulse),
     confetti: on(confetti),
     gridReveal: on(gridReveal),

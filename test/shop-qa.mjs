@@ -164,6 +164,65 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0b. Dynamic delta displays: odometer digits + spend chip");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  await page.waitForSelector("#shopCoins .odo-d", { timeout: 5000 });
+  const odo = await page.evaluate(() => {
+    const el = document.getElementById("shopCoins");
+    const wheels = [...el.querySelectorAll(".odo-d")];
+    return {
+      wheels: wheels.length,
+      // each wheel is a 1em window over a 10-digit strip
+      strip: wheels[0] ? wheels[0].querySelectorAll("i").length : 0,
+      clipped: wheels[0] ? getComputedStyle(wheels[0]).overflow : null,
+      // a wheel stack's own text is every digit of every strip, so the real
+      // value must live in a separate, screen-reader-only node
+      srText: (el.querySelector(".odo-sr") || {}).textContent || "",
+      wheelsHidden: !!el.querySelector('.odo-wheels[aria-hidden="true"]')
+    };
+  });
+  ok("the gold balance renders as rolling digit wheels", odo.wheels === 6, "wheels=" + odo.wheels);
+  ok("each wheel is a full 0-9 strip", odo.strip === 10, "strip=" + odo.strip);
+  ok("each wheel clips to one digit", odo.clipped === "hidden", odo.clipped);
+  ok("the decorative wheels are hidden from assistive tech", odo.wheelsHidden);
+  ok("the real value is exposed to screen readers", odo.srText.includes("120,000"), odo.srText);
+  // the value must remain correct after a change, not just on first paint
+  await page.evaluate(profile => window.__mock.server("profile_update", { profile }),
+    makeProfile({ coins: 97500 }));
+  await sleep(900);
+  ok("changing the balance settles the wheels on the new value",
+    (await page.$eval("#shopCoins .odo-sr", e => e.textContent)).includes("97,500"),
+    await page.$eval("#shopCoins .odo-sr", e => e.textContent));
+  // a confirmed purchase flies a spend chip from the control to the balance
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(200);
+  await page.click('#shopGrid [data-id="bs_bubble"] [data-buy]');
+  await page.evaluate(profile => window.__mock.server("shop_result",
+    { ok: true, item: { id: "bs_bubble", type: "bomb", name: "Bubble Bomb", key: "bubble" }, milestones: [], profile }),
+    makeProfile({ coins: 95000 }));
+  await sleep(120);
+  ok("a confirmed purchase flies a spend delta chip", (await page.$$eval(".delta-chip.spend", n => n.length)) >= 1);
+  await sleep(1200);
+  ok("the chip cleans itself up — no orphan nodes left behind",
+    (await page.$$eval(".delta-chip", n => n.length)) === 0);
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("0c. Reduced motion: values are correct without any wheels");
+{
+  const { ctx, page } = await newPage({ reducedMotion: "reduce" });
+  await bootShop(page);
+  await sleep(300);
+  ok("reduced motion prints a plain balance, no digit strips",
+    (await page.$$eval("#shopCoins .odo-d", n => n.length)) === 0);
+  ok("…and the value is still exactly right",
+    (await page.textContent("#shopCoins")).includes("120,000"));
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("1. Shop boots, tabs render, nothing throws");
 {
   const { ctx, page } = await newPage();

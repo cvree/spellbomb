@@ -1617,10 +1617,13 @@ function renderHeader(){
   if(!PROFILE) return;
   const c=$("headerCoinsVal"), l=$("headerLpVal");
   const prevC=parseInt(String(c.textContent).replace(/\D/g,""))||0, prevL=parseInt(String(l.textContent).replace(/\D/g,""))||0;
+  const spent = PROFILE.coins < prevC ? prevC - PROFILE.coins : 0;
   // Gold reaches six figures in the chest economy — group it, or the header pill
   // becomes an unreadable run of digits.
   const group=n=>Math.round(n).toLocaleString("en-US");
-  if(window.FXE){ FXE.countTo(c,prevC,PROFILE.coins); FXE.countTo(l,prevL,PROFILE.lp); }
+  // Gold is the number players actually watch, so it gets the odometer; LP is
+  // a small figure where per-digit wheels would read as fussy, so it count-ups.
+  if(window.FXE){ FXE.odometer(c,prevC,PROFILE.coins); FXE.countTo(l,prevL,PROFILE.lp); }
   else { c.textContent=group(PROFILE.coins); l.textContent=group(PROFILE.lp); }
   if(PROFILE.coins>prevC){ bumpPill($("headerCoins")); coinFly($("headerCoins"),"+"+(PROFILE.coins-prevC)+" 🪙"); }
   if(PROFILE.lp>prevL){ bumpPill($("headerLp")); coinFly($("headerLp"),"+"+(PROFILE.lp-prevL)+" ⭐"); }
@@ -2206,7 +2209,10 @@ function shortSource(e){
 function renderShop(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
   if(!CATALOG||!PROFILE){ grid.innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
-  $("shopCoins").textContent=gold(PROFILE.coins);
+  const sc=$("shopCoins");
+  const prevShopCoins=parseInt(String(sc.textContent).replace(/\D/g,""))||0;
+  if(window.FXE) FXE.odometer(sc, prevShopCoins, PROFILE.coins, {prefix:"🪙 "});
+  else sc.textContent=gold(PROFILE.coins);
   const n=totalChests();
   $("shopVaultCount").textContent=String(n);
   $("shopVaultPill").classList.toggle("has-chests", n>0);
@@ -2461,8 +2467,19 @@ function toggleEmoteEquip(it,card){
 function shakeCard(card){ if(!card) return; card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); }
 /* Expensive purchases get a confirm — elegant, one line, not a nag screen. */
 const BIG_PURCHASE = 25000;
+/* Where a purchase was launched from, captured as a POINT rather than an
+   element: confirming a buy re-renders the grid, so by the time the chip
+   flies, the card that was clicked is a detached node with a zeroed rect.
+   Set on intent, consumed when the server confirms — a rejected buy never
+   animates a spend that did not happen. */
+let lastSpendPt=null;
+function spendOrigin(el){
+  const r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+  return (r && r.width) ? { x: r.left + r.width/2, y: r.top + r.height/2 } : null;
+}
 function tryBuy(it,card){
   AudioFX.ensure();
+  lastSpendPt = spendOrigin(card);
   const e=econOf(it.id);
   if(!e || typeof e.price!=="number"){ openItemDetail(it.id); return; }
   if(PROFILE.coins<e.price){
@@ -2532,6 +2549,7 @@ function wireChestCards(){
     const buy=card.querySelector("[data-buychest]");
     if(buy) buy.addEventListener("click",()=>{
       AudioFX.ensure();
+      lastSpendPt = spendOrigin(buy);
       const cost=info.price;
       if(PROFILE.coins<cost){ shakeCard(card); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
       if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
@@ -2553,6 +2571,9 @@ socket.on("chest_result", res=>{
   if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't do that."); return; }
   PROFILE=res.profile; renderHeader(); saveProfileBackup();
   AudioFX.play("shop_buy",{vol:.38})||AudioFX.correct(1);
+  if(window.FXE && res.cost>0)
+    FXE.deltaChip(lastSpendPt || $("shopGrid"), $("headerCoins"), "− " + gold(res.cost), "spend");
+  lastSpendPt=null;
   const info=chestInfoOf(res.chestId);
   toast(`${res.qty} × ${info?info.name:"chest"} added to your vault — open whenever you like.`);
   if(CURRENT_SCREEN==="shop") renderShop();
@@ -2745,6 +2766,7 @@ function openChestDetail(id){
     }));
     $("idBuyChest").addEventListener("click",()=>{
       AudioFX.ensure();
+      lastSpendPt = spendOrigin($("idBuyChest"));
       const cost=c.price*qty;
       if(!PROFILE || PROFILE.coins<cost){ AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
       if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${qty} × ${c.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.`)) return;
@@ -2760,6 +2782,9 @@ socket.on("shop_result", res=>{
     if(CURRENT_SCREEN==="shop"){ renderShop(); refreshRail(); }
     if(!AudioFX.play("shop_buy",{vol:.38})) AudioFX.correct(1);
     const price=(econOf(res.item.id)||{}).price||0;
+    if(window.FXE && price>0)
+      FXE.deltaChip(lastSpendPt || $("shopGrid"), $("headerCoins"), "− " + gold(price), "spend");
+    lastSpendPt=null;
     if(price>=BIG_PURCHASE) AudioFX.play("rare_unlock",{vol:.42,when:.35});
     const card=$("shopGrid").querySelector(`[data-id="${res.item.id}"]`);
     const n=Math.min(46, 12+Math.round(price/2500));
@@ -3015,7 +3040,9 @@ const ChestStage=(()=>{
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
     box.querySelectorAll(".rw-card").forEach(c=>c.classList.add("in"));
-    el("chestGold").textContent=`+ ${gold(current.gold)}`;
+    // reward gold rolls up on wheels rather than appearing fully formed
+    if(window.FXE) FXE.odometer(el("chestGold"), 0, current.gold, {prefix:"+ 🪙 "});
+    else el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
     setState("SUMMARY");
     el("chestNext").hidden=true;
@@ -3178,7 +3205,9 @@ const ChestStage=(()=>{
     el("chestArena").style.display="none";
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
-    el("chestGold").textContent=`+ ${gold(current.gold)}`;
+    // reward gold rolls up on wheels rather than appearing fully formed
+    if(window.FXE) FXE.odometer(el("chestGold"), 0, current.gold, {prefix:"+ 🪙 "});
+    else el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
     revealed=0;
     scheduleNextReveal(true);

@@ -3181,7 +3181,13 @@ const ChestStage=(()=>{
     const baseMs=CHARGE_MS[current.chestId]||2400;
     let last=performance.now();
     chargeTick=()=>{
-      const t=performance.now(); const dt=Math.min(90,t-last); last=t;
+      // Cap only guards against a pathological gap (tab backgrounded for
+      // seconds, debugger paused) instantly finishing the charge on resume.
+      // A tight cap here would instead make sustained-but-merely-slow frame
+      // rates (a loaded CPU, a low-power device) under-track real elapsed
+      // time and stall well past baseMs — the auto-charge promise broken
+      // exactly when it matters most.
+      const t=performance.now(); const dt=Math.min(1000,t-last); last=t;
       progress=Math.min(1, progress + dt/baseMs + (holding?dt*0.0021:0));
       applyCharge();
       if(progress>=1) enterBreakingSeal();

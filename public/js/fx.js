@@ -163,19 +163,47 @@ window.FXE = (() => {
     } catch (e) {}
   }
   /* One warm pulse through the fog when a legendary is selected into the
-     preview rail, then straight back to the shop mood. Throttled exactly like
-     danger() — setOptions rebuilds uniforms, so calling it per frame (or per
-     rapid re-selection) is genuinely expensive. */
-  let lastFlashAt = 0;
+     preview rail, then back to the shop mood. Throttled exactly like danger()
+     — setOptions rebuilds uniforms, so this runs at a capped ~30fps rather
+     than every rAF tick, and rapid re-selection is ignored for 1200ms.
+     The colours themselves are tweened (ease in, hold, ease out) instead of
+     being set once and snapped back — a straight cut read as a glitch, not
+     an effect. */
+  let lastFlashAt = 0, flashRAF = 0;
+  const easeInOutQuad = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  const mixColor = (a, b, k) => {
+    const A = [(a >> 16) & 255, (a >> 8) & 255, a & 255], B = [(b >> 16) & 255, (b >> 8) & 255, b & 255];
+    return (Math.round(A[0] + (B[0] - A[0]) * k) << 16) | (Math.round(A[1] + (B[1] - A[1]) * k) << 8) | Math.round(A[2] + (B[2] - A[2]) * k);
+  };
   function rarityFlash(rarity) {
     if (!vanta || moodNow !== "shop" || rarity !== "legendary") return;
     const now = performance.now();
     if (now - lastFlashAt < 1200) return;
     lastFlashAt = now;
-    try {
-      vanta.setOptions({ highlightColor: 0xffd166, midtoneColor: 0xffb703, speed: 1.4 });
-      setTimeout(() => { try { vanta.setOptions(moodFor("shop")); } catch (e) {} }, 600);
-    } catch (e) {}
+    if (flashRAF) cancelAnimationFrame(flashRAF);
+    const base = moodFor("shop");
+    const peak = { highlightColor: 0xffd166, midtoneColor: 0xffb703, speed: 1.4 };
+    const IN = 260, HOLD = 260, OUT = 420, total = IN + HOLD + OUT;
+    const start = performance.now();
+    let lastStepAt = 0;
+    const step = now2 => {
+      const t = now2 - start, done = t >= total;
+      if (done || now2 - lastStepAt >= 32) {          // ~30fps cap, not 60
+        lastStepAt = now2;
+        const k = t < IN ? easeInOutQuad(t / IN)
+          : t < IN + HOLD ? 1
+          : easeInOutQuad(Math.max(0, 1 - (t - IN - HOLD) / OUT));
+        try {
+          vanta.setOptions({
+            highlightColor: mixColor(base.highlightColor, peak.highlightColor, k),
+            midtoneColor: mixColor(base.midtoneColor, peak.midtoneColor, k),
+            speed: base.speed + (peak.speed - base.speed) * k
+          });
+        } catch (e) {}
+      }
+      flashRAF = done ? 0 : requestAnimationFrame(step);
+    };
+    flashRAF = requestAnimationFrame(step);
   }
 
   function setBackdrop(onOff) {

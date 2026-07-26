@@ -905,7 +905,7 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .shop-item[data-feature="wide"] .si-preview{height:78px;font-size:2.6rem}
 .shop-item{position:relative;background:var(--panel);border:2px solid var(--line);border-radius:16px;padding:12px 10px;text-align:center;cursor:pointer;transition:transform .1s,border-color .12s}
 .shop-item:active{transform:scale(.96)}
-.shop-item .si-preview{height:56px;display:flex;align-items:center;justify-content:center;font-size:2rem;margin-bottom:6px}
+.shop-item .si-preview{height:56px;display:flex;align-items:center;justify-content:center;font-size:2rem;margin-top:18px;margin-bottom:6px}
 .shop-item .si-name{font-weight:900;font-size:.82rem}
 .shop-item .si-action{margin-top:7px;display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;font-weight:1000;font-size:.72rem;background:#120a22;border:1px solid rgba(255,210,83,.4);color:var(--coin)}
 .shop-item.owned .si-action{color:var(--good);border-color:rgba(61,220,151,.4)}
@@ -1715,7 +1715,7 @@ body.kb-open .turn-zone{padding:9px}
   text-transform:uppercase;color:var(--rar)}
 .shop-item .si-source{display:block;margin-top:3px;font-size:.58rem;font-weight:800;color:var(--dim);
   line-height:1.25;min-height:1.25em}
-.shop-item .si-badge{position:absolute;top:6px;right:6px;font-size:.52rem;font-weight:1000;letter-spacing:.06em;
+.shop-item .si-badge{position:absolute;top:6px;right:6px;z-index:2;font-size:.52rem;font-weight:1000;letter-spacing:.06em;
   text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(0,0,0,.55);color:var(--rar);
   border:1px solid color-mix(in srgb,var(--rar) 45%,transparent)}
 .shop-item.locked{opacity:.94}
@@ -1725,7 +1725,7 @@ body.kb-open .turn-zone{padding:9px}
    reinforcement rather than the only signal. */
 .shop-item.locked .si-preview{filter:grayscale(.35) brightness(.86)}
 .shop-item.locked.legendary-card .si-preview{filter:none}
-.shop-item .si-lock{position:absolute;top:6px;left:6px;font-size:.8rem;opacity:.85}
+.shop-item .si-lock{position:absolute;top:6px;left:6px;z-index:2;font-size:.8rem;opacity:.85}
 .shop-item.owned{border-color:rgba(61,220,151,.45)}
 .shop-item.legendary-card{box-shadow:0 0 0 1px rgba(255,183,3,.35),0 0 26px rgba(255,183,3,.16)}
 .shop-item .si-info{position:absolute;bottom:6px;right:6px;width:20px;height:20px;border-radius:50%;

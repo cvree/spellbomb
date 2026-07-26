@@ -42,6 +42,7 @@ const ECONOMY = {
     botChestsPerDay: E.ANTI_FARM.botChestsPerDay, ultraChestsPerDay: E.ANTI_FARM.ultraChestsPerDay },
   matchChests: E.MATCH_CHESTS, dailyStreakMilestones: E.DAILY_STREAK_MILESTONES,
   dailyChestMinCorrect: E.DAILY_CHEST_MIN_CORRECT, gold: E.GOLD,
+  featured: E.dailyFeaturedDeals(),
   acquisition: E.ALL_COSMETICS.reduce((m, c) => {
     m[c.id] = { rarity: c.rarity, pool: c.pool, price: c.price, chests: E.chestsContaining(c.id),
       label: E.acquisitionLabel(c.id), badge: E.sourceBadge(c.id) };
@@ -460,9 +461,12 @@ section("0b. Dynamic delta displays: odometer digits + spend chip");
   // a confirmed purchase flies a spend chip from the control to the balance
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
   await page.click('#shopGrid [data-id="bs_bubble"] [data-buy]');
-  await page.evaluate(profile => window.__mock.server("shop_result",
-    { ok: true, item: { id: "bs_bubble", type: "bomb", name: "Bubble Bomb", key: "bubble" }, milestones: [], profile }),
-    makeProfile({ coins: 95000 }));
+  // The server always echoes back the price it actually charged (see
+  // server.js shop_buy) — the client trusts THAT number for the spend chip
+  // rather than re-deriving it, so the mock has to carry it too.
+  await page.evaluate(({ profile, price }) => window.__mock.server("shop_result",
+    { ok: true, item: { id: "bs_bubble", type: "bomb", name: "Bubble Bomb", key: "bubble", price }, milestones: [], profile }),
+    { profile: makeProfile({ coins: 95000 }), price: E.COSMETIC_BY_ID.get("bs_bubble").price });
   await sleep(120);
   ok("a confirmed purchase flies a spend delta chip", (await page.$$eval(".delta-chip.spend", n => n.length)) >= 1);
   await sleep(1200);

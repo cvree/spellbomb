@@ -1742,6 +1742,20 @@ body.kb-open .turn-zone{padding:9px}
   font-weight:1000;cursor:pointer;line-height:1;display:flex;align-items:center;justify-content:center}
 .shop-item .si-info:hover{background:var(--cool);border-color:transparent}
 
+/* ---- Featured tab: today's rotating sale ---- */
+.featured-head{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin-bottom:2px;padding:10px 16px;border-radius:14px;
+  background:linear-gradient(90deg,rgba(255,77,109,.16),rgba(255,183,3,.1));
+  border:1px solid rgba(255,183,3,.3);
+}
+.featured-head .fh-title{font-weight:1000;font-size:.86rem;display:flex;align-items:center;gap:6px}
+.featured-head .fh-reset{margin-left:auto;font-size:.66rem;font-weight:800;color:var(--dim)}
+.shop-item.on-sale{border-color:rgba(255,77,109,.5)}
+.shop-item.on-sale .si-badge{background:linear-gradient(90deg,var(--hot),var(--fuse));color:#1a0c22;
+  border-color:transparent;font-size:.6rem}
+.shop-item .si-buy .si-was{margin-right:5px;font-weight:700;opacity:.6;text-decoration:line-through}
+
 /* live previews */
 .si-preview .live-bomb,.sr-stage .live-bomb{position:relative;display:inline-block}
 .si-preview .live-fuse{position:absolute;top:-9px;left:50%;width:2px;height:10px;background:#c9b28a;transform:translateX(-50%)}
@@ -1899,9 +1913,10 @@ body.kb-open .turn-zone{padding:9px}
   .shop-stage{
     display:grid;
     grid-template-columns:minmax(0,1fr) 360px;
-    grid-template-areas:"grid rail" "empty rail";
+    grid-template-areas:"head head" "grid rail" "empty rail";
     gap:22px;align-items:start
   }
+  .shop-stage > .featured-head{grid-area:head}
   .shop-stage > #shopGrid{grid-area:grid;min-width:0}
   .shop-stage > .shop-empty{grid-area:empty}
   .shop-stage > .shop-rail{grid-area:rail}

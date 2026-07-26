@@ -1308,6 +1308,9 @@ const ECON = require("../lib/economy");
     const s = seedPlayer(pid, "Prestige");
     await sleep(200);
     profiles().get(pid).coins = 200000;
+    // No `featured` flag on this request, so this is an ordinary category-tab
+    // purchase — full catalog price always, regardless of whether either
+    // anchor happens to be in today's rotating Featured deals.
     s.fire("shop_buy", { itemId: "bs_disco" });
     await sleep(320);
     assert.strictEqual(s.last("shop_result").ok, true, "the Disco Bomb is buyable");
@@ -1316,6 +1319,34 @@ const ECON = require("../lib/economy");
     await sleep(320);
     assert.strictEqual(profiles().get(pid).coins, 100000 - 50000, "the Golden Bomb costs exactly 50,000");
     assert.strictEqual(profiles().get(pid).equipped.bomb, "gold", "a purchase equips instantly");
+  });
+
+  await t("a Featured-tab purchase honors today's discount; the SAME item off Featured still costs full price", async () => {
+    const pid = "testpid_featured_buy";
+    const s = seedPlayer(pid, "FeaturedBuy");
+    await sleep(200);
+    const prof = profiles().get(pid);
+    prof.coins = 500000;
+    const deals = ECON.dailyFeaturedDeals();
+    assert.ok(deals.items.length > 0, "there is at least one deal to test against");
+    const deal = deals.items[0];
+    const before = prof.coins;
+    s.fire("shop_buy", { itemId: deal.id, featured: true });
+    await sleep(320);
+    assert.strictEqual(s.last("shop_result").ok, true, "the featured item is buyable");
+    assert.strictEqual(prof.coins, before - deal.price, "charged the discounted Featured price");
+    assert.strictEqual(s.last("shop_result").item.price, deal.price, "the receipt echoes the discounted price");
+    // Sending the flag on an item that ISN'T on sale must not fabricate a discount.
+    const offSaleId = ECON.ALL_COSMETICS.find(c =>
+      (c.pool === "core" || c.pool === "shop") && !deals.items.some(d => d.id === c.id))?.id;
+    if (offSaleId) {
+      const c = ECON.COSMETIC_BY_ID.get(offSaleId);
+      const before2 = prof.coins;
+      s.fire("shop_buy", { itemId: offSaleId, featured: true });
+      await sleep(320);
+      assert.strictEqual(s.last("shop_result").ok, true, "still buyable");
+      assert.strictEqual(prof.coins, before2 - c.price, "full price — the flag alone grants no discount");
+    }
   });
 
   await t("a cosmetic won from a chest can be equipped immediately", async () => {

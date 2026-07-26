@@ -227,5 +227,90 @@ t("locked emote quest label names the actual unlock condition (not a generic 'lo
   assert.ok(/win 1 game/i.test(label), "quest text: " + label);
 });
 
+/* =====================================================================
+   ESCAPE key routing — pinned against the REAL handler source (not a
+   hand copy) so this can't silently drift from public/js/game.js.
+
+   Spec: Escape in a popup (vault / item detail / chest opening / emote
+   tray) only closes that popup — it must never also touch the nav sheet
+   or Settings. Escape in a room or lobby opens Settings. Escape in
+   Settings while still in a room returns to the room/lobby. Everywhere
+   else it falls back to the original nav-sheet toggle. */
+const fs = require("fs");
+const path = require("path");
+const gameSrc = fs.readFileSync(path.join(__dirname, "..", "public/js/game.js"), "utf8");
+const escapeHandlerMatch = gameSrc.match(
+  /document\.addEventListener\("keydown",e=>\{\n  if\(e\.key!=="Escape"\)[\s\S]*?\n\}\);/
+);
+if (!escapeHandlerMatch) {
+  console.log("  ❌ could not locate the Escape-routing handler in game.js — has it moved?");
+  failed++;
+} else {
+  const handlerSrc = escapeHandlerMatch[0];
+  // Runs the EXACT extracted statement against mocked globals, captures the
+  // fake `document.addEventListener` call, and fires it once with Escape.
+  function runEscape({ vaultOpen = false, chestOpen = false, itemDetailHidden = true,
+                        emoteOpen = false, navSheetOpen = false, screen = null, room = null } = {}) {
+    const calls = { navOpen: [], goNav: [] };
+    let captured = null;
+    const fakeDocument = { addEventListener: (evt, fn) => { if (evt === "keydown") captured = fn; }, activeElement: null };
+    const elements = {
+      itemDetail: { hidden: itemDetailHidden },
+      emoteTray: { classList: { contains: c => c === "open" && emoteOpen } },
+      navSheet: { classList: { contains: c => c === "open" && navSheetOpen } }
+    };
+    const $ = id => elements[id];
+    const Vault = { isOpen: () => vaultOpen };
+    const ChestStage = { isOpen: () => chestOpen };
+    const navOpen = v => calls.navOpen.push(v);
+    const goNav = n => calls.goNav.push(n);
+    const install = new Function("document", "$", "Vault", "ChestStage", "navOpen", "goNav", "CURRENT_SCREEN", "ROOM", handlerSrc);
+    install(fakeDocument, $, Vault, ChestStage, navOpen, goNav, screen, room);
+    captured({ key: "Escape" });
+    return calls;
+  }
+
+  t("Escape does nothing to nav/settings while the vault popup is open — only the popup's own handler closes it", () => {
+    const calls = runEscape({ vaultOpen: true, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the chest-opening stage", () => {
+    const calls = runEscape({ chestOpen: true, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the item detail panel", () => {
+    const calls = runEscape({ itemDetailHidden: false, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the emote tray", () => {
+    const calls = runEscape({ emoteOpen: true, screen: "game" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("the nav sheet, if open, is itself treated as the popup to close — it does not also open Settings", () => {
+    const calls = runEscape({ navSheetOpen: true, screen: "lobby" });
+    assert.deepStrictEqual(calls, { navOpen: [false], goNav: [] });
+  });
+  t("Escape in a room (game screen) opens Settings", () => {
+    const calls = runEscape({ screen: "game" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: ["settings"] });
+  });
+  t("Escape in the lobby opens Settings", () => {
+    const calls = runEscape({ screen: "lobby" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: ["settings"] });
+  });
+  t("Escape in Settings while still in a room returns to the room", () => {
+    const calls = runEscape({ screen: "settings", room: { running: true } });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: ["rooms"] });
+  });
+  t("Escape in Settings with no active room falls back to the nav-sheet toggle", () => {
+    const calls = runEscape({ screen: "settings", room: null });
+    assert.deepStrictEqual(calls, { navOpen: [true], goNav: [] });
+  });
+  t("Escape on an ordinary screen (e.g. Shop) falls back to the nav-sheet toggle", () => {
+    const calls = runEscape({ screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [true], goNav: [] });
+  });
+}
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

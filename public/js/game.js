@@ -2221,10 +2221,64 @@ function shortSource(e){
   return `${chests} Chests only`;
 }
 
+/* ---- loading + failure states ----
+   Skeletons use the SAME grid spans and the same card geometry as real cards,
+   so when content lands nothing moves — the shimmer is replaced in place
+   rather than the layout reflowing around it. That is the entire point; a
+   skeleton of the wrong shape is worse than a spinner.
+
+   The shimmer animates background-position, which is the one non-transform
+   property allowed here: it composites on the paint layer and never reflows.
+   Reduced motion gets flat blocks instead. */
+const SKELETON_ROLES=["hero","wide","","","","","",""];
+function renderShopSkeleton(){
+  const grid=$("shopGrid"); if(!grid) return;
+  grid.className="shop-grid is-featured";
+  grid.innerHTML=SKELETON_ROLES.map(role=>
+    `<div class="shop-item sk" ${role?`data-feature="${role}"`:""} aria-hidden="true">
+       <div class="sk-box sk-preview"></div>
+       <div class="sk-box sk-line sk-line-name"></div>
+       <div class="sk-box sk-line sk-line-rar"></div>
+       <div class="sk-box sk-line sk-line-src"></div>
+       <div class="sk-box sk-action"></div>
+     </div>`).join("");
+  // one polite announcement for assistive tech, since the cards are hidden
+  grid.insertAdjacentHTML("beforeend",'<div class="sr-only-live" role="status">Loading the shop…</div>');
+}
+/* Shown when the economy table never arrives — an eternal skeleton is a lie.
+   Mirrors the living-background Retry control in Settings. */
+function renderShopError(){
+  const grid=$("shopGrid"); if(!grid) return;
+  grid.className="shop-grid";
+  grid.innerHTML=`<div class="shop-fail" role="alert">
+    <div class="sf-ico" aria-hidden="true">📡</div>
+    <h3>The shop couldn't load</h3>
+    <p>Your gold, chests and cosmetics are safe on the server — this is just the display.</p>
+    <button class="btn primary" id="shopRetryBtn" type="button">Try again</button>
+  </div>`;
+  $("shopRetryBtn")?.addEventListener("click",()=>{
+    AudioFX.play("ui_click",{vol:.2});
+    renderShopSkeleton();
+    socket.emit("economy_get");
+    socket.emit("profile_hello",{pid:PID,name:localStorage.getItem("spellbomb_name")||"",avatar:selectedAvatar});
+  });
+}
+/* If the catalog still hasn't arrived a few seconds after opening the shop,
+   stop shimmering and offer a way out. Cleared the moment data lands. */
+let shopLoadTimer=null;
+function armShopLoadTimeout(){
+  clearTimeout(shopLoadTimer);
+  if(CATALOG && PROFILE) return;
+  shopLoadTimer=setTimeout(()=>{
+    if((!CATALOG||!PROFILE) && CURRENT_SCREEN==="shop") renderShopError();
+  }, 8000);
+}
+
 /* ---- the renderer ---- */
 function renderShop(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
-  if(!CATALOG||!PROFILE){ grid.innerHTML='<div class="empty-note">Connecting to the shop…</div>'; return; }
+  if(!CATALOG||!PROFILE){ renderShopSkeleton(); armShopLoadTimeout(); return; }
+  clearTimeout(shopLoadTimer);
   const sc=$("shopCoins");
   const prevShopCoins=parseInt(String(sc.textContent).replace(/\D/g,""))||0;
   if(window.FXE) FXE.odometer(sc, prevShopCoins, PROFILE.coins, {prefix:"🪙 "});
@@ -2245,9 +2299,19 @@ function renderShop(){
   const items = shopTab==="featured" ? featuredItems() : sortItems(catalogFor(shopTab).filter(passesFilters));
   grid.innerHTML = items.map(itemCardHtml).join("");
   if(!items.length && empty){
+    // An empty state that only says "nothing here" is a dead end. Say WHY it
+    // is empty and give the one action that fixes it.
     empty.hidden=false;
-    empty.textContent = shopFilters.q || shopFilters.rarity.size || shopFilters.owned!=="all" || shopFilters.source!=="all"
-      ? "Nothing matches those filters — try clearing one." : "Nothing here yet.";
+    const filtered = shopFilters.q || shopFilters.rarity.size || shopFilters.owned!=="all" || shopFilters.source!=="all";
+    empty.innerHTML = filtered
+      ? `<div class="se-ico" aria-hidden="true">🔍</div>
+         <p>Nothing matches those filters.</p>
+         <button class="btn ghosty" id="shopEmptyReset" type="button">Clear filters</button>`
+      : `<div class="se-ico" aria-hidden="true">🎁</div>
+         <p>Nothing in this category yet — chests and matches are where these come from.</p>
+         <button class="btn ghosty" id="shopEmptyChests" type="button">Browse chests</button>`;
+    $("shopEmptyReset")?.addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.2}); $("shopFilterReset").click(); });
+    $("shopEmptyChests")?.addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.2}); setShopTab("chests"); });
   }
   if(window.FXE) FXE.gridReveal("#shopGrid .shop-item");
   wireItemCards();

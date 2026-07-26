@@ -164,6 +164,75 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0e. Skeletons, empty and error states");
+{
+  // Deliberately NOT booted: this is the pre-data state real players see.
+  const { ctx, page } = await newPage();
+  await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
+  await page.waitForSelector("#shopGrid .shop-item.sk", { timeout: 5000 });
+  const sk = await page.$$eval("#shopGrid .shop-item.sk", els => ({
+    count: els.length,
+    hero: els.filter(e => e.dataset.feature === "hero").length,
+    hidden: els.every(e => e.getAttribute("aria-hidden") === "true")
+  }));
+  ok("the shop shows skeleton cards before data arrives", sk.count === 8, "count=" + sk.count);
+  ok("skeletons mirror the real editorial roles", sk.hero === 1);
+  ok("skeleton cards are hidden from assistive tech", sk.hidden);
+  const status = await page.$$eval("#shopGrid [role=status]", els =>
+    els.map(e => ({ text: e.textContent.trim(), clipped: getComputedStyle(e).clipPath !== "none" })));
+  ok("…with exactly one polite status message instead",
+    status.length === 1 && /loading/i.test(status[0].text), JSON.stringify(status));
+  ok("…which is announced but not drawn", status[0] && status[0].clipped);
+
+  // The whole point of a skeleton: real content must land WITHOUT reflow.
+  const skRect = await page.$eval("#shopGrid .shop-item.sk", e => {
+    const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
+  });
+  await bootShop(page);
+  await sleep(400);
+  const realRect = await page.$eval("#shopGrid .shop-item", e => {
+    const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
+  });
+  ok("real cards land in the skeleton's exact footprint (no layout shift)",
+    Math.abs(skRect.w - realRect.w) <= 2 && Math.abs(skRect.top - realRect.top) <= 2,
+    `sk=${JSON.stringify(skRect)} real=${JSON.stringify(realRect)}`);
+  ok("skeletons are gone once real content arrives",
+    (await page.$$eval("#shopGrid .shop-item.sk", n => n.length)) === 0);
+
+  // Empty state must offer the action that fixes it, not just state the fact.
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
+  await page.fill("#shopSearch", "zzzzznotathing");
+  await sleep(400);
+  ok("an empty filtered result explains itself", await page.isVisible("#shopEmpty"));
+  ok("…and offers a way out", await page.isVisible("#shopEmptyReset"));
+  await page.click("#shopEmptyReset"); await sleep(400);
+  ok("the escape hatch actually restores the grid",
+    (await page.$$eval("#shopGrid .shop-item", n => n.length)) > 0);
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("0f. Shop failure state offers a retry rather than an eternal shimmer");
+{
+  const { ctx, page } = await newPage();
+  await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
+  await page.waitForSelector("#shopGrid .shop-item.sk", { timeout: 5000 });
+  // force the timeout the client arms when the catalog never arrives
+  await page.evaluate(() => renderShopError());
+  await sleep(150);
+  ok("a failed load explains itself", await page.isVisible(".shop-fail"));
+  ok("…reassures that nothing was lost", /safe on the server/i.test(await page.textContent(".shop-fail")));
+  ok("…and offers a retry", await page.isVisible("#shopRetryBtn"));
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.click("#shopRetryBtn"); await sleep(200);
+  ok("retry re-requests the data", await page.evaluate(() =>
+    window.__mock.emits.some(e => e.ev === "economy_get" || e.ev === "profile_hello")));
+  ok("…and goes back to shimmering while it waits",
+    (await page.$$eval("#shopGrid .shop-item.sk", n => n.length)) === 8);
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0d. State-driven transitions: exit -> swap -> enter, one active pill");
 {
   const { ctx, page } = await newPage();

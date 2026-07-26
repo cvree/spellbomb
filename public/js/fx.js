@@ -534,14 +534,18 @@ window.FXE = (() => {
       const els = document.querySelectorAll(sel);
       if (!els.length) return resolve();
       G.killTweensOf(els);
+      // `amount` (total) not `each` (per-item): with `each`, a 16-card grid
+      // takes 0.14 + 16*0.018 = ~0.41s to clear, blowing the 300ms tab-switch
+      // budget on exactly the grids that are busiest. `amount` distributes a
+      // fixed total, so the exit costs the same whether there are 4 cards or 40.
       G.to(els, {
         opacity: 0, y: -10, scale: 0.985,
-        duration: 0.14, ease: "power2.in",
-        stagger: { each: 0.018, from: "end" },
+        duration: 0.13, ease: "power2.in",
+        stagger: { amount: 0.08, from: "end" },
         onComplete: resolve
       });
       // never let a dropped frame strand the grid mid-exit
-      setTimeout(resolve, 320);
+      setTimeout(resolve, 260);
     });
   }
 

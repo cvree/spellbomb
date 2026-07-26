@@ -1744,6 +1744,46 @@ body.kb-open .turn-zone{padding:9px}
   .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
 }
 
+/* ---- skeletons ----
+   Deliberately built from .shop-item so the spans, padding and border-radius
+   are literally the real card geometry: when content lands, nothing reflows
+   (CLS stays ~0). The shimmer animates background-position — the one
+   non-transform animation allowed, since it composites on the paint layer. */
+.shop-item.sk{cursor:default;pointer-events:none;border-color:var(--line);border-top-color:var(--line)}
+.shop-item.sk:hover{border-color:var(--line);box-shadow:none}
+.sk-box{border-radius:8px;background:linear-gradient(100deg,
+  rgba(255,255,255,.045) 20%,rgba(255,255,255,.11) 40%,rgba(255,255,255,.045) 60%);
+  background-size:240% 100%;animation:skShimmer 1.5s ease-in-out infinite}
+.sk-preview{height:56px;border-radius:12px;margin-bottom:8px}
+.shop-item.sk[data-feature="hero"] .sk-preview{height:112px}
+.shop-item.sk[data-feature="wide"] .sk-preview{height:78px}
+.sk-line{height:9px;margin:6px auto}
+.sk-line-name{width:72%}
+.sk-line-rar{width:44%;height:7px}
+.sk-line-src{width:86%;height:7px}
+.sk-action{height:26px;border-radius:999px;margin-top:10px}
+@keyframes skShimmer{0%{background-position:140% 0}100%{background-position:-40% 0}}
+@media(prefers-reduced-motion:reduce){
+  .sk-box{animation:none;background:rgba(255,255,255,.07)}
+}
+/* screen-reader-only live region (the skeleton cards themselves are hidden) */
+.sr-only-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
+  clip-path:inset(50%);white-space:nowrap}
+
+/* ---- shop failed to load ---- */
+.shop-fail{grid-column:span 12;display:flex;flex-direction:column;align-items:center;gap:10px;
+  text-align:center;padding:40px 20px;color:var(--dim);font-weight:800}
+.shop-fail .sf-ico{font-size:2.4rem;opacity:.7}
+.shop-fail h3{font-size:1.05rem;color:var(--text);font-weight:1000}
+.shop-fail p{font-size:.8rem;line-height:1.5;max-width:44ch}
+.shop-fail .btn{margin-top:4px}
+
+/* ---- empty state with a route out ---- */
+.shop-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:32px 16px;text-align:center}
+.shop-empty[hidden]{display:none}
+.shop-empty .se-ico{font-size:2rem;opacity:.6}
+.shop-empty p{font-size:.82rem;line-height:1.5;max-width:40ch}
+
 /* ---- odometer digits (see fx.js:odometer) ----
    Each .odo-d is a 1em window over a vertical 0-9 strip; GSAP translates the
    strip, the window clips it. tabular-nums stops the width jittering as the

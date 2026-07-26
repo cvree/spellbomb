@@ -5,11 +5,12 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/rules.test.js && node test/economy.test.js && node test/client-ui.test.js && node test/audio.test.js && node test/ui.test.js && node test/server.integration.js && node test/static-serve.test.js && node test/turn-flow.test.js && node test/living-background.test.js",
+    "test": "npm run typecheck && node test/rules.test.js && node test/economy.test.js && node test/client-ui.test.js && node test/audio.test.js && node test/ui.test.js && node test/server.integration.js && node test/static-serve.test.js && node test/turn-flow.test.js && node test/living-background.test.js",
     "test:mobile": "node test/mobile-qa.mjs",
     "sim": "node scripts/economy-sim.js",
     "load-test": "node scripts/load-test.js",
-    "test:shop": "node test/shop-qa.mjs"
+    "test:shop": "node test/shop-qa.mjs",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "engines": {
     "node": ">=18"
@@ -24,6 +25,7 @@
     "gsap": "^3.13.0",
     "jsdom": "^29.1.1",
     "playwright": "^1.61.1",
-    "socket.io-client": "^4.8.3"
+    "socket.io-client": "^4.8.3",
+    "typescript": "^7.0.2"
   }
 }

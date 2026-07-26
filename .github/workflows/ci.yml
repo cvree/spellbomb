@@ -27,3 +27,9 @@ jobs:
 
       - name: Run mobile QA suite
         run: npm run test:mobile
+
+      # The shop/chest suite drives the real served client through Playwright:
+      # motion tokens, the preview rail, odometers, skeletons, scroll triggers
+      # and the perf/a11y budgets all live here.
+      - name: Run shop & chest QA suite
+        run: npm run test:shop

@@ -956,6 +956,101 @@ section("24. Tablet layout: chest cards reflow without overflow or clipping");
   await ctx.close();
 }
 
+/* =====================================================================  */
+section("25. Performance budget: canvases, listeners, timelines, layers");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
+  await bootShop(page);
+  // Law L5: at most one Vanta canvas + one 2D particle canvas ALIVE at once.
+  // "Alive" is the operative word — #resultCardCanvas is a static share-image
+  // buffer on the hidden game-over screen that is never drawn while shopping,
+  // so it is excluded rather than counted as a live rendering surface.
+  const live = await page.$$eval("canvas", els => els
+    .filter(c => {
+      const screen = c.closest(".screen");
+      return !screen || screen.classList.contains("active");
+    })
+    .map(c => c.id || c.className));
+  ok("no more than two live canvases exist at any time", live.length <= 2, live.join(","));
+
+  // Churning the grid must not leak GSAP tweens or ScrollTriggers.
+  const before = await page.evaluate(() => ({
+    tweens: gsap.globalTimeline.getChildren(true, true, true).length,
+    triggers: ScrollTrigger.getAll().length
+  }));
+  for (let i = 0; i < 3; i++) {
+    for (const t of ["bombs", "avatars", "frames", "featured"]) {
+      await page.click(`#shopTabs [data-tab="${t}"]`); await sleep(200);
+    }
+  }
+  await sleep(1200);
+  const after = await page.evaluate(() => ({
+    tweens: gsap.globalTimeline.getChildren(true, true, true).length,
+    triggers: ScrollTrigger.getAll().length
+  }));
+  ok("twelve tab switches leave no runaway tweens", after.tweens <= before.tweens + 4,
+    `before=${before.tweens} after=${after.tweens}`);
+  ok("…and no accumulated ScrollTriggers", after.triggers <= before.triggers + 1,
+    `before=${before.triggers} after=${after.triggers}`);
+
+  // will-change is a layer promise; it must not be parked on idle elements.
+  const parked = await page.$$eval("#screen-shop *", els =>
+    els.filter(e => {
+      const w = getComputedStyle(e).willChange;
+      return w && w !== "auto" && !e.matches(":hover");
+    }).length);
+  ok("nothing idle in the shop carries a will-change layer", parked === 0, "parked=" + parked);
+
+  // Opening the chest stage must not leave its canvas or timelines behind.
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
+  const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(77));
+  await page.click('.chest-card[data-chest="bronze"] [data-open]');
+  await page.evaluate(({ roll, profile }) => {
+    window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 1,
+      openings: [{ openId: "perf1", chestId: "bronze", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
+      milestones: [], profile });
+  }, { roll, profile: makeProfile() });
+  await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
+  for (let i = 0; i < 10; i++) { await page.dispatchEvent("#chestArt", "pointerdown").catch(() => {}); await sleep(25); }
+  await page.waitForSelector("#chestDone:not([hidden])", { timeout: 8000 });
+  await page.click("#chestDone"); await sleep(600);
+  ok("closing the chest stage leaves no stuck overlay",
+    await page.$eval("#chestStage", e => e.hidden));
+  ok("…and does not leave the body scroll-locked",
+    !(await page.evaluate(() => document.body.classList.contains("chest-open"))));
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("26. Accessibility of everything P0-P9 added");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
+  await bootShop(page);
+  // Every new control must be reachable and labelled.
+  const unlabelled = await page.$$eval(
+    "#shopRail button, #shopGrid button, #shopTabsWrap button",
+    els => els.filter(e => !(e.textContent || "").trim() && !e.getAttribute("aria-label")).map(e => e.className));
+  ok("every new control has a name", unlabelled.length === 0, unlabelled.join(","));
+  ok("the preview rail announces changes politely",
+    (await page.$eval("#shopRailInner", e => e.getAttribute("aria-live"))) === "polite");
+  // Focus must be visible, not just present.
+  await page.focus("#shopGrid .shop-item");
+  const ring = await page.evaluate(() => {
+    const el = document.activeElement;
+    const s = getComputedStyle(el);
+    return { outline: s.outlineStyle, width: s.outlineWidth, shadow: s.boxShadow };
+  });
+  ok("a focused card shows a visible focus indicator",
+    (ring.outline !== "none" && parseFloat(ring.width) > 0) || (ring.shadow && ring.shadow !== "none"),
+    JSON.stringify(ring));
+  // Decorative-only additions must be hidden from the tree.
+  ok("the particle canvas is hidden from assistive tech",
+    (await page.$eval("#chestParticles", e => e.getAttribute("aria-hidden"))) === "true");
+  ok("skeleton shimmer boxes never reach the accessibility tree",
+    (await page.$$eval(".sk-box[aria-hidden='false']", n => n.length)) === 0);
+  await ctx.close();
+}
+
 await browser.close();
 srv.kill();
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -54,6 +54,7 @@ window.FXE = (() => {
     narrative: { d: 0.60, e: "power2.inOut" },          // hero only
     stagger:   0.035
   };
+  /** @type {Record<string, "feedback"|"settle"|"narrative">} */
   const MOTION_TIER = { instant: "feedback", feedback: "feedback", panel: "feedback",
                         arrive: "settle", spring: "settle", narrative: "narrative" };
 
@@ -369,7 +370,8 @@ window.FXE = (() => {
     if (!G || REDUCED) return;
     document.addEventListener("pointerdown", e => {
       if (!e.isTrusted) return;
-      const b = e.target.closest("button, .btn, .nav-item, .shop-item");
+      const t = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+      const b = t && t.closest("button, .btn, .nav-item, .shop-item");
       if (b) sparkBurst(e.clientX, e.clientY, 7);
     }, { passive: true });
   }
@@ -406,7 +408,8 @@ window.FXE = (() => {
   function bootMagnet() {
     if (!G || REDUCED || !FINE_POINTER) return;
     document.addEventListener("pointermove", e => {
-      const b = e.target.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn, .shop-rail .btn.primary, .chest-card .cc-primary");
+      const mt = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+      const b = /** @type {HTMLButtonElement|null} */ (mt && mt.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn, .shop-rail .btn.primary, .chest-card .cc-primary"));
       document.querySelectorAll(".magnet-on").forEach(el => {
         if (el !== b) { el.classList.remove("magnet-on"); G.to(el, { x: 0, y: 0, duration: 0.45, ease: "elastic.out(1,0.4)" }); }
       });
@@ -576,7 +579,7 @@ window.FXE = (() => {
      hesitating. Returns a promise so the caller can swap at the right moment;
      resolves immediately when there is nothing to animate. */
   function gridExit(sel) {
-    return new Promise(resolve => {
+    return /** @type {Promise<void>} */ (new Promise(resolve => {
       if (!G || REDUCED) return resolve();
       const els = document.querySelectorAll(sel);
       if (!els.length) return resolve();
@@ -593,7 +596,7 @@ window.FXE = (() => {
       });
       // never let a dropped frame strand the grid mid-exit
       setTimeout(resolve, 260);
-    });
+    }));
   }
 
   /* Flip the active-tab pill so it MORPHS between tabs instead of two

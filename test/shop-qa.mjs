@@ -164,6 +164,45 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
+  await bootShop(page);
+  const roles = await page.$$eval("#shopGrid .shop-item", els => els.map(e => e.dataset.feature || ""));
+  ok("Featured promotes exactly one hero card", roles.filter(r => r === "hero").length === 1, roles.join("|"));
+  ok("Featured gives prestige items a wider role", roles.filter(r => r === "wide").length >= 1, roles.join("|"));
+  const widths = await page.$$eval("#shopGrid .shop-item",
+    els => els.map(e => Math.round(e.getBoundingClientRect().width)));
+  ok("the hero card is visibly larger than a default card", Math.max(...widths) > Math.min(...widths) * 1.4,
+    `min=${Math.min(...widths)} max=${Math.max(...widths)}`);
+  ok("the grid is a real 12-column bed",
+    (await page.$eval("#shopGrid", e => getComputedStyle(e).gridTemplateColumns.split(" ").length)) === 12);
+  // roles must NOT leak into other tabs — they ride on shallow copies
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(250);
+  ok("category tabs stay uniform — no roles leak from Featured",
+    (await page.$$eval("#shopGrid .shop-item[data-feature]", n => n.length)) === 0);
+  await page.click('#shopTabs [data-tab="featured"]'); await sleep(250);
+  ok("returning to Featured still has exactly one hero (no catalog mutation)",
+    (await page.$$eval('#shopGrid .shop-item[data-feature="hero"]', n => n.length)) === 1);
+  // the Collection tab shares #shopGrid; its panels must stay full width
+  await page.click('#shopTabs [data-tab="collection"]'); await sleep(300);
+  const collFull = await page.evaluate(() => {
+    const g = document.getElementById("shopGrid");
+    const hero = g.querySelector(".coll-hero");
+    return hero ? Math.round(hero.getBoundingClientRect().width) / Math.round(g.getBoundingClientRect().width) : 0;
+  });
+  ok("Collection panels still span the full grid width", collFull > 0.95, "ratio=" + collFull.toFixed(2));
+  // will-change must not be parked on every card permanently (design law L4)
+  await page.click('#shopTabs [data-tab="featured"]'); await sleep(250);
+  ok("no card carries will-change while idle",
+    (await page.$$eval("#shopGrid .shop-item", els =>
+      els.filter(e => getComputedStyle(e).willChange !== "auto").length)) === 0);
+  ok("the shop page is wide enough for grid + rail together",
+    (await page.$eval("#screen-shop", e => e.getBoundingClientRect().width)) > 1000);
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0b. Dynamic delta displays: odometer digits + spend chip");
 {
   const { ctx, page } = await newPage();

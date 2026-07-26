@@ -2184,7 +2184,7 @@ function itemCardHtml(it){
   const source = owned ? "In your collection"
     : (e ? shortSource(e) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""}"
-    data-id="${it.id}" data-rarity="${rar}" tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}">
+    data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
     ${!owned&&it.type!=="emote"?'<span class="si-lock">🔒</span>':""}
     ${shopPreview(it)}
@@ -2224,7 +2224,7 @@ function renderShop(){
 
   if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); return; }
   if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); return; }
-  grid.className="shop-grid";
+  grid.className = shopTab==="featured" ? "shop-grid is-featured" : "shop-grid";
 
   const items = shopTab==="featured" ? featuredItems() : sortItems(catalogFor(shopTab).filter(passesFilters));
   grid.innerHTML = items.map(itemCardHtml).join("");
@@ -2261,7 +2261,14 @@ function featuredItems(){
   for(const it of [...recommended,...newest,...prestige,...sortItems(unowned).slice(0,8)]){
     if(seen.has(it.id)) continue; seen.add(it.id); out.push(it);
   }
-  return out.slice(0,16);
+  // Editorial roles for the Featured tab only. The catalog objects are shared
+  // with every other tab, so the role rides on a shallow COPY — tagging the
+  // originals would leak a "hero" span into the bombs grid.
+  const prestigeIds=new Set(prestige.map(p=>p.id));
+  return out.slice(0,16).map((it,i)=>{
+    const feature = i===0 ? "hero" : (prestigeIds.has(it.id) ? "wide" : null);
+    return feature ? {...it, feature} : it;
+  });
 }
 
 function renderRarityChips(){

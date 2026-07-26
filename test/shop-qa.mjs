@@ -164,6 +164,68 @@ section("0. Motion foundations: plugins registered, Lenis wired, tokens exported
 }
 
 /* =====================================================================  */
+section("0h. Atmosphere: no emoji parallax, shop has its own backdrop mood");
+{
+  const { ctx, page } = await newPage();
+  await bootShop(page);
+  ok("the floating-emoji parallax layer is gone from the DOM",
+    (await page.$$eval(".shop-parallax, .spx-layer", n => n.length)) === 0);
+  const moods = await page.evaluate(() => {
+    // FXE keeps MOODS private; probe the observable behaviour instead
+    return { hasRarityFlash: typeof window.FXE.rarityFlash === "function" };
+  });
+  ok("a rarity flash hook exists for the backdrop", moods.hasRarityFlash);
+  ok("calling it is safe with no WebGL backdrop running",
+    await page.evaluate(() => { window.FXE.rarityFlash("legendary"); return true; }));
+  // the shop must ask for its OWN mood, not fall through to the generic page one
+  const src = await (await fetch(BASE + "/js/fx.js")).text();
+  ok("fx.js defines a dedicated shop mood", /shop:\s*\{[^}]*speed:/.test(src));
+  ok("…and screenChange routes the shop to it", /"daily",\s*"shop"\]/.test(src));
+  await ctx.close();
+}
+
+/* =====================================================================  */
+section("0g. Micro-interactions: delegated grid light, hover-once shine");
+{
+  const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
+  await bootShop(page);
+  // The spotlight must be ONE grid-level effect, not one per card (law L5).
+  await page.hover("#shopGrid .shop-item");
+  await sleep(220);
+  const gl = await page.evaluate(() => {
+    const g = document.getElementById("shopGrid");
+    return { lit: g.classList.contains("grid-lit"),
+             gx: g.style.getPropertyValue("--gx"), gy: g.style.getPropertyValue("--gy") };
+  });
+  ok("moving over the grid lights it", gl.lit);
+  ok("…tracked as grid-level custom properties, not per-card state",
+    gl.gx.endsWith("%") && gl.gy.endsWith("%"), `${gl.gx} ${gl.gy}`);
+  await page.mouse.move(5, 5);
+  await sleep(260);
+  ok("leaving the grid puts the light out",
+    !(await page.$eval("#shopGrid", g => g.classList.contains("grid-lit"))));
+  // The shine must be a one-shot on hover, never an idle loop (law L1).
+  const shine = await page.evaluate(() => {
+    for (const sheet of document.styleSheets) {
+      let rules; try { rules = sheet.cssRules; } catch { continue; }
+      for (const r of rules) {
+        if (r.conditionText && /hover/.test(r.conditionText)) {
+          for (const inner of (r.cssRules || [])) {
+            if (/cardShine/.test(inner.cssText || "")) {
+              return { hoverScoped: true, infinite: /infinite/.test(inner.cssText) };
+            }
+          }
+        }
+      }
+    }
+    return { hoverScoped: false, infinite: false };
+  });
+  ok("the rarity shine only runs under :hover", shine.hoverScoped);
+  ok("…and never loops", !shine.infinite);
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0e. Skeletons, empty and error states");
 {
   // Deliberately NOT booted: this is the pre-data state real players see.

@@ -2902,7 +2902,7 @@ function announceEconWelcome(w){
   const fancy = window.matchMedia && matchMedia("(pointer:fine)").matches
              && !(window.matchMedia && matchMedia("(prefers-reduced-motion:reduce)").matches);
   if(!fancy) return;
-  const grid=$("shopGrid"), scr=$("screen-shop"), px=$("shopParallax");
+  const grid=$("shopGrid"), scr=$("screen-shop");
   if(!grid||!scr) return;
   let raf=0, lastEv=null, lastCard=null;
   const apply=()=>{
@@ -2933,12 +2933,6 @@ function announceEconWelcome(w){
         btn.style.transform=`translate(${(dx*pull*.18).toFixed(1)}px,${(dy*pull*.18).toFixed(1)}px)`;
       }
       lastCard=card;
-    }
-    // parallax backdrop drifts opposite the cursor, two depths
-    if(px){
-      const sr=scr.getBoundingClientRect();
-      const gx=(e.clientX-sr.left)/Math.max(1,sr.width)-.5, gy=(e.clientY-sr.top)/Math.max(1,sr.height)-.5;
-      px.style.setProperty("--px", gx.toFixed(3)); px.style.setProperty("--py", gy.toFixed(3));
     }
   };
   const resetCard=c=>{ if(!c) return; c.classList.remove("lit"); c.style.removeProperty("--rx"); c.style.removeProperty("--ry"); c.style.removeProperty("--lx"); c.style.removeProperty("--ly");

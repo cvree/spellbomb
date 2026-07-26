@@ -81,6 +81,9 @@ window.FXE = (() => {
     game:  { highlightColor: 0x53387a, midtoneColor: 0xb03055, lowlightColor: 0x1c1330, speed: 1.0, zoom: 1.1 },
     over:  { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x3a2b10, speed: 2.2, zoom: 0.8 },
     daily: { highlightColor: 0x3ddc97, midtoneColor: 0x4cc9f0, lowlightColor: 0x16303a, speed: 1.1, zoom: 0.9 },
+    // The shop reads as a vault, not a party: cooler, slower and deeper than
+    // every other screen, so the cards are the brightest thing on it.
+    shop:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x1a1330, speed: 0.6, zoom: 1.05 },
     page:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x241a3e, speed: 0.9, zoom: 0.9 }
   };
   const moodFor = n => MOODS[n] || MOODS.page;
@@ -158,6 +161,22 @@ window.FXE = (() => {
       });
     } catch (e) {}
   }
+  /* One warm pulse through the fog when a legendary is selected into the
+     preview rail, then straight back to the shop mood. Throttled exactly like
+     danger() — setOptions rebuilds uniforms, so calling it per frame (or per
+     rapid re-selection) is genuinely expensive. */
+  let lastFlashAt = 0;
+  function rarityFlash(rarity) {
+    if (!vanta || moodNow !== "shop" || rarity !== "legendary") return;
+    const now = performance.now();
+    if (now - lastFlashAt < 1200) return;
+    lastFlashAt = now;
+    try {
+      vanta.setOptions({ highlightColor: 0xffd166, midtoneColor: 0xffb703, speed: 1.4 });
+      setTimeout(() => { try { vanta.setOptions(moodFor("shop")); } catch (e) {} }, 600);
+    } catch (e) {}
+  }
+
   function setBackdrop(onOff) {
     localStorage.setItem(BG_KEY, onOff ? "on" : "off");
     bgWanted = !!onOff && !reducedMotionNow();
@@ -250,7 +269,7 @@ window.FXE = (() => {
 
   /* ---------------- screen transitions ---------------- */
   function screenChange(name) {
-    setMood(["home", "lobby", "game", "over", "daily"].includes(name) ? name : "page");
+    setMood(["home", "lobby", "game", "over", "daily", "shop"].includes(name) ? name : "page");
     if (lenis) lenis.scrollTo(0, { immediate: true });
     else scrollTo(0, 0);
     if (!G || REDUCED) return;
@@ -355,11 +374,39 @@ window.FXE = (() => {
     }, { passive: true });
   }
 
+  /* GridLight (react-bits SpotlightCard, grid-scoped rather than card-scoped).
+     One spotlight tracks the cursor across the WHOLE grid, so cards brighten as
+     it approaches instead of each card lighting itself in isolation — which is
+     what makes a wall of cards feel like one surface.
+
+     Deliberately ONE delegated listener writing TWO custom properties on the
+     grid: a per-card listener would mean 40 listeners and 40 layers for the
+     same effect (design law L5). rAF-throttled; CSS does the painting. */
+  function bootGridLight() {
+    if (!G || REDUCED || !FINE_POINTER) return;
+    const grid = document.getElementById("shopGrid");
+    if (!grid) return;
+    let raf = 0, lastX = 0, lastY = 0;
+    const apply = () => {
+      raf = 0;
+      const r = grid.getBoundingClientRect();
+      if (!r.width) return;
+      grid.style.setProperty("--gx", (((lastX - r.left) / r.width) * 100).toFixed(2) + "%");
+      grid.style.setProperty("--gy", (((lastY - r.top) / r.height) * 100).toFixed(2) + "%");
+    };
+    grid.addEventListener("pointermove", e => {
+      lastX = e.clientX; lastY = e.clientY;
+      grid.classList.add("grid-lit");
+      if (!raf) raf = requestAnimationFrame(apply);
+    }, { passive: true });
+    grid.addEventListener("pointerleave", () => grid.classList.remove("grid-lit"), { passive: true });
+  }
+
   /* Magnet: primary CTAs lean toward the cursor (desktop only, ±5px — subtle) */
   function bootMagnet() {
     if (!G || REDUCED || !FINE_POINTER) return;
     document.addEventListener("pointermove", e => {
-      const b = e.target.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn");
+      const b = e.target.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn, .shop-rail .btn.primary, .chest-card .cc-primary");
       document.querySelectorAll(".magnet-on").forEach(el => {
         if (el !== b) { el.classList.remove("magnet-on"); G.to(el, { x: 0, y: 0, duration: 0.45, ease: "elastic.out(1,0.4)" }); }
       });
@@ -575,6 +622,7 @@ window.FXE = (() => {
     bootLenis();
     bootClickSpark();
     bootMagnet();
+    bootGridLight();
     // fog waits until the browser is idle so game boot stays instant
     if (bgWanted) {
       if ("requestIdleCallback" in window) requestIdleCallback(() => bootVanta(), { timeout: 2500 });
@@ -593,6 +641,7 @@ window.FXE = (() => {
     explosion: on(explosion),
     correct: on(correct),
     danger: on(danger),
+    rarityFlash: on(rarityFlash),
     countTo: on(countTo),
     odometer: on(odometer),
     deltaChip: on(deltaChip),

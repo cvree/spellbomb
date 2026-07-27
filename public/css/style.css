@@ -488,6 +488,70 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   border:1px solid rgba(180,130,255,.32);
   box-shadow:0 12px 34px rgba(0,0,0,.18);
 }
+
+/* ---- .sb-scroll: the house scrollbar ----
+   Everywhere else in the app a scroll container HIDES its scrollbar
+   (.hscroll-track, .shop-rail, .id-card, .cs-inner, .vs-card all do
+   scrollbar-width:none) because the scrolling is either horizontal and
+   drag-driven or the panel is short enough that a bar would just be noise.
+   The avatar picker is the exception: 29 avatars never fit, so the bar is
+   doing real work — it is the only thing telling you there is more roster
+   below the fold. That makes it UI, and it has to look like our UI rather
+   than like the operating system's.
+
+   Violet → hot pink, deliberately NOT gold: gold is the selected-avatar ring
+   and needs to stay the loudest thing in this panel. This lands between the
+   panel's purple border and the pink half of the SpellBomb logo, so it reads
+   as part of the same set without competing for the eye.
+
+   Written as a reusable class rather than scoped to .avatar-picker so the
+   next visible scroll area doesn't reinvent it. */
+
+/* FIREFOX ONLY, and it has to stay that way. Chromium 121+ also supports the
+   standard scrollbar-width/scrollbar-color — and when either is set it
+   IGNORES every ::-webkit-scrollbar rule below, so declaring them unscoped
+   silently throws away the gradient and the glow in Chrome and leaves a plain
+   flat bar. @supports not selector(::-webkit-scrollbar) is true only in
+   engines with no webkit scrollbar pseudo-elements, i.e. Firefox, which gets
+   the flat saturated violet the gradient is built around. */
+@supports not selector(::-webkit-scrollbar){
+  .sb-scroll{
+    scrollbar-width:thin;
+    scrollbar-color:#8b6bff rgba(10,5,20,.55);
+  }
+}
+.sb-scroll::-webkit-scrollbar{width:8px;height:8px}
+.sb-scroll::-webkit-scrollbar-track{
+  background:rgba(10,5,20,.55);
+  border-radius:999px;
+  margin:6px 0;                    /* keeps the bar clear of the rounded panel corners */
+}
+.sb-scroll::-webkit-scrollbar-thumb{
+  border-radius:999px;
+  background:linear-gradient(180deg,#a07cff,#7c5cff 45%,#ff4d6d);
+  /* Dark inset border: keeps the thumb legible against both the near-black
+     track and the brighter avatar tiles it scrolls past. */
+  border:1.5px solid rgba(8,4,16,.92);
+  box-shadow:0 0 6px rgba(124,92,255,.45);
+  /* No transition here on purpose: Chromium does not animate transitions on
+     scrollbar pseudo-elements, so one would read as intent that never fires.
+     The hover/active states below simply swap instantly. */
+}
+.sb-scroll::-webkit-scrollbar-thumb:hover{
+  background:linear-gradient(180deg,#b795ff,#8b6bff 45%,#ff6b85);
+  box-shadow:0 0 10px rgba(160,124,255,.7),0 0 4px rgba(255,77,109,.5);
+}
+.sb-scroll::-webkit-scrollbar-thumb:active{
+  background:linear-gradient(180deg,#c9b0ff,#9d80ff 45%,#ff8098);
+  box-shadow:0 0 14px rgba(180,150,255,.9),0 0 8px rgba(255,77,109,.65);
+}
+.sb-scroll::-webkit-scrollbar-corner{background:transparent}
+/* Forced-colour mode paints its own scrollbars; ours would just fight it. */
+@media (forced-colors: active){
+  .sb-scroll::-webkit-scrollbar-thumb{background:ButtonText;box-shadow:none;border-color:Canvas}
+  .sb-scroll::-webkit-scrollbar-track{background:Canvas}
+}
+
 .avatar-choice{
   position:relative;
   min-width:0;

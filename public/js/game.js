@@ -934,12 +934,18 @@ function renderAvatarPicker(){
   picker.setAttribute("role","radiogroup");
   picker.innerHTML = entries.map(e=>{
     const on=e.id===selectedAvatar;
+    // No printed name here — this picker is a fast character-select grid,
+    // not a catalog (the shop/collection/chest/profile screens all still
+    // print names). The full identity — name, rarity, locked/selected state
+    // — survives in two places instead: aria-label for screen readers, and
+    // title for sighted mouse users, since a hover is now the only way to
+    // read a name without opening the shop.
     return `<button type="button" role="radio" aria-checked="${on?"true":"false"}" tabindex="${on?"0":"-1"}"
       class="avatar-choice ${on?"on":""} ${e.owned?"":"locked"}"
       data-avatar="${escapeHtml(e.id)}" data-owned="${e.owned?"1":"0"}"
+      title="${escapeHtml(e.name)}"
       aria-label="${escapeHtml(avatarChoiceLabel(e,on))}">
       ${AV.avatarMarkup({avatarId:e.id, decorative:true, className:"avatar-choice-art"})}
-      <span class="avatar-choice-name">${escapeHtml(e.name)}</span>
       <span class="rar-dot rar-${escapeHtml(e.rarity)}" aria-hidden="true"></span>
       ${e.owned?"":'<span class="avatar-choice-lock" aria-hidden="true">🔒</span>'}
     </button>`;

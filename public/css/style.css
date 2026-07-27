@@ -482,7 +482,17 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   padding:10px;
   max-height:min(46vh,300px);
   overflow-y:auto;
-  overscroll-behavior:contain;
+  /* auto, NOT contain: contain stops scroll chaining entirely, which traps
+     the pointer — once this list hit its own end the page would refuse to
+     scroll at all as long as the cursor stayed over the panel (verified: a
+     held-over-panel wheel gesture left window.scrollY pinned at 0 forever
+     under `contain`). `auto` keeps the exact behavior everyone expects: the
+     picker consumes wheel input while it has room, and once it's fully
+     scrolled the SAME gesture continues moving the page — nothing beyond the
+     browser's native chaining is needed for that, and nothing should block it. */
+  overscroll-behavior:auto;
+  scrollbar-gutter:stable;         /* reserves the thumb's lane so it never sits on top of the rightmost cards */
+  -webkit-overflow-scrolling:touch; /* momentum scrolling for this nested panel on older iOS Safari/WebViews */
   border-radius:16px;
   background:rgba(18,10,34,.72);
   border:1px solid rgba(180,130,255,.32);
@@ -552,16 +562,26 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   .sb-scroll::-webkit-scrollbar-track{background:Canvas}
 }
 
+/* Names removed on purpose (this picker only — the shop, collection, chest
+   reveals, profile equip row and item-detail panel all still print the
+   display name in text; see AV.labelFor() call sites in game.js). This is
+   meant to read as a fast arcade character-select grid, not a catalog: 29
+   names in tiny caps added visual noise without adding speed, since the
+   full name (plus rarity and locked/selected state) was ALREADY the button's
+   aria-label and a hover title — nothing in the identity story actually
+   depended on the printed word. Removing it also let the artwork grow into
+   the freed space rather than leaving a gap: card min-height is unchanged
+   at every breakpoint (78/72/66px — see the media queries below), and
+   .avatar-choice-art + its border + this box's now-uniform padding are
+   sized to land exactly at that height, not under it. */
 .avatar-choice{
   position:relative;
   min-width:0;
   min-height:78px;                 /* comfortably past the 44px touch target */
   display:flex;
-  flex-direction:column;
   align-items:center;
   justify-content:center;
-  gap:5px;
-  padding:7px 4px 6px;
+  padding:8px;
   border-radius:13px;
   background:#120a22;
   border:1px solid rgba(180,130,255,.32);
@@ -569,13 +589,9 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   transition:transform .1s, border-color .12s, box-shadow .12s, background .12s;
 }
 .avatar-choice .avatar-choice-art{
-  width:100%;max-width:52px;aspect-ratio:1/1;
+  width:100%;max-width:58px;aspect-ratio:1/1;
   border-radius:50%;background:#1b1030;
   border:2px solid rgba(255,255,255,.12);
-}
-.avatar-choice-name{
-  font-size:.55rem;font-weight:900;letter-spacing:.02em;text-transform:uppercase;
-  color:#cdbcf5;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 /* Rarity is a subtle dot — never the ONLY signal. The rarity word is in each
    button's aria-label, and locked state also carries a padlock and the word
@@ -593,11 +609,9 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
    to read as "not yours", not so much that you can't see what you'd be
    buying. The padlock is what actually communicates the state. */
 .avatar-choice.locked .avatar-choice-art{filter:grayscale(.6) brightness(.78)}
-.avatar-choice.locked .avatar-choice-name{color:#7d6ea3}
 .avatar-choice:hover{border-color:rgba(255,183,3,.7);background:#1b1030}
 .avatar-choice.on{border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.16),0 0 18px rgba(255,183,3,.28);background:#24163d}
 .avatar-choice.on .avatar-choice-art{border-color:#ffb703}
-.avatar-choice.on .avatar-choice-name{color:#ffd253}
 .avatar-choice:focus-visible{outline:3px solid var(--sky);outline-offset:2px;z-index:1}
 @keyframes avatarPop{0%{transform:scale(1)}38%{transform:scale(1.13)}72%{transform:scale(.975)}100%{transform:scale(1)}}
 .avatar-choice.just-picked{animation:avatarPop .34s cubic-bezier(.2,1.5,.35,1)}
@@ -679,14 +693,13 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 @media(max-width:720px){
   .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px;padding:8px;width:min(380px,94vw)}
   .avatar-choice{min-height:72px;border-radius:11px}
-  .avatar-choice .avatar-choice-art{max-width:46px}
+  .avatar-choice .avatar-choice-art{max-width:52px}
   .arena-players .pcard{min-height:74px;padding:7px 4px 5px}
 }
 @media(max-width:430px){
   .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:5px;width:min(340px,95vw);max-height:min(40vh,250px)}
-  .avatar-choice{min-height:66px;padding:6px 3px 5px}
-  .avatar-choice .avatar-choice-art{max-width:40px}
-  .avatar-choice-name{font-size:.5rem}
+  .avatar-choice{min-height:66px}
+  .avatar-choice .avatar-choice-art{max-width:46px}
   .arena-players .pcard{min-height:68px}
 }
 

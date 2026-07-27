@@ -111,7 +111,18 @@
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb.</p>
     <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
-    <div class="avatar-picker sb-scroll" id="avatarPicker" role="radiogroup" aria-label="Choose your avatar"></div>
+    <!-- data-lenis-prevent: without it, Lenis (public/js/fx.js — smooth-scroll
+         over the whole document) intercepts every wheel/trackpad event whose
+         path passes through this element, calls preventDefault(), and smooth-
+         scrolls the PAGE instead of letting this panel's own overflow-y:auto
+         handle it — the picker's native scrolling never even sees the event.
+         This attribute is Lenis's own opt-out mechanism (same one already used
+         by .shop-rail, .hscroll-track, #itemDetailCard, #vaultCard, .cs-inner,
+         #feed): Lenis skips any event whose path contains it, so the browser's
+         normal nested-scroll handling — including chaining to the page once
+         this panel is scrolled to its end — runs untouched. See
+         test/avatars.test.js for the regression pin. -->
+    <div class="avatar-picker sb-scroll" id="avatarPicker" role="radiogroup" data-lenis-prevent aria-label="Choose your avatar"></div>
     <div class="home-actions">
       <button class="btn primary" id="createBtn">🎉 Create room</button>
       <div class="divider">— or —</div>

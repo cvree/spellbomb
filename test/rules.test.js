@@ -391,5 +391,77 @@ t("sanitizeEquippedEmotes: non-array input falls back to the starter loadout; ne
   }
 });
 
+console.log("\n— contextual roasts & praise —");
+const GENERIC_ROASTS = ["generic-roast-a", "generic-roast-b"];
+const GENERIC_PRAISE = ["generic-praise-a", "generic-praise-b"];
+const always = () => 0; // rng stub: always picks index 0 of whatever pool it's given
+
+t("a plain, uneventful miss falls back to the generic pool — no context, no special line", () => {
+  const line = R.pickRoast({}, GENERIC_ROASTS, always);
+  assert.ok(GENERIC_ROASTS.includes(line));
+});
+t("the very first turn of the match gets a first-miss line, not a generic one", () => {
+  const line = R.pickRoast({ isFirstTurnOfMatch: true }, GENERIC_ROASTS, always);
+  assert.ok(R.ROASTS_FIRST_MISS.includes(line));
+  assert.ok(!GENERIC_ROASTS.includes(line));
+});
+t("missing a short word (<= 4 letters) gets a short-word line", () => {
+  const line = R.pickRoast({ wordLen: 3 }, GENERIC_ROASTS, always);
+  assert.ok(R.ROASTS_SHORT_WORD.includes(line));
+});
+t("a long word missing does NOT trigger the short-word pool", () => {
+  const line = R.pickRoast({ wordLen: 9 }, GENERIC_ROASTS, always);
+  assert.ok(!R.ROASTS_SHORT_WORD.includes(line));
+});
+t("a second consecutive miss (missStreakBefore >= threshold) gets the repeat-offender pool", () => {
+  const line = R.pickRoast({ missStreakBefore: R.MISS_STREAK_THRESHOLD }, GENERIC_ROASTS, always);
+  assert.ok(R.ROASTS_REPEAT.includes(line));
+});
+t("a player's very FIRST miss this match (missStreakBefore 0) does not trigger the repeat pool", () => {
+  const line = R.pickRoast({ missStreakBefore: 0 }, GENERIC_ROASTS, always);
+  assert.ok(!R.ROASTS_REPEAT.includes(line));
+});
+t("breaking a real streak (>= threshold) gets a streak-broken line", () => {
+  const line = R.pickRoast({ brokenStreak: R.STREAK_BROKEN_THRESHOLD }, GENERIC_ROASTS, always);
+  assert.ok(R.ROASTS_STREAK_BROKEN.includes(line));
+});
+t("a short streak breaking (below threshold) does not trigger the streak-broken pool", () => {
+  const line = R.pickRoast({ brokenStreak: 1 }, GENERIC_ROASTS, always);
+  assert.ok(!R.ROASTS_STREAK_BROKEN.includes(line));
+});
+t("multiple contexts at once still resolve to exactly one line from exactly one matching pool, never a crash", () => {
+  const line = R.pickRoast({ isFirstTurnOfMatch: true, wordLen: 3, missStreakBefore: 5, brokenStreak: 10 }, GENERIC_ROASTS, always);
+  assert.ok([...R.ROASTS_FIRST_MISS, ...R.ROASTS_SHORT_WORD, ...R.ROASTS_REPEAT, ...R.ROASTS_STREAK_BROKEN].includes(line));
+});
+
+t("a plain correct answer with no streak falls back to the generic praise pool", () => {
+  const line = R.pickPraise({ correctStreak: 1 }, GENERIC_PRAISE, always);
+  assert.ok(GENERIC_PRAISE.includes(line));
+});
+t("a hot streak (>= threshold) gets the hot-streak praise pool, not generic", () => {
+  const line = R.pickPraise({ correctStreak: R.HOT_STREAK_THRESHOLD }, GENERIC_PRAISE, always);
+  assert.ok(R.PRAISE_HOT_STREAK.includes(line));
+});
+t("a player's first-ever correct spell this match gets a first-blood praise line", () => {
+  const line = R.pickPraise({ correctStreak: 1, isFirstCorrectOfMatch: true }, GENERIC_PRAISE, always);
+  assert.ok(R.PRAISE_FIRST_CORRECT.includes(line));
+});
+t("a hot streak takes priority over first-correct (can't both be true, but hot streak should win if it were)", () => {
+  const line = R.pickPraise({ correctStreak: R.HOT_STREAK_THRESHOLD, isFirstCorrectOfMatch: true }, GENERIC_PRAISE, always);
+  assert.ok(R.PRAISE_HOT_STREAK.includes(line));
+});
+t("every specialized pool has at least 2 lines — a threshold that fires constantly (repeat misses, hot streaks) must not feel like a single copy-pasted line", () => {
+  for (const pool of [R.ROASTS_FIRST_MISS, R.ROASTS_SHORT_WORD, R.ROASTS_REPEAT, R.ROASTS_STREAK_BROKEN, R.PRAISE_HOT_STREAK, R.PRAISE_FIRST_CORRECT]) {
+    assert.ok(pool.length >= 2, "pool too small: " + JSON.stringify(pool));
+  }
+});
+t("rng is properly threaded through — a different rng value can select a different line within the chosen pool", () => {
+  const nearOne = () => 0.999999;
+  const a = R.pickRoast({ isFirstTurnOfMatch: true }, GENERIC_ROASTS, always);
+  const b = R.pickRoast({ isFirstTurnOfMatch: true }, GENERIC_ROASTS, nearOne);
+  assert.strictEqual(a, R.ROASTS_FIRST_MISS[0]);
+  assert.strictEqual(b, R.ROASTS_FIRST_MISS[R.ROASTS_FIRST_MISS.length - 1]);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

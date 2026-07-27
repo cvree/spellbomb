@@ -1437,6 +1437,31 @@ const ECON = require("../lib/economy");
     assert.strictEqual(reveal.meaning, meaningFor(reveal.word), "server's own lookup matches what went out on the wire");
   });
 
+  /* ================= contextual roasts reach the wire ================= */
+  console.log("\n— cosmetics: contextual roasts reach explosion_reveal —");
+  await t("missing the very first word of a match produces a first-miss roast, not a generic one", async () => {
+    const h = seedPlayer("testpid_roast_a", "RoastA");
+    const g = seedPlayer("testpid_roast_b", "RoastB");
+    await sleep(200);
+    h.fire("create_room", { name: "RoastA", avatar: "🧙", pid: "testpid_roast_a", src: "created" });
+    const code = h.last("joined").code;
+    g.fire("join_room", { code, name: "RoastB", avatar: "🦊", pid: "testpid_roast_b", src: "typed" });
+    h.fire("start_game");
+    await sleep(950);
+    const t1 = h.last("turn_start");
+    const holder = t1.playerId === h.id ? h : g;
+    holder.fire("submit_answer", { text: "definitely-the-wrong-spelling" });
+    await sleep(50);
+    const reveal = h.last("explosion_reveal");
+    // Turn 1 can ALSO be a short word (shelf-1 words often are), so more than
+    // one specialized pool may legitimately apply — pickRoast picks randomly
+    // among whichever pools match (exact selection logic is unit-tested in
+    // rules.test.js). What this integration test pins is simpler: turn 1 of
+    // a match must never fall through to the plain, context-blind pool.
+    const eligible = [...RULES.ROASTS_FIRST_MISS, ...RULES.ROASTS_SHORT_WORD];
+    assert.ok(eligible.includes(reveal.roast), "expected a contextual (first-miss and/or short-word) line, got: " + reveal.roast);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

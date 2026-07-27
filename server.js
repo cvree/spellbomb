@@ -18,6 +18,7 @@ const {
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
+  pickRoast, pickPraise,
   leaderboardEligible, sortLeaderboard, leaderboardRank,
   QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, MAX_EQUIPPED_EMOTES,
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
@@ -1153,16 +1154,22 @@ function submitAnswer(room, socketId, guess) {
       }
       broadcastRoom(room);
     } else {
-      sys(room, `✅ ${p.name} spelled "${word}" — ${rand(PRAISE)}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
+      const praise = pickPraise({ correctStreak: p.streak, isFirstCorrectOfMatch: p.correct === 1 }, PRAISE);
+      sys(room, `✅ ${p.name} spelled "${word}" — ${praise}${p.streak >= 3 ? ` 🔥x${p.streak}` : ""}`, "good");
     }
+    p.missStreak = 0;                                // a correct spell resets any explosion run this player was on
     endTurn(room);
     passBombCorrect(room);                          // correct spell: pass on, no explosion, timer ramps up
   } else {
+    const brokenStreak = p.streak || 0;              // capture BEFORE resetting — "lost a streak of N" needs the old value
+    const missStreakBefore = p.missStreak || 0;       // how many times in a row THIS player has already exploded/timed out
     p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
+    p.missStreak = missStreakBefore + 1;
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1;
+    const isFirstTurnOfMatch = room.turnsResolved === 1;
     t.started = false;
     clearTypingPreview(room);
-    const roast = rand(ROASTS);
+    const roast = pickRoast({ isFirstTurnOfMatch, wordLen: word.length, missStreakBefore, brokenStreak }, ROASTS);
     io.to(room.code).emit("turn_result", { type: "wrong", playerId: p.id });
     io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
     io.to(room.code).emit("sfx", { name: "wrong" });
@@ -1174,12 +1181,16 @@ function submitAnswer(room, socketId, guess) {
 function timeoutTurn(room) {
   const t = room.turn; if (!t) return;
   const p = playerById(room, t.playerId);
+  const brokenStreak = p.streak || 0;
+  const missStreakBefore = p.missStreak || 0;
   p.streak = 0;
+  p.missStreak = missStreakBefore + 1;
   p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1;
+  const isFirstTurnOfMatch = room.turnsResolved === 1;
   t.started = false;
   clearTypingPreview(room);
   const word = t.words[t.wordIdx];
-  const roast = rand(ROASTS);
+  const roast = pickRoast({ isFirstTurnOfMatch, wordLen: word.length, missStreakBefore, brokenStreak }, ROASTS);
   io.to(room.code).emit("turn_result", { type: "timeout", playerId: p.id });
   io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
   io.to(room.code).emit("explosion_reveal", { type: "timeout", name: p.name, guess: "(nothing)", word, roast, meaning: meaningFor(word) });
@@ -1320,8 +1331,16 @@ function resolveEveryoneRound(room) {
     const correct = guess === word.toLowerCase();
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play
-    if (!correct) { p.streak = 0; loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${rand(ROASTS)}`); }
-    else { p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
+    const brokenStreak = p.streak || 0, missStreakBefore = p.missStreak || 0;
+    if (!correct) {
+      p.streak = 0; p.missStreak = missStreakBefore + 1;
+      const roast = pickRoast({ isFirstTurnOfMatch: room.round === 1, wordLen: word.length, missStreakBefore, brokenStreak }, ROASTS);
+      loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${roast}`);
+    } else {
+      p.missStreak = 0; p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1;
+      const praise = pickPraise({ correctStreak: p.streak, isFirstCorrectOfMatch: p.correct === 1 }, PRAISE);
+      sys(room, `✅ ${p.name} spelled it — ${praise}`, "good");
+    }
   });
   io.to(room.code).emit("es_reveal", { word, results, meaning: meaningFor(word) });
   io.to(room.code).emit("typing_close");
@@ -1697,7 +1716,7 @@ io.on("connection", socket => {
     promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
     // A lone player can no longer start: they add bots (or wait for a friend).
     if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
-    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; });
+    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; p.missStreak = 0; });
     // One id per match — every chest and every gold payout is keyed on it, so
     // no reconnect, retry or duplicated game_over can ever pay twice.
     room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);

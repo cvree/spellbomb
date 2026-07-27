@@ -301,6 +301,67 @@ t("every avatar surface goes through the one shared renderer", () => {
   assert.ok(calls >= 12, `only ${calls} calls to the shared avatar renderer — a surface is building its own markup`);
 });
 
+console.log("\n— the picker's custom scrollbar —");
+
+const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.css"), "utf8");
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+/* Slice out just the .sb-scroll block so these assertions can't be satisfied
+   by some unrelated rule elsewhere in a 2,600-line stylesheet — and strip
+   comments first, since the block's own documentation necessarily NAMES the
+   properties being pinned ("scrollbar-width:none", "scrollbar-color") and
+   would otherwise match every check below. */
+const CSS_CODE = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+// Start at whichever comes first — the @supports gate sits ABOVE the first
+// bare `.sb-scroll{`, so anchoring on the latter would slice the gate off.
+const sbStart = Math.min(...[".sb-scroll", "@supports not selector(::-webkit-scrollbar)"]
+  .map(a => CSS_CODE.indexOf(a)).filter(i => i !== -1));
+const sbScrollCss = CSS_CODE.slice(sbStart, CSS_CODE.indexOf(".avatar-choice{"));
+
+t("the picker opts into the house scrollbar", () => {
+  assert.ok(/id="avatarPicker"[^>]*class=|class="[^"]*\bsb-scroll\b[^"]*"[^>]*id="avatarPicker"/.test(INDEX_HTML) ||
+    /<div class="avatar-picker sb-scroll"/.test(INDEX_HTML), "#avatarPicker carries .sb-scroll");
+  assert.ok(/\.sb-scroll::-webkit-scrollbar\b/.test(sbScrollCss), ".sb-scroll styles the webkit scrollbar");
+});
+
+t("REGRESSION: scrollbar-width/-color stay scoped to engines without ::-webkit-scrollbar", () => {
+  // The trap: Chromium 121+ supports the standard scrollbar-width/-color, and
+  // the moment either is set it ignores EVERY ::-webkit-scrollbar rule. An
+  // unscoped Firefox fallback therefore silently deletes the gradient, the
+  // dark border and the glow in Chrome, leaving a flat default-ish bar that
+  // looks like nothing was ever done. They must live inside the @supports gate.
+  const gate = sbScrollCss.indexOf("@supports not selector(::-webkit-scrollbar)");
+  assert.ok(gate !== -1, "the Firefox-only @supports gate is present");
+  // Brace-count to the end of the @supports block rather than matching a
+  // literal "}\n}" — the inner rule is indented, so the naive form misses.
+  let depth = 0, gateEnd = -1;
+  for (let i = sbScrollCss.indexOf("{", gate); i < sbScrollCss.length; i++) {
+    if (sbScrollCss[i] === "{") depth++;
+    else if (sbScrollCss[i] === "}") { depth--; if (depth === 0) { gateEnd = i + 1; break; } }
+  }
+  assert.ok(gateEnd > gate, "the gate block is closed");
+  const outside = sbScrollCss.slice(0, gate) + sbScrollCss.slice(gateEnd);
+  assert.ok(!/scrollbar-width\s*:/.test(outside), "scrollbar-width must only appear inside the @supports gate");
+  assert.ok(!/scrollbar-color\s*:/.test(outside), "scrollbar-color must only appear inside the @supports gate");
+  // …and it must actually still be there for Firefox.
+  const inside = sbScrollCss.slice(gate, gateEnd);
+  assert.ok(/scrollbar-width\s*:\s*thin/.test(inside), "Firefox still gets a thin scrollbar");
+  assert.ok(/scrollbar-color\s*:/.test(inside), "Firefox still gets a themed scrollbar");
+});
+
+t("the thumb is a themed, readable, compact arcade control — not an OS default", () => {
+  assert.ok(/\.sb-scroll::-webkit-scrollbar\{[^}]*width:\s*8px/.test(sbScrollCss), "compact 8px so it doesn't steal grid space");
+  const thumb = sbScrollCss.slice(sbScrollCss.indexOf("::-webkit-scrollbar-thumb{"));
+  assert.ok(/border-radius:\s*999px/.test(thumb), "fully rounded");
+  assert.ok(/linear-gradient/.test(thumb), "gradient thumb, not a flat browser grey");
+  assert.ok(/border:[^;]*rgba\(8,4,16/.test(thumb), "dark inset border keeps it readable");
+  assert.ok(/box-shadow:[^;]*rgba\(124,92,255/.test(thumb), "subtle neon glow");
+  // No white/near-white anywhere — that's the exact look being replaced.
+  assert.ok(!/#fff\b|#ffffff|white/i.test(sbScrollCss), "nothing in the scrollbar is white");
+  assert.ok(/::-webkit-scrollbar-thumb:hover\{/.test(sbScrollCss), "has a hover state");
+  assert.ok(/::-webkit-scrollbar-thumb:active\{/.test(sbScrollCss), "has an active/dragging state");
+  assert.ok(/::-webkit-scrollbar-corner\{background:transparent\}/.test(sbScrollCss), "transparent corner");
+});
+
 console.log("\n— bots —");
 
 t("every bot difficulty carries a valid, renderable catalog avatar id", () => {

@@ -418,26 +418,31 @@ t("crossing midnight UTC rolls a new set", () => {
   assert.notDeepStrictEqual(a.items, b.items, "a new day should not (in practice) roll an identical spread");
 });
 
-t("only directly-buyable cosmetics can ever be featured — never chest-only, Daily-only, Ultra-only or secret", () => {
-  for (let d = 0; d < 60; d++) {
+t("a deal is the ONE thing that can feature a chest/daily/ultra exclusive — secret and emote never appear, at any day", () => {
+  let sawExclusive = false;
+  for (let d = 0; d < 100; d++) {
     const deals = E.dailyFeaturedDeals(d * 86400000);
     for (const item of deals.items) {
       const c = E.COSMETIC_BY_ID.get(item.id);
       assert.ok(c, item.id + " is a real cosmetic");
-      assert.ok(c.pool === "core" || c.pool === "shop", item.id + " must be directly purchasable, got pool=" + c.pool);
-      assert.ok(!c.secret, item.id + " must not be a secret unlock");
+      assert.notStrictEqual(c.pool, "secret", item.id + " (secret) must never be featured — nobody but its name-matched owner could ever unlock it");
+      assert.notStrictEqual(c.type, "emote", item.id + " (emote) must never be featured — emotes aren't part of the gold economy");
+      if (c.pool !== "core" && c.pool !== "shop") sawExclusive = true;
     }
   }
+  assert.ok(sawExclusive, "a 100-day sample included at least one chest/daily/ultra-exclusive item on the shelf");
 });
 
-t("every deal is a genuine discount within the published range, off the real catalog price", () => {
+t("every deal is a genuine discount within the published range; exclusives price off the rarity ladder, not the catalog's null", () => {
   for (let d = 0; d < 60; d++) {
     const deals = E.dailyFeaturedDeals(d * 86400000);
     assert.ok(deals.items.length > 0, "at least one deal every day");
     const ids = new Set();
     for (const item of deals.items) {
       const c = E.COSMETIC_BY_ID.get(item.id);
-      assert.strictEqual(item.originalPrice, c.price, item.id + " original price matches the catalog");
+      const expectedOriginal = typeof c.price === "number" ? c.price : E.PRICE_BY_RARITY[c.rarity];
+      assert.strictEqual(item.originalPrice, expectedOriginal,
+        item.id + " original price matches the catalog, or the rarity ladder when the catalog has none");
       assert.ok(item.price > 0 && item.price < item.originalPrice, item.id + " is strictly cheaper, never free");
       assert.ok(item.discountPct >= 15 && item.discountPct <= 40, item.id + " discount within the published band");
       assert.ok(!ids.has(item.id), item.id + " does not repeat within the same day's spread");

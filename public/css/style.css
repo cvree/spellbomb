@@ -1843,6 +1843,12 @@ body.kb-open .turn-zone{padding:9px}
 .shop-item.on-sale .si-badge{background:linear-gradient(90deg,var(--hot),var(--fuse));color:#1a0c22;
   border-color:transparent;font-size:.6rem}
 .shop-item .si-buy .si-was{margin-right:5px;font-weight:700;opacity:.6;text-decoration:line-through}
+/* Same struck-price treatment, scoped for the rail's Buy button too — a
+   deal previewed into the rail (rather than clicked straight off the grid)
+   otherwise showed the discounted number with no indication it was ever
+   marked down. */
+.sr-act.si-sale{background:linear-gradient(90deg,var(--hot),var(--fuse));color:#1a0c22;border-color:transparent}
+.sr-act .si-was{margin-left:6px;font-weight:700;opacity:.65;text-decoration:line-through}
 
 /* live previews */
 .si-preview .live-bomb,.sr-stage .live-bomb{position:relative;display:inline-block}

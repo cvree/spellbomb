@@ -2469,9 +2469,13 @@ function itemCardHtml(it){
   const owned=ownsItem(it), equipped=owned&&isEquipped(it);
   const e=econOf(it.id);
   const rar=e?e.rarity:(it.rarity||"common");
-  const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
-  const deal=(buyable && !owned) ? activeDealFor(it.id) : null;
-  const badge=deal ? `-${deal.discountPct}%` : (e?e.badge:"");
+  // A deal is checked INDEPENDENTLY of the normal buyable gate below, never
+  // behind it — it is the one thing that can make a chest/daily/ultra
+  // exclusive (which fails that gate) purchasable at all, for as long as
+  // today's shelf is up.
+  const deal=(!owned && it.type!=="emote") ? activeDealFor(it.id) : null;
+  const buyable=!!(deal || (e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number"));
+  const badge=deal ? `🔥 -${deal.discountPct}%` : (e?e.badge:"");
   let action;
   if(it.type==="emote"){
     action = !owned
@@ -2492,12 +2496,12 @@ function itemCardHtml(it){
   // The source line is the whole point of "clearly explain how every locked
   // item is obtained" — it is generated from the server's acquisition table.
   const source = owned ? "In your collection"
-    : deal ? "🔥 Featured deal — today only"
+    : deal ? dealSourceLine(e)
     : (e ? shortSource(e) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
     data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
-    ${!owned&&it.type!=="emote"?'<span class="si-lock">🔒</span>':""}
+    ${!owned&&it.type!=="emote"&&!deal?'<span class="si-lock">🔒</span>':""}
     ${shopPreview(it)}
     <div class="si-name">${escapeHtml(it.name)}</div>
     <b class="si-rarity">${rarityLabel(rar)}</b>
@@ -2514,6 +2518,19 @@ function shortSource(e){
   if(e.pool==="daily") return `${chests} Daily Chest only`;
   if(e.pool==="ultra") return `${chests} Ultra Chest only`;
   return `${chests} Chests only`;
+}
+/* What a card says about itself while it's on today's featured shelf: still
+   honest about how you'd get it any OTHER day, but leading with the fact
+   that today it just costs gold. */
+function dealSourceLine(e){
+  if(!e) return "🔥 Featured deal — today only";
+  const chests=(e.chests||[]).map(id=>{const c=chestInfoOf(id);return c?c.emoji+" ":"";}).join("");
+  if(e.pool==="core") return "🔥 Featured deal — also in the shop normally";
+  if(e.pool==="shop") return "🔥 Featured deal — bought outright, never dropped";
+  if(e.pool==="daily") return `🔥 Featured deal — normally ${chests}Daily Chest only`;
+  if(e.pool==="ultra") return `🔥 Featured deal — normally ${chests}Ultra Chest only`;
+  if(e.pool==="chest") return `🔥 Featured deal — normally ${chests}chests only`;
+  return "🔥 Featured deal — today only";
 }
 
 /* ---- loading + failure states ----
@@ -2648,10 +2665,14 @@ function renderShop(){
 }
 
 /* Featured: today's rotating discount shelf. ECON.dailyFeaturedDeals() on the
-   server already picked WHICH items (only ones you can actually buy — never
-   a chest-only, Daily-only, Ultra-only or secret item nobody could unlock
-   through this screen) and by how much, identical for every player until the
-   next UTC day. This just orders them (biggest deal first) and lays them out. */
+   server already picked WHICH items and by how much, identical for every
+   player until the next UTC day. Several of these normally have NO purchase
+   path at all outside this shelf (chest/daily/ultra exclusives) — buying one
+   here (via activeDealFor/shop_buy's `featured` flag) is the one way to get
+   it without opening chests. Secret unlocks are the one pool still excluded
+   server-side, since nobody but their name-matched owner could ever unlock
+   one regardless of this screen. This just orders them (biggest deal first)
+   and lays them out. */
 function featuredItems(){
   const deals=[...((ECONOMY && ECONOMY.featured && ECONOMY.featured.items) || [])]
     .sort((a,b)=>b.discountPct-a.discountPct);
@@ -2866,16 +2887,24 @@ function railStageHtml(it){
 function railHtml(it){
   const e=econOf(it.id), rar=it.rarity||rarityOf(it.id)||"common";
   const owned=ownsItem(it), equipped=isEquipped(it);
-  const buyable=!owned && e && typeof e.price==="number" && (e.pool==="core"||e.pool==="shop");
-  const canAfford=PROFILE && e && PROFILE.coins>=(e.price||0);
+  // Same rule as the card and the detail drawer: a deal is checked
+  // independently of the normal buyable gate, since it's the one thing that
+  // can make a chest/daily/ultra exclusive purchasable here. Without this,
+  // selecting an exclusive that's genuinely on today's shelf into the rail
+  // showed "Unlock by playing" right next to a grid card offering to sell it.
+  const deal=(!owned && it.type!=="emote") ? activeDealFor(it.id) : null;
+  const buyable=!owned && (deal || (e && typeof e.price==="number" && (e.pool==="core"||e.pool==="shop")));
+  const price=deal?deal.price:(e?e.price:null);
+  const canAfford=PROFILE && typeof price==="number" && PROFILE.coins>=price;
   // Exactly ONE primary action, chosen by state — never a row of competing CTAs.
   let action;
   if(it.type==="emote")      action=`<span class="sr-note">${owned?"Unlocked — equip it from the Emotes tab.":escapeHtml((it.unlock&&it.unlock.label)||"Unlocked by playing.")}</span>`;
   else if(equipped)          action=`<span class="btn ghosty sr-act" aria-disabled="true">✓ Equipped</span>`;
   else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip</button>`;
-  else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(e.price)}</button>`;
+  else if(deal)              action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act si-sale" data-rail-buy="${it.id}">🔥 Buy · ${gold(price)} <s class="si-was">${gold(deal.originalPrice)}</s></button>`;
+  else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(price)}</button>`;
   else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">🔒 Unlock by playing</span>`;
-  const how = owned ? "In your collection" : (e ? (e.label||shortSource(e)) : ((it.unlock&&it.unlock.label)||""));
+  const how = owned ? "In your collection" : deal ? dealSourceLine(e) : (e ? (e.label||shortSource(e)) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" style="--rar:${rarityColor(rar)}">
     <div class="sr-stage" data-type="${it.type}">${railStageHtml(it)}</div>
     <div class="sr-name">${escapeHtml(it.name)}</div>
@@ -3011,8 +3040,12 @@ function tryBuy(it,card){
   AudioFX.ensure();
   lastSpendPt = spendOrigin(card);
   const e=econOf(it.id);
-  if(!e || typeof e.price!=="number"){ openItemDetail(it.id); return; }
-  const deal=activeDealFor(it.id);
+  // A deal is checked BEFORE the "does this even have a normal price" bail —
+  // a chest/daily/ultra exclusive has no normal price (e.price is null) and
+  // would otherwise always fall through to openItemDetail() here without
+  // ever attempting the purchase, even when it's genuinely on today's shelf.
+  const deal=(it.type!=="emote") ? activeDealFor(it.id) : null;
+  if(!deal && (!e || typeof e.price!=="number")){ openItemDetail(it.id); return; }
   const price=deal?deal.price:e.price;
   if(PROFILE.coins<price){
     shakeCard(card);
@@ -3171,8 +3204,11 @@ function openItemDetail(id){
   const e=econOf(id);
   const rar=e?e.rarity:(it.rarity||"common");
   const owned=ownsItem(it), equipped=owned&&isEquipped(it);
-  const buyable=!!(e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number");
-  const deal=(buyable && !owned) ? activeDealFor(id) : null;
+  // A deal is checked independently of the normal buyable gate — it is the
+  // one thing that can make a chest/daily/ultra exclusive purchasable here.
+  const deal=(!owned && it.type!=="emote") ? activeDealFor(id) : null;
+  const buyable=!!(deal || (e && (e.pool==="core"||e.pool==="shop") && typeof e.price==="number"));
+  const price=deal?deal.price:(e?e.price:null);
   const chestRows=(e?e.chests:[]||[]).map(cid=>{
     const info=chestInfoOf(cid); if(!info) return "";
     return `<div class="id-row"><span>${info.emoji} ${escapeHtml(info.name)}</span><b>${((info.odds[rar]||0)*100).toFixed(1)}% per ${rarityLabel(rar).toLowerCase()} slot</b></div>`;

@@ -1349,6 +1349,50 @@ const ECON = require("../lib/economy");
     }
   });
 
+  await t("a featured deal is the ONE thing that can buy a chest/daily/ultra-exclusive item — refused without the flag, granted with it", async () => {
+    const pid = "testpid_featured_exclusive";
+    const s = seedPlayer(pid, "FeaturedExclusive");
+    await sleep(200);
+    const prof = profiles().get(pid);
+    // Must use REAL "now" — the server's own featuredDealFor() defaults to
+    // Date.now() with no way for this test to inject a different clock, so
+    // whatever shelf we check against here has to be the exact one the
+    // server will actually validate the purchase against.
+    const deals = ECON.dailyFeaturedDeals();
+    const exclusiveDeal = deals.items.find(d => {
+      const c = ECON.COSMETIC_BY_ID.get(d.id);
+      return c.pool !== "core" && c.pool !== "shop";
+    });
+    if (!exclusiveDeal) {
+      // Roughly a 1-in-70 chance today's real 8-slot shelf rolls zero
+      // exclusives (see economy.test.js's 100-day sample for the general
+      // guarantee, which IS pinned and deterministic) — skip rather than
+      // fail so this test can never be flaky against the real calendar.
+      console.log("    (skipped — today's real shelf happens to have no chest/daily/ultra-exclusive item)");
+      return;
+    }
+    const c = ECON.COSMETIC_BY_ID.get(exclusiveDeal.id);
+    prof.coins = 9999999;
+    // Without the flag, this is an ordinary category-tab request — the item
+    // has no normal purchase path at all and must be refused exactly like
+    // any other chest/daily/ultra exclusive, deal or no deal.
+    s.fire("shop_buy", { itemId: exclusiveDeal.id });
+    await sleep(320);
+    let res = s.last("shop_result");
+    assert.strictEqual(res.ok, false, exclusiveDeal.id + " must be refused off the Featured tab — it has no normal price");
+    const bucket = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds" }[c.type];
+    assert.ok(!prof.owned[bucket].includes(exclusiveDeal.id), "nothing was granted");
+    // With the flag — and the item genuinely on today's shelf — it's the one
+    // path that actually grants it.
+    const before = prof.coins;
+    s.fire("shop_buy", { itemId: exclusiveDeal.id, featured: true });
+    await sleep(320);
+    res = s.last("shop_result");
+    assert.strictEqual(res.ok, true, "the featured deal unlocks the purchase: " + (res.error || ""));
+    assert.strictEqual(prof.coins, before - exclusiveDeal.price, "charged exactly the discounted price");
+    assert.ok(prof.owned[bucket].includes(exclusiveDeal.id), "the exclusive item was actually granted");
+  });
+
   await t("a cosmetic won from a chest can be equipped immediately", async () => {
     const pid = "testpid_equipnew";
     const s = seedPlayer(pid, "EquipNew");

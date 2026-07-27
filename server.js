@@ -449,6 +449,65 @@ function getProfile(pid, name, avatar) {
    Returns an array of human-readable labels actually granted THIS call (for a
    client toast), or null. Called wherever a name is set (profile_hello, join,
    create) — all of which flow through getProfile just before this. */
+/* ---------------- dev/test name cheats ----------------
+   DEV ONLY, same as the "rich" shortcut above: every one of these is dead
+   weight in production unless ALLOW_TEST_CHEATS=1 is set in the env. Each
+   name targets ONE specific slow-to-reach state so it can be pulled up on
+   demand while testing, instead of grinding a real match for it:
+     bugatti    — +100,000 gold, EVERY join (a flex to bankroll shop/chest
+                  testing fast; unlike "rich" this has no upper cap — it is
+                  meant to be rejoined-as repeatedly during a test pass)
+     jackpot    — +5 of every chest, so every tier's opening cinematic can be
+                  driven back-to-back without earning any of them
+     badluck    — arms BOTH pity counters one below their guarantee, so the
+                  very next eligible chest opened is a guaranteed epic+ AND
+                  a guaranteed new item — exercises the pity-guarantee path
+                  and its UI copy on demand
+     chadslayer — credits a Chad Bot win (botWins.hard) without having to
+                  actually beat one — exercises Ultra Chest eligibility and
+                  the beatBot-gated Ghost Jig emote unlock
+     onfire     — arms the daily streak one below the 30-day milestone, so
+                  completing today's Daily immediately pays out the big
+                  streak-milestone chest instead of grinding a month of them
+     resetme    — wipes the CURRENT profile back to brand-new (coins, LP,
+                  wins, chests, everything) so first-run onboarding can be
+                  tested repeatedly without a private window or clearing
+                  storage by hand
+   All six are idempotent to call repeatedly by design — a tester renaming
+   back into the same name mid-session should re-arm the state, not error. */
+function applyDevNameCheats(prof, name) {
+  if (!ALLOW_TEST_CHEATS || !prof) return false;
+  const key = String(name || "").trim().toLowerCase();
+  let changed = false;
+  if (key === "bugatti") {
+    prof.coins += 100000;
+    changed = true;
+  } else if (key === "jackpot") {
+    for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5);
+    changed = true;
+  } else if (key === "badluck") {
+    prof.pity = prof.pity || { sinceEpic: 0, sinceNew: 0 };
+    prof.pity.sinceEpic = Math.max(0, ECON.PITY.epicAfter - 1);
+    prof.pity.sinceNew = Math.max(0, ECON.PITY.newItemAfter - 1);
+    changed = true;
+  } else if (key === "chadslayer") {
+    prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
+    prof.botWins.hard = (prof.botWins.hard || 0) + 1;
+    changed = true;
+  } else if (key === "onfire") {
+    prof.daily = prof.daily || {};
+    prof.daily.streak = 29;
+    prof.daily.lastDate = yesterdayKey();
+    changed = true;
+  } else if (key === "resetme") {
+    const fresh = newProfile(prof.id, prof.name, prof.equipped && prof.equipped.avatar);
+    for (const k of Object.keys(prof)) delete prof[k];
+    Object.assign(prof, fresh);
+    changed = true;
+  }
+  if (changed) { saveProfiles(); invalidateLpBoard(); }
+  return changed;
+}
 function applyNameEasterEggs(prof, name) {
   if (!prof) return null;
   const egg = nameEasterEgg(name);
@@ -1604,6 +1663,11 @@ io.on("connection", socket => {
       prof.coins = 400000;
       for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5);
       saveProfiles();
+      socket.emit("profile_update", { profile: publicProfile(prof) });
+    }
+    // bugatti / jackpot / badluck / chadslayer / onfire / resetme — see
+    // applyDevNameCheats for what each one does. DEV ONLY, same gate as "rich".
+    if (applyDevNameCheats(prof, name)) {
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
     // Name easter eggs (production): "rich" +1000 coins one-time, "cvree"/"kurbo"

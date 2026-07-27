@@ -511,7 +511,7 @@ if (section("14. Results screen: match stats, personal record, unlock celebratio
     code: "ABCD", hostId: "me1", running: true, round: 3, tier: "Medium", holder: "me1",
     settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
     spectatorCount: 0, spectators: [],
-    players: [{ id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 1, alive: true, connected: true, bot: false }],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 1, alive: true, connected: true, bot: false }],
   });
   await unlockGate(page); // room_update{running:true} moves us to the game screen, which shows the sound gate
 
@@ -595,7 +595,7 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
       code: "ABCD", hostId: "me1", running: false, round: 1, tier: "Easy", holder: -1,
       settings: { hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "on", category: "normal", streamerMode: false },
       spectatorCount: 0, spectators: [],
-      players: [{ id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
+      players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
     });
     await sleep(60);
     const presetButtons = await page.evaluate(() => document.querySelectorAll("#presetRow [data-preset]").length);
@@ -618,7 +618,7 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
       settings: { hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "on", category: "normal", streamerMode: false },
       spectatorCount: 0, spectators: [],
       players: [
-        { id: "me1", name: "Host", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
+        { id: "me1", name: "Host", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
         { id: "p2", name: "Me", avatar: "🦊", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false },
       ],
     });
@@ -642,7 +642,7 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
       code: "ABCD", hostId: "me1", running: true, round: 1, tier: "Easy", holder: "me1",
       settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
       spectatorCount: 1, spectators: [{ name: "Spec" }],
-      players: [{ id: "me1", name: "Host", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
+      players: [{ id: "me1", name: "Host", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
     });
     await unlockGate(page);
     const chipVisible = await page.evaluate(() => getComputedStyle(document.getElementById("stopWatchingBtn")).display !== "none");
@@ -671,7 +671,7 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
       settings: { hearts: 3, turnStyle: "everyone", streamerMode: false },
       spectatorCount: 0, spectators: [],
       players: [
-        { id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
+        { id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
         { id: "p2", name: "Bea", avatar: "🦊", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false },
       ],
     });
@@ -720,7 +720,7 @@ if (section("16. Profile-card backgrounds + name easter-egg celebration")) {
   const profile = (over = {}) => ({
     name: "cvree", coins: 1000, lp: 0, wins: 0, gamesPlayed: 0, bestStreak: 0, totalCorrect: 0,
     owned: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: ["bg_dev"], emotes: [] },
-    equipped: { avatar: "🧙", frame: "none", bomb: "classic", arrow: "classic", background: "dev", emotes: [] },
+    equipped: { avatar: "av_bomb_bob", frame: "none", bomb: "classic", arrow: "classic", background: "dev", emotes: [] },
     emoteState: { unlocked: [], equipped: [], max: 3 }, ...over
   });
 

@@ -1,3 +1,91 @@
+# SpellBomb V9 — Custom SVG avatars replace the emoji roster
+
+Every avatar in the game was an emoji character, rendered as **text**, in nine
+different places. That meant SpellBomb's most personal cosmetic looked
+different on every OS, carried no brand identity whatsoever, and could not be
+styled, framed or animated. This phase replaces the whole thing with 29
+original SpellBomb characters drawn as one self-hosted SVG sprite.
+
+## The architecture
+
+**One art file.** `public/assets/avatars/spellbomb-avatars.svg` — 37.9 KB raw,
+**8.3 KB over the wire** (the existing `compression` middleware gzips it), one
+HTTP request, no CDN, no icon package, no per-avatar files, no base64 blobs in
+JavaScript. It holds 29 avatar `<symbol>`s plus two system ones (`avatar-unknown`
+for an unresolvable id, `avatar-ghosted` for an eliminated player).
+
+**External `<use>` does not work.** The obvious implementation —
+`<use href="/assets/…svg#avatar-bomb-bob">` — renders nothing in WebKit, which
+means every avatar would be an empty box on every iPhone. The sprite is instead
+fetched once and injected into the document (via `DOMParser`, so the response is
+treated as data and never as markup to execute), turning every reference into a
+same-document one. Same single request, same caching, works everywhere. A
+`<link rel="preload">` starts the fetch alongside the stylesheet so the home
+picker has art on first paint.
+
+**One registry, two runtimes.** `public/js/avatars.js` is both a CommonJS module
+and a classic script. `server.js` and `lib/economy.js` `require()` it; the
+browser loads it with a `<script>` tag. Avatar identity (id ⇄ symbol ⇄ name) is
+therefore written down exactly once — there is no client copy to drift.
+`lib/economy.js` still owns the economy half (rarity, pool, price) and joins the
+two by id, throwing at boot if either side names an avatar the other doesn't.
+
+**One renderer, everywhere.** `SBAvatars.avatarMarkup()` / `createAvatarEl()` /
+`updateAvatarEl()` back all fourteen surfaces: picker, profile, profile equip
+row, lobby list, player cards, shop grid, shop preview rail, item detail,
+matching-set icons, chest reward cards, chest loot burst, leaderboard rows,
+podium, and bot cards. The rendered element is always the *container*, so every
+surface keeps its existing class, size and `.frame-*` cosmetic ring and nothing
+had to be re-specified per surface. Player cards patch the `<use href>` in place
+rather than rebuilding the node, so the several-times-a-second arena updates
+don't churn the DOM.
+
+## Ownership, migration, and what did NOT change
+
+Avatars were persisted as raw emoji in `equipped.avatar` while *ownership* was
+already keyed on catalog ids (`av_bee`). The ids are unchanged. Every rarity,
+pool and price is unchanged. Chest pools, drop odds, duplicate values,
+collection totals (69, exactly as before) and the economy simulator are
+therefore all untouched — replacing the artwork is invisible to the economy.
+
+`equipped.avatar` now stores the catalog id. `resolveAvatarId()` migrates a
+stored value on load, and is idempotent by construction: a valid id is returned
+unchanged, so it can run on every profile load forever. All 35 historical emoji
+map deterministically — the 23 catalog ones to the id that profile already
+owned, and the 12 free ones to a **starter**, so nobody is ever migrated into an
+avatar they can't equip. Migration runs at storage load (both the Postgres and
+JSON paths) as well as in `getProfile`, so a profile read by something other
+than a socket handler is already migrated before anything serialises it.
+
+Six free **starter** avatars replace the 12 hardcoded free emoji, which used to
+be duplicated by hand in both `server.js` and `game.js`. They live in a new
+`starter` pool: never in a chest, never purchasable, and excluded from
+collection completion so they can't hand every account free percentage.
+
+## Server stays authoritative
+
+`ownsAvatar()` now verifies the id exists in the catalog, is genuinely of type
+`avatar` (a frame or bomb id in the avatar slot is refused), and is either a
+starter or actually in the profile's owned list. Only the resolved catalog id is
+ever persisted — whatever string the client sent is discarded. Sprite symbol
+names are deliberately a *separate namespace* from avatar ids, so a client
+cannot name sprite internals, a path, a URL or markup.
+
+## Tests
+
+New `test/avatars.test.js` (29 assertions) parses the real sprite and
+cross-checks it against the real catalog — a catalog entry naming a missing
+symbol now **fails the build** instead of shipping a blank avatar. It also pins
+migration determinism and idempotency, hostile-input fallback, and that no
+emoji-avatar rendering remains in the shipped UI. 11 new server-integration
+assertions drive the live socket handlers for unowned-equip refusal, starter
+equippability, forged backups, bot ids and wire serialisation.
+
+Verified with `npm test` (461 assertions), `npm run test:shop` (211),
+`npm run test:mobile` (98) and `npm run test:arena` (117).
+
+---
+
 # SpellBomb V8.2 — Featured deals actually unlock exclusives
 
 Follow-up to the Escape-key routing and daily Featured-deals shelf that

@@ -37,6 +37,10 @@ async function runAll() { for (const fn of pending) await fn(); }
 function section(title) { pending.push(async () => console.log("\n— " + title + " —")); }
 
 const GAME_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+/* The avatar renderer is a real dependency of patchPlayerCard now, so the
+   harness loads the actual file rather than stubbing it — that way this test
+   also proves avatars survive the card-patching path without re-creating nodes. */
+const AVATARS_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "avatars.js"), "utf8");
 
 /* Pulls out the exact source of `function <name>(...) { ... }` via brace
    counting (handles nested braces/strings well enough for this file's style —
@@ -83,6 +87,8 @@ function makeGameDom() {
     navigator.vibrate = navigator.vibrate || (()=>{});
     function arrangeArena(){} // layout math is irrelevant to DOM-identity/announcement behavior
     function updatePassArrow(){}
+    ${AVATARS_JS}
+    const AV = window.SBAvatars; // same binding game.js uses; the sprite itself is never fetched here
     ${extractFunction(GAME_JS, "escapeHtml")}
     ${extractFunction(GAME_JS, "frameClass")}
     ${extractFunction(GAME_JS, "bgClass")}

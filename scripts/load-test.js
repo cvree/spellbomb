@@ -59,12 +59,12 @@ async function runClient(i, hostCodes) {
     });
     timings.connectMs = Date.now() - t0;
 
-    socket.emit("profile_hello", { pid: `loadtest_${i}_${Date.now()}`, name: `Bot${i}`, avatar: "🧙" });
+    socket.emit("profile_hello", { pid: `loadtest_${i}_${Date.now()}`, name: `Bot${i}`, avatar: "av_bomb_bob" });
 
     const isHost = i % ROOMS_PER === 0;
     const t1 = Date.now();
     if (isHost) {
-      socket.emit("create_room", { name: `Host${i}`, avatar: "🧙", pid: `loadtest_${i}`, src: "created" });
+      socket.emit("create_room", { name: `Host${i}`, avatar: "av_bomb_bob", pid: `loadtest_${i}`, src: "created" });
       const joined = await waitFor("joined");
       hostCodes.push(joined.code);
       timings.joinMs = Date.now() - t1;

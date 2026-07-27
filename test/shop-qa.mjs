@@ -56,7 +56,7 @@ function makeProfile(over = {}) {
     v: 2, econV: E.ECON_VERSION, id: "qa", name: "QA", coins: 120000, lp: 40,
     wins: 5, gamesPlayed: 20, bestStreak: 6, totalCorrect: 90, survivals: 8, eliminations: 12,
     owned, botWins: { easy: 1, medium: 1, hard: 0 },
-    equipped: { avatar: "🧙", frame: "none", bomb: "classic", arrow: "classic", background: "none", emotes: ["em_wave"] },
+    equipped: { avatar: "av_bomb_bob", frame: "none", bomb: "classic", arrow: "classic", background: "none", emotes: ["em_wave"] },
     emoteState: { unlocked: ["em_wave", "em_thumbs", "em_heart"], equipped: ["em_wave"], max: 3 },
     chests: { bronze: 3, silver: 2, golden: 4, daily: 1, ultra: 1 },
     pity: { sinceEpic: 6, sinceNew: 2 },
@@ -111,7 +111,7 @@ async function newPage(opts = {}) {
 }
 async function bootShop(page, profile = makeProfile()) {
   await page.evaluate(({ profile, catalog, economy }) => {
-    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["🧙", "🦊"],
+    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
       daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
       quickResponses: [] });
   }, { profile, catalog: CATALOG, economy: ECONOMY });
@@ -419,7 +419,7 @@ section("0a2. Featured deals: a deal is the ONE thing that buys an exclusive");
   const { ctx, page } = await newPage();
   const economy = { ...ECONOMY, featured };
   await page.evaluate(({ profile, catalog, economy }) => {
-    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["🧙", "🦊"],
+    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
       daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
       quickResponses: [] });
   }, { profile: makeProfile({ coins: 200000 }), catalog: CATALOG, economy });
@@ -945,7 +945,7 @@ section("18. Refresh mid-opening resumes straight to the reward summary");
       openings: [{ openId: "resume1", chestId: "silver", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }] }
   });
   await page.evaluate(({ profile, catalog, economy }) => {
-    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["🧙", "🦊"],
+    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
       daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
       quickResponses: [] });
   }, { profile, catalog: CATALOG, economy: ECONOMY });
@@ -1034,7 +1034,10 @@ section("22. Keyboard navigation & focus");
     await page.$$eval("#shopRail button", bs => bs.every(b => b.tabIndex >= 0)));
   await page.click("#shopRailClose"); await sleep(150);
   await page.focus("#shopSearch");
-  await page.keyboard.type("owl");
+  // "witch" matches exactly one catalog name (Word Witch, the avatar that
+  // used to be "Owl" before the SVG roster). Any term used here has to stay
+  // unique across every cosmetic name, not just avatars.
+  await page.keyboard.type("witch");
   await page.waitForFunction(
     () => document.querySelectorAll("#shopGrid .shop-item").length === 1,
     null, { timeout: 5000 }).catch(() => {});

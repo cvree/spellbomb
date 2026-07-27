@@ -65,7 +65,7 @@ async function goRich(page) {
   // is what produced "Could not load your profile." earlier.
   await page.evaluate(() => new Promise(res => {
     socket.once("profile_data", () => res());
-    socket.emit("profile_hello", { pid: PID, name: "rich", avatar: "🧙" });
+    socket.emit("profile_hello", { pid: PID, name: "rich", avatar: "av_bomb_bob" });
     setTimeout(res, 1500); // don't hang forever if the event name differs
   }));
   await sleep(400);

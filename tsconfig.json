@@ -5,10 +5,14 @@
     "JSDoc-annotated JavaScript, which is the only way to get real type safety",
     "here without rewriting the client.",
     "",
-    "Scope is deliberately fx.js only. game.js is a 4,000-line global-scope",
+    "Scope is deliberately narrow. game.js is a 4,000-line global-scope",
     "monolith that would emit hundreds of errors on day one; annotating it is a",
     "separate project, not a prerequisite for this one. Widening `include` is",
-    "how this check gets switched off in frustration — grow it file by file."
+    "how this check gets switched off in frustration — grow it file by file.",
+    "",
+    "avatars.js was added the day it was written, which is the cheap moment to",
+    "do it: it is small, self-contained, and shared with the server, so a type",
+    "error there would break both sides at once."
   ],
   "compilerOptions": {
     "target": "ES2020",
@@ -21,5 +25,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["public/js/fx.js", "types/globals.d.ts"]
+  "include": ["public/js/fx.js", "public/js/avatars.js", "types/globals.d.ts"]
 }

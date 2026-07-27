@@ -880,23 +880,115 @@ if(params.get("room")) $("codeInput").value=params.get("room").toUpperCase();
 // daily result, or on their own? Sent with create/join so the server can log the ratio.
 const ARRIVED_VIA = params.get("room") ? "link" : (params.get("ref")==="daily" ? "daily" : null);
 
-const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"];
-let selectedAvatar = localStorage.getItem("spellbombAvatar") || AVATARS[0];
-if(!AVATARS.includes(selectedAvatar)) selectedAvatar = AVATARS[0];
-function availableAvatars(){
-  if(!PROFILE) return AVATARS.slice();
-  const owned=(PROFILE.owned&&PROFILE.owned.avatars||[]).map(id=>{const it=findShopItem(id);return it&&it.emoji;}).filter(Boolean);
-  return [...AVATARS, ...owned.filter(e=>!AVATARS.includes(e))];
+/* ================= avatars =================
+   An avatar is a CATALOG ID ("av_bomb_bob"), never an emoji and never markup.
+   All the art is one self-hosted SVG sprite; window.SBAvatars
+   (public/js/avatars.js) owns the id → symbol mapping and is the only thing
+   in the app that turns an id into something the DOM renders. */
+const AV = window.SBAvatars;
+AV.ensureSprite();
+/* The cached value may still be a pre-SVG emoji. It goes through the very
+   same resolveAvatarId() the server runs on stored profiles, so the two can
+   never disagree about what "🧙" migrates to. */
+let selectedAvatar = AV.resolveAvatarId(localStorage.getItem("spellbombAvatar"));
+localStorage.setItem("spellbombAvatar", selectedAvatar);
+
+/** The avatar to draw for "me" wherever the UI previews the player's own look. */
+function equippedAvatarId(){
+  return AV.resolveAvatarId(PROFILE && PROFILE.equipped && PROFILE.equipped.avatar) || AV.DEFAULT_AVATAR_ID;
 }
+/* Client-side ownership, used only to decide what the picker offers and how it
+   looks. The server checks this again on every equip — see allowedAvatar(). */
+function ownsAvatarId(id){
+  if(AV.isStarter(id)) return true;
+  return !!(PROFILE && PROFILE.owned && (PROFILE.owned.avatars||[]).includes(id));
+}
+/* The whole roster, in catalog order, with ownership resolved. Locked entries
+   are included on purpose: the picker previews them so the collection reads as
+   something worth chasing instead of hiding what exists.
+   Before profile_data arrives there is no catalog yet, so fall back to the six
+   free starters — the home screen is never empty on a cold load. */
+function avatarPickerEntries(){
+  const catalog=(CATALOG && CATALOG.avatars)||[];
+  if(!catalog.length) return AV.STARTER_IDS.map(id=>({id, name:AV.nameFor(id), rarity:"common", owned:true}));
+  return catalog.map(it=>({ id:it.id, name:it.name, rarity:it.rarity||"common", owned:ownsAvatarId(it.id) }));
+}
+/** Just the equippable ids — what the Profile screen's equip row offers. */
+function availableAvatars(){ return avatarPickerEntries().filter(e=>e.owned).map(e=>e.id); }
+
+/* Rarity is shown as a small coloured dot, but NEVER as colour alone: the
+   rarity word is part of every button's accessible name, and locked state is
+   carried by a padlock and the word "locked" as well as by dimming. */
+function avatarChoiceLabel(e, on){
+  const bits=[rarityLabel(e.rarity)];
+  if(on) bits.push("selected");
+  if(!e.owned) bits.push("locked");
+  return AV.labelFor(e.id, bits.join(", "));
+}
+
 function renderAvatarPicker(){
   const picker=$("avatarPicker"); if(!picker) return;
-  picker.innerHTML = availableAvatars().map(a=>`<button type="button" class="avatar-choice ${a===selectedAvatar?"on":""}" data-avatar="${a}" aria-label="Choose avatar ${a}" aria-pressed="${a===selectedAvatar?"true":"false"}">${a}</button>`).join("");
-  picker.querySelectorAll(".avatar-choice").forEach(btn=>btn.addEventListener("click",()=>{
-    selectedAvatar = btn.dataset.avatar;
-    localStorage.setItem("spellbombAvatar", selectedAvatar);
-    if(PROFILE) socket.emit("equip",{type:"avatar",value:selectedAvatar});
-    renderAvatarPicker();
-  }));
+  const entries=avatarPickerEntries();
+  // Never leave the selection pointing at something this player can't wear.
+  if(!entries.some(e=>e.id===selectedAvatar && e.owned)) selectedAvatar=AV.DEFAULT_AVATAR_ID;
+  picker.setAttribute("role","radiogroup");
+  picker.innerHTML = entries.map(e=>{
+    const on=e.id===selectedAvatar;
+    return `<button type="button" role="radio" aria-checked="${on?"true":"false"}" tabindex="${on?"0":"-1"}"
+      class="avatar-choice ${on?"on":""} ${e.owned?"":"locked"}"
+      data-avatar="${escapeHtml(e.id)}" data-owned="${e.owned?"1":"0"}"
+      aria-label="${escapeHtml(avatarChoiceLabel(e,on))}">
+      ${AV.avatarMarkup({avatarId:e.id, decorative:true, className:"avatar-choice-art"})}
+      <span class="avatar-choice-name">${escapeHtml(e.name)}</span>
+      <span class="rar-dot rar-${escapeHtml(e.rarity)}" aria-hidden="true"></span>
+      ${e.owned?"":'<span class="avatar-choice-lock" aria-hidden="true">🔒</span>'}
+    </button>`;
+  }).join("");
+
+  const btns=[...picker.querySelectorAll(".avatar-choice")];
+  btns.forEach((btn,i)=>{
+    btn.addEventListener("click",()=>pickAvatar(btn));
+    // Roving tabindex: the grid is ONE tab stop and the arrow keys move
+    // within it, which is both the expected radiogroup behaviour and a lot
+    // less tabbing than 29 separate stops.
+    btn.addEventListener("keydown",ev=>{
+      const cols=Math.max(1, Math.round(picker.clientWidth / (btn.offsetWidth||64)));
+      const delta={ArrowRight:1,ArrowLeft:-1,ArrowDown:cols,ArrowUp:-cols}[ev.key];
+      let next=null;
+      if(delta!==undefined) next=btns[Math.max(0,Math.min(btns.length-1,i+delta))];
+      else if(ev.key==="Home") next=btns[0];
+      else if(ev.key==="End") next=btns[btns.length-1];
+      if(!next) return;
+      ev.preventDefault();
+      btns.forEach(b=>b.tabIndex=-1); next.tabIndex=0; next.focus();
+    });
+  });
+}
+
+function pickAvatar(btn){
+  AudioFX.ensure();
+  const id=btn.dataset.avatar;
+  if(btn.dataset.owned!=="1"){
+    // Locked: say exactly how it's obtained rather than silently doing
+    // nothing, and offer the shop rather than forcing a detour through it.
+    const e=econOf(id);
+    AudioFX.play("ui_error",{vol:.22});
+    toast(e && e.label ? `${AV.nameFor(id)} — ${e.label}` : `${AV.nameFor(id)} is locked.`);
+    return;
+  }
+  selectedAvatar=id;
+  localStorage.setItem("spellbombAvatar", selectedAvatar);
+  if(PROFILE) socket.emit("equip",{type:"avatar",value:selectedAvatar});
+  AudioFX.play("equip_avatar",{vol:.3});
+  renderAvatarPicker();
+  // Small tactile confirmation. The class is removed on animation end, and
+  // the keyframe itself is disabled under prefers-reduced-motion (style.css).
+  const fresh=$("avatarPicker").querySelector('.avatar-choice[data-avatar="'+CSS.escape(id)+'"]');
+  if(fresh){
+    fresh.classList.add("just-picked");
+    fresh.addEventListener("animationend",()=>fresh.classList.remove("just-picked"),{once:true});
+    fresh.focus();
+  }
 }
 renderAvatarPicker();
 const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
@@ -1088,7 +1180,7 @@ socket.on("room_update", state=>{
   $("startBtn").textContent = canStart ? "🚀 Start game" : "➕ Add a bot to start";
   renderBotBar(state);
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}"><span class="lobby-avatar ${frameClass(p.frame)}" style="border-color:${p.color}">${escapeHtml(p.avatar || "🧙")}</span>${escapeHtml(p.name)}
+    <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}">${AV.avatarMarkup({avatarId:p.avatar, className:"lobby-avatar", frameClass:frameClass(p.frame), style:"border-color:"+p.color, decorative:true})}${escapeHtml(p.name)}
       ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:""}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
@@ -1264,10 +1356,11 @@ function patchPlayerCard(card,p,holder){
 
   const avatar=card.querySelector('[data-role="avatar"]');
   if(avatar){
-    const wantGlyph=p.ghost?"👻":(p.avatar||"🧙");
-    if(avatar.dataset.glyph!==wantGlyph){ avatar.textContent=wantGlyph; avatar.dataset.glyph=wantGlyph; }
-    const wantFrame="avatar "+frameClass(p.frame);
-    if(avatar.className!==wantFrame) avatar.className=wantFrame;
+    // Patched in place rather than rebuilt: this runs on every server tick,
+    // several times a second during a live round, and updateAvatarEl only
+    // touches the <use href> and the class list when they actually changed.
+    AV.updateAvatarEl(avatar,{ avatarId:p.avatar, ghost:!!p.ghost, decorative:true,
+      className:"avatar", frameClass:frameClass(p.frame) });
     avatar.style.setProperty("--avatar-color",p.color);
   }
   const nm=card.querySelector('[data-role="name"]');
@@ -2100,7 +2193,9 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   if(economy) ECONOMY=economy;
   if(econWelcome) announceEconWelcome(econWelcome);
   if(milestones && milestones.length) queueMilestoneToasts(milestones);
-  if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=PROFILE.equipped.avatar; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+  // The server is the authority on what's equipped — mirror it locally so a
+  // second device can't leave this one showing a stale pick.
+  if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=AV.resolveAvatarId(PROFILE.equipped.avatar); localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
   renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
@@ -2406,8 +2501,12 @@ function shopPreview(it){
       <b class="em-rarity rar-${rar}">${rar.toUpperCase()}</b>
       ${unlocked?"":'<span class="em-lock">🔒</span>'}</div>`;
   }
-  if(it.type==="avatar") return `<div class="si-preview">${it.emoji}</div>`;
-  if(it.type==="frame") return `<div class="si-preview"><span class="equip-swatch ${frameClass(it.key)}" style="pointer-events:none">${(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙"}</span></div>`;
+  // No size class: .si-preview sizes the avatar to the card, so the Featured
+  // hero/wide variants scale it automatically instead of needing their own case.
+  if(it.type==="avatar") return `<div class="si-preview">${AV.avatarMarkup({avatarId:it.id, decorative:true})}</div>`;
+  // A frame is previewed AROUND the player's own equipped avatar, so the card
+  // shows what they'd actually be wearing rather than a decontextualised ring.
+  if(it.type==="frame") return `<div class="si-preview">${AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch", frameClass:frameClass(it.key), style:"pointer-events:none", decorative:true})}</div>`;
   if(it.type==="bomb") return `<div class="si-preview"><span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span></div>`;
   if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
   return `<div class="si-preview"><span class="arrow-track"><span class="arrow-swatch as-${it.key}">➤</span></span></div>`;
@@ -2416,19 +2515,26 @@ function shopPreview(it){
 function isEquipped(it){
   if(!PROFILE) return false;
   const eq=PROFILE.equipped;
-  if(it.type==="avatar") return eq.avatar===it.emoji;
+  if(it.type==="avatar") return eq.avatar===it.id;
   if(it.type==="emote") return equippedEmoteIds().includes(it.id);
   return eq[it.type]===it.key;
 }
 /* Every cosmetic in the catalog, flattened, with its economy facts attached. */
+/* The free starter avatars are real catalog entries (the picker and every
+   renderer need them) but they are not part of the ECONOMY: they cost nothing,
+   drop from nothing, and the server excludes them from collection completion.
+   Showing them in the shop or the Collection grid would advertise things
+   nobody can buy and quietly change everyone's completion percentage, so both
+   surfaces filter them out here. */
+function isTradeable(it){ return it && it.pool!=="starter"; }
 function allCosmetics(){
   if(!CATALOG) return [];
-  return ["bombs","avatars","frames","backgrounds","arrows"].flatMap(k=>CATALOG[k]||[]);
+  return ["bombs","avatars","frames","backgrounds","arrows"].flatMap(k=>CATALOG[k]||[]).filter(isTradeable);
 }
 function catalogFor(tab){
   if(tab==="emotes") return CATALOG.emotes||[];
   const map={bombs:"bombs",avatars:"avatars",frames:"frames",backgrounds:"backgrounds",arrows:"arrows"};
-  return (CATALOG[map[tab]]||[]);
+  return (CATALOG[map[tab]]||[]).filter(isTradeable);
 }
 /* Secret easter-egg cosmetics never appear in the shop — they surface in the
    Profile equip screen once earned, and in Collection once owned. */
@@ -2867,13 +2973,12 @@ const railEl = () => $("shopRail");
 function railStageHtml(it){
   if(it.type==="avatar"){
     // shown inside the player's OWN equipped frame — this is what it will
-    // actually look like on their card, not a decontextualised emoji
+    // actually look like on their card, not a decontextualised portrait
     const fr=(PROFILE&&PROFILE.equipped&&PROFILE.equipped.frame)||"none";
-    return `<span class="equip-swatch sr-avatar ${frameClass(fr)}">${it.emoji}</span>`;
+    return AV.avatarMarkup({avatarId:it.id, className:"equip-swatch sr-avatar", frameClass:frameClass(fr), decorative:true});
   }
   if(it.type==="frame"){
-    const av=(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙";
-    return `<span class="equip-swatch sr-avatar ${frameClass(it.key)}">${av}</span>`;
+    return AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch sr-avatar", frameClass:frameClass(it.key), decorative:true});
   }
   if(it.type==="bomb")
     return `<span class="live-bomb sr-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span>`;
@@ -3010,7 +3115,7 @@ function wireItemCards(){
 }
 function doEquipItem(it){
   AudioFX.ensure(); equipSound(it.type);
-  socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.emoji:it.key});
+  socket.emit("equip",{type:it.type, value: it.type==="avatar"?it.id:it.key});
 }
 function toggleEmoteEquip(it,card){
   AudioFX.ensure();
@@ -3252,17 +3357,19 @@ function openItemDetail(id){
   panel.querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
 }
 function detailPreviewHtml(it){
-  if(it.type==="avatar"||it.type==="emote") return it.emoji;
-  if(it.type==="frame") return `<span class="equip-swatch ${frameClass(it.key)}" style="width:84px;height:84px;font-size:2.2rem">${(PROFILE&&PROFILE.equipped&&PROFILE.equipped.avatar)||"🧙"}</span>`;
+  if(it.type==="emote") return it.emoji;
+  if(it.type==="avatar") return AV.avatarMarkup({avatarId:it.id, size:"xl", decorative:true});
+  if(it.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"lg", frameClass:frameClass(it.key), decorative:true});
   if(it.type==="bomb") return `<span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}" style="width:76px;height:76px"></span></span>`;
   if(it.type==="background") return `<span class="bg-swatch ${bgClass(it.key)}" style="width:180px;height:84px;border-radius:14px"></span>`;
   return `<span class="arrow-track" style="width:120px;height:44px"><span class="arrow-swatch as-${it.key}" style="font-size:2.4rem">➤</span></span>`;
 }
 function setIcon(x){
-  if(x.type==="avatar"||x.type==="emote") return x.emoji;
+  if(x.type==="emote") return x.emoji;
+  if(x.type==="avatar") return AV.avatarMarkup({avatarId:x.id, size:"sm", decorative:true});
   if(x.type==="bomb") return `<span class="mini-bomb bs-${x.key}" style="width:28px;height:28px"></span>`;
   if(x.type==="background") return `<span class="bg-swatch ${bgClass(x.key)}" style="width:28px;height:28px;border-radius:7px"></span>`;
-  if(x.type==="frame") return `<span class="equip-swatch ${frameClass(x.key)}" style="width:30px;height:30px;font-size:.8rem">🧙</span>`;
+  if(x.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"xs", frameClass:frameClass(x.key), decorative:true});
   return `<span class="arrow-swatch as-${x.key}" style="font-size:1rem">➤</span>`;
 }
 function itemFlavor(it,rar){
@@ -3819,10 +3926,10 @@ const ChestStage=(()=>{
     for(let i=0;i<n;i++){
       const s=document.createElement("span");
       s.className="cs-loot";
-      // setIcon returns MARKUP for every non-avatar cosmetic (a bomb swatch, a
-      // frame ring, a background chip), so this has to be innerHTML — as
-      // textContent it printed the raw <span ...> across the stage. The markup
-      // is generated from the catalog, never from player input.
+      // setIcon returns MARKUP for every cosmetic (an avatar sprite reference,
+      // a bomb swatch, a frame ring, a background chip), so this has to be
+      // innerHTML — as textContent it printed the raw <span ...> across the
+      // stage. The markup is generated from the catalog, never from player input.
       s.innerHTML = i<icons.length ? icons[i] : filler[i%filler.length];
       s.style.left=cx+"px"; s.style.top=cy+"px";
       arena.appendChild(s); lootNodes.push(s);
@@ -4069,9 +4176,8 @@ function resumePendingChestOpening(){
 /* ---- profile page ---- */
 function renderProfile(){
   if(!PROFILE){ $("profileStats").innerHTML='<div class="empty-note">Connecting…</div>'; return; }
-  const pa=$("profileAvatar");
-  pa.textContent=PROFILE.equipped.avatar||"🧙";
-  pa.className="profile-avatar "+frameClass(PROFILE.equipped.frame);
+  AV.updateAvatarEl($("profileAvatar"), { avatarId:equippedAvatarId(), decorative:true,
+    className:"profile-avatar", frameClass:frameClass(PROFILE.equipped.frame) });
   // The art layer behind the avatar + name: the equipped profile background.
   applyCardBackground($("profileHero"), PROFILE.equipped.background);
   if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
@@ -4088,14 +4194,14 @@ function renderProfile(){
     <div class="stat-tile gold"><b>💣 ${(CATALOG&&CATALOG.bombs&&(CATALOG.bombs.find(b=>b.key===(s.equipped&&s.equipped.bomb))||{}).name)||"Classic"}</b><small>Your bomb skin — only you see it</small></div>`;
   const eq=PROFILE.equipped;
   const groups=[
-    {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},
-    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="${frameClass(k)}" style="display:inline-flex;width:100%;height:100%;border-radius:12px;align-items:center;justify-content:center">🧙</span>`, on:eq.frame===k}))]},
+    {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(id=>({v:id, html:AV.avatarMarkup({avatarId:id, decorative:true}), label:AV.labelFor(id, eq.avatar===id?"equipped":null), on:eq.avatar===id}))},
+    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:AV.avatarMarkup({avatarId:equippedAvatarId(), className:"eq-frame-preview", frameClass:frameClass(k), decorative:true}), on:eq.frame===k}))]},
     {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
     {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]},
     {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]}
   ];
   $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
-    g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${i.v}">${i.html}</button>`).join("")
+    g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
   }</div></div>`).join("");
   $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
     AudioFX.ensure(); equipSound(b.dataset.type);
@@ -4161,7 +4267,7 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
   const podiumHtml = podiumOrder.length ? `<div class="lb-podium">${podiumOrder.map(r=>`
     <div class="lb-podium-slot place-${r.rank} ${r.you?"you":""}" style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s">
       ${r.rank===1?'<div class="lb-crown">👑</div>':""}
-      <div class="lb-podium-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</div>
+      ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-podium-avatar", frameClass:frameClass(r.frame), decorative:true})}
       <div class="lb-podium-name">${escapeHtml(r.name)}${r.you?" (you)":""}</div>
       <div class="lb-podium-stat">${stat(r)}</div>
       <div class="lb-podium-flair">${flair(r)}</div>
@@ -4170,7 +4276,7 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
   const listHtml = rest.map(r=>`
     <div class="lb-row ${r.you?"you":""}">
       <span class="lb-rank">#${r.rank}</span>
-      <span class="lb-avatar ${frameClass(r.frame)}">${escapeHtml(r.avatar||"🧙")}</span>
+      ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-avatar", frameClass:frameClass(r.frame), decorative:true})}
       <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}</span>
       <span class="lb-flair">${flair(r)}</span>
       <span class="lb-stat">${stat(r)}</span>
@@ -4181,7 +4287,7 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
     <div class="lb-gap">⋯</div>
     <div class="lb-row lb-you-card you">
       <span class="lb-rank">#${you.rank}</span>
-      <span class="lb-avatar ${frameClass(you.frame)}">${escapeHtml(you.avatar||"🧙")}</span>
+      ${AV.avatarMarkup({avatarId:you.avatar, className:"lb-avatar", frameClass:frameClass(you.frame), decorative:true})}
       <span class="lb-name">${escapeHtml(you.name)} (you)</span>
       <span class="lb-flair">${flair(you)}</span>
       <span class="lb-stat">${stat(you)}</span>

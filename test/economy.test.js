@@ -30,7 +30,7 @@ console.log("\n— catalog integrity —");
 t("every cosmetic has a unique id, a known rarity and a known pool", () => {
   const ids = E.ALL_COSMETICS.map(c => c.id);
   assert.strictEqual(new Set(ids).size, ids.length, "no duplicate ids");
-  const pools = new Set(["core", "chest", "daily", "ultra", "shop", "secret"]);
+  const pools = new Set(["starter", "core", "chest", "daily", "ultra", "shop", "secret"]);
   for (const c of E.ALL_COSMETICS) {
     assert.ok(E.RARITIES.includes(c.rarity), c.id + " rarity");
     assert.ok(pools.has(c.pool), c.id + " pool");
@@ -38,18 +38,27 @@ t("every cosmetic has a unique id, a known rarity and a known pool", () => {
   }
 });
 
-t("every legacy cosmetic id still exists with its original type and key/emoji", () => {
+t("every legacy cosmetic id still exists with its original type and key/symbol", () => {
   // These are the ids that shipped before the chest economy. If any of them
   // disappeared or changed shape, existing players would lose owned items.
+  //
+  // Avatars stopped BEING emoji when the SVG roster shipped — each of these
+  // ids now names an original SpellBomb character instead. What must not
+  // change is the id itself (ownership is keyed on it) and its rarity/pool
+  // (the whole chest economy is balanced against them). The emoji each id
+  // used to render as still has to RESOLVE back to it, or a profile that was
+  // last saved before the migration would land on the wrong character.
   const legacy = {
     av_turtle: "🐢", av_bee: "🐝", av_dino: "🦖", av_octo: "🐙", av_owl: "🦉", av_pizza: "🍕",
     av_cactus: "🌵", av_pumpkin: "🎃", av_ninja: "🥷", av_vamp: "🧛", av_shark: "🦈", av_crown: "👑"
   };
+  const AV = require("../public/js/avatars.js");
   for (const [id, emoji] of Object.entries(legacy)) {
     const c = E.COSMETIC_BY_ID.get(id);
     assert.ok(c, id + " still in the catalog");
-    assert.strictEqual(c.emoji, emoji, id + " keeps its emoji");
     assert.strictEqual(c.type, "avatar");
+    assert.ok(c.symbol, id + " has a sprite symbol");
+    assert.strictEqual(AV.resolveAvatarId(emoji), id, `${emoji} must still migrate to ${id}`);
   }
   const keyed = { fr_neon: "neon", fr_ice: "ice", fr_gold: "gold", fr_fire: "fire", fr_rainbow: "rainbow",
     bs_pumpkin: "pumpkin", bs_beach: "beach", bs_melon: "melon", bs_gold: "gold", bs_disco: "disco",
@@ -340,7 +349,9 @@ t("chest reward pools are never empty and every exclusive is reachable", () => {
   for (const id of E.CHEST_IDS) assert.ok(E.chestPool(id).length > 0, id + " has a pool");
   // Every non-purchasable, non-secret cosmetic must come out of SOME chest.
   for (const c of E.ALL_COSMETICS) {
-    if (c.pool === "secret" || c.pool === "shop" || c.pool === "core") continue;
+    // starter = free for everyone and deliberately in no chest; shop/core are
+    // buyable; secret is an easter egg.
+    if (c.pool === "secret" || c.pool === "shop" || c.pool === "core" || c.pool === "starter") continue;
     assert.ok(E.chestsContaining(c.id).length > 0, c.id + " is unobtainable — no chest contains it");
   }
 });

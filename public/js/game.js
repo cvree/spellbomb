@@ -1133,19 +1133,28 @@ function updateStreamBanner(state=ROOM){
   const showStreamBanner = !!(state.settings&&state.settings.streamerMode) || !!IS_SPECTATOR;
   banner.classList.toggle("show",showStreamBanner);
 }
-function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLeft=null}={}){
+function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLeft=null,meaning=null}={}){
   const card=$("clipCard"); if(!card) return;
   const isClutch=type==="clutch";
-  const fullMoment = document.body.classList.contains("streamer-mode") || document.body.classList.contains("spectating");
+  // "spectating" = joined after the game started; myAliveInRoom() false while
+  // ROOM exists = a ghost, eliminated earlier THIS match and now just
+  // watching. Both are the same "not racing the clock right now" situation.
+  const watching = document.body.classList.contains("spectating") || !myAliveInRoom();
+  const fullMoment = document.body.classList.contains("streamer-mode") || watching;
   const compact = !fullMoment;
   const title = isClutch ? "CLUTCH PASS" : (type==="timeout" ? "TIME OUT" : (compact ? "BOOM!" : "SPELLING CRIME"));
   const kicker = isClutch ? "stream moment" : "explosion reveal";
   const safeName=escapeHtml(name), safeGuess=escapeHtml(guess||""), safeWord=escapeHtml(word||""), safeRoast=escapeHtml(roast||"");
   card.className="clip-card show "+(isClutch?"clutch ":"")+(compact?"compact":"");
+  // The definition only shows on the FULL card (streamer mode, a true
+  // spectator, or a ghost eliminated earlier this match) — the compact card
+  // still-racing players see is timed for pace, not reading; a meaning line
+  // would fight that.
+  const meaningHtml = (!compact && !isClutch && meaning) ? `<div class="clip-meaning">${escapeHtml(meaning)}</div>` : "";
   card.innerHTML = isClutch
     ? `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} passed with ${msLeft!=null?(msLeft/1000).toFixed(1):"<1"}s left</div><div class="clip-sub">${compact?"clutch save":"Screenshot-worthy save"}</div>`
-    : `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} exploded</div><div class="clip-words"><div class="clip-word bad"><b>${type==="timeout"?"typed":"wrote"}</b><span>${safeGuess}</span></div><div class="clip-word good"><b>correct</b><span>${safeWord}</span></div></div><div class="clip-roast">${safeRoast}</div><div class="clip-sub">-1 heart</div>`;
-  const duration = compact ? 2250 : 3500;
+    : `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} exploded</div><div class="clip-words"><div class="clip-word bad"><b>${type==="timeout"?"typed":"wrote"}</b><span>${safeGuess}</span></div><div class="clip-word good"><b>correct</b><span>${safeWord}</span></div></div>${meaningHtml}<div class="clip-roast">${safeRoast}</div><div class="clip-sub">-1 heart</div>`;
+  const duration = compact ? 2250 : (meaningHtml ? 4300 : 3500);
   clearTimeout(showClipCard._h); showClipCard._h=setTimeout(()=>{ card.className="clip-card"; card.innerHTML=""; },duration);
 }
 
@@ -1341,8 +1350,8 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   $("answerInput").value="";
   $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
 });
-socket.on("es_reveal", ({word,results})=>{
-  feed(`📣 The word was "${word}"`,"boom");
+socket.on("es_reveal", ({word,results,meaning})=>{
+  feed(meaning ? `📣 The word was "${word}" — ${meaning}` : `📣 The word was "${word}"`,"boom");
   // Per-player correct/wrong flash on their own card — previously this loop was
   // a no-op (`flashCard && null`) so the reveal never showed who got it right.
   results.forEach(r=>{ if(r.id) flashCard(r.id, r.correct ? "es-correct" : "hit"); });

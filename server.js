@@ -23,6 +23,7 @@ const {
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
 const { dailyWords } = require("./lib/daily-words");
+const { meaningFor } = require("./lib/word-meanings");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
 const ECON = require("./lib/economy");
@@ -1165,7 +1166,7 @@ function submitAnswer(room, socketId, guess) {
     io.to(room.code).emit("turn_result", { type: "wrong", playerId: p.id });
     io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
     io.to(room.code).emit("sfx", { name: "wrong" });
-    io.to(room.code).emit("explosion_reveal", { type: "wrong", name: p.name, guess: guess || "(nothing)", word, roast });
+    io.to(room.code).emit("explosion_reveal", { type: "wrong", name: p.name, guess: guess || "(nothing)", word, roast, meaning: meaningFor(word) });
     explodeBomb(room, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — it was "${word}". ${roast}`);
   }
 }
@@ -1181,7 +1182,7 @@ function timeoutTurn(room) {
   const roast = rand(ROASTS);
   io.to(room.code).emit("turn_result", { type: "timeout", playerId: p.id });
   io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
-  io.to(room.code).emit("explosion_reveal", { type: "timeout", name: p.name, guess: "(nothing)", word, roast });
+  io.to(room.code).emit("explosion_reveal", { type: "timeout", name: p.name, guess: "(nothing)", word, roast, meaning: meaningFor(word) });
   explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${word}". ${roast}`);
 }
 
@@ -1322,7 +1323,7 @@ function resolveEveryoneRound(room) {
     if (!correct) { p.streak = 0; loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${rand(ROASTS)}`); }
     else { p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1; sys(room, `✅ ${p.name} spelled it — ${rand(PRAISE)}`, "good"); }
   });
-  io.to(room.code).emit("es_reveal", { word, results });
+  io.to(room.code).emit("es_reveal", { word, results, meaning: meaningFor(word) });
   io.to(room.code).emit("typing_close");
   const anyWrong = results.some(r => !r.correct);
   const allCorrect = results.length > 0 && results.every(r => r.correct);

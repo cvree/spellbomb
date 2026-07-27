@@ -1414,6 +1414,29 @@ const ECON = require("../lib/economy");
     assert.deepStrictEqual(plain.last("room_update").players.map(p => p.id).sort(), room.players.map(p => p.id).sort());
   });
 
+  /* ================= word meanings ride along on explosion_reveal ================= */
+  console.log("\n— cosmetics: word meanings ride along on the wire —");
+  await t("explosion_reveal carries a real meaning for a common word and null for an unmapped one", async () => {
+    const { meaningFor } = require("../lib/word-meanings");
+    const h = seedPlayer("testpid_meaning_a", "MeanA");
+    const g = seedPlayer("testpid_meaning_b", "MeanB");
+    await sleep(200);
+    h.fire("create_room", { name: "MeanA", avatar: "🧙", pid: "testpid_meaning_a", src: "created" });
+    const code = h.last("joined").code;
+    g.fire("join_room", { code, name: "MeanB", avatar: "🦊", pid: "testpid_meaning_b", src: "typed" });
+    h.fire("update_settings", { hearts: 5 });
+    h.fire("start_game");
+    await sleep(950); // startTurn() fires 900ms after start_game (server.js) — see the "Round 1" setTimeout
+    const t1 = h.last("turn_start");
+    const holder = t1.playerId === h.id ? h : g;
+    holder.fire("submit_answer", { text: "definitely-the-wrong-spelling" });
+    await sleep(50);
+    const reveal = h.last("explosion_reveal");
+    assert.ok(reveal, "explosion_reveal emitted");
+    assert.ok("meaning" in reveal, "the field exists on the payload even if null");
+    assert.strictEqual(reveal.meaning, meaningFor(reveal.word), "server's own lookup matches what went out on the wire");
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

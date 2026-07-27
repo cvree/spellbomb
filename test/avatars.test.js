@@ -362,6 +362,203 @@ t("the thumb is a themed, readable, compact arcade control — not an OS default
   assert.ok(/::-webkit-scrollbar-corner\{background:transparent\}/.test(sbScrollCss), "transparent corner");
 });
 
+console.log("\n— compact picker: names removed, art centered, identity still reachable —");
+
+/* Runs the REAL renderAvatarPicker() (and everything it calls) extracted out
+   of game.js and executed inside jsdom, rather than re-implementing the
+   markup here — a hand-rolled reimplementation could drift from the shipped
+   code and pass while the real picker is broken. Same technique
+   test/turn-flow.test.js uses for renderPlayers/patchPlayerCard. */
+const { JSDOM } = require("jsdom");
+
+function extractFn(src, name) {
+  const marker = "function " + name + "(";
+  const start = src.indexOf(marker);
+  if (start === -1) throw new Error(`extractFn: "${name}" not found in game.js — did it get renamed?`);
+  const parenStart = src.indexOf("(", start);
+  let pdepth = 0, j = parenStart;
+  for (; j < src.length; j++) {
+    if (src[j] === "(") pdepth++;
+    else if (src[j] === ")") { pdepth--; if (pdepth === 0) { j++; break; } }
+  }
+  const braceStart = src.indexOf("{", j);
+  let depth = 0, i = braceStart;
+  for (; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") { depth--; if (depth === 0) { i++; break; } }
+  }
+  return src.slice(start, i);
+}
+
+function renderRealPicker({ owned = [], selected = "av_bomb_bob" } = {}) {
+  const dom = new JSDOM(
+    `<!doctype html><html><body><div class="avatar-picker" id="avatarPicker"></div></body></html>`,
+    { runScripts: "dangerously", pretendToBeVisual: true }
+  );
+  const w = dom.window;
+  const avatarsSrc = fs.readFileSync(path.join(__dirname, "..", "public", "js", "avatars.js"), "utf8");
+  w.eval(`
+    ${avatarsSrc}
+    const AV = window.SBAvatars;
+    const $ = id => document.getElementById(id);
+    let CATALOG = { avatars: ${JSON.stringify(E.AVATARS_CATALOG)} };
+    let PROFILE = { owned: { avatars: ${JSON.stringify(owned)} } };
+    let selectedAvatar = ${JSON.stringify(selected)};
+    let ECONOMY = null; // rarityLabel() degrades to the raw rarity word without it — fine for this test
+    function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+    function rarityLabel(r){ return (ECONOMY && ECONOMY.rarityMeta && ECONOMY.rarityMeta[r] && ECONOMY.rarityMeta[r].label) || r; }
+    function ownsAvatarId(id){ if(AV.isStarter(id)) return true; return !!(PROFILE && PROFILE.owned && (PROFILE.owned.avatars||[]).includes(id)); }
+    ${extractFn(GAME_JS, "avatarPickerEntries")}
+    ${extractFn(GAME_JS, "avatarChoiceLabel")}
+    ${extractFn(GAME_JS, "renderAvatarPicker")}
+    renderAvatarPicker();
+  `);
+  return dom;
+}
+
+t("no avatar display name is printed as visible text in the picker", () => {
+  const dom = renderRealPicker({ owned: ["av_turtle"] });
+  const buttons = [...dom.window.document.querySelectorAll("#avatarPicker .avatar-choice")];
+  assert.ok(buttons.length > 20, "the full roster rendered (" + buttons.length + " buttons)");
+  assert.strictEqual(dom.window.document.querySelectorAll(".avatar-choice-name").length, 0,
+    "no .avatar-choice-name element exists at all — it was removed, not just hidden");
+  for (const btn of buttons) {
+    // The button's OWN direct text (not its title/aria-label attributes) must
+    // carry no letters — everything left in the DOM is the SVG use-ref plus
+    // two aria-hidden indicator spans (rarity dot, lock glyph).
+    const ownText = [...btn.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("");
+    assert.strictEqual(ownText.trim(), "", "a text node leaked into a picker button: " + JSON.stringify(ownText));
+    // Every visible descendant node is either the avatar's own <svg> or one
+    // of the two aria-hidden indicators — nothing else, so no stray label
+    // markup could be hiding behind display:none instead of being removed.
+    for (const el of btn.querySelectorAll("*")) {
+      const ok = el.classList.contains("avatar-choice-art") || el.tagName === "svg" || el.tagName === "use" ||
+        el.classList.contains("rar-dot") || el.classList.contains("avatar-choice-lock");
+      assert.ok(ok, "unexpected element in a picker button: " + el.outerHTML.slice(0, 80));
+    }
+  }
+});
+
+t("the name survives as an aria-label AND a hover title, for every button", () => {
+  const dom = renderRealPicker({ owned: ["av_turtle"] });
+  const buttons = [...dom.window.document.querySelectorAll("#avatarPicker .avatar-choice")];
+  for (const btn of buttons) {
+    const id = btn.dataset.avatar;
+    const name = AV.nameFor(id);
+    assert.ok(btn.getAttribute("aria-label").startsWith(name), id + "'s aria-label must lead with its name");
+    assert.strictEqual(btn.getAttribute("title"), name, id + "'s title must be exactly its name");
+  }
+});
+
+t("locked/selected/rarity state is unaffected by the name removal", () => {
+  const dom = renderRealPicker({ owned: ["av_turtle"], selected: "av_turtle" });
+  const doc = dom.window.document;
+  const selectedBtn = doc.querySelector('.avatar-choice[data-avatar="av_turtle"]');
+  assert.ok(selectedBtn.classList.contains("on"), "the selected avatar still gets .on");
+  assert.strictEqual(selectedBtn.getAttribute("aria-checked"), "true");
+  const lockedBtn = doc.querySelector('.avatar-choice[data-avatar="av_gem"]'); // legendary, chest-only, not in `owned`
+  assert.ok(lockedBtn.classList.contains("locked"), "an unowned avatar still gets .locked");
+  assert.ok(lockedBtn.querySelector(".avatar-choice-lock"), "the padlock glyph is still rendered");
+  assert.ok(doc.querySelector('.avatar-choice[data-avatar="av_turtle"] .rar-dot.rar-common'),
+    "the rarity dot is still rendered with the right rarity class");
+});
+
+console.log("\n— compact picker: avatar names remain visible elsewhere in the app —");
+
+t("REGRESSION: the shop grid, collection tab and chest reveals still print avatar names as text", () => {
+  // This task's whole premise is "remove names from ONE compact picker, not
+  // from the rest of the app" — these are the exact call sites that must
+  // keep interpolating a display name into visible markup. Collection reuses
+  // the shop's own card renderer (itemCardHtml → si-name), so one pin covers
+  // both surfaces.
+  assert.ok(/<div class="si-name">\$\{escapeHtml\(it\.name\)\}<\/div>/.test(GAME_JS),
+    "shop/collection card must still print the item's name");
+  assert.ok(/<div class="rw-name">\$\{escapeHtml\(r\.name\)\}<\/div>/.test(GAME_JS),
+    "chest reward reveal cards must still print the reward's name");
+  assert.ok(/<h2 id="idName">\$\{escapeHtml\(it\.name\)\}<\/h2>/.test(GAME_JS),
+    "the item-detail (locked-item info) panel must still print the item's name");
+});
+
+console.log("\n— mouse-wheel scrolling reaches the picker —");
+
+const FX_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "fx.js"), "utf8");
+/* Isolate ONLY the .avatar-picker{...} rule body by brace-counting — several
+   other panels in this file (.id-card, .cs-inner, .vs-card, the mobile
+   keyboard-open guard) legitimately use overscroll-behavior:contain for
+   themselves (real modals, where trapping IS correct), so an unanchored
+   search across a loosely-bounded slice would false-pass by matching one of
+   those instead of actually checking the picker. */
+function cssRuleBody(code, selector) {
+  const start = code.indexOf(selector);
+  if (start === -1) throw new Error(`cssRuleBody: "${selector}" not found`);
+  const braceStart = code.indexOf("{", start);
+  let depth = 0, i = braceStart;
+  for (; i < code.length; i++) {
+    if (code[i] === "{") depth++;
+    else if (code[i] === "}") { depth--; if (depth === 0) { i++; break; } }
+  }
+  return code.slice(start, i);
+}
+const AVATAR_PICKER_CSS = cssRuleBody(CSS_CODE, ".avatar-picker{");
+
+t("DIAGNOSIS CONFIRMED: Lenis smooth-scroll intercepts wheel input document-wide", () => {
+  // The picker's own overflow-y:auto was always correct — nothing was wrong
+  // with which element owns the scroll. The actual cause: fx.js boots a
+  // document-level Lenis instance (smoothWheel:true) that intercepts every
+  // wheel event and calls preventDefault() UNLESS the event's path contains
+  // an element bearing data-lenis-prevent (Lenis's own opt-out, already used
+  // by .shop-rail/.hscroll-track/#itemDetailCard/#vaultCard/.cs-inner/#feed
+  // elsewhere in this app). Without it on the picker too, every wheel tick
+  // over the avatar grid was captured and redirected into smooth-scrolling
+  // the PAGE, and the picker's native scroll never saw the event at all.
+  assert.ok(/new Lenis\(\{[^}]*smoothWheel:\s*true/.test(FX_JS), "confirms Lenis smooth-wheel is active app-wide");
+  assert.ok(!/eventsTarget\s*:/.test(FX_JS) && !/wrapper\s*:/.test(FX_JS),
+    "confirms Lenis is NOT scoped to a sub-element — it listens on the whole document, so #avatarPicker needs its own explicit opt-out");
+});
+
+t("the picker opts out of Lenis, restoring native nested scrolling", () => {
+  const picker = INDEX_HTML.slice(INDEX_HTML.indexOf('id="avatarPicker"') - 200, INDEX_HTML.indexOf('id="avatarPicker"') + 200);
+  assert.ok(/data-lenis-prevent/.test(picker), "#avatarPicker must carry data-lenis-prevent");
+});
+
+t("REGRESSION: overscroll-behavior must not be `contain` — that traps the page, not just the picker", () => {
+  // Verified empirically (not just from spec text) with a throwaway Playwright
+  // repro: with overscroll-behavior:contain, once a nested overflow:auto box
+  // is scrolled to its own end, window.scrollY stays pinned at 0 FOREVER for
+  // as long as the pointer stays over that box — no amount of further wheel
+  // input reaches the page. That is exactly the "trapped inside the picker"
+  // failure this task calls out. `auto` (the default) lets the same gesture
+  // keep moving the page the instant the picker has no more room to give,
+  // which is what "normal page scrolling may continue naturally" requires.
+  assert.ok(/overscroll-behavior:\s*auto/.test(AVATAR_PICKER_CSS), ".avatar-picker must declare overscroll-behavior:auto");
+  assert.ok(!/overscroll-behavior:\s*contain/.test(AVATAR_PICKER_CSS), ".avatar-picker must not use overscroll-behavior:contain");
+});
+
+t("the picker reserves its scrollbar's lane so the bar never sits on top of a card", () => {
+  assert.ok(/\.avatar-picker\{[^}]*scrollbar-gutter:\s*stable/.test(AVATAR_PICKER_CSS),
+    "scrollbar-gutter:stable reserves the thumb's space instead of overlapping content");
+});
+
+t("the picker itself still owns overflow-y:auto — no nested wrapper mismatch", () => {
+  // Guards against the OTHER classic cause of \"wheel doesn't scroll it\" bugs:
+  // a visible bordered/padded panel that is a DIFFERENT element from the one
+  // actually carrying overflow-y:auto. Here they are deliberately the same
+  // element, so there is no gap between what the user sees as \"the picker\"
+  // and what the browser treats as \"the scroll container\".
+  assert.ok(/\.avatar-picker\{[^}]*overflow-y:\s*auto/.test(AVATAR_PICKER_CSS), "#avatarPicker owns its own overflow-y:auto");
+});
+
+t("no manual wheel handler was added — this stayed a pure CSS/HTML fix", () => {
+  // The task explicitly prefers fixing structure/CSS over JS, and only wants
+  // a wheel listener if native scrolling genuinely cannot solve it. It could:
+  // data-lenis-prevent + overscroll-behavior:auto is sufficient on its own,
+  // so no addEventListener("wheel", …) should exist for the picker at all —
+  // which also means there's no custom deltaY math, no passive-listener
+  // console warning, and nothing that could trap keyboard/click input.
+  assert.ok(!/avatarPicker["'`)]\s*[.?]?\s*addEventListener\(\s*["'`]wheel/.test(GAME_JS),
+    "no wheel listener was attached to #avatarPicker — the CSS/HTML fix is sufficient");
+});
+
 console.log("\n— bots —");
 
 t("every bot difficulty carries a valid, renderable catalog avatar id", () => {

@@ -1429,7 +1429,8 @@ const ECON = require("../lib/economy");
     const won = (res.openings || []).flatMap(o => o.rewards).find(r => r.kind === "cosmetic");
     assert.ok(won, "a Golden Chest batch produced at least one new cosmetic");
     const cosmetic = ECON.COSMETIC_BY_ID.get(won.id);
-    const value = cosmetic.type === "avatar" ? cosmetic.emoji : cosmetic.key;
+    // Avatars are equipped by catalog id; everything else by its CSS key.
+    const value = cosmetic.type === "avatar" ? cosmetic.id : cosmetic.key;
     s.fire("equip", { type: cosmetic.type, value });
     await sleep(60);
     assert.strictEqual(profiles().get(pid).equipped[cosmetic.type], value,
@@ -1526,6 +1527,192 @@ const ECON = require("../lib/economy");
     // a match must never fall through to the plain, context-blind pool.
     const eligible = [...RULES.ROASTS_FIRST_MISS, ...RULES.ROASTS_SHORT_WORD];
     assert.ok(eligible.includes(reveal.roast), "expected a contextual (first-miss and/or short-word) line, got: " + reveal.roast);
+  });
+
+  /* ================= avatars: server-authoritative ownership =================
+     The client sends an avatar id and the server decides. These drive the REAL
+     equip / shop_buy / profile_hello handlers, so what is being proved is the
+     live plumbing, not a re-implementation of it. Catalog, sprite and
+     migration-table correctness are covered in test/avatars.test.js. */
+  console.log("\n— avatars: ownership, migration, serialization —");
+
+  const AVATARS = require("../public/js/avatars.js");
+  const equippedAvatar = pid => { const p = profiles().get(pid); return p && p.equipped.avatar; };
+
+  await t("a legacy profile's emoji avatar migrates to a catalog id on load, and only that field changes", async () => {
+    const pid = "testpid_av_legacy";
+    profiles().set(pid, {
+      v: 2, id: pid, name: "OldTimer", createdAt: 1000, lastPlayed: 5000,
+      wins: 3, gamesPlayed: 9, bestStreak: 4, totalCorrect: 50,
+      survivals: 2, eliminations: 3, lp: 25, coins: 100,
+      owned: { avatars: ["av_pumpkin"], frames: ["fr_gold"], bombs: [], arrows: [], emotes: [] },
+      equipped: { avatar: "🎃", frame: "gold", bomb: "classic", arrow: "classic", emotes: [] },
+      daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
+               bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null, progress: null }
+    });
+    const s = fakeSocket("sock-av-legacy");
+    s.fire("profile_hello", { pid, name: "OldTimer" });
+    await sleep(200);
+    const p = profiles().get(pid);
+    assert.strictEqual(p.equipped.avatar, "av_pumpkin", "🎃 migrated to the id this profile already owned");
+    // Everything else is untouched — this migration is deliberately narrow.
+    assert.deepStrictEqual(p.owned.avatars, ["av_pumpkin"], "ownership untouched");
+    assert.deepStrictEqual(p.owned.frames, ["fr_gold"], "other cosmetics untouched");
+    assert.strictEqual(p.equipped.frame, "gold", "other equipped slots untouched");
+    assert.strictEqual(p.wins, 3); assert.strictEqual(p.lp, 25);
+  });
+
+  await t("migration is idempotent across repeated loads", async () => {
+    const pid = "testpid_av_legacy";
+    const s = fakeSocket("sock-av-legacy2");
+    s.fire("profile_hello", { pid, name: "OldTimer" });
+    await sleep(200);
+    s.fire("profile_hello", { pid, name: "OldTimer" });
+    await sleep(200);
+    assert.strictEqual(equippedAvatar(pid), "av_pumpkin", "still the same id after two more loads");
+  });
+
+  await t("a free emoji avatar migrates to a STARTER the player can actually still equip", async () => {
+    const pid = "testpid_av_free";
+    profiles().set(pid, {
+      v: 2, id: pid, name: "Freebie", createdAt: 1000, lastPlayed: 5000,
+      wins: 0, gamesPlayed: 1, bestStreak: 0, totalCorrect: 0, survivals: 0, eliminations: 0, lp: 0, coins: 0,
+      owned: { avatars: [], frames: [], bombs: [], arrows: [], emotes: [] },
+      equipped: { avatar: "🐱", frame: "none", bomb: "classic", arrow: "classic", emotes: [] },
+      daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
+               bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null, progress: null }
+    });
+    const s = fakeSocket("sock-av-free");
+    s.fire("profile_hello", { pid, name: "Freebie" });
+    await sleep(200);
+    const id = equippedAvatar(pid);
+    assert.strictEqual(id, "av_blast_cat", "🐱 became Blast Cat");
+    assert.ok(AVATARS.STARTER_IDS.includes(id), "and it is a starter, so they keep it for free");
+  });
+
+  await t("a client CANNOT equip an avatar it does not own", async () => {
+    const pid = "testpid_av_thief";
+    const s = fakeSocket("sock-av-thief");
+    s.fire("profile_hello", { pid, name: "Thief" });
+    await sleep(200);
+    const before = equippedAvatar(pid);
+    s.fire("equip", { type: "avatar", value: "av_gem" });      // legendary, chest-only
+    await sleep(120);
+    assert.strictEqual(equippedAvatar(pid), before, "unowned legendary was refused");
+    s.fire("equip", { type: "avatar", value: "av_crown" });     // buyable, but unpaid
+    await sleep(120);
+    assert.strictEqual(equippedAvatar(pid), before, "unowned buyable avatar was refused");
+  });
+
+  await t("starter avatars are always equippable, by anyone, with no purchase", async () => {
+    const pid = "testpid_av_starter";
+    const s = fakeSocket("sock-av-starter");
+    s.fire("profile_hello", { pid, name: "Starter" });
+    await sleep(200);
+    for (const id of AVATARS.STARTER_IDS) {
+      s.fire("equip", { type: "avatar", value: id });
+      await sleep(220);
+      assert.strictEqual(equippedAvatar(pid), id, id + " must be equippable for free");
+    }
+  });
+
+  await t("the server never persists anything but an approved catalog id", async () => {
+    const pid = "testpid_av_hostile";
+    const s = fakeSocket("sock-av-hostile");
+    s.fire("profile_hello", { pid, name: "Hostile" });
+    await sleep(200);
+    s.fire("equip", { type: "avatar", value: "av_bomb_bob" });
+    await sleep(80);
+    const hostile = [
+      "avatar-ultra-chad",                                     // a sprite symbol, not an id
+      "/assets/avatars/spellbomb-avatars.svg#avatar-ultra-chad",
+      "../../../etc/passwd",
+      '<svg onload="alert(1)"/>',
+      "fr_gold",                                               // a real id, but the WRONG TYPE
+      "bs_disco",
+      { id: "av_gem" }, ["av_gem"], 42, null
+    ];
+    for (const v of hostile) {
+      s.fire("equip", { type: "avatar", value: v });
+      await sleep(40);
+      const now = equippedAvatar(pid);
+      assert.strictEqual(now, "av_bomb_bob", `equip refused for ${JSON.stringify(v)} — got "${now}"`);
+      assert.ok(AVATARS.isAvatarId(now), "stored value is always a real catalog id");
+    }
+  });
+
+  await t("buying an avatar grants and equips the ID, never a glyph", async () => {
+    const pid = "testpid_av_buyer";
+    const s = fakeSocket("sock-av-buyer");
+    s.fire("profile_hello", { pid, name: "Buyer" });
+    await sleep(200);
+    profiles().get(pid).coins = 99999;
+    s.fire("create_room", { name: "Buyer", avatar: "av_bomb_bob", pid });
+    await sleep(80);
+    s.fire("shop_buy", { itemId: "av_turtle" });
+    await sleep(120);
+    const res = s.last("shop_result");
+    assert.strictEqual(res.ok, true, "purchase succeeded: " + JSON.stringify(res.error));
+    const p = profiles().get(pid);
+    assert.ok(p.owned.avatars.includes("av_turtle"), "id landed in the owned list");
+    assert.strictEqual(p.equipped.avatar, "av_turtle", "and was auto-equipped by id");
+    assert.ok(AVATARS.isAvatarId(p.equipped.avatar), "equipped value is a catalog id");
+  });
+
+  await t("room state and the leaderboard both serialize avatars as renderable ids", async () => {
+    const pid = "testpid_av_wire";
+    const s = fakeSocket("sock-av-wire");
+    s.fire("profile_hello", { pid, name: "Wire" });
+    await sleep(200);
+    s.fire("create_room", { name: "Wire", avatar: "av_chaos_bunny", pid, src: "created" });
+    await sleep(120);
+    const room = s.last("room_update");
+    for (const p of room.players) {
+      assert.ok(AVATARS.isAvatarId(p.avatar), `room_update sent "${p.avatar}", which nothing can render`);
+    }
+    s.fire("leaderboard_get");
+    await sleep(120);
+    const lb = s.last("leaderboard_data");
+    for (const r of (lb && lb.rows) || []) {
+      assert.ok(AVATARS.isAvatarId(r.avatar), `leaderboard sent "${r.avatar}", which nothing can render`);
+    }
+  });
+
+  await t("bots are seated with valid catalog avatar ids", async () => {
+    const pid = "testpid_av_bots";
+    const s = fakeSocket("sock-av-bots");
+    s.fire("profile_hello", { pid, name: "BotBoss" });
+    await sleep(200);
+    s.fire("create_room", { name: "BotBoss", avatar: "av_bomb_bob", pid });
+    await sleep(80);
+    for (const level of ["easy", "medium", "hard"]) { s.fire("add_bot", { level }); await sleep(300); }
+    const bots = s.last("room_update").players.filter(p => p.bot);
+    assert.strictEqual(bots.length, 3, "three bots seated");
+    for (const b of bots) assert.ok(AVATARS.isAvatarId(b.avatar), `${b.name} has "${b.avatar}", which is not a catalog id`);
+  });
+
+  await t("a forged backup cannot equip an avatar it does not legitimately own", async () => {
+    const pid = "testpid_av_forge";
+    const s = fakeSocket("sock-av-forge");
+    // Brand-new pid, so the backup restore path actually runs.
+    s.fire("profile_hello", { pid, name: "Forger",
+      backup: { coins: 100, owned: { avatars: [] }, equipped: { avatar: "av_trophy" } } });
+    await sleep(200);
+    const p = profiles().get(pid);
+    assert.notStrictEqual(p.equipped.avatar, "av_trophy", "an unowned Ultra avatar was NOT restored");
+    assert.ok(AVATARS.isAvatarId(p.equipped.avatar), "fell back to a real id");
+    assert.ok(AVATARS.STARTER_IDS.includes(p.equipped.avatar), "specifically, to a free starter");
+  });
+
+  await t("a backup written before the SVG roster still restores its emoji avatar", async () => {
+    const pid = "testpid_av_oldbackup";
+    const s = fakeSocket("sock-av-oldbackup");
+    s.fire("profile_hello", { pid, name: "OldBackup",
+      backup: { coins: 100, owned: { avatars: ["av_ninja"] }, equipped: { avatar: "🥷" } } });
+    await sleep(200);
+    const p = profiles().get(pid);
+    assert.ok(p.owned.avatars.includes("av_ninja"), "the owned id restored");
+    assert.strictEqual(p.equipped.avatar, "av_ninja", "and the legacy emoji resolved onto it");
   });
 
   console.log(`\n${passed} passed, ${failed} failed\n`);

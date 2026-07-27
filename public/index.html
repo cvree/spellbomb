@@ -26,6 +26,13 @@
 <meta name="twitter:image" content="/icons/og-image.png">
 <link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/style.css">
+<!-- The single avatar sprite. Preloaded so the fetch in avatars.js starts with
+     the stylesheet rather than after game.js boots — the home screen's picker
+     is one of the first things painted, and this is what keeps it from
+     appearing empty for a frame. `as="image"` is correct here: it is fetched
+     as data and injected, never referenced as an external <use> (WebKit does
+     not support those — see public/js/avatars.js). -->
+<link rel="preload" as="image" type="image/svg+xml" href="/assets/avatars/spellbomb-avatars.svg">
 </head>
 <body>
 <div class="fx-backdrop" id="fxBackdrop" aria-hidden="true"></div>
@@ -104,7 +111,7 @@
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb.</p>
     <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
-    <div class="avatar-picker" id="avatarPicker" aria-label="Choose your avatar"></div>
+    <div class="avatar-picker" id="avatarPicker" role="radiogroup" aria-label="Choose your avatar"></div>
     <div class="home-actions">
       <button class="btn primary" id="createBtn">🎉 Create room</button>
       <div class="divider">— or —</div>
@@ -435,7 +442,7 @@
   <div class="page-head"><h1>👤 Profile</h1><p class="page-sub">Your stats and your look.</p></div>
   <div class="card">
     <div class="profile-hero" id="profileHero">
-      <div class="profile-avatar" id="profileAvatar">🧙</div>
+      <div class="sb-av profile-avatar" id="profileAvatar" aria-hidden="true"></div>
       <div class="profile-name-row">
         <input id="profileNameInput" maxlength="12" placeholder="Your name" autocomplete="off">
         <button class="btn ghosty" id="profileNameSave">Save</button>
@@ -535,6 +542,10 @@
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>
 <script src="/js/settings-schema.js"></script>
+<!-- Avatar registry + renderer. MUST load before game.js, which reads
+     window.SBAvatars at module scope. Also require()d by the server, so this
+     one file is the only place avatar identity is written down. -->
+<script src="/js/avatars.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

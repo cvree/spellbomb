@@ -158,14 +158,21 @@ const CHAOS_EVENTS = [
 const GROWTH = { slow: 14, normal: 10, fast: 7, evil: 5 }; // V3: slower difficulty ramp
 const CHAOS_CHANCE = { off: 0, on: .25 };
 const COLORS = ["#ff4d6d","#ffb703","#3ddc97","#4cc9f0","#7c5cff","#ff8fab","#f4a261","#90e0ef"];
-const AVATARS = ["🧙","🦊","🐸","🐼","🐱","🐶","👾","🤖","👻","🐲","🦄","🧠"]; // must match the client picker
+/* Avatars used to be raw emoji strings hardcoded in BOTH this file and the
+   client picker. They are now catalog ids validated against the shared
+   registry (public/js/avatars.js) — there is no second list to keep in sync,
+   and the client can no longer invent one. */
+const AVATARS_LIB = require("./public/js/avatars.js");
 
 /* =====================================================================
    PROGRESSION — profiles, gold, Leader Points, cosmetics, chests, daily
    The catalog and every economy number now come from lib/economy.js; this
    file owns only the plumbing (ownership, persistence, sockets).
    ===================================================================== */
-const FREE_AVATARS = AVATARS;
+/* The avatars everybody owns without buying anything. Sourced from the
+   registry, so adding a starter is a one-line change in one file. */
+const FREE_AVATARS = AVATARS_LIB.STARTER_IDS;
+const DEFAULT_AVATAR = AVATARS_LIB.DEFAULT_AVATAR_ID;
 /* The client-facing catalog keeps its historical shape ({avatars, frames,
    bombs, arrows, backgrounds, emotes}) so nothing downstream has to change,
    but every entry — id, key/emoji, name, price — is now sourced from the
@@ -237,7 +244,9 @@ async function initStorage() {
         updated_at TIMESTAMPTZ DEFAULT now()
       )`);
       const res = await pgPool.query("SELECT id, data FROM profiles");
-      for (const row of res.rows) { profiles.set(row.id, row.data); lastSaved.set(row.id, JSON.stringify(row.data)); }
+      // migrateAvatar BEFORE stamping lastSaved, so a profile that actually
+      // changed is written back on the next flush instead of looking clean.
+      for (const row of res.rows) { migrateAvatar(row.data); profiles.set(row.id, row.data); lastSaved.set(row.id, JSON.stringify(row.data)); }
       console.log(`Storage: Postgres connected — loaded ${res.rows.length} profile(s).`);
       return;
     } catch (e) {
@@ -249,7 +258,7 @@ async function initStorage() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     if (fs.existsSync(PROFILE_FILE)) {
       const raw = JSON.parse(fs.readFileSync(PROFILE_FILE, "utf8"));
-      for (const [k, v] of Object.entries(raw)) profiles.set(k, v);
+      for (const [k, v] of Object.entries(raw)) { migrateAvatar(v); profiles.set(k, v); }
       console.log(`Storage: local JSON — loaded ${profiles.size} profile(s).`);
     }
   } catch (e) { console.error("Could not load profiles:", e.message); }
@@ -308,7 +317,9 @@ function newProfile(pid, name, avatar) {
     botChests: { date: null, bronze: 0, ultra: 0 },// visible, generous daily bot-farming guard
     botWins: { easy: 0, medium: 0, hard: 0 },
     equipped: {
-      avatar: FREE_AVATARS.includes(avatar) ? avatar : FREE_AVATARS[0],
+      // A brand-new profile can only start on a free starter. resolveAvatarId
+      // also lets an old client that still sends an emoji land somewhere sane.
+      avatar: (id => FREE_AVATARS.includes(id) ? id : DEFAULT_AVATAR)(AVATARS_LIB.resolveAvatarId(avatar)),
       frame: "none", bomb: "classic", arrow: "classic", background: "none",
       emotes: [...FREE_EMOTE_IDS]   // the loadout: up to MAX_EQUIPPED_EMOTES ids, tray shows exactly these
     },
@@ -408,6 +419,35 @@ function awardCollectionMilestones(prof) {
   return earned;
 }
 
+/* ---------------- avatar migration (emoji → catalog id) ----------------
+   Profiles written before the SVG avatar system stored `equipped.avatar` as
+   a raw emoji ("🧙", "🐝"). They now store a catalog id ("av_bomb_bob",
+   "av_bee"). This converts one profile in place, and is the ONLY thing this
+   migration touches: owned lists, gold, LP, stats, streaks and every other
+   equipped slot are left exactly as they are.
+
+   IDEMPOTENT. resolveAvatarId returns a valid id unchanged, so this runs on
+   every single profile load forever and does nothing after the first time —
+   there is no version stamp to get wrong and no way to double-apply it.
+
+   Ownership is deliberately NOT re-checked here: a player who had a chest
+   avatar equipped keeps pointing at the id they own, and if they somehow do
+   not own it, allowedAvatar() catches that at the moment it is used. Doing
+   it here instead would silently downgrade someone mid-migration. */
+/* Also runs over every profile at STORAGE LOAD (both the Postgres and the JSON
+   path), not only on getProfile, so a profile that is read by something other
+   than a socket handler — the leaderboard, for instance — is already migrated
+   by the time anything serialises it. */
+function migrateAvatar(p) {
+  if (!p || !p.equipped) return false;
+  const before = p.equipped.avatar;
+  const after = AVATARS_LIB.resolveAvatarId(before);
+  if (before === after) return false;
+  p.equipped.avatar = after;
+  console.log(`[avatar-migrate] pid=${p.id} ${JSON.stringify(before)} → ${after}`);
+  return true;
+}
+
 function getProfile(pid, name, avatar) {
   if (!validPid(pid)) return null;
   let p = profiles.get(pid);
@@ -429,6 +469,7 @@ function getProfile(pid, name, avatar) {
     if (!p.botWins || typeof p.botWins !== "object") p.botWins = { easy: 0, medium: 0, hard: 0 };
     if (p.equipped && !Array.isArray(p.equipped.emotes)) p.equipped.emotes = [...FREE_EMOTE_IDS];
     if (p.equipped && p.equipped.background === undefined) p.equipped.background = "none";
+    if (migrateAvatar(p)) saveProfiles();
     migrateEconomy(p);
   }
   if (p && p.daily) {
@@ -525,10 +566,22 @@ function applyNameEasterEggs(prof, name) {
   if (granted.length) saveProfiles();
   return granted.length ? granted : null;
 }
-function ownsAvatar(prof, emoji) {
-  if (FREE_AVATARS.includes(emoji)) return true;
-  if (!prof) return false;
-  return SHOP.avatars.some(it => it.emoji === emoji && prof.owned.avatars.includes(it.id));
+/* SERVER-AUTHORITATIVE AVATAR OWNERSHIP.
+   The client may ask for an avatar id; this decides whether it gets it. The
+   id must (1) exist in the authoritative catalog, (2) be an item of type
+   "avatar" — not a frame or bomb id smuggled into the avatar slot — and
+   (3) either be a free starter or actually appear in the profile's owned
+   list. A path, a symbol name, a chunk of SVG or any other invented string
+   fails at step (1). */
+function ownsAvatar(prof, avatarId) {
+  const item = COSMETIC_BY_ID_SAFE(avatarId);
+  if (!item || item.type !== "avatar") return false;
+  if (FREE_AVATARS.includes(avatarId)) return true;
+  if (!prof || !Array.isArray(prof.owned && prof.owned.avatars)) return false;
+  return prof.owned.avatars.includes(avatarId);
+}
+function COSMETIC_BY_ID_SAFE(id) {
+  return typeof id === "string" ? ECON.COSMETIC_BY_ID.get(id) || null : null;
 }
 function ownsKey(prof, type, key) {
   const freeKey = (type === "frame" || type === "background") ? "none" : "classic";
@@ -537,10 +590,24 @@ function ownsKey(prof, type, key) {
   const pool = SHOP[OWNED_KEY[type]] || [];
   return pool.some(it => it.key === key && prof.owned[OWNED_KEY[type]].includes(it.id));
 }
+/* What a player actually gets to wear. Runs the request through the legacy
+   emoji migration first so an old client (or an old room-join payload still
+   carrying "🧙") resolves to a real id instead of being rejected, then falls
+   back through: what they asked for → what they already have equipped →
+   the default starter. Always returns a valid, owned id. */
+/* Avatar for a leaderboard row. The boards read profiles straight out of the
+   map rather than through getProfile, so this is the serialisation boundary's
+   own guarantee that the client is only ever handed a real catalog id — no
+   emoji, no null, whatever state the stored record happens to be in. */
+function boardAvatar(prof) {
+  return AVATARS_LIB.resolveAvatarId(prof && prof.equipped && prof.equipped.avatar);
+}
 function allowedAvatar(prof, requested) {
-  if (ownsAvatar(prof, requested)) return requested;
-  if (prof && ownsAvatar(prof, prof.equipped.avatar)) return prof.equipped.avatar;
-  return FREE_AVATARS[0];
+  const wanted = AVATARS_LIB.resolveAvatarId(requested);
+  if (ownsAvatar(prof, wanted)) return wanted;
+  const equipped = prof && prof.equipped ? AVATARS_LIB.resolveAvatarId(prof.equipped.avatar) : null;
+  if (equipped && ownsAvatar(prof, equipped)) return equipped;
+  return DEFAULT_AVATAR;
 }
 function dailySummary(prof) {
   const today = todayKey();
@@ -661,7 +728,11 @@ function restoreFromBackup(prof, backup) {
   const eqB = backup.equipped || {};
   prof.equipped.emotes = sanitizeEquippedEmotes(Array.isArray(eqB.emotes) ? eqB.emotes : [...FREE_EMOTE_IDS], prof);
   const eq = backup.equipped || {};
-  if (typeof eq.avatar === "string" && ownsAvatar(prof, eq.avatar)) prof.equipped.avatar = eq.avatar;
+  // A backup written before the SVG avatars shipped carries an emoji here;
+  // migrate it the same way a stored profile is migrated, then apply the
+  // usual ownership check so a forged backup still cannot equip anything.
+  const restoredAvatar = AVATARS_LIB.resolveAvatarId(eq.avatar);
+  if (typeof eq.avatar === "string" && ownsAvatar(prof, restoredAvatar)) prof.equipped.avatar = restoredAvatar;
   for (const t of ["frame", "bomb", "arrow"]) {
     if (typeof eq[t] === "string" && (eq[t] === (t === "frame" ? "none" : "classic") || ownsKey(prof, t, eq[t]))) prof.equipped[t] = eq[t];
   }
@@ -1826,7 +1897,9 @@ io.on("connection", socket => {
     const bot = makeBot(room, level);
     bot.hearts = room.settings.hearts;
     room.players.push(bot);
-    sys(room, `${bot.avatar} ${bot.name} (${level.toUpperCase()} bot) joined the lobby.`);
+    // The system feed is plain text, so it names the bot rather than trying to
+    // print its avatar — bot.avatar is a catalog id now, not a glyph.
+    sys(room, `🤖 ${bot.name} (${level.toUpperCase()} bot) joined the lobby.`);
     // V5: hard bots are genuinely strong now (97% accuracy). Stacking three or
     // more is a legit challenge run — just make sure it's a choice, not a surprise.
     const hardN = room.players.filter(p => p.bot && p.botLevel === "hard").length;
@@ -1996,7 +2069,7 @@ io.on("connection", socket => {
     prof.coins -= price;
     bucket.push(item.id);
     // instant gratification: equip what you just bought (emotes aren't equipped — they're used)
-    if (item.type === "avatar") prof.equipped.avatar = item.emoji;
+    if (item.type === "avatar") prof.equipped.avatar = item.id;
     else if (item.type !== "emote") prof.equipped[item.type] = item.key;
     const milestones = awardCollectionMilestones(prof);
     saveProfiles();
@@ -2135,8 +2208,12 @@ io.on("connection", socket => {
     if (tooFast("equip", 150)) return;
     const prof = myProfile(); if (!prof) return;
     if (type === "avatar") {
-      if (!ownsAvatar(prof, value)) return;
-      prof.equipped.avatar = value;
+      // Normalise first (an old client may still send an emoji), then let
+      // ownsAvatar decide. Only the resolved CATALOG ID is ever persisted —
+      // whatever string the client actually sent is discarded.
+      const id = AVATARS_LIB.resolveAvatarId(value);
+      if (!ownsAvatar(prof, id)) return;
+      prof.equipped.avatar = id;
     } else if (type === "frame" || type === "bomb" || type === "arrow" || type === "background") {
       if (!ownsKey(prof, type, value)) return;
       prof.equipped[type] = value;
@@ -2170,12 +2247,12 @@ io.on("connection", socket => {
     const board = lpBoard();
     const rows = board
       .slice(0, 50)
-      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame,
+      .map(p => ({ id: p.id, name: p.name, avatar: boardAvatar(p), frame: p.equipped.frame,
         lp: p.lp, wins: p.wins, gamesPlayed: p.gamesPlayed || 0, bestStreak: p.bestStreak || 0 }));
     const me = myPid ? profiles.get(myPid) : null;
     const myRank = leaderboardRank(board, myPid);
     const you = myRank > 0 ? {
-      rank: myRank, name: me.name, avatar: me.equipped.avatar, frame: me.equipped.frame,
+      rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
       lp: me.lp, wins: me.wins, gamesPlayed: me.gamesPlayed || 0, bestStreak: me.bestStreak || 0
     } : null;
     socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), you });
@@ -2191,12 +2268,12 @@ io.on("connection", socket => {
         ((a.daily.todayMs == null ? Infinity : a.daily.todayMs) - (b.daily.todayMs == null ? Infinity : b.daily.todayMs)));
     const rows = board
       .slice(0, 50)
-      .map(p => ({ id: p.id, name: p.name, avatar: p.equipped.avatar, frame: p.equipped.frame,
+      .map(p => ({ id: p.id, name: p.name, avatar: boardAvatar(p), frame: p.equipped.frame,
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
     const myRank = leaderboardRank(board, myPid);
     const me = myRank > 0 ? board[myRank - 1] : null;
     const you = me ? {
-      rank: myRank, name: me.name, avatar: me.equipped.avatar, frame: me.equipped.frame,
+      rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
       correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
     } : null;
     socket.emit("daily_leaderboard_data", {

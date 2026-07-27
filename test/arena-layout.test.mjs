@@ -71,7 +71,7 @@ async function sceneFor(viewport, count) {
 
   await server(page, "joined", { code: "ABCD", you: "p0", host: true });
   const players = Array.from({ length: count }, (_, i) => ({
-    id: "p" + i, name: "Player" + i, avatar: "🧙", color: "#ffb703",
+    id: "p" + i, name: "Player" + i, avatar: "av_bomb_bob", color: "#ffb703",
     hearts: 3, alive: true, connected: true,
   }));
   const room = {

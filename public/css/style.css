@@ -440,33 +440,107 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 
 
 /* ================= avatar + simplified player cards pass ================= */
+
+/* ---- the avatar renderer (public/js/avatars.js) ----
+   .sb-av is ALWAYS the container element, never something nested inside one.
+   That is deliberate: every surface that used to hold an emoji (.lobby-avatar,
+   .lb-avatar, .pcard .avatar, .profile-avatar, .lb-podium-avatar, .equip-swatch)
+   keeps its own class, its own size and its own .frame-* cosmetic ring, and
+   simply gains .sb-av — so the existing frame CSS below still styles exactly
+   the element it always did and nothing has to be re-specified per surface.
+   Surfaces with no container of their own ask for a .sb-av--* size instead. */
+.sb-av{
+  display:inline-flex;align-items:center;justify-content:center;
+  flex:none;overflow:hidden;line-height:0;
+  background:#120a22;
+}
+.sb-av>.sb-av-svg{width:100%;height:100%;display:block;pointer-events:none}
+.sb-av--xs{width:28px;height:28px;border-radius:50%}
+.sb-av--sm{width:36px;height:36px;border-radius:50%}
+.sb-av--md{width:56px;height:56px;border-radius:50%}
+.sb-av--lg{width:84px;height:84px;border-radius:22px}
+.sb-av--xl{width:132px;height:132px;border-radius:28px}
+/* Inside an equip button / shop preview the avatar fills its host rather than
+   carrying a second border and background of its own. */
+.equip-swatch>.sb-av{width:100%;height:100%;border:0;background:none;border-radius:inherit}
+.si-preview>.sb-av{height:100%;width:auto;aspect-ratio:1/1;border-radius:50%;background:none}
+/* High-contrast / forced-colour modes flatten SVG fills to system colours,
+   which would turn all 29 characters into identical silhouettes. Opting out
+   keeps them distinguishable, which is the whole point of an avatar. */
+@media (forced-colors: active){
+  .sb-av{forced-color-adjust:none;border:1px solid CanvasText}
+  .sb-av>.sb-av-svg{forced-color-adjust:none}
+}
+
+/* ---- the picker: pick-your-fighter, not a cinematic ---- */
 .avatar-picker{
-  width:min(370px,92vw);
+  width:min(430px,94vw);
   display:grid;
-  grid-template-columns:repeat(6,1fr);
-  gap:7px;
-  padding:9px;
+  /* auto-fill, so it reflows instead of overflowing on a narrow phone */
+  grid-template-columns:repeat(auto-fill,minmax(74px,1fr));
+  gap:8px;
+  padding:10px;
+  max-height:min(46vh,300px);
+  overflow-y:auto;
+  overscroll-behavior:contain;
   border-radius:16px;
   background:rgba(18,10,34,.72);
   border:1px solid rgba(180,130,255,.32);
   box-shadow:0 12px 34px rgba(0,0,0,.18);
 }
 .avatar-choice{
+  position:relative;
   min-width:0;
-  height:42px;
-  border-radius:12px;
+  min-height:78px;                 /* comfortably past the 44px touch target */
   display:flex;
+  flex-direction:column;
   align-items:center;
   justify-content:center;
-  font-size:1.35rem;
+  gap:5px;
+  padding:7px 4px 6px;
+  border-radius:13px;
   background:#120a22;
   border:1px solid rgba(180,130,255,.32);
   color:#fff;
-  transition:transform .08s, border-color .12s, box-shadow .12s, background .12s;
+  transition:transform .1s, border-color .12s, box-shadow .12s, background .12s;
 }
+.avatar-choice .avatar-choice-art{
+  width:100%;max-width:52px;aspect-ratio:1/1;
+  border-radius:50%;background:#1b1030;
+  border:2px solid rgba(255,255,255,.12);
+}
+.avatar-choice-name{
+  font-size:.55rem;font-weight:900;letter-spacing:.02em;text-transform:uppercase;
+  color:#cdbcf5;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+/* Rarity is a subtle dot — never the ONLY signal. The rarity word is in each
+   button's aria-label, and locked state also carries a padlock and the word
+   "locked", so nothing here depends on colour vision. */
+.avatar-choice .rar-dot{
+  position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;
+  background:#9fb0c9;border:0;box-shadow:0 0 0 1.5px rgba(0,0,0,.55);
+}
+.avatar-choice .rar-dot.rar-uncommon{background:#3ddc97}
+.avatar-choice .rar-dot.rar-rare{background:#4cc9f0}
+.avatar-choice .rar-dot.rar-epic{background:#c084fc}
+.avatar-choice .rar-dot.rar-legendary{background:#ffb703}
+.avatar-choice-lock{position:absolute;top:4px;left:5px;font-size:.64rem;line-height:1}
+/* Locked avatars stay genuinely PREVIEWABLE — desaturated and dimmed enough
+   to read as "not yours", not so much that you can't see what you'd be
+   buying. The padlock is what actually communicates the state. */
+.avatar-choice.locked .avatar-choice-art{filter:grayscale(.6) brightness(.78)}
+.avatar-choice.locked .avatar-choice-name{color:#7d6ea3}
 .avatar-choice:hover{border-color:rgba(255,183,3,.7);background:#1b1030}
 .avatar-choice.on{border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.16),0 0 18px rgba(255,183,3,.28);background:#24163d}
-.avatar-choice:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.avatar-choice.on .avatar-choice-art{border-color:#ffb703}
+.avatar-choice.on .avatar-choice-name{color:#ffd253}
+.avatar-choice:focus-visible{outline:3px solid var(--sky);outline-offset:2px;z-index:1}
+@keyframes avatarPop{0%{transform:scale(1)}38%{transform:scale(1.13)}72%{transform:scale(.975)}100%{transform:scale(1)}}
+.avatar-choice.just-picked{animation:avatarPop .34s cubic-bezier(.2,1.5,.35,1)}
+@media(prefers-reduced-motion:reduce){
+  .avatar-choice.just-picked{animation:none}
+  .avatar-choice{transition:border-color .12s, background .12s}
+}
 .lobby-item .lobby-avatar{
   width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   flex:none;font-size:1rem;background:#120a22;border:1px solid rgba(255,255,255,.18);
@@ -539,16 +613,17 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   background:#211834 !important;
 }
 @media(max-width:720px){
-  .avatar-picker{grid-template-columns:repeat(6,1fr);gap:6px;padding:7px;width:min(340px,92vw)}
-  .avatar-choice{height:37px;border-radius:10px;font-size:1.18rem}
+  .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px;padding:8px;width:min(380px,94vw)}
+  .avatar-choice{min-height:72px;border-radius:11px}
+  .avatar-choice .avatar-choice-art{max-width:46px}
   .arena-players .pcard{min-height:74px;padding:7px 4px 5px}
-  .pcard .avatar{font-size:1.04rem}
 }
 @media(max-width:430px){
-  .avatar-picker{grid-template-columns:repeat(6,1fr);gap:5px;width:min(318px,94vw)}
-  .avatar-choice{height:34px;font-size:1.05rem}
+  .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:5px;width:min(340px,95vw);max-height:min(40vh,250px)}
+  .avatar-choice{min-height:66px;padding:6px 3px 5px}
+  .avatar-choice .avatar-choice-art{max-width:40px}
+  .avatar-choice-name{font-size:.5rem}
   .arena-players .pcard{min-height:68px}
-  .pcard .avatar{font-size:.96rem}
 }
 
 

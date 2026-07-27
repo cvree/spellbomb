@@ -1,3 +1,45 @@
+# SpellBomb V8.2 — Featured deals actually unlock exclusives
+
+Follow-up to the Escape-key routing and daily Featured-deals shelf that
+shipped just before this. The shelf existed but was scoped to items that
+were already directly buyable (`core`/`shop` pool) — a real discount, but
+not the thing that makes a rotating "on sale today" shelf interesting: a
+chest/daily/ultra-exclusive cosmetic with no purchase path at all becoming
+buyable, for gold, while it's featured.
+
+## What changed
+`lib/economy.js`'s `dailyFeaturedDeals()` now draws from every pool except
+`secret` (name easter-eggs — nobody but their name-matched owner could ever
+unlock one, deal or not) and `emote` (not part of the gold economy at all).
+An exclusive item has no catalog price to discount, so its "original" price
+for the sale is the same rarity-ladder number a direct purchase would use.
+
+Two real client bugs surfaced once exclusives could actually appear on the
+shelf, both now covered by browser tests that exercise the exact purchase
+flow (grid click + rail click) rather than just checking the tab renders:
+
+- **`tryBuy()`** bailed to the item-detail panel *before* checking for a
+  deal whenever the item had no normal price — which is every exclusive,
+  always. Clicking Buy on a featured exclusive did nothing but reopen its
+  detail card; the purchase was never attempted.
+- **`railHtml()`** had no deal awareness at all. Selecting a featured
+  exclusive into the preview rail showed "🔒 Unlock by playing" — a locked
+  card sitting right next to a grid card offering to sell the same item.
+
+Server-side, `shop_buy`'s buyable-pool gate now yields to a verified deal
+(looked up against the server's own memoized shelf, never a client-supplied
+price) before refusing a chest/daily/ultra-exclusive purchase; without the
+`featured` flag — or with it on an item that isn't genuinely on sale — the
+refusal is exactly what it was before any of this existed.
+
+Verified with `npm test` (11 new economy assertions across two rewritten
+tests, 1 new server-integration assertion) and `npm run test:shop` (8 new
+browser assertions: badge, discounted price, struck original, both purchase
+paths emitting the right request, and the balance actually landing where
+the discount says it should).
+
+---
+
 # SpellBomb V8.1 — the reward layer
 
 Everything the shop does when it hands you something now has weight behind it:

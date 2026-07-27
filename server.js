@@ -1898,23 +1898,26 @@ io.on("connection", socket => {
     const item = ALL_SHOP_ITEMS.find(it => it.id === itemId);
     if (!item) return socket.emit("shop_result", { ok: false, error: "That item does not exist." });
     if (item.type === "emote") return socket.emit("shop_result", { ok: false, error: "Emotes can't be bought — unlock them by playing! (" + ((item.unlock && item.unlock.label) || "keep playing") + ")" });
-    // Only "core" (shop + chests) and "shop" (prestige) cosmetics have a
-    // purchase path at all. Chest-, daily- and ultra-exclusive items have no
-    // price, and secret easter-egg items have no price either — a forged
-    // shop_buy for any of them is refused with the real acquisition method,
-    // never silently granted. (`coins < null` is false and `coins -= null` is
-    // a no-op, so without this guard they'd be handed over for zero gold.)
-    if (!BUYABLE_POOLS.has(item.pool) || typeof item.price !== "number" || item.price < 0)
+    // The Featured-tab discount only applies when the client actually bought
+    // it FROM the Featured tab (the `featured` flag) — the same item still
+    // costs its normal price everywhere else in the shop. The flag alone
+    // grants nothing: it only matters if the item is genuinely in
+    // ECON.dailyFeaturedDeals() RIGHT NOW, so there is no way to fake a
+    // discount by sending the flag on an off-sale item — and this is looked
+    // up BEFORE the buyable-pool gate below because a deal is the ONE thing
+    // that can make a chest/daily/ultra-exclusive item buyable at all.
+    const deal = featured ? ECON.featuredDealFor(item.id) : null;
+    // Outside a deal, only "core" (shop + chests) and "shop" (prestige)
+    // cosmetics have a purchase path at all. Chest-, daily- and
+    // ultra-exclusive items have no price, and secret easter-egg items have
+    // no price either — a forged shop_buy for any of them (no deal backing
+    // it) is refused with the real acquisition method, never silently
+    // granted. (`coins < null` is false and `coins -= null` is a no-op, so
+    // without this guard they'd be handed over for zero gold.)
+    if (!deal && (!BUYABLE_POOLS.has(item.pool) || typeof item.price !== "number" || item.price < 0))
       return socket.emit("shop_result", { ok: false, error: ECON.acquisitionLabel(item.id) });
     const bucket = prof.owned[OWNED_KEY[item.type]];
     if (bucket.includes(item.id)) return socket.emit("shop_result", { ok: false, error: "You already own that." });
-    // The Featured-tab discount only applies when the client actually bought
-    // it FROM the Featured tab (the `featured` flag) — the same item still
-    // costs its normal price everywhere else in the shop, exactly like
-    // before this existed. The flag alone grants nothing: it only matters if
-    // the item is genuinely in ECON.dailyFeaturedDeals() RIGHT NOW, so there
-    // is no way to fake a discount by sending the flag on an off-sale item.
-    const deal = featured ? ECON.featuredDealFor(item.id) : null;
     const price = deal ? deal.price : item.price;
     if (prof.coins < price) return socket.emit("shop_result", { ok: false, error: "Not enough gold yet — play a game, finish the Daily, or open a chest!" });
     prof.coins -= price;

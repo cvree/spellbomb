@@ -403,6 +403,89 @@ section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
 }
 
 /* =====================================================================  */
+section("0a2. Featured deals: a deal is the ONE thing that buys an exclusive");
+{
+  // Pinned to a specific day (not "today") so this suite can never flake on
+  // which real calendar day CI happens to run: day 200007's 8-slot shelf is
+  // hand-verified to contain a Daily-exclusive avatar (av_sun) alongside
+  // several ordinary core-pool items, giving one assertion of each kind.
+  const featured = E.dailyFeaturedDeals(200007 * 86400000);
+  const exclusiveDeal = featured.items.find(d => {
+    const c = E.COSMETIC_BY_ID.get(d.id);
+    return c.pool !== "core" && c.pool !== "shop";
+  });
+  if (!exclusiveDeal) throw new Error("day 200007's shelf no longer contains an exclusive — lib/economy.js's featured logic changed; re-pick a day");
+  const exclusiveItem = E.COSMETIC_BY_ID.get(exclusiveDeal.id);
+
+  const { ctx, page } = await newPage();
+  const economy = { ...ECONOMY, featured };
+  await page.evaluate(({ profile, catalog, economy }) => {
+    window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["🧙", "🦊"],
+      daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
+      quickResponses: [] });
+  }, { profile: makeProfile({ coins: 200000 }), catalog: CATALOG, economy });
+  await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
+  await page.waitForSelector("#screen-shop.active"); await sleep(300);
+
+  const card = `#shopGrid [data-id="${exclusiveDeal.id}"]`;
+  ok("the exclusive shows a sale badge on the Featured tab",
+    await page.$eval(`${card} .si-badge`, e => /%/.test(e.textContent)).catch(() => false));
+  // gold() formats with thousands separators, so match the LOCALE string —
+  // a bare String(price) is never a substring of "7,320".
+  ok("its buy button charges the DISCOUNTED price, not the rarity-ladder original",
+    await page.$eval(`${card} [data-buy] .si-buy-label`, (e, price) => e.textContent.includes(price),
+      exclusiveDeal.price.toLocaleString("en-US")));
+  ok("the original (pre-discount) price is struck through, not hidden",
+    await page.$eval(`${card} [data-buy] .si-was`, (e, orig) => e.textContent.includes(orig),
+      exclusiveDeal.originalPrice.toLocaleString("en-US")).catch(() => false));
+
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.click(`${card} [data-buy]`);
+  await sleep(150);
+  const buy = await page.evaluate(() => window.__mock.lastEmit("shop_buy"));
+  ok("clicking Buy on the exclusive deal emits shop_buy with the featured flag set",
+    !!buy && buy.itemId === exclusiveDeal.id && buy.featured === true, JSON.stringify(buy));
+
+  // Same purchase, but launched from the RAIL preview instead of the grid
+  // card directly — this is the path that actually shipped broken (the
+  // rail had no deal awareness at all: selecting the exclusive into it
+  // showed "Unlock by playing" with no way to buy it, right next to a grid
+  // card offering the exact same item for sale).
+  await page.evaluate((id) => document.querySelector(`#shopGrid [data-id="${id}"]`)?.click(), exclusiveDeal.id);
+  await sleep(400);
+  const railAction = await page.$eval("#shopRailInner [data-rail-buy]", e => e.textContent).catch(() => null);
+  ok("the rail ALSO offers a working buy button for the exclusive deal (not 'Unlock by playing')",
+    !!railAction && !/unlock/i.test(railAction), String(railAction));
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.click("#shopRailInner [data-rail-buy]");
+  await sleep(150);
+  const railBuy = await page.evaluate(() => window.__mock.lastEmit("shop_buy"));
+  ok("buying from the rail emits the same discounted, featured-flagged request",
+    !!railBuy && railBuy.itemId === exclusiveDeal.id && railBuy.featured === true, JSON.stringify(railBuy));
+
+  // Server confirms: the item is granted at the discounted price and equips
+  // instantly, same as any other purchase (see applyPurchase in server.js).
+  const boughtProfile = makeProfile({
+    coins: 200000 - exclusiveDeal.price,
+    owned: exclusiveItem.type === "avatar" ? { avatars: ["av_bee", exclusiveItem.id], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] }
+      : { avatars: ["av_bee"], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] }
+  });
+  await page.evaluate(({ item, profile }) => {
+    window.__mock.server("shop_result", { ok: true, item, milestones: [], profile });
+  }, { item: { ...exclusiveItem, price: exclusiveDeal.price }, profile: boughtProfile });
+  await sleep(900); // odometer settles before reading the balance back
+  ok("no page error resulted from completing an exclusive-deal purchase",
+    fails.every(f => !/PAGE ERROR/.test(f)));
+  // .odo-sr is the odometer's single accessible text node (see fx.js) — the
+  // element's raw textContent also picks up every hidden 0-9 wheel strip's
+  // digits, which is not the number a player (or this assertion) ever reads.
+  ok("the balance reflects the discounted charge, not the rarity-ladder original",
+    (await page.textContent("#shopCoins .odo-sr")).replace(/\D/g, "") === String(boughtProfile.coins));
+
+  await ctx.close();
+}
+
+/* =====================================================================  */
 section("0b. Dynamic delta displays: odometer digits + spend chip");
 {
   const { ctx, page } = await newPage();

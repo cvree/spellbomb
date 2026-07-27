@@ -1386,6 +1386,34 @@ const ECON = require("../lib/economy");
     assert.strictEqual(econ.pity.epicAfter, ECON.PITY.epicAfter, "the published pity threshold is the real one");
   });
 
+  /* ================= bomb skin: private, never broadcast ================= */
+  console.log("\n— cosmetics: bomb skin is per-viewer, never shipped over the wire —");
+  await t("equipping a bomb skin never appears in room_update — no player's cosmetics leak to anyone else", async () => {
+    const flexer = seedPlayer("testpid_bombflex", "Flexer");
+    await sleep(200);
+    profiles().get("testpid_bombflex").coins = 100000;
+    flexer.fire("shop_buy", { itemId: "bs_gold" }); // the priciest directly-buyable bomb skin
+    const bought = flexer.last("shop_result");
+    assert.ok(bought && bought.ok, "purchase succeeded: " + JSON.stringify(bought));
+    flexer.fire("equip", { type: "bomb", value: "gold" });
+    assert.strictEqual(profiles().get("testpid_bombflex").equipped.bomb, "gold", "the profile itself remembers the equip");
+
+    const plain = seedPlayer("testpid_bombplain", "Plain");
+    await sleep(200);
+    flexer.fire("create_room", { name: "Flexer", avatar: "🧙", pid: "testpid_bombflex", src: "created" });
+    const code = flexer.last("joined").code;
+    plain.fire("join_room", { code, name: "Plain", avatar: "🦊", pid: "testpid_bombplain", src: "typed" });
+
+    const room = flexer.last("room_update");
+    assert.strictEqual(room.players.length, 2, "both seated");
+    for (const p of room.players) {
+      assert.strictEqual("bombSkin" in p, false, `player ${p.name}'s bomb skin was not put on the wire at all — it's a local-only render choice, not room state`);
+    }
+    // The room broadcast is identical for every socket in it — Plain's copy carries
+    // no more of Flexer's cosmetic data than Flexer's own copy does.
+    assert.deepStrictEqual(plain.last("room_update").players.map(p => p.id).sort(), room.players.map(p => p.id).sort());
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

@@ -519,8 +519,7 @@ function publicProfile(prof) {
       return { bronzeLeft: Math.max(0, ECON.ANTI_FARM.botChestsPerDay - b.bronze),
                ultraLeft: Math.max(0, ECON.ANTI_FARM.ultraChestsPerDay - b.ultra),
                bronzeMax: ECON.ANTI_FARM.botChestsPerDay, ultraMax: ECON.ANTI_FARM.ultraChestsPerDay };
-    })(),
-    bestBomb: bestBombKey(prof) };
+    })() };
 }
 
 /* The economy, exactly as the server rolls it, projected for the client.
@@ -564,19 +563,6 @@ function economyPayload() {
   return { ...economyCache, featured: ECON.dailyFeaturedDeals() };
 }
 
-/* The RAREST bomb a player OWNS is their flex — it's what the lobby sees.
-   Rarity first, then price, so a chest-exclusive bomb (which has no price at
-   all) can still out-flex a cheap purchase. "classic" when they own none. */
-function bestBombKey(prof) {
-  if (!prof || !prof.owned || !Array.isArray(prof.owned.bombs)) return "classic";
-  let best = "classic", bestScore = -1;
-  for (const it of SHOP.bombs) {
-    if (!prof.owned.bombs.includes(it.id)) continue;
-    const score = ECON.rarityOrder(it.rarity) * 1e7 + (it.price || 0);
-    if (score > bestScore) { best = it.key; bestScore = score; }
-  }
-  return best;
-}
 
 /* Restore a browser-side backup into a FRESHLY CREATED profile only — covers the
    "server lost its data" case without letting an existing profile be overwritten.
@@ -841,7 +827,7 @@ function pub(room) {
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
       connected: p.connected !== false,
       bot: !!p.bot, botLevel: p.botLevel || null,
-      frame: p.frame || "none", bombSkin: p.bombSkin || "classic", arrowSkin: p.arrowSkin || "classic",
+      frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic",
       background: p.background || "none"
     })),
     spectatorCount: room.spectators.length,
@@ -1421,7 +1407,6 @@ function promoteSpectators(room) {
       alive: true, ghost: false, streak: 0, best: 0,
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
-      bombSkin: bestBombKey(prof),
       arrowSkin: prof ? prof.equipped.arrow : "classic",
       background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
@@ -1458,7 +1443,7 @@ function makeBot(room, level) {
     avatar: cfg.avatar, color: cfg.color,
     hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
     profileId: null, correct: 0, outRound: null,
-    frame: "none", bombSkin: "classic", arrowSkin: "classic", background: "none"
+    frame: "none", arrowSkin: "classic", background: "none"
   };
 }
 
@@ -1609,7 +1594,6 @@ io.on("connection", socket => {
       alive: true, ghost: false, streak: 0, best: 0,
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
-      bombSkin: bestBombKey(prof), // lobby always shows a player's priciest bomb
       arrowSkin: prof ? prof.equipped.arrow : "classic",
       background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
@@ -1886,7 +1870,7 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room) return;
     const p = room.players.find(pl => pl.id === socket.id); if (!p) return;
     p.avatar = allowedAvatar(prof, prof.equipped.avatar);
-    p.frame = prof.equipped.frame; p.bombSkin = bestBombKey(prof); p.arrowSkin = prof.equipped.arrow;
+    p.frame = prof.equipped.frame; p.arrowSkin = prof.equipped.arrow;
     p.background = prof.equipped.background;
     broadcastRoom(room);
   }

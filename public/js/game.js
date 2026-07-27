@@ -1730,30 +1730,21 @@ function ownsItem(it){
 function emoteUnlockedClient(id){ return !!(PROFILE && PROFILE.emoteState && PROFILE.emoteState.unlocked.includes(id)); }
 function equippedEmoteIds(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.equipped) || []; }
 function maxEquippedEmotes(){ return (PROFILE && PROFILE.emoteState && PROFILE.emoteState.max) || 3; }
-function roomFlexBombSkin(state){
-  // The bomb everyone sees is the RAREST bomb skin in the lobby — each player's
-  // bombSkin already arrives as their rarest owned (server-decided). Ranking is
-  // by rarity first because chest-exclusive bombs have no price at all.
-  if(!state || !Array.isArray(state.players)) return null;
-  let best=null, bp=-1;
-  const scoreOf=k=>{
-    const it=CATALOG&&CATALOG.bombs&&CATALOG.bombs.find(b=>b.key===k);
-    if(!it) return 0;
-    return RARITY_ORDER.indexOf(rarityOf(it.id))*1e7 + (it.price||0);
-  };
-  state.players.forEach(p=>{
-    if(p.bombSkin && p.bombSkin!=="classic" && BOMB_KEYS.includes(p.bombSkin)){
-      const pr=scoreOf(p.bombSkin); if(pr>bp){ bp=pr; best=p.bombSkin; }
-    }
-  });
-  return best;
+/* The bomb skin is a per-viewer preference now, not something the room agrees
+   on: it renders from YOUR OWN equipped bomb, on your own screen, regardless
+   of who's holding it or what anyone else owns. Nobody else's client is
+   affected by what you have equipped, and you never see anyone else's pick —
+   there is no more "the lobby's fanciest bomb wins" flex. */
+function myBombSkin(){
+  const k = PROFILE && PROFILE.equipped && PROFILE.equipped.bomb;
+  return (k && k!=="classic" && BOMB_KEYS.includes(k)) ? k : null;
 }
 function applyHolderCosmetics(state, holderId){
   const hid = holderId || (state&&state.holder); if(!state) return;
   const hp = state.players.find(p=>p.id===hid);
   const bw=$("bombWrap"), svg=$("passArrowSvg");
-  const flex=roomFlexBombSkin(state);
-  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(flex) bw.classList.add("bombskin-"+flex); }
+  const mine=myBombSkin();
+  if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(mine) bw.classList.add("bombskin-"+mine); }
   if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
 }
 
@@ -2068,6 +2059,7 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   resumePendingChestOpening();
 });
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
+  if(ROOM) applyHolderCosmetics(ROOM); // re-equipping a bomb skin updates YOUR view immediately, mid-lobby or mid-game
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop"){ renderShop(); refreshRail(); } if(n==="profile") renderProfile(); }
@@ -3951,7 +3943,7 @@ function renderProfile(){
     <div class="stat-tile"><b>${s.totalCorrect}</b><small>Words spelled</small></div>
     <div class="stat-tile blue"><b>⭐ ${s.lp}</b><small>Leader Points</small></div>
     <div class="stat-tile gold"><b>🪙 ${s.coins}</b><small>Coins</small></div>
-    <div class="stat-tile gold"><b>💣 ${(CATALOG&&CATALOG.bombs&&(CATALOG.bombs.find(b=>b.key===s.bestBomb)||{}).name)||"Classic"}</b><small>Flex bomb — what the lobby sees</small></div>`;
+    <div class="stat-tile gold"><b>💣 ${(CATALOG&&CATALOG.bombs&&(CATALOG.bombs.find(b=>b.key===(s.equipped&&s.equipped.bomb))||{}).name)||"Classic"}</b><small>Your bomb skin — only you see it</small></div>`;
   const eq=PROFILE.equipped;
   const groups=[
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(a=>({v:a, html:a, on:eq.avatar===a}))},

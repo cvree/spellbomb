@@ -64,7 +64,6 @@ function makeProfile(over = {}) {
     collection: E.collectionStats(flat),
     botChestBudget: { bronzeLeft: 8, ultraLeft: 2, bronzeMax: 8, ultraMax: 2 },
     chestStats: { earned: {}, opened: {} }, milestones: [],
-    bestBomb: "classic",
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 3, total: 9,
       bestDate: null, bestCorrect: 6, bestMs: 40000, todayCorrect: 0, todayMs: null, progress: null },
     ...over

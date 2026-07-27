@@ -516,11 +516,14 @@ if (section("14. Results screen: match stats, personal record, unlock celebratio
   await unlockGate(page); // room_update{running:true} moves us to the game screen, which shows the sound gate
 
   // Match stats card renders from game_over's additive fields.
+  // `id` mirrors the real server payload — the results screen reads it to work
+  // out YOUR OWN placement for the trophy tier (see renderTrophy). "me1" is
+  // this page's own id, so this fixture is a 1st-place finish.
   await server(page, "game_over", {
     winnerName: "Me", matchDurationMs: 125000, roundsPlayed: 4,
     standings: [
-      { name: "Me", color: "#ffb703", bot: false, botLevel: null, correct: 9, best: 5 },
-      { name: "Chad-9000", color: "#ff4d6d", bot: true, botLevel: "hard", correct: 4, best: 3 },
+      { id: "me1", name: "Me", color: "#ffb703", bot: false, botLevel: null, correct: 9, best: 5 },
+      { id: "bot1", name: "Chad-9000", color: "#ff4d6d", bot: true, botLevel: "hard", correct: 4, best: 3 },
     ],
   });
   await sleep(900);
@@ -528,6 +531,26 @@ if (section("14. Results screen: match stats, personal record, unlock celebratio
   ok("match stats card shows the top speller", /Me \(9\)/.test(stats), stats.slice(0, 200));
   ok("match stats card shows rounds played", /4/.test(stats));
   ok("match stats card shows match length (2:05)", stats.includes("2:05"), stats);
+
+  // Victory art: a real browser is the only place the <use> reference into
+  // /img/trophy.svg actually resolves, so this is where a broken symbol id or
+  // an unreachable asset would surface.
+  const trophy = await page.evaluate(() => {
+    const stage = document.getElementById("trophyStage");
+    const use = stage && stage.querySelector("use");
+    const svg = stage && stage.querySelector("svg");
+    return {
+      tier: stage ? stage.dataset.tier : null,
+      href: use ? use.getAttribute("href") : null,
+      caption: (document.getElementById("placingLine") || {}).textContent || "",
+      // an unresolved <use> collapses the box — a painted trophy has real size
+      w: svg ? Math.round(svg.getBoundingClientRect().width) : 0,
+    };
+  });
+  ok("results screen shows a trophy for the local player's own placement (1st → gold)",
+     trophy.tier === "gold" && /#trophy-gold$/.test(trophy.href || ""), JSON.stringify(trophy));
+  ok("the trophy symbol actually resolved and painted (non-zero box)", trophy.w > 20, JSON.stringify(trophy));
+  ok("a 1st-place finish gets its placement caption", /You won/.test(trophy.caption), trophy.caption);
 
   // Personal record banner + unlock celebration, both driven by the rewards diff.
   await server(page, "profile_data", {

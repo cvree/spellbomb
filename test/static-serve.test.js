@@ -78,7 +78,7 @@ async function main() {
                        "/vendor/gsap.min.js", "/vendor/lenis.min.js",
                        "/vendor/ScrollTrigger.min.js", "/vendor/Flip.min.js",
                        "/vendor/three.min.js", "/vendor/vanta.fog.min.js",
-                       "/img/chests.svg",
+                       "/img/chests.svg", "/img/trophy.svg",
                        "/manifest.json", "/css/fonts.css",
                        "/fonts/baloo2-variable-latin.woff2", "/fonts/nunito-variable-latin.woff2",
                        "/icons/icon.svg", "/icons/icon-32.png", "/icons/icon-192.png",

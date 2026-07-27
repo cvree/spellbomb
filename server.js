@@ -1272,8 +1272,13 @@ function gameOver(room) {
   // correct/best (words spelled and best streak, THIS game) ride along on standings
   // for the results screen's "memorable match stats" — both already tracked live
   // during play (rewardCorrectSpell / submit_answer), nothing new to compute here.
+  // `id` rides along so each client can find ITSELF in the standings and show
+  // its own placement art. Names can legitimately collide in one room (join
+  // doesn't de-dupe them the way spectator promotion does), so matching by
+  // name would hand the wrong trophy to the wrong person. Player ids are
+  // already public in every room_update — this leaks nothing new.
   const standings = order.map(id => playerById(room, id)).filter(Boolean)
-    .map(pl => ({ name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null, correct: pl.correct || 0, best: pl.best || 0 }));
+    .map(pl => ({ id: pl.id, name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null, correct: pl.correct || 0, best: pl.best || 0 }));
   const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round });
   grantGameRewards(room);

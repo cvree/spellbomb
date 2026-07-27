@@ -72,7 +72,7 @@ let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, Q
    which is the same table the server rolls against. */
 let ECONOMY=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
-const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core"];
+const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core","static","fuse","ink","glitch","nova"];
 const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
 const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad",
   "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch"];
@@ -300,6 +300,39 @@ const AudioFX = (() => {
         tone(root*.5,.9,{type:"sine",vol:.1});
       } else {
         chord([root*2,root*2.5,root*3],{type:"triangle",vol:.05,dur:.7,spread:.05,wet:true});
+      }
+    },
+    /* ---- victory fanfare ----
+       The match payoff, scored the same way the chest ceremony is: one ritual,
+       transposed by stakes, layered OVER whatever win/lose sample played rather
+       than instead of it. Placement drives key AND shape — 1st is a full major
+       fanfare that lands on a high tonic, 2nd/3rd are shorter and sit lower,
+       and anything off the podium gets a soft unresolved fall instead of a
+       consolation jingle pretending it was a good result.
+       `place` is 1-based; 0 means "not in the standings" (spectator). */
+    victoryFanfare(place=0){
+      const G3=196, A3=220, B3=246.94, E3=164.81;
+      if(place===1){
+        // Rising three-step call, then the tower — the only time the game
+        // plays a full resolved major chord at this volume.
+        const root=G3*2;
+        [1,1.25,1.5].forEach((m,i)=>tone(root*m,.2,{type:"triangle",vol:.13,when:i*.13,wet:true}));
+        chord([root,root*1.25,root*1.5,root*2],{type:"triangle",vol:.085,dur:1.5,spread:.05,when:.42,wet:true});
+        chord([root*2,root*2.5,root*3],{type:"sine",vol:.05,dur:1.7,spread:.08,when:.72,wet:true});
+        tone(root*.5,1.5,{type:"sine",vol:.16,when:.42});
+        noise(.5,{vol:.07,hp:3800,when:.4});
+        noise(.7,{vol:.05,lp:900,rise:true});      // a swell INTO the chord
+      } else if(place===2||place===3){
+        const root=(place===2?A3:E3)*2;
+        [1,1.5].forEach((m,i)=>tone(root*m,.18,{type:"triangle",vol:.1,when:i*.14,wet:true}));
+        chord([root,root*1.25,root*1.5],{type:"triangle",vol:.06,dur:place===2?1.0:.8,spread:.05,when:.3,wet:true});
+        tone(root*.5,.85,{type:"sine",vol:.1,when:.3});
+      } else {
+        // Off the podium: a minor-ish fall that resolves nowhere. Quiet on
+        // purpose — the results screen should not applaud a 6th place.
+        tone(B3,.5,{type:"sine",vol:.09,slide:B3*.75,wet:true});
+        tone(B3*.5,.8,{type:"sine",vol:.07,slide:B3*.37,when:.1});
+        noise(.4,{vol:.04,lp:1400});
       }
     },
     coinCascade(n=6){                             // gold pouring out, not one flat coin blip
@@ -1587,10 +1620,18 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
   }
   const meWon = !!(ROOM && ROOM.players.find(p=>p.id===ME && p.alive));
   LAST_GAME_WON=meWon;              // picks victory vs results music on the over screen
+  // Your own finishing position drives the trophy tier. 0 when you aren't in
+  // the standings at all (spectator) → the survivor mark, never a podium cup.
+  const myPlace = standings.findIndex(s=>s.id===ME)+1;
+  renderTrophy(myPlace);
   TickEngine.stop();                // the fuse is history — no stray tick loop into the standings
   if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
   }
+  // The scored fanfare layers OVER the sample sting (the same "samples under
+  // synth" rule the chest ceremony follows) and is tiered by placement, so a
+  // win and a 5th-place finish do not share a soundtrack.
+  AudioFX.victoryFanfare(myPlace);
   setTimeout(()=>showScreen("over"),800);
   // Host controls the rematch; everyone else waits for the auto-return.
   $("againBtn").style.display = IS_HOST ? "" : "none";
@@ -2291,9 +2332,56 @@ function chestArtHtml(id, extraClass){
 function chestRigHtml(id){
   if(!CHEST_ART_TIERS.has(id)) return `<span class="cs-chest-body">${chestArtHtml(id)}</span>`;
   const sym=(name)=>`<svg class="chest-art" data-tier="${id}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/chests.svg#chest-${id}-${name}"></use></svg>`;
+  // cs-rays is the god-ray fan reserved for an Epic-or-better roll: it sits
+  // BEHIND the beam and stays at zero opacity (--rays) for every ordinary
+  // open, so a common pull never borrows the ceremony of a legendary one.
   return `<span class="cs-chest-body">${sym("base")}</span>`
-    + `<span class="cs-chest-light" aria-hidden="true"><i class="cs-beam"></i><i class="cs-mouth"></i></span>`
+    + `<span class="cs-chest-light" aria-hidden="true"><i class="cs-rays"></i><i class="cs-beam"></i><i class="cs-mouth"></i></span>`
     + `<span class="cs-chest-lidcap">${sym("lidcap")}</span>`;
+}
+/* Victory art lives in its own shared rig (/img/trophy.svg), built to the same
+   rules as the chest rig. Which tier you see is YOUR OWN placement, not the
+   winner's: showing the gold cup to somebody who came 5th turns their loss
+   into a cutscene about someone else. Anything outside the podium gets the
+   "survivor" mark — still a real object, still animated, just not a trophy. */
+/* Module-level reduced-motion check. The two other `reduceMotion` bindings in
+   this file are deliberately local to their own closures (the h-scroll helper
+   and the chest cinematic), so anything outside those needs its own — reaching
+   for theirs throws a ReferenceError at runtime, which is exactly how the
+   trophy's arrival animation once took the whole game_over handler down with
+   it before showScreen("over") could run. */
+function prefersReducedMotion(){
+  return !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+const TROPHY_TIERS=["gold","silver","bronze"];
+function trophyTierFor(place){ return TROPHY_TIERS[place-1] || "survivor"; }
+function trophyHtml(tier){
+  return `<svg class="trophy-art" data-tier="${tier}" viewBox="0 0 200 200" aria-hidden="true" focusable="false"><use href="/img/trophy.svg#trophy-${tier}"></use></svg>`;
+}
+const PLACING_LINE={
+  gold:     "🥇 You won.",
+  silver:   "🥈 Second — one spell away.",
+  bronze:   "🥉 Third. On the podium.",
+  survivor: ""   // no consolation copy; the snuffed-fuse mark says it without a caption
+};
+/* Renders the trophy stage for a finished match. `place` is 1-based, 0/null
+   when the local player wasn't in the standings at all (e.g. a spectator). */
+function renderTrophy(place){
+  const stage=$("trophyStage"), line=$("placingLine");
+  if(!stage) return;
+  const tier=trophyTierFor(place||0);
+  stage.innerHTML=trophyHtml(tier);
+  stage.dataset.tier=tier;
+  if(line) line.textContent=PLACING_LINE[tier]||"";
+  if(prefersReducedMotion()||!window.gsap) return;
+  const art=stage.querySelector(".trophy-art");
+  if(!art) return;
+  // The cup lands: drops in, overshoots, settles. Podium finishes get a
+  // bigger arrival than a survivor mark — the animation itself is part of
+  // the reward, so it scales with the result like everything else here.
+  const big = tier==="gold";
+  gsap.fromTo(art,{y:-46,scale:.55,opacity:0,rotation:big?-14:-6},
+    {y:0,scale:1,opacity:1,rotation:0,duration:big?.85:.65,ease:"back.out(1.7)",delay:.12});
 }
 const CHEST_TIER_LABEL={bronze:"Starter Chest",silver:"Mid-Tier Chest",golden:"Premium Chest",daily:"Daily Reward",ultra:"Endgame Chest"};
 function chestTierLabel(id){ return CHEST_TIER_LABEL[id]||"Chest"; }
@@ -3144,7 +3232,7 @@ function setIcon(x){
 function itemFlavor(it,rar){
   const e=econOf(it.id);
   const byType={avatar:"Your face in every lobby.",frame:"The ring around your card.",
-    bomb:"What the lobby watches while you hold it.",
+    bomb:"The bomb you watch all match. Yours alone — nobody else sees it.",
     arrow:"The trail your pass leaves across the arena.",background:"The art behind your name and avatar.",
     emote:"A reaction, not a chat message."};
   const bySource={chest:"Only found in chests.",daily:"Only found in Daily Chests.",
@@ -3526,6 +3614,10 @@ const ChestStage=(()=>{
     a.className="cs-chest"; a.style.opacity="1";
     a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
     a.style.setProperty("--open","0"); a.style.setProperty("--heat","0");
+    // --rays MUST reset here too: a legendary pull leaves it at 1, and an
+    // "open everything" run stages the next chest into this same element —
+    // without this a common chest would inherit the previous legendary's sky.
+    a.style.setProperty("--rays","0");
     a.innerHTML = chestRigHtml(current.chestId);
     progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
@@ -3636,6 +3728,7 @@ const ChestStage=(()=>{
     }
     if(reduceMotion()){
       a.style.setProperty("--open","1");
+      if(big) a.style.setProperty("--rays","1");   // rarity still reads, it just doesn't move
       Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.1});
       gsap.to(a,{opacity:0,duration:.14,onComplete:()=>enterRevealing(false)});
       return;
@@ -3648,6 +3741,10 @@ const ChestStage=(()=>{
         lootBurst(rar);
       })
       .to(a,{"--sc":good?1.04:.98,duration:dur*.3,ease:"power2.out"});
+    // Epic-or-better: the sky opens behind the chest. Ramped in slightly after
+    // the lid lets go so the rays feel like a consequence of the opening,
+    // not part of the lid animation itself.
+    if(big) tl.fromTo(a,{"--rays":0},{"--rays":1,duration:dur*.7,ease:"power2.out"}, dur*.25);
     if(lid){
       tl.to(lid,{rotation:big?-132:-112, y:big?-14:-5, transformOrigin:"50% 55%",
                  duration:dur*.55, ease:"back.out(1.5)"},0);

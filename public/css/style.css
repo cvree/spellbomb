@@ -152,6 +152,17 @@ body.shaking.hard{animation:screenshakeHard .09s infinite}
 .ghost-bar{display:none;justify-content:center;gap:8px;flex-wrap:wrap;margin:0 0 14px}
 .ghost-bar .who{width:100%;text-align:center;color:#cbb7f5;font-size:.8rem;font-weight:700}
 .over-wrap{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;padding-top:6dvh}
+/* The victory trophy (/img/trophy.svg). The stage is a fixed box so the
+   standings below never shift as the cup drops in — the arrival animation
+   moves the art INSIDE this box, not the box itself. */
+.trophy-stage{width:clamp(112px,26vw,168px);height:clamp(112px,26vw,168px);display:flex;align-items:center;justify-content:center;margin-bottom:-4px}
+.trophy-art{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 12px 26px rgba(0,0,0,.55))}
+/* Only a podium finish earns a coloured bloom behind the cup. */
+.trophy-stage[data-tier="gold"] .trophy-art{filter:drop-shadow(0 12px 30px rgba(0,0,0,.55)) drop-shadow(0 0 26px rgba(255,183,3,.55))}
+.trophy-stage[data-tier="silver"] .trophy-art{filter:drop-shadow(0 12px 28px rgba(0,0,0,.55)) drop-shadow(0 0 20px rgba(200,220,255,.34))}
+.trophy-stage[data-tier="bronze"] .trophy-art{filter:drop-shadow(0 12px 26px rgba(0,0,0,.55)) drop-shadow(0 0 18px rgba(200,130,70,.30))}
+.placing-line{font-weight:900;font-size:clamp(.9rem,3.4vw,1.05rem);color:var(--fuse);letter-spacing:.02em;margin-top:-6px}
+.placing-line:empty{display:none}
 .winner{font-size:clamp(1.5rem,7vw,2.4rem);font-weight:900}
 .winner .nm{color:var(--fuse);text-shadow:0 0 20px rgba(255,183,3,.6)}
 .standings{width:min(420px,92vw);display:flex;flex-direction:column;gap:8px}
@@ -1647,6 +1658,74 @@ body.kb-open .turn-zone{padding:9px}
 @keyframes plasmaSwirl{to{filter:hue-rotate(360deg)}}
 @keyframes corePulse{from{transform:scale(1)}to{transform:scale(1.045)}}
 
+/* ---- animated bomb skins, second wave ----
+   Every one of these MOVES — a still bomb skin is a gradient, and the shop
+   already has plenty of those. Each is built from layered gradients plus one
+   cheap transform/filter/background-position animation so they cost nothing
+   in assets and stay 60fps on a phone. Motion is the flex, so the busier the
+   animation, the higher the rarity. Every skin below is repeated in the
+   reduced-motion block at the end of this section — a moving cosmetic that
+   ignores that preference is a bug, not a feature. */
+
+/* Short Fuse — an ember crawling around the shell, forever about to arrive. */
+.bombskin-fuse .bomb-body,.mini-bomb.bs-fuse{
+  background:
+    conic-gradient(from 0deg,rgba(255,183,3,0) 0deg,rgba(255,183,3,.15) 20deg,#ffd253 46deg,#ff6b1a 60deg,rgba(255,107,26,.12) 82deg,rgba(255,107,26,0) 110deg,rgba(255,107,26,0) 360deg),
+    radial-gradient(circle at 34% 30%,#6b5330 0%,#3a2a14 46%,#170f06 100%);
+  border-color:#4a3410;box-shadow:0 0 14px rgba(255,145,0,.45);
+  animation:fuseCrawl 2.6s linear infinite}
+@keyframes fuseCrawl{to{transform:rotate(360deg)}}
+
+/* Dead Air — a dead TV channel: rolling scanlines and a faint chroma buzz. */
+.bombskin-static .bomb-body,.mini-bomb.bs-static{
+  background:
+    repeating-linear-gradient(0deg,rgba(255,255,255,.18) 0 2px,rgba(0,0,0,.32) 2px 4px),
+    radial-gradient(circle at 34% 30%,#8f97a8 0%,#4b525f 46%,#161a21 100%);
+  background-size:100% 6px,100% 100%;
+  border-color:#0f1218;
+  animation:staticRoll .9s steps(6) infinite}
+@keyframes staticRoll{to{background-position:0 -6px,0 0}}
+
+/* Inkwell — the spelling-bee bomb: dark ink turning over on itself, with a
+   wet nib highlight that never quite settles. */
+.bombskin-ink .bomb-body,.mini-bomb.bs-ink{
+  background:
+    radial-gradient(closest-side at 62% 66%,rgba(120,180,255,.55),rgba(120,180,255,0) 70%),
+    conic-gradient(from 210deg at 45% 42%,#1b2a5e 0deg,#0d1330 120deg,#2b1f5e 220deg,#0a0d22 320deg,#1b2a5e 360deg),
+    radial-gradient(circle at 34% 28%,rgba(255,255,255,.85) 0%,rgba(255,255,255,0) 26%);
+  border-color:#070a18;box-shadow:inset 0 0 18px rgba(0,0,0,.75),0 0 12px rgba(60,110,220,.35);
+  animation:inkTurn 7s ease-in-out infinite}
+@keyframes inkTurn{0%,100%{filter:hue-rotate(0) saturate(1)}50%{filter:hue-rotate(-22deg) saturate(1.35)}}
+
+/* Typo — the mistake made cosmetic. An RGB-split judder that snaps back to
+   clean, so it reads as a glitch rather than as a broken render. */
+.bombskin-glitch .bomb-body,.mini-bomb.bs-glitch{
+  background:radial-gradient(circle at 34% 30%,#e6e9f5 0%,#5a5f8a 44%,#14101f 100%);
+  border-color:#0a0814;
+  animation:glitchSplit 2.9s steps(1,end) infinite}
+@keyframes glitchSplit{
+  0%,72%{filter:none;transform:translateX(0)}
+  74%{filter:drop-shadow(-3px 0 rgba(255,0,80,.9)) drop-shadow(3px 0 rgba(0,220,255,.9));transform:translateX(-2px)}
+  78%{filter:drop-shadow(3px 0 rgba(255,0,80,.9)) drop-shadow(-3px 0 rgba(0,220,255,.9));transform:translateX(2px)}
+  82%{filter:drop-shadow(-2px 0 rgba(255,0,80,.7)) drop-shadow(2px 0 rgba(0,220,255,.7));transform:translateX(-1px)}
+  86%,100%{filter:none;transform:translateX(0)}}
+
+/* Supernova — the top of the animated ladder: a collapsing white core with a
+   shock ring that expands out through the shell on a slow cycle. */
+.bombskin-nova .bomb-body,.mini-bomb.bs-nova{
+  background:
+    radial-gradient(circle at 50% 50%,rgba(255,255,255,.95) 0%,rgba(255,255,255,0) 12%),
+    radial-gradient(circle at 50% 50%,rgba(120,200,255,.75) 0%,rgba(120,200,255,0) 34%),
+    radial-gradient(circle at 40% 34%,#fff 0%,#8be3ff 18%,#3b5bd9 52%,#0a0630 100%);
+  border-color:#050320;
+  box-shadow:0 0 22px rgba(90,160,255,.85),0 0 48px rgba(140,90,255,.45);
+  animation:novaRing 2.4s ease-out infinite}
+@keyframes novaRing{
+  0%{background-size:8% 8%,20% 20%,100% 100%;background-position:50% 50%,50% 50%,center}
+  70%{background-size:150% 150%,190% 190%,100% 100%}
+  100%{background-size:180% 180%,230% 230%,100% 100%;background-position:50% 50%,50% 50%,center}}
+.bombskin-nova .bomb-cap{background:#8be3ff;border-color:#0a0630}
+
 /* ---- new arrow skins ---- */
 .arrow-swatch.as-void{color:#c084fc;text-shadow:0 0 14px rgba(124,92,255,.95)}
 .arrow-swatch.as-sun{color:#ffd253;text-shadow:0 0 14px rgba(255,145,0,.9)}
@@ -1668,7 +1747,16 @@ body.kb-open .turn-zone{padding:9px}
   linear-gradient(160deg,#2a0410,#5a0a1e 55%,#12030a)}
 @media(prefers-reduced-motion:reduce){
   .pcbg-lava,.frame-solar,.frame-chad,.bombskin-plasma .bomb-body,.mini-bomb.bs-plasma,
-  .bombskin-core .bomb-body,.mini-bomb.bs-core{animation:none !important}
+  .bombskin-core .bomb-body,.mini-bomb.bs-core,
+  /* second-wave animated skins — every one of them, or the preference leaks */
+  .bombskin-fuse .bomb-body,.mini-bomb.bs-fuse,
+  .bombskin-static .bomb-body,.mini-bomb.bs-static,
+  .bombskin-ink .bomb-body,.mini-bomb.bs-ink,
+  .bombskin-glitch .bomb-body,.mini-bomb.bs-glitch,
+  .bombskin-nova .bomb-body,.mini-bomb.bs-nova{animation:none !important}
+  /* the glitch skin also carries its judder in a filter/transform — pin those
+     to the clean frame so reduced motion never leaves it mid-split */
+  .bombskin-glitch .bomb-body,.mini-bomb.bs-glitch{filter:none !important;transform:none !important}
 }
 
 /* ---- shop header: gold + vault pill ---- */
@@ -2314,6 +2402,24 @@ body[data-rarity-veil="ultra"]::after{
 .cs-chest .cs-mouth{position:absolute;left:16%;right:16%;top:44%;height:14%;border-radius:50%;
   background:radial-gradient(closest-side,#fff,color-mix(in srgb,var(--ct) 70%,transparent) 55%,transparent);
   filter:blur(2px);transform:scaleY(calc(.6 + var(--open,0) * .8))}
+/* God rays — the Epic/Legendary-only layer. Driven by its OWN --rays property
+   rather than --open, so an ordinary roll lights the cavity exactly as before
+   and only a genuinely rare pull opens the sky. Sits behind the beam. */
+.cs-chest .cs-rays{position:absolute;left:50%;top:44%;width:230%;aspect-ratio:1;
+  transform:translate(-50%,-50%);transform-origin:50% 50%;
+  opacity:calc(var(--rays,0) * .55);pointer-events:none;
+  background:repeating-conic-gradient(from 0deg at 50% 50%,
+    color-mix(in srgb,var(--ct) 85%,transparent) 0deg 3deg,
+    transparent 3deg 15deg);
+  -webkit-mask-image:radial-gradient(closest-side,#000 12%,rgba(0,0,0,.6) 42%,transparent 72%);
+  mask-image:radial-gradient(closest-side,#000 12%,rgba(0,0,0,.6) 42%,transparent 72%);
+  animation:csRaySpin 14s linear infinite}
+@keyframes csRaySpin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){
+  /* keep the light, drop the spin — the rays still mark the rarity, they just
+     hold still like every other motion-sensitive surface in this app */
+  .cs-chest .cs-rays{animation:none}
+}
 .cs-chest .cs-beam{position:absolute;left:50%;bottom:52%;width:64%;height:130%;transform:translateX(-50%) scaleY(var(--open,0));
   transform-origin:50% 100%;
   background:linear-gradient(to top,color-mix(in srgb,var(--ct) 55%,transparent),transparent 78%);

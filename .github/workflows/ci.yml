@@ -19,6 +19,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Fails the build on a known high/critical advisory in the dependency
+      # tree. Deliberately not --audit-level=low: a low-severity advisory in a
+      # transitive devDependency should not be able to block a gameplay fix
+      # from shipping. Dependabot (.github/dependabot.yml) handles the rest.
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
       - name: Run test suite
         run: npm test
 

@@ -31,6 +31,20 @@ function ok(cond, label) {
   passed++;
 }
 
+// A GET with a hand-set Host header. fetch()/undici treats Host as a forbidden
+// header and silently drops it, which is exactly the header the open-redirect
+// checks need to control — so those go through Node's http module directly.
+function rawGet(port, reqPath, host) {
+  return new Promise((resolve, reject) => {
+    const req = require("http").request(
+      { host: "127.0.0.1", port, path: reqPath, method: "GET", headers: { Host: host } },
+      res => { res.resume(); resolve(res); }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function waitForServer(timeoutMs = 15000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -71,7 +85,16 @@ async function main() {
     ok(html.includes('id="fxBackdrop"'), "/ contains the living-background mount (id=\"fxBackdrop\")");
     ok(html.includes("/js/fx.js"), "/ references /js/fx.js");
     const canonical = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
-    ok(html === canonical, "/ serves EXACTLY public/index.html (not any stale copy)");
+    // The server stamps ?v=<hash> onto the /js and /css references (cache
+    // busting — see ASSET VERSIONING in server.js). Strip the stamps back off
+    // and the page must still be byte-for-byte public/index.html: that is what
+    // catches a stale nested copy being served, which is why this test exists.
+    const unstamped = html.replace(/\?v=[0-9a-f]{10}"/g, '"');
+    ok(unstamped === canonical, "/ serves EXACTLY public/index.html (not any stale copy), modulo ?v= stamps");
+    const stamps = [...html.matchAll(/(?:src|href)="(\/(?:js|css)\/[^"]+)"/g)].map(m => m[1]);
+    ok(stamps.length >= 6, `every /js and /css reference is present (${stamps.length} found)`);
+    ok(stamps.every(u => /\?v=[0-9a-f]{10}$/.test(u)), "every /js and /css reference carries a ?v= stamp");
+    ok(/\/js\/game\.js\?v=([0-9a-f]{10})/.test(html), "/js/game.js is stamped");
 
     // 2) Every asset the living background needs, plus branding/PWA/font assets
     for (const url of ["/js/fx.js", "/js/game.js", "/css/style.css",
@@ -91,12 +114,46 @@ async function main() {
     const fx = await (await fetch(BASE + "/js/fx.js")).text();
     ok(fx.includes("bootVanta"), "/js/fx.js is the current FX layer (contains bootVanta)");
 
-    // 4) Static assets carry a Cache-Control header (returning players skip a
-    // re-download within the window; a short-ish maxAge keeps a fresh deploy
-    // from being stuck stale for long) and responses are gzip/br-compressed.
+    // 4) Cache policy. The rule that matters: a stamped URL is immutable for a
+    // year, the page that names it is never cached, and media sits in between.
+    // Getting this backwards is a correctness bug — a player would run last
+    // deploy's game.js against this deploy's server until their cache expired.
     const cssRes = await fetch(BASE + "/css/style.css", { headers: { "accept-encoding": "gzip" } });
     ok(/max-age=\d+/.test(cssRes.headers.get("cache-control") || ""), "/css/style.css carries a Cache-Control max-age");
     ok(cssRes.headers.get("content-encoding") === "gzip", "/css/style.css is served gzip-compressed");
+
+    const version = html.match(/\/js\/game\.js\?v=([0-9a-f]{10})/)[1];
+    const stampedRes = await fetch(`${BASE}/js/game.js?v=${version}`);
+    ok(stampedRes.status === 200, "GET /js/game.js?v=<hash> → 200 (the stamp does not 404)");
+    const stampedCC = stampedRes.headers.get("cache-control") || "";
+    ok(/max-age=31536000/.test(stampedCC) && /immutable/.test(stampedCC),
+       "a ?v=-stamped asset is immutable for a year");
+    ok((await fetch(BASE + "/js/game.js")).headers.get("cache-control") === "public, max-age=300",
+       "the SAME file unstamped is short-cached (deploy-coupled, not guaranteed current)");
+    ok((rootRes.headers.get("cache-control") || "").includes("no-cache"),
+       "/ is never cached — it is what names every stamped URL");
+    ok(/max-age=2592000/.test((await fetch(BASE + "/vendor/gsap.min.js")).headers.get("cache-control") || ""),
+       "content-stable media (/vendor) is cached for a month, not re-validated hourly");
+    ok(/max-age=86400/.test((await fetch(BASE + "/icons/icon.svg")).headers.get("cache-control") || ""),
+       "art (/icons) is cached for a day, so a swapped asset can still land");
+    ok((await fetch(BASE + "/healthz")).headers.get("cache-control") === "no-store",
+       "/healthz is never stored (it is a live gauge)");
+
+    // A rebuild with unchanged files must produce the SAME stamp — otherwise
+    // every deploy would bust the cache of assets that did not actually change.
+    ok((await (await fetch(BASE + "/")).text()).includes(`?v=${version}`), "the stamp is stable across requests");
+
+    // 4b) SEO surface: both files exist, and the sitemap points at the host
+    // that served it (no hardcoded hostname to forget to update).
+    const robots = await fetch(BASE + "/robots.txt");
+    ok(robots.status === 200 && (robots.headers.get("content-type") || "").includes("text/plain"), "GET /robots.txt → 200 text/plain");
+    const robotsBody = await robots.text();
+    ok(robotsBody.includes("User-agent: *") && robotsBody.includes("Disallow: /api/"), "robots.txt allows crawling but hides the operator endpoints");
+    ok(robotsBody.includes(`Sitemap: ${BASE}/sitemap.xml`), "robots.txt points at the sitemap on this host");
+    const sitemap = await fetch(BASE + "/sitemap.xml");
+    ok(sitemap.status === 200, "GET /sitemap.xml → 200");
+    const sitemapBody = await sitemap.text();
+    ok(sitemapBody.includes("<urlset") && sitemapBody.includes(`<loc>${BASE}/</loc>`), "sitemap.xml lists this host's root URL");
 
     // 5) /healthz: fast, dependency-free, matches render.yaml's healthCheckPath
     const health = await fetch(BASE + "/healthz");
@@ -119,9 +176,20 @@ async function main() {
     // 8) Baseline security headers on every response
     const headers = (await fetch(BASE + "/")).headers;
     ok(headers.get("x-content-type-options") === "nosniff", "X-Content-Type-Options: nosniff");
-    ok(headers.get("x-frame-options") === "SAMEORIGIN", "X-Frame-Options: SAMEORIGIN");
     ok(!!headers.get("referrer-policy"), "Referrer-Policy is set");
     ok(!!headers.get("permissions-policy"), "Permissions-Policy is set");
+    // Embedding is governed by CSP frame-ancestors, NOT X-Frame-Options: the
+    // Discord Activity is this client inside Discord's iframe, and XFO has no
+    // syntax for "self plus discord.com". Shipping both would be contradictory.
+    const csp = headers.get("content-security-policy") || "";
+    ok(/frame-ancestors/.test(csp), "Content-Security-Policy sets frame-ancestors");
+    ok(csp.includes("'self'") && csp.includes("https://discord.com"),
+       "frame-ancestors allows this origin and Discord (Activity embedding)");
+    ok(!headers.get("x-frame-options"),
+       "X-Frame-Options is NOT also sent (it would contradict frame-ancestors)");
+    // HSTS must not be sent over a plain-http LAN connection — it would pin
+    // that hostname to https in the developer's browser for a year.
+    ok(!headers.get("strict-transport-security"), "no HSTS on a plain-http connection");
   } catch (e) {
     console.error("server log so far:\n" + serverLog);
     throw e;
@@ -163,6 +231,72 @@ async function testRestrictedCors() {
     ok(blockedRes.headers.get("access-control-allow-origin") !== "https://not-allowed.example.com", "a non-allowlisted Origin is NOT echoed back");
   } finally {
     await new Promise(res => { child.once("close", res); child.kill(); });
+    await new Promise(res => setTimeout(res, 50));
+  }
+  console.log(`${passed} checks passed (cumulative)`);
+}
+
+// HTTPS enforcement is opt-in (FORCE_HTTPS=1) because the documented LAN
+// setup is plain http. With it on, behind a TLS-terminating proxy: an http
+// request redirects, an https one is served WITH HSTS, and the health check
+// is exempt (a redirect there reads as an unhealthy service to the platform).
+async function testForceHttps() {
+  console.log("\n— FORCE_HTTPS + HSTS (behind a TLS-terminating proxy) —");
+  const HPORT = PORT + 4;
+  const HBASE = `http://127.0.0.1:${HPORT}`;
+  const child = spawn(process.execPath, ["server.js"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(HPORT), DATABASE_URL: "", FORCE_HTTPS: "1" },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  try {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000) {
+      try { const r = await fetch(HBASE + "/healthz"); if (r.status === 200) break; } catch (e) {}
+      await new Promise(r => setTimeout(r, 200));
+    }
+    const plain = await fetch(HBASE + "/", { redirect: "manual" });
+    ok(plain.status === 308, "a plain-http request is 308-redirected");
+    ok((plain.headers.get("location") || "").startsWith("https://"), "…to the https:// URL of the same host");
+
+    // X-Forwarded-Proto is what Render/Fly/Railway set; trust proxy=1 makes
+    // req.protocol honour exactly that one hop.
+    const forwarded = await fetch(HBASE + "/", { redirect: "manual", headers: { "X-Forwarded-Proto": "https" } });
+    ok(forwarded.status === 200, "a proxied https request is served, not redirected");
+    ok(/max-age=31536000/.test(forwarded.headers.get("strict-transport-security") || ""), "…and carries HSTS");
+
+    const health = await fetch(HBASE + "/healthz", { redirect: "manual" });
+    ok(health.status === 200, "/healthz stays 200 over plain http (platform health checks)");
+
+    // The Host header is client-controllable. Without a canonical host to
+    // prefer, a forced-https server is an open redirector: put any hostname in
+    // Host and it bounces the visitor there. SITE_URL pins the destination.
+    // (Raw http.request, not fetch — undici refuses to let a caller set Host.)
+    const spoofed = await rawGet(HPORT, "/", "evil.example.com");
+    ok((spoofed.headers.location || "").startsWith("https://evil.example.com"),
+       "with no SITE_URL, the redirect follows the request's own host");
+  } finally {
+    await new Promise(res => { child.once("close", res); child.kill(); });
+    await new Promise(res => setTimeout(res, 50));
+  }
+
+  const CPORT = PORT + 5;
+  const pinned = spawn(process.execPath, ["server.js"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(CPORT), DATABASE_URL: "", FORCE_HTTPS: "1", SITE_URL: "https://spellbomb.example.com" },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  try {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000) {
+      try { const r = await fetch(`http://127.0.0.1:${CPORT}/healthz`); if (r.status === 200) break; } catch (e) {}
+      await new Promise(r => setTimeout(r, 200));
+    }
+    const spoofed = await rawGet(CPORT, "/?room=ABCD", "evil.example.com");
+    ok(spoofed.headers.location === "https://spellbomb.example.com/?room=ABCD",
+       "with SITE_URL set, a spoofed Host cannot redirect a player off-site (and the path/query survive)");
+  } finally {
+    await new Promise(res => { pinned.once("close", res); pinned.kill(); });
     await new Promise(res => setTimeout(res, 50));
   }
   console.log(`${passed} checks passed (cumulative)`);
@@ -229,6 +363,7 @@ async function testAdminStats() {
 
 main()
   .then(testRestrictedCors)
+  .then(testForceHttps)
   .then(testGracefulShutdown)
   .then(testAdminStats)
   .then(() => { process.exitCode = 0; }, e => { console.error(e.message || e); process.exitCode = 1; });

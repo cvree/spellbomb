@@ -28,3 +28,10 @@ services:
       # every redeploy. Optional hardening env vars (also dashboard-set):
       #   ALLOWED_ORIGINS  — lock CORS to your domain(s)
       #   ADMIN_TOKEN      — enable the private /api/stats endpoint
+      #   FORCE_HTTPS=1    — redirect http→https and send HSTS (Render
+      #                      terminates TLS and forwards X-Forwarded-Proto)
+      #   SITE_URL         — canonical origin, e.g. https://spellbomb.onrender.com;
+      #                      makes the social-card image absolute so link
+      #                      unfurlers actually render it
+      #   FRAME_ANCESTORS  — override who may iframe the game (default allows
+      #                      this origin + Discord, for a future Activity)

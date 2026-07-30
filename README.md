@@ -166,6 +166,33 @@ dynamic origins) working exactly as before.
 | `ADMIN_TOKEN` | unset (`/api/stats` disabled) | Shared-secret token gating the `/api/stats` operational endpoint (live room/connection counts, join-source counters, storage backend — no third-party analytics SaaS, nothing shipped to a vendor). Query it with `?token=...`. |
 | `ALLOW_TEST_CHEATS` | unset (off) | Dev-only coin top-up shortcut — never set this in production. |
 | `PORT` | `3000` | HTTP port. Render/most PaaS set this for you. |
+| `FORCE_HTTPS` | unset (off) | `1` redirects plain http to https (308) and sends HSTS on secure requests. **Off by default on purpose:** the LAN setup above is plain `http://<your-ip>:3000`, and defaulting this on would break it. Turn it on for a real public deploy. |
+| `SITE_URL` | unset | Canonical origin, e.g. `https://spellbomb.onrender.com`. Makes `og:image`/`twitter:image` absolute (relative ones don't render in most link unfurlers, Discord's included) and adds `rel=canonical`. `robots.txt`/`sitemap.xml` fall back to the requesting host when it's unset. |
+| `FRAME_ANCESTORS` | `'self' https://discord.com https://*.discord.com` | Who may embed the game in an `<iframe>`, via CSP. The Discord entries are what let a future Discord Activity load the client; set to `'self'` to forbid outside embedding entirely. |
+
+**Security headers:** `X-Content-Type-Options`, `Referrer-Policy`,
+`Permissions-Policy` and a `frame-ancestors` CSP on every response.
+Embedding is governed by that CSP rather than `X-Frame-Options`, which has no
+syntax for "this origin *plus* Discord" — shipping both would be
+contradictory. The CSP is deliberately `frame-ancestors`-only: a full
+`script-src`/`style-src` policy needs an audit of the page's inline styles and
+the WebGL vendor libs first, and a wrong one fails silently in a player's
+browser.
+
+**Caching:** `index.html` is never cached (`no-cache`), and the `/js` and
+`/css` URLs it references are stamped with `?v=<hash of those files>` and
+served `immutable` for a year — so a deploy changes the URL, and a returning
+player can never run last deploy's `game.js` against this deploy's server.
+Media that doesn't change between deploys (`/audio`, `/fonts`, `/vendor`) is
+cached for a month; art that might (`/icons`, `/img`, `/assets`) for a day.
+No build step: the hash is computed at boot. See `ASSET VERSIONING` in
+`server.js`.
+
+**Dependencies:** `.github/dependabot.yml` opens weekly update PRs (npm +
+pinned GitHub Actions), and CI fails on a known high/critical advisory
+(`npm audit --audit-level=high`). Turning on GitHub's free **secret scanning**
+is a one-click repo setting (Settings → Code security) and is worth doing —
+it's the one item here that can't live in the repo.
 
 **Health check:** `GET /healthz` returns `{status:"ok",uptime}` with no DB or
 room dependency, so it stays fast and green even if storage is degraded.

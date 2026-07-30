@@ -29,7 +29,9 @@ function makeEmitter(targets, excepts) {
   };
 }
 const stubs = {
-  express: Object.assign(() => ({ use() {}, get() {}, post() {} }), { static: () => (req, res, next) => {} }),
+  // set() is server.js's trust-proxy call. This harness drives socket handlers,
+  // never HTTP, so these only need to exist and swallow their arguments.
+  express: Object.assign(() => ({ set() {}, use() {}, get() {}, post() {} }), { static: () => (req, res, next) => {} }),
   "socket.io": {
     Server: class {
       constructor() { this.sockets = { sockets: socketRegistry }; }

@@ -13,6 +13,18 @@
   characters read as one cast:
     · viewBox 0 0 64 64, character centred on x=32, ~5u of breathing room so a
       circular cosmetic frame never clips a horn, ear or fuse.
+    · EVERY symbol opens with a full-bleed colour PLATE (<use href="#pl-*"/>)
+      before any character art. That plate is what turns a floating doodle into
+      a profile picture: the character reads as a portrait sitting on its own
+      signature colour instead of a shape cut out of whatever panel happens to
+      be behind it. The plate is a 64×64 rect, so the CONTAINER decides the
+      silhouette — a circular .sb-av crops it to a disc, a rounded one to a
+      tile, and nothing in the art has to know which. Plates are drawn from the
+      fixed palette in <defs> and never hand-mixed per character, which is what
+      keeps 31 backgrounds looking like one set; each is picked to contrast
+      with that character's own body colour (dark characters get a bright
+      plate, pale ones a deep plate) so nobody disappears into their own
+      background at 28px.
     · Ink outline #180d2b at stroke-width 2.4, round joins and caps, set once
       on the symbol's wrapper <g> and inherited. Details that must NOT carry an
       outline (eye whites, pupils, glints) opt out with stroke="none".
@@ -40,11 +52,48 @@
     <path d="M0-7 1.7-1.7 7 0 1.7 1.7 0 7-1.7 1.7-7 0-1.7-1.7Z" fill="#ffe066" stroke="#180d2b" stroke-width="1.4" stroke-linejoin="round"/>
   </g>
   <ellipse id="sb-shine" rx="6.6" ry="4.2" fill="#fff" opacity=".24" stroke="none" transform="rotate(-30)"/>
+
+  <!-- ============================ BACKGROUND PLATES ============================
+       The profile-picture backdrop every character sits on. Three stacked
+       full-bleed rects, identical on every plate so the whole cast is lit the
+       same way:
+         1. the flat signature colour;
+         2. #sbPlateGlow — a soft spotlight behind where the head sits, which
+            lifts the face off the background and stops the tile reading as a
+            solid blob at lobby size;
+         3. #sbPlateShade — a top sheen and a weighted bottom, so the disc has
+            a direction to its light instead of being uniformly flat.
+       Colours are mid-to-deep on purpose: the cast is drawn in bright arcade
+       fills with a near-black ink outline, and both need a plate darker than
+       they are to stay legible. -->
+  <radialGradient id="sbPlateGlow" cx=".5" cy=".33" r=".72">
+    <stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset=".6" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="sbPlateShade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity=".15"/><stop offset=".52" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#0b0518" stop-opacity=".34"/>
+  </linearGradient>
+
+  <g id="pl-violet"><rect width="64" height="64" fill="#6b3ce0"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-indigo"><rect width="64" height="64" fill="#3c4bbd"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-blue"><rect width="64" height="64" fill="#1f7ada"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-cyan"><rect width="64" height="64" fill="#0f97ba"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-teal"><rect width="64" height="64" fill="#12967a"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-green"><rect width="64" height="64" fill="#2f9c40"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-gold"><rect width="64" height="64" fill="#cf8f12"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-orange"><rect width="64" height="64" fill="#de6a1e"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-red"><rect width="64" height="64" fill="#d03650"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-pink"><rect width="64" height="64" fill="#cf3684"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-plum"><rect width="64" height="64" fill="#8c36b4"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <!-- system plates: deliberately desaturated so a fallback or an eliminated
+       player never competes with a real avatar for attention. -->
+  <g id="pl-slate"><rect width="64" height="64" fill="#4e5470"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
+  <g id="pl-ink"><rect width="64" height="64" fill="#2f2050"/><rect width="64" height="64" fill="url(#sbPlateGlow)"/><rect width="64" height="64" fill="url(#sbPlateShade)"/></g>
 </defs>
 
 <!-- ============================ STARTERS (free) ============================ -->
 
 <symbol id="avatar-bomb-bob" viewBox="0 0 64 64">
+  <use href="#pl-gold"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 15c-1-7 6-10 10-6" fill="none" stroke="#7a5a34" stroke-width="3.4"/>
     <use href="#sb-flame" x="44" y="11"/>
@@ -61,6 +110,7 @@
 </symbol>
 
 <symbol id="avatar-fuse-fiend" viewBox="0 0 64 64">
+  <use href="#pl-violet"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M15 31 9 16l13 7Z" fill="#2fbc80"/>
     <path d="M49 31 55 16 42 23Z" fill="#2fbc80"/>
@@ -79,6 +129,7 @@
 </symbol>
 
 <symbol id="avatar-spark-goblin" viewBox="0 0 64 64">
+  <use href="#pl-teal"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M17 31 3 29l13-9Z" fill="#6f4ed6"/>
     <path d="M47 31 61 29 48 20Z" fill="#6f4ed6"/>
@@ -99,6 +150,7 @@
 </symbol>
 
 <symbol id="avatar-blast-cat" viewBox="0 0 64 64">
+  <use href="#pl-blue"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M17 25 15 9l13 8Z" fill="#ff9f45"/>
     <path d="M47 25 49 9 36 17Z" fill="#ff9f45"/>
@@ -120,6 +172,7 @@
 </symbol>
 
 <symbol id="avatar-bonk-bot" viewBox="0 0 64 64">
+  <use href="#pl-plum"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 16V8" fill="none" stroke-width="3.2"/>
     <circle cx="32" cy="6" r="3.6" fill="#ffb703"/>
@@ -139,6 +192,7 @@
 </symbol>
 
 <symbol id="avatar-chaos-bunny" viewBox="0 0 64 64">
+  <use href="#pl-pink"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M26 24c-4-11-3-19 0-20s6 8 4 20Z" fill="#fdf6ff"/>
     <path d="M38 24c4-11 3-19 0-20s-6 8-4 20Z" fill="#fdf6ff"/>
@@ -162,6 +216,7 @@
 <!-- ======================= CORE (shop + chest pool) ======================= -->
 
 <symbol id="avatar-tnt-toad" viewBox="0 0 64 64">
+  <use href="#pl-indigo"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <g transform="rotate(22 48 16)">
       <rect x="43.5" y="6" width="9" height="20" rx="2.5" fill="#e03e4f"/>
@@ -186,6 +241,7 @@
 </symbol>
 
 <symbol id="avatar-cyber-moth" viewBox="0 0 64 64">
+  <use href="#pl-cyan"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M28 32C17 17 3 21 4 34c1 12 15 15 24 6Z" fill="#a06bff"/>
     <path d="M36 32C47 17 61 21 60 34c-1 12-15 15-24 6Z" fill="#a06bff"/>
@@ -205,6 +261,7 @@
 </symbol>
 
 <symbol id="avatar-fuse-rex" viewBox="0 0 64 64">
+  <use href="#pl-plum"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M44 18l6.5-8 1.5 9 6.5-3-2.5 10Z" fill="#2f9450"/>
     <ellipse cx="34" cy="34" rx="18" ry="17" fill="#4fbf6a"/>
@@ -223,6 +280,7 @@
 </symbol>
 
 <symbol id="avatar-static-slime" viewBox="0 0 64 64">
+  <use href="#pl-red"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 14c12 0 19 12 19 22 0 9-5 15-19 15s-19-6-19-15c0-10 7-22 19-22Z" fill="#43e0c8"/>
     <use href="#sb-shine" x="23" y="26"/>
@@ -240,6 +298,7 @@
 </symbol>
 
 <symbol id="avatar-word-witch" viewBox="0 0 64 64">
+  <use href="#pl-green"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M12 29 32 9l12 18Z" fill="#6d4dc4"/>
     <path d="M18 22c6 4 14 5 20 2" fill="none" stroke="#c084fc" stroke-width="2.4"/>
@@ -260,6 +319,7 @@
 </symbol>
 
 <symbol id="avatar-chompers" viewBox="0 0 64 64">
+  <use href="#pl-indigo"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M12 33c0-11 9-17 20-17s20 6 20 17v7c0 8-9 13-20 13s-20-5-20-13Z" fill="#ff6b9d"/>
     <use href="#sb-shine" x="22" y="26"/>
@@ -276,6 +336,7 @@
 </symbol>
 
 <symbol id="avatar-ember-imp" viewBox="0 0 64 64">
+  <use href="#pl-teal"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M17 23 12 8l12 9Z" fill="#ffb703"/>
     <path d="M47 23 52 8 40 17Z" fill="#ffb703"/>
@@ -296,6 +357,7 @@
 </symbol>
 
 <symbol id="avatar-skull-blast" viewBox="0 0 64 64">
+  <use href="#pl-violet"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M9 40c-5-6 1-12 6-11-4-8 6-14 12-9 1-9 13-10 16-2 6-6 15 0 13 8 8 1 10 10 3 14Z" fill="#ff9f45"/>
     <path d="M13 38c-3-4 1-8 5-7-3-6 4-10 8-6 1-6 9-7 11-1 4-4 10 0 9 6" fill="#ffd06b" stroke="none" opacity=".85"/>
@@ -312,6 +374,7 @@
 </symbol>
 
 <symbol id="avatar-boom-knight" viewBox="0 0 64 64">
+  <use href="#pl-red"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 13c-1-7 6-10 10-6" fill="none" stroke="#7a5a34" stroke-width="3.2"/>
     <use href="#sb-flame" x="44" y="9"/>
@@ -328,6 +391,7 @@
 </symbol>
 
 <symbol id="avatar-void-bat" viewBox="0 0 64 64">
+  <use href="#pl-gold"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M16 32C8 24 2 28 3 37c4-2 6 2 9 1 3-1 4 2 6 1Z" fill="#5b3fa8"/>
     <path d="M48 32c8-8 14-4 13 5-4-2-6 2-9 1-3-1-4 2-6 1Z" fill="#5b3fa8"/>
@@ -348,6 +412,7 @@
 </symbol>
 
 <symbol id="avatar-rocket-rat" viewBox="0 0 64 64">
+  <use href="#pl-orange"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M46 21c0-5.5 2.5-9 5.5-9s5.5 3.5 5.5 9Z" fill="#e03e4f"/>
     <rect x="46" y="20" width="11" height="19" rx="4" fill="#c9cede"/>
@@ -373,6 +438,7 @@
 </symbol>
 
 <symbol id="avatar-neon-wizard" viewBox="0 0 64 64">
+  <use href="#pl-plum"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M30 4 45 29H15Z" fill="#4cc9f0"/>
     <path d="M22 20c6 3 12 3 16 0" fill="none" stroke="#1c86ab" stroke-width="2.4"/>
@@ -392,6 +458,7 @@
 <!-- =========================== CHEST-EXCLUSIVE =========================== -->
 
 <symbol id="avatar-glitch-ghost" viewBox="0 0 64 64">
+  <use href="#pl-pink"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 10c11 0 17.5 8.5 17.5 19v23l-5.5-4.5-5 4.5-6-4.5-6 4.5-5-4.5-5.5 4.5V29c0-10.5 6.5-19 15.5-19Z" fill="#cfe6ff"/>
     <use href="#sb-shine" x="23" y="24"/>
@@ -408,6 +475,7 @@
 </symbol>
 
 <symbol id="avatar-detonator-duck" viewBox="0 0 64 64">
+  <use href="#pl-indigo"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M19 40c-6.5 3.5-9.5 10.5-6.5 17h34c3-6.5 0-13.5-6.5-17Z" fill="#ffd24a"/>
     <path d="M16 26H5.5c-3.4 0-4.4 3.4-1 5L16 35.6Z" fill="#ff9f45"/>
@@ -428,6 +496,7 @@
 </symbol>
 
 <symbol id="avatar-panic-penguin" viewBox="0 0 64 64">
+  <use href="#pl-cyan"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M31 12c10.5 0 16 9 16 20.5S41.5 53 31 53s-16-9-16-20.5S20.5 12 31 12Z" fill="#252544"/>
     <ellipse cx="31" cy="37" rx="11.5" ry="12.5" fill="#f4f6ff"/>
@@ -449,6 +518,7 @@
 </symbol>
 
 <symbol id="avatar-mad-scientist" viewBox="0 0 64 64">
+  <use href="#pl-green"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M12 33c-4.5 1.5-6 8-2.5 11.5L15 39Z" fill="#e6ecff"/>
     <path d="M50 33c4.5 1.5 6 8 2.5 11.5L47 39Z" fill="#e6ecff"/>
@@ -472,6 +542,7 @@
 </symbol>
 
 <symbol id="avatar-frost-fuse" viewBox="0 0 64 64">
+  <use href="#pl-red"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M20 20 23.5 8l4.5 8.5L32 5l4 11.5L40.5 8 44 20Z" fill="#eafaff"/>
     <path d="M31 17c11 0 18 8 18 19s-7 19-18 19-18-8-18-19 7-19 18-19Z" fill="url(#sbIce)"/>
@@ -492,6 +563,7 @@
 </symbol>
 
 <symbol id="avatar-disco-demon" viewBox="0 0 64 64">
+  <use href="#pl-violet"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M17 21 11 6l13 9Z" fill="#ff4d6d"/>
     <path d="M47 21 53 6 40 15Z" fill="#ff4d6d"/>
@@ -518,6 +590,7 @@
 </symbol>
 
 <symbol id="avatar-golden-gremlin" viewBox="0 0 64 64">
+  <use href="#pl-plum"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M15 33 3 27l13-8Z" fill="url(#sbGold)"/>
     <path d="M49 33 61 27 48 19Z" fill="url(#sbGold)"/>
@@ -539,6 +612,7 @@
 <!-- ========================== DAILY-CHEST EXCLUSIVE ========================== -->
 
 <symbol id="avatar-boom-bloom" viewBox="0 0 64 64">
+  <use href="#pl-teal"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M42 22c7-2 10-7 8-13" fill="none" stroke="#4c9a35" stroke-width="3.2"/>
     <path d="M45 17c4-1 6 1 6 4-3 1-6-1-6-4Z" fill="#5fbd44"/>
@@ -561,6 +635,7 @@
 </symbol>
 
 <symbol id="avatar-flare-fox" viewBox="0 0 64 64">
+  <use href="#pl-indigo"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <g transform="translate(50,30) scale(1.15)"><use href="#sb-flame"/></g>
     <path d="M16 25 13 8l14 9Z" fill="#ff9f45"/>
@@ -582,6 +657,7 @@
 <!-- ========================== ULTRA-CHEST EXCLUSIVE ========================== -->
 
 <symbol id="avatar-grumblestone" viewBox="0 0 64 64">
+  <use href="#pl-orange"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M35 11c1-6 8-7 11-3" fill="none" stroke="#7a5a34" stroke-width="3.2"/>
     <use href="#sb-flame" x="48" y="9"/>
@@ -599,6 +675,7 @@
 </symbol>
 
 <symbol id="avatar-ultra-chad" viewBox="0 0 64 64">
+  <use href="#pl-blue"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M13 26c-1.5-11 7-17 19-17s20.5 6 19 17c-4-6-11-8-19-8s-15 2-19 8Z" fill="#ffd253"/>
     <path d="M15 24c0-3.5 6.5-6.5 17-6.5s17 3 17 6.5v14c0 12.5-7.5 20.5-17 20.5S15 50.5 15 38Z" fill="#f7c9a0"/>
@@ -620,6 +697,7 @@
 
 <!-- Rendered when an avatar id is unknown/corrupt and no starter fallback applies. -->
 <symbol id="avatar-unknown" viewBox="0 0 64 64">
+  <use href="#pl-ink"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 15c-1-7 6-10 10-6" fill="none" stroke="#6b5a44" stroke-width="3.4"/>
     <rect x="27" y="11" width="10" height="9" rx="2.5" fill="#4a4166"/>
@@ -632,6 +710,7 @@
 
 <!-- The eliminated/spectating "ghost" state on a player card. -->
 <symbol id="avatar-ghosted" viewBox="0 0 64 64">
+  <use href="#pl-slate"/>
   <g stroke="#180d2b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
     <path d="M32 11c10.5 0 16.5 8 16.5 18v23l-5.5-4.5-5 4.5-6-4.5-6 4.5-5-4.5-5.5 4.5V29c0-10 6-18 16.5-18Z" fill="#b9a8e8" opacity=".92"/>
     <path d="M21.5 29 28 35.5M28 29l-6.5 6.5M36 29l6.5 6.5M42.5 29 36 35.5" fill="none" stroke-width="2.8"/>

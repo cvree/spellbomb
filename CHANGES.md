@@ -1,3 +1,80 @@
+# SpellBomb V9.1 — the avatars become profile pictures
+
+V9 gave the game 29 original characters. It did not give them a *photo*. Every
+avatar was a transparent character floating on whatever panel happened to be
+behind it, which is why they read as stickers rather than as someone's picture:
+a face on a dark violet card next to a face on a dark violet card next to a
+face on a dark violet card. Kahoot's avatars — and every other product whose
+profile pictures feel official — solve this the same way, and it is not the
+drawing: **each character owns a colour, and sits on it, cropped by a circle.**
+
+## The colour plate
+
+Every `<symbol>` now opens with a full-bleed colour plate before any character
+art (`<use href="#pl-gold"/>`). A plate is three stacked 64×64 rects: the flat
+signature colour, a shared spotlight (`#sbPlateGlow`) behind where the head
+sits, and a shared top-sheen/bottom-weight (`#sbPlateShade`). The two overlays
+are identical on all fourteen plates, so the whole cast is lit the same way and
+31 backgrounds still read as one set.
+
+**Plates are a fixed palette, never hand-mixed per character.** That is the
+rule a future avatar is most likely to break, so a test enforces it — along
+with "every symbol has one", "every plate named is defined", and "no palette
+entry is dead weight".
+
+**The plate is a rect, not a disc.** A circle baked into the art would lock
+every surface to circles forever and would show its own edge inside a rounded
+host. A full-bleed rect lets the *container* decide the silhouette: `.sb-av`'s
+`border-radius` crops it to a circle on the picker, a player card, the
+leaderboard and the profile hero, and to a rounded tile in the equip row —
+with nothing in the sprite needing to know which.
+
+**Colours are assigned for contrast, not variety.** Dark characters get a
+bright plate (Bomb Bob on gold, Panic Penguin on cyan); pale ones get a deep
+plate (Chaos Bunny on pink, Frost Fuse on red). The one job a plate must never
+do is let a character disappear into its own background at 28px.
+
+## The finish
+
+`.sb-av` gets a hairline light rim and an inset bottom shade — the thing that
+separates "a coloured disc" from "a profile picture". It is declared on
+`.sb-av::after`, **not** as `box-shadow` on `.sb-av` itself: every `.frame-*`
+cosmetic sets its glow with `box-shadow: … !important` on exactly that element,
+so a rim declared there would look perfect until a player equipped a frame and
+then vanish from the profile, the leaderboard and every player card at once.
+Pinned by a regression test.
+
+Every `.sb-av--*` size is now a circle (`--lg`/`--xl` were squircles), so the
+same character is the same shape on every surface. The picker tile's ring went
+from near-white to near-black — with bright plates, a pale ring washed straight
+into the art and neighbouring discs bled together. Locked art desaturates less
+(`grayscale(.32)`), because the plate is now half of what identifies an avatar
+at a glance and a fully greyed shop is 23 identical brown circles.
+
+## The bug this pass caught
+
+The sprite's well-formedness test was a counting proxy — "every `<symbol>` is
+closed", "exactly one `<svg>`". It cannot see what actually breaks this file. A
+`--` run inside an XML comment (a divider line in a new comment block) makes
+`DOMParser("image/svg+xml")` return a `<parsererror>` instead of an `<svg>`,
+`ensureSprite()` throws, the `catch` logs a warning nobody reads, and **every
+avatar in the app renders as an empty circle** — with the catalog, the registry
+and every other assertion in the file still perfectly green. It shipped exactly
+that far in this pass before a screenshot of the running app caught it.
+
+The test now parses the sprite with the same `DOMParser` the client uses, so
+malformed XML fails the build rather than blanking the game.
+
+## Tests
+
+`test/avatars.test.js` grows 9 assertions (51 total): plate presence and
+ordering, palette integrity, full-bleed geometry, the rim's pseudo-element
+regression, circular sizing, the tile ring, and the locked-state bounds. Full
+suite green (`npm test`, 15 suites). Verified visually against the running
+server on the home picker, shop, and profile.
+
+---
+
 # SpellBomb V9 — Custom SVG avatars replace the emoji roster
 
 Every avatar in the game was an emoji character, rendered as **text**, in nine

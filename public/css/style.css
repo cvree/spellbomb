@@ -452,18 +452,40 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 .sb-av{
   display:inline-flex;align-items:center;justify-content:center;
   flex:none;overflow:hidden;line-height:0;
+  /* Fallback only. Each symbol paints its own full-bleed colour plate, so this
+     is what shows in the split second before the sprite lands (or if it never
+     does) — a dark disc rather than a transparent hole. */
   background:#120a22;
+  position:relative;
+}
+/* The finish that makes a coloured disc read as a PROFILE PICTURE rather than
+   a floating sticker: a hairline light rim catches the edge and an inset shade
+   weights the bottom, so the disc has a lit side. Deliberately a pseudo-element
+   and NOT box-shadow on .sb-av itself — every .frame-* cosmetic sets its glow
+   with `box-shadow: … !important` on exactly this element, so a rim declared
+   there would silently vanish the moment a player equipped a frame. Inset
+   shadows also cost no layout size and inherit the host's border-radius, so a
+   28px lobby dot and a 132px shop hero get the same treatment at the same
+   relative weight. */
+.sb-av::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.18), inset 0 -5px 12px rgba(8,4,18,.30);
 }
 .sb-av>.sb-av-svg{width:100%;height:100%;display:block;pointer-events:none}
+/* Every size is a circle. The roster is drawn to be cropped by one — the
+   plate is a full-bleed square that the container clips — and one silhouette
+   everywhere is what stops the same character reading as two different
+   assets between the picker, a player card and the shop. */
 .sb-av--xs{width:28px;height:28px;border-radius:50%}
 .sb-av--sm{width:36px;height:36px;border-radius:50%}
 .sb-av--md{width:56px;height:56px;border-radius:50%}
-.sb-av--lg{width:84px;height:84px;border-radius:22px}
-.sb-av--xl{width:132px;height:132px;border-radius:28px}
+.sb-av--lg{width:84px;height:84px;border-radius:50%}
+.sb-av--xl{width:132px;height:132px;border-radius:50%}
 /* Inside an equip button / shop preview the avatar fills its host rather than
-   carrying a second border and background of its own. */
-.equip-swatch>.sb-av{width:100%;height:100%;border:0;background:none;border-radius:inherit}
-.si-preview>.sb-av{height:100%;width:auto;aspect-ratio:1/1;border-radius:50%;background:none}
+   carrying a second border of its own — but it keeps the rim, which is what
+   holds the disc's edge against a bright card. */
+.equip-swatch>.sb-av{width:100%;height:100%;border:0;border-radius:inherit}
+.si-preview>.sb-av{height:100%;width:auto;aspect-ratio:1/1;border-radius:50%}
 /* High-contrast / forced-colour modes flatten SVG fills to system colours,
    which would turn all 29 characters into identical silhouettes. Opting out
    keeps them distinguishable, which is the whole point of an avatar. */
@@ -588,10 +610,16 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   color:#fff;
   transition:transform .1s, border-color .12s, box-shadow .12s, background .12s;
 }
+/* The tile's ring is DARK, not light: each avatar now brings its own bright
+   colour plate, so a pale ring washed straight into it and the discs bled into
+   one another across the grid. A near-black edge separates neighbouring
+   avatars cleanly and leaves the light rim (.sb-av::after) as the only
+   highlight — and it is what turns gold on the selected tile. */
 .avatar-choice .avatar-choice-art{
   width:100%;max-width:58px;aspect-ratio:1/1;
-  border-radius:50%;background:#1b1030;
-  border:2px solid rgba(255,255,255,.12);
+  border-radius:50%;
+  border:2px solid rgba(8,4,18,.55);
+  box-shadow:0 3px 8px rgba(0,0,0,.32);
 }
 /* Rarity is a subtle dot — never the ONLY signal. The rarity word is in each
    button's aria-label, and locked state also carries a padlock and the word
@@ -608,7 +636,7 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 /* Locked avatars stay genuinely PREVIEWABLE — desaturated and dimmed enough
    to read as "not yours", not so much that you can't see what you'd be
    buying. The padlock is what actually communicates the state. */
-.avatar-choice.locked .avatar-choice-art{filter:grayscale(.6) brightness(.78)}
+.avatar-choice.locked .avatar-choice-art{filter:grayscale(.32) brightness(.84)}
 .avatar-choice:hover{border-color:rgba(255,183,3,.7);background:#1b1030}
 .avatar-choice.on{border-color:#ffb703;box-shadow:0 0 0 3px rgba(255,183,3,.16),0 0 18px rgba(255,183,3,.28);background:#24163d}
 .avatar-choice.on .avatar-choice-art{border-color:#ffb703}

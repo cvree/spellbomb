@@ -31,6 +31,8 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 
+const { JSDOM } = require("jsdom");
+
 const AV = require("../public/js/avatars.js");
 const E = require("../lib/economy.js");
 
@@ -53,13 +55,22 @@ const catalogAvatars = E.AVATARS_CATALOG;
 console.log("\n— sprite integrity —");
 
 t("the sprite is well-formed XML with a single <svg> root", () => {
-  assert.ok(/^\s*<svg[\s>]/.test(spriteSrc.replace(/<!--[\s\S]*?-->/g, "").trim()) ||
-    spriteSrc.trimStart().startsWith("<svg"), "starts with an <svg> root");
-  // Cheap well-formedness proxy: tag names must balance.
-  const opens = (spriteSrc.match(/<symbol\b/g) || []).length;
-  const closes = (spriteSrc.match(/<\/symbol>/g) || []).length;
-  assert.strictEqual(opens, closes, "every <symbol> is closed");
-  assert.strictEqual((spriteSrc.match(/<svg\b/g) || []).length, 1, "exactly one <svg> root");
+  /* Parsed with the SAME parser the client uses — avatars.js feeds this file
+     to DOMParser("image/svg+xml"), which is strict XML, not forgiving HTML.
+     A counting proxy ("every <symbol> is closed") cannot see the failures
+     that actually happen here: a stray `--` inside a comment, an unescaped
+     `&`, a mismatched tag. Any one of them makes DOMParser return a
+     <parsererror> document instead of an <svg>, ensureSprite() throws, the
+     catch logs a warning nobody reads, and EVERY avatar in the app renders as
+     an empty circle — with the catalog, the registry and every other check in
+     this file still perfectly green. Caught exactly that during this pass. */
+  const { DOMParser } = new JSDOM("<!doctype html>").window;
+  const doc = new DOMParser().parseFromString(spriteSrc, "image/svg+xml");
+  const err = doc.querySelector("parsererror");
+  assert.ok(!err, "sprite is not well-formed XML: " + (err && err.textContent.trim().split("\n")[0]));
+  assert.strictEqual(doc.documentElement.nodeName.toLowerCase(), "svg", "exactly one <svg> root");
+  assert.strictEqual(doc.querySelectorAll("symbol").length, spriteSymbolIds.length,
+    "every <symbol> the id scan found survives a real parse");
 });
 
 t("EVERY catalog avatar points at a symbol that actually exists in the sprite", () => {
@@ -97,6 +108,61 @@ t("no orphan symbols — every symbol is either a catalog avatar or a system one
 t("every symbol declares a viewBox, so it scales in any container", () => {
   for (const block of spriteSrc.match(/<symbol\b[^>]*>/g) || []) {
     assert.ok(/viewBox="/.test(block), "symbol without a viewBox: " + block.slice(0, 60));
+  }
+});
+
+/* ---------------- background plates ----------------
+   The plate is what makes an avatar read as a profile picture instead of a
+   character cut out and dropped onto whatever panel is behind it. It is also
+   the one part of the art a new avatar is most likely to forget: a plate-less
+   symbol still renders, still passes every other check here, and only looks
+   wrong — a floating doodle in a hole — next to 30 siblings that have one. */
+const symbolBlocks = [...spriteSrc.matchAll(/<symbol\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g)]
+  .map(m => ({ id: m[1], body: m[2] }));
+const definedPlates = new Set([...spriteSrc.matchAll(/<g id="(pl-[a-z]+)"/g)].map(m => m[1]));
+
+t("EVERY symbol paints a background plate, and paints it first", () => {
+  assert.strictEqual(symbolBlocks.length, spriteSymbolIds.length, "every symbol block parsed");
+  for (const { id, body } of symbolBlocks) {
+    const first = body.trim().split("\n")[0].trim();
+    assert.ok(/^<use href="#pl-[a-z]+"\/>$/.test(first),
+      id + " must open with its colour plate, before any character art — got: " + first.slice(0, 60));
+  }
+});
+
+t("every plate a symbol names is actually defined, and no palette entry is dead weight", () => {
+  // Plate-less symbols are the test above's story to tell, not this one's.
+  const used = new Set(symbolBlocks
+    .map(s => (s.body.match(/<use href="#(pl-[a-z]+)"\/>/) || [])[1])
+    .filter(Boolean));
+  for (const p of used) assert.ok(definedPlates.has(p), "symbol references an undefined plate: #" + p);
+  for (const p of definedPlates) assert.ok(used.has(p), "palette carries a plate nothing uses: #" + p);
+});
+
+t("plates are drawn from the shared palette — no character mixes its own background", () => {
+  // A hand-mixed one-off is how 31 backgrounds stop looking like one set.
+  // Every plate is three full-bleed rects: the flat colour plus the two
+  // shared lighting overlays, identical on all of them.
+  for (const p of definedPlates) {
+    const def = spriteSrc.match(new RegExp('<g id="' + p + '">([\\s\\S]*?)</g>'))[1];
+    assert.ok(/<rect width="64" height="64" fill="#[0-9a-f]{6}"\/>/.test(def), p + " needs a flat base colour");
+    assert.ok(def.includes('fill="url(#sbPlateGlow)"'), p + " is missing the shared spotlight");
+    assert.ok(def.includes('fill="url(#sbPlateShade)"'), p + " is missing the shared top-light/bottom-weight");
+  }
+  assert.ok(/<radialGradient id="sbPlateGlow"/.test(spriteSrc), "the shared spotlight gradient is defined");
+  assert.ok(/<linearGradient id="sbPlateShade"/.test(spriteSrc), "the shared shading gradient is defined");
+});
+
+t("the plate is full-bleed, so the CONTAINER decides the silhouette", () => {
+  // A disc baked into the art would lock every surface to circles and would
+  // show its own edge inside a rounded-square host. A 64×64 rect lets
+  // .sb-av's border-radius crop it — circle, squircle or tile — with nothing
+  // in the sprite needing to know which.
+  for (const p of definedPlates) {
+    const def = spriteSrc.match(new RegExp('<g id="' + p + '">([\\s\\S]*?)</g>'))[1];
+    assert.ok(!/<circle|<ellipse/.test(def), p + " must be a full-bleed rect, not a baked-in disc");
+    assert.strictEqual((def.match(/<rect width="64" height="64"/g) || []).length, 3,
+      p + " must be three full-bleed 64×64 rects");
   }
 });
 
@@ -362,6 +428,69 @@ t("the thumb is a themed, readable, compact arcade control — not an OS default
   assert.ok(/::-webkit-scrollbar-corner\{background:transparent\}/.test(sbScrollCss), "transparent corner");
 });
 
+console.log("\n— the profile-picture finish —");
+
+/* Isolate the .sb-av rules so these can't be satisfied by some unrelated
+   declaration elsewhere in a 2,600-line stylesheet. */
+const SB_AV_CSS = CSS_CODE.slice(CSS_CODE.indexOf(".sb-av{"), CSS_CODE.indexOf(".avatar-picker{"));
+
+t("REGRESSION: the disc's rim is a pseudo-element, NOT box-shadow on .sb-av", () => {
+  // The trap: every .frame-* cosmetic (gold/neon/fire/ice/rainbow) sets its
+  // glow with `box-shadow: … !important` on EXACTLY this element. A rim
+  // declared as box-shadow on .sb-av therefore looks perfect until a player
+  // equips a frame, at which point it silently disappears — on the profile,
+  // the leaderboard and every player card at once. Declaring it on
+  // .sb-av::after puts it on a different element that no frame can win.
+  assert.ok(/\.sb-av::after\{[^}]*box-shadow:[^}]*inset/.test(SB_AV_CSS),
+    ".sb-av::after must carry the inset rim");
+  const base = SB_AV_CSS.slice(SB_AV_CSS.indexOf(".sb-av{"), SB_AV_CSS.indexOf(".sb-av::after"));
+  assert.ok(!/box-shadow/.test(base), ".sb-av itself must not declare box-shadow — a frame would override it");
+  assert.ok(/\.sb-av\{[^}]*position:relative/.test(SB_AV_CSS), ".sb-av must be positioned for ::after to anchor to");
+  assert.ok(/\.sb-av::after\{[^}]*border-radius:inherit/.test(SB_AV_CSS),
+    "the rim must follow whatever silhouette the host surface chose");
+  assert.ok(/\.sb-av::after\{[^}]*pointer-events:none/.test(SB_AV_CSS), "the rim must never eat a click");
+  // A frame must still be able to do its own job on top.
+  assert.ok(/\.frame-gold\{[^}]*box-shadow:[^}]*!important/.test(CSS_CODE), "frames still own .sb-av's box-shadow");
+});
+
+t("every avatar size is a circle — one silhouette across every surface", () => {
+  for (const size of ["xs", "sm", "md", "lg", "xl"]) {
+    const rule = SB_AV_CSS.match(new RegExp("\\.sb-av--" + size + "\\{([^}]*)\\}"));
+    assert.ok(rule, ".sb-av--" + size + " exists");
+    assert.ok(/border-radius:50%/.test(rule[1]),
+      ".sb-av--" + size + " must be circular — the plate is drawn to be cropped by one");
+  }
+});
+
+t("the plate owns the background — no surface paints a colour over it", () => {
+  // .sb-av keeps one dark fallback for the moment before the sprite lands.
+  // The two fill-the-host surfaces used to blank it with `background:none`,
+  // which was correct when the art was a transparent character and is now
+  // just a second opinion about a pixel the plate already owns.
+  assert.ok(/\.sb-av\{[^}]*background:#120a22/.test(SB_AV_CSS), ".sb-av keeps its pre-sprite fallback");
+  assert.ok(!/\.equip-swatch>\.sb-av\{[^}]*background:/.test(SB_AV_CSS), "equip swatch must not restate a background");
+  assert.ok(!/\.si-preview>\.sb-av\{[^}]*background:/.test(SB_AV_CSS), "shop preview must not restate a background");
+});
+
+t("the picker's tile ring is dark, so bright plates don't bleed into each other", () => {
+  const art = CSS_CODE.match(/\.avatar-choice \.avatar-choice-art\{([^}]*)\}/)[1];
+  assert.ok(/border:2px solid rgba\(8,4,18/.test(art), "a near-black edge separates neighbouring discs");
+  assert.ok(!/background:/.test(art), "the plate is the background — the tile must not paint its own");
+  assert.ok(/\.avatar-choice\.on \.avatar-choice-art\{border-color:#ffb703\}/.test(CSS_CODE),
+    "the same ring is what turns gold on the selected tile");
+});
+
+t("locked avatars stay previewable — the signature colour still reads through", () => {
+  // Locked art is desaturated to say "not yours", but the plate is now half
+  // of what identifies an avatar at a glance. Grey it out completely and the
+  // shop is selling 23 identical brown circles.
+  const locked = CSS_CODE.match(/\.avatar-choice\.locked \.avatar-choice-art\{([^}]*)\}/)[1];
+  const grayscale = parseFloat(locked.match(/grayscale\(([\d.]+)\)/)[1]);
+  const brightness = parseFloat(locked.match(/brightness\(([\d.]+)\)/)[1]);
+  assert.ok(grayscale <= 0.35, "locked avatars keep most of their colour (grayscale " + grayscale + ")");
+  assert.ok(brightness >= 0.8, "locked avatars stay legible (brightness " + brightness + ")");
+});
+
 console.log("\n— compact picker: names removed, art centered, identity still reachable —");
 
 /* Runs the REAL renderAvatarPicker() (and everything it calls) extracted out
@@ -369,7 +498,6 @@ console.log("\n— compact picker: names removed, art centered, identity still r
    markup here — a hand-rolled reimplementation could drift from the shipped
    code and pass while the real picker is broken. Same technique
    test/turn-flow.test.js uses for renderPlayers/patchPlayerCard. */
-const { JSDOM } = require("jsdom");
 
 function extractFn(src, name) {
   const marker = "function " + name + "(";

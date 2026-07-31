@@ -110,6 +110,11 @@
     <div class="home-bomb">💣</div>
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb.</p>
+    <!-- The selected avatar, rendered as a small 3D "Player Orb" (falls back to a
+         CSS/SVG orb without WebGL, under reduced motion, or on low-tier devices).
+         See public/js/player-orb.js. Decorative structurally — PlayerOrb.mount()
+         sets role="img" + aria-label itself once mounted. -->
+    <div class="player-orb-wrap" id="playerOrbWrap"></div>
     <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
     <!-- data-lenis-prevent: without it, Lenis (public/js/fx.js — smooth-scroll
          over the whole document) intercepts every wheel/trackpad event whose
@@ -557,6 +562,11 @@
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->
 <script src="/js/avatars.js"></script>
+<!-- Player Orb: the selected avatar rendered inside a small 3D scene on the
+     home screen (public/js/player-orb.js). Must load before game.js, which
+     mounts it and drives PlayerOrb.setAvatar()/pulseSuccess(). Lazy-loads
+     /vendor/three.min.js itself, same as fx.js does for the Vanta backdrop. -->
+<script src="/js/player-orb.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

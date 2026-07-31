@@ -66,6 +66,11 @@ const rrange = (a,b) => a + Math.random()*(b-a);
 let PID = localStorage.getItem("spellbomb_pid");
 if(!PID){ PID = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+Math.random().toString(36).slice(2,10)); localStorage.setItem("spellbomb_pid", PID); }
 let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, QUICKS=null;
+/* The home screen's Player Orb (public/js/player-orb.js) — assigned once the
+   home section below mounts it. Referenced from showScreen() above that
+   point in the file; safe because showScreen only ever RUNS after the whole
+   script (and this assignment) has finished loading. */
+let playerOrb=null;
 /* ECONOMY is the server's own chest/odds/price table, shipped verbatim with
    profile_data (see economyPayload in server.js). The client never computes an
    odd, a price, or an acquisition rule — it only renders what the server sent,
@@ -109,6 +114,7 @@ function showScreen(name){
   CURRENT_SCREEN=name;
   onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
   if(window.FXE) FXE.screenChange(name); // GSAP entrance + backdrop mood shift
+  if(playerOrb) playerOrb.setActive(name==="home"); // pause its render loop off-screen
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
@@ -865,7 +871,7 @@ socket.on("rejoin_failed", ()=>{
     showScreen("home");
   }
 });
-socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
+socket.on("error_msg", msg=>{ AudioFX.deny(); creatingRoom=false; toast(msg); });
 /* Secret name easter eggs (cvree/kurbo/rich). The server has already applied
    the grant and pushed the updated profile; this is just the celebration. */
 socket.on("easter_egg", ({unlocked}={})=>{
@@ -986,6 +992,7 @@ function pickAvatar(btn){
   localStorage.setItem("spellbombAvatar", selectedAvatar);
   if(PROFILE) socket.emit("equip",{type:"avatar",value:selectedAvatar});
   AudioFX.play("equip_avatar",{vol:.3});
+  if(playerOrb) playerOrb.setAvatar(selectedAvatar);
   renderAvatarPicker();
   // Small tactile confirmation. The class is removed on animation end, and
   // the keyframe itself is disabled under prefers-reduced-motion (style.css).
@@ -997,11 +1004,18 @@ function pickAvatar(btn){
   }
 }
 renderAvatarPicker();
+if(window.PlayerOrb) playerOrb=PlayerOrb.mount($("playerOrbWrap"),{avatarId:selectedAvatar});
 const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
 $("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name",$("nameInput").value.trim()));
+/* Set right before the create_room emit, consumed (and cleared) by the next
+   "joined" response — the only way to tell "just created" apart from "just
+   joined" or "reconnected", none of which should trigger the orb's bigger
+   success pulse. */
+let creatingRoom=false;
 $("createBtn").addEventListener("click",()=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  creatingRoom=true;
   socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
 });
 $("joinBtn").addEventListener("click",()=>{
@@ -1018,6 +1032,8 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
   if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
   AudioFX.play(host?"room_create":"room_join",{vol:.7});
+  if(creatingRoom && playerOrb) playerOrb.pulseSuccess(); // brief, stronger pulse — Create Room succeeded
+  creatingRoom=false;
   const link=`${location.origin}${location.pathname}?room=${code}`;
   $("shareLink").value=link;
   history.replaceState(null,"",`?room=${code}`);

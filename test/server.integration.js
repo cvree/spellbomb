@@ -374,22 +374,44 @@ const ECON = require("../lib/economy");
     assert.ok(fp.owned.backgrounds.includes("bg_sunset"), "a legit (buyable) background in the backup still restores");
   });
 
-  await t("a forged backup restores only capped values", async () => {
+  await t("a client backup can never mint stats, currency or a daily streak", async () => {
+    // REGRESSION: this test used to assert that a forged backup restored
+    // "capped" values — 200,000 gold, 2000 LP (the literal top of the all-time
+    // board), 500 wins, a 365-day streak — from a single unauthenticated
+    // socket message. Caps were never a defense; they only set the price of
+    // the exploit. A browser backup is an unsigned client-controlled blob, so
+    // nothing competitive and nothing spendable may cross that boundary.
     const s = fakeSocket("sock-forge-1");
     s.fire("profile_hello", {
       pid: "testpid_forge_001", name: "Forger", avatar: "🧙",
-      backup: { coins: 9_999_999, lp: 9_999_999, wins: 9_999_999, daily: { streak: 99999 } }
+      backup: { coins: 9_999_999, lp: 9_999_999, wins: 9_999_999, gamesPlayed: 9_999_999,
+                bestStreak: 9_999_999, totalCorrect: 9_999_999, daily: { streak: 99999, total: 99999 } }
     });
     const prof = s.last("profile_data").profile;
-    // No econV on the backup → it is treated as PRE-chest-economy gold: capped
-    // by the legacy cap first, then converted by the same one-time factor a
-    // real legacy profile gets. A stale forged backup is worth no more than a
-    // stale honest one.
-    assert.strictEqual(prof.coins, RULES.RESTORE_CAPS.legacyCoins * ECON.GOLD_MIGRATION_MULTIPLIER);
-    assert.strictEqual(prof.lp, 2000);
-    assert.strictEqual(prof.wins, 500);
-    assert.strictEqual(prof.daily.streak, 365);
+    assert.strictEqual(prof.coins, 0, "no gold minted");
+    assert.strictEqual(prof.lp, 0, "no ladder points minted");
+    assert.strictEqual(prof.wins, 0, "no wins minted");
+    assert.strictEqual(prof.gamesPlayed, 0, "no games minted");
+    assert.strictEqual(prof.bestStreak, 0, "no best streak minted");
+    assert.strictEqual(prof.totalCorrect, 0, "no lifetime correct minted");
+    // A forged daily streak is a chest printer (milestones at 3/7/14/30).
+    assert.strictEqual(prof.daily.streak, 0, "no daily streak minted");
     assert.ok(logs.some(l => l.includes("[restore] pid=testpid_forge_001")), "restore was logged");
+  });
+
+  await t("a client backup still restores cosmetic ownership (the honest wipe case)", async () => {
+    // The recovery path that justifies the feature at all must keep working:
+    // catalog-filtered cosmetics come back so a wiped player keeps their look.
+    const ownedAvatar = ECON.AVATARS_CATALOG.find(a => a.id).id;
+    const s = fakeSocket("sock-forge-2");
+    s.fire("profile_hello", {
+      pid: "testpid_restore_cosmetic", name: "Wiped", avatar: "🧙",
+      backup: { coins: 9_999_999, owned: { avatars: [ownedAvatar, "definitely-not-a-real-id"] } }
+    });
+    const prof = s.last("profile_data").profile;
+    assert.ok(prof.owned.avatars.includes(ownedAvatar), "a real catalog cosmetic came back");
+    assert.ok(!prof.owned.avatars.includes("definitely-not-a-real-id"), "a forged id did not");
+    assert.strictEqual(prof.coins, 0, "cosmetic restore still mints no gold");
   });
 
   await t("join sources are being counted", () => {
@@ -750,18 +772,21 @@ const ECON = require("../lib/economy");
 
   await t("emotes cannot be bought — shop_buy refuses with a clean, specific message", async () => {
     const s = fakeSocket("sock-em-nobuy");
-    s.fire("profile_hello", { pid: "testpid_em_nobuy1", name: "NoBuy", avatar: "🐸",
-      backup: { coins: 50000, owned: {}, equipped: {} } }); // even with a lot of gold (capped on restore)
+    // Gold is seeded server-side: a client backup deliberately cannot mint any
+    // (see "a client backup can never mint stats, currency or a daily streak").
+    s.fire("profile_hello", { pid: "testpid_em_nobuy1", name: "NoBuy", avatar: "🐸" });
     await sleep(1600);
+    profiles().get("testpid_em_nobuy1").coins = 50000;
+    const before = profileCoins("testpid_em_nobuy1");
+    assert.ok(before >= 50000, "test profile is genuinely rich enough to afford it (" + before + ")");
     s.fire("create_room", { name: "NoBuy", avatar: "🐸", pid: "testpid_em_nobuy1" });
     s.fire("shop_buy", { itemId: "em_confetti" });
     const res = s.last("shop_result");
     assert.strictEqual(res.ok, false, "purchase refused regardless of balance");
     assert.ok(/can't be bought/i.test(res.error), "clean message: " + res.error);
     assert.ok(/win 1 game/i.test(res.error), "message names the actual unlock condition: " + res.error);
-    assert.strictEqual(profileCoins("testpid_em_nobuy1"),
-      RULES.RESTORE_CAPS.legacyCoins * ECON.GOLD_MIGRATION_MULTIPLIER,
-      "gold untouched (still at the capped restore value) — no accidental deduction");
+    assert.strictEqual(profileCoins("testpid_em_nobuy1"), before,
+      "gold untouched — no accidental deduction");
     assert.ok(!ownsEmote("testpid_em_nobuy1", "em_confetti"), "not granted");
   });
 
@@ -782,6 +807,9 @@ const ECON = require("../lib/economy");
     const loserP = room.players.find(p => p.name === "Loser");
     loserP.hearts = 0; loserP.alive = false;
     room.eliminationOrder.push(loserP.id);
+    // Forced outcome → stand in for the proof-of-play the payout gate requires.
+    room.players.forEach(p => { p.turnsTaken = Math.max(p.turnsTaken || 0, 2); });
+    room.turnsResolved = Math.max(room.turnsResolved || 0, 4);
     grantGameRewardsForTest(room);
     await sleep(200);
     const fresh = profiles().get("testpid_em_winner1"); // read live server state directly — a second create_room would be rate-limited (tooFast) and silently no-op
@@ -803,6 +831,12 @@ const ECON = require("../lib/economy");
     const bot = room.players.find(p => p.bot);
     bot.hearts = 0; bot.alive = false;
     room.eliminationOrder.push(bot.id);
+    // This fixture forces the outcome instead of playing it out, so it must
+    // also stand in for the proof-of-play the payout gate requires: a match in
+    // which no word was ever spelled earns nothing (matchDisqualification in
+    // server.js). Mirrors what a real match of this length would have logged.
+    room.players.forEach(p => { p.turnsTaken = Math.max(p.turnsTaken || 0, 2); });
+    room.turnsResolved = Math.max(room.turnsResolved || 0, 4);
     grantGameRewardsForTest(room);
     await sleep(200);
     const fresh = profiles().get("testpid_em_botbeat");

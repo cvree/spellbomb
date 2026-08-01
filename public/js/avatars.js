@@ -336,6 +336,10 @@
   };
 
   if (typeof module === "object" && module.exports) module.exports = API;
-  else root.SBAvatars = API;
+  // The IIFE receives `globalThis` (browser) or the module `this` (CommonJS),
+  // so its static type is a union and neither arm declares `SBAvatars`. The
+  // cast is a checker-only annotation — the emitted-nothing runtime is
+  // byte-identical to `root.SBAvatars = API`.
+  else /** @type {any} */ (root).SBAvatars = API;
 
 })(typeof globalThis !== "undefined" ? globalThis : this);

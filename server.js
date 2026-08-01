@@ -694,25 +694,26 @@ function economyPayload() {
 
 /* Restore a browser-side backup into a FRESHLY CREATED profile only — covers the
    "server lost its data" case without letting an existing profile be overwritten.
-   Everything is validated: numbers clamped, owned ids filtered against the catalog. */
+
+   COSMETICS ONLY. A browser backup is an UNSIGNED, FULLY CLIENT-CONTROLLED blob:
+   there is no way to tell an honest player recovering from a wipe apart from a
+   scripted socket posting `{lp:2000, wins:500, coins:50000}`. This function used
+   to write those numbers straight in under "modest caps", which meant one socket
+   message put a forged account at the top of the all-time LP board and handed it
+   a week of gold. Caps do not fix that — they only set the price.
+
+   So nothing competitive and nothing spendable crosses this boundary any more:
+   LP, wins, gamesPlayed, bestStreak, totalCorrect, coins and the daily streak
+   all stay at their newProfile() defaults. What IS restored is the player's
+   LOOK — catalog-filtered cosmetic ownership and equipment — because that is
+   the part a wipe victim actually mourns, it cannot be spent, and it cannot
+   appear on any leaderboard. Real currency/stat durability is what
+   DATABASE_URL is for; the README says so plainly.
+
+   `restoredCosmetics` is stamped on the profile so a wave of forged backups
+   is still countable in the logs and in /api/stats. */
 function restoreFromBackup(prof, backup) {
   if (!backup || typeof backup !== "object") return false;
-  const num = clampNum;
-  // Caps are deliberately modest (see RESTORE_CAPS in lib/rules.js): a forged
-  // backup on a wiped server should never mint more than a week of honest play.
-  // A backup written BEFORE the chest economy holds pre-migration gold, so it
-  // is clamped against the OLD cap and then converted by the same one-time
-  // factor real profiles get — a stale backup is never worth more than a
-  // current one, and never less either.
-  const legacyGold = Number(backup.econV) !== ECON.ECON_VERSION;
-  prof.coins = legacyGold
-    ? num(backup.coins, RESTORE_CAPS.legacyCoins) * ECON.GOLD_MIGRATION_MULTIPLIER
-    : num(backup.coins, RESTORE_CAPS.coins);
-  prof.lp = num(backup.lp, RESTORE_CAPS.lp);
-  prof.wins = num(backup.wins, RESTORE_CAPS.wins);
-  prof.gamesPlayed = num(backup.gamesPlayed, RESTORE_CAPS.gamesPlayed);
-  prof.bestStreak = num(backup.bestStreak, RESTORE_CAPS.bestStreak);
-  prof.totalCorrect = num(backup.totalCorrect, RESTORE_CAPS.totalCorrect);
   const o = backup.owned || {};
   const ids = list => new Set(list.map(it => it.id));
   prof.owned.avatars = Array.isArray(o.avatars) ? [...new Set(o.avatars)].filter(id => ids(SHOP.avatars).has(id)) : [];
@@ -736,13 +737,12 @@ function restoreFromBackup(prof, backup) {
   for (const t of ["frame", "bomb", "arrow"]) {
     if (typeof eq[t] === "string" && (eq[t] === (t === "frame" ? "none" : "classic") || ownsKey(prof, t, eq[t]))) prof.equipped[t] = eq[t];
   }
-  const d = backup.daily || {};
-  prof.daily.streak = num(d.streak, RESTORE_CAPS.dailyStreak);
-  prof.daily.total = num(d.total, RESTORE_CAPS.dailyTotal);
-  prof.daily.bestCorrect = num(d.bestCorrect, 7);
-  if (typeof d.lastDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.lastDate)) prof.daily.lastDate = d.lastDate;
+  // The daily streak is NOT restored: streak milestones (3/7/14/30) pay out
+  // chests, so a forged `daily.streak` is a chest printer. It re-earns from 0.
+  prof.restoredCosmetics = true;
   // Every restore is logged so a wave of forged backups is visible in the server logs.
-  console.log(`[restore] pid=${prof.id} coins=${prof.coins} lp=${prof.lp} wins=${prof.wins} streak=${prof.daily.streak}`);
+  const n = ["avatars", "frames", "bombs", "arrows", "backgrounds"].reduce((a, k) => a + prof.owned[k].length, 0);
+  console.log(`[restore] pid=${prof.id} cosmetics=${n} (stats/currency intentionally NOT restored)`);
   invalidateLpBoard();
   return true;
 }
@@ -764,12 +764,48 @@ function restoreFromBackup(prof, backup) {
                   nothing at all for losing.
    Every one of those is gated on the match actually having been played
    (matchQualifiesForChest) and on a per-day budget for bot farming. */
+/* Did this player actually PLAY a match, or is this a scripted 5-second loop?
+   This gate used to gate only the chest, which meant two sockets on
+   `hearts: 1` could finish a "match" in about five seconds and collect full LP
+   and gold — the top of the all-time board in a few minutes. LP, gold and
+   lifetime stats now answer to it too.
+
+   Two tiers, because one threshold cannot serve both jobs:
+
+     · PROOF OF PLAY (always) — was a single word actually spelled in this
+       room? A match in which nothing was ever resolved is not a match, and
+       that is exactly the shape of an instant scripted loop. It is kept
+       deliberately low rather than at the stricter minPlayerTurns /
+       minRoomTurns pair, because those are measures a legitimate fast match
+       fails — and withholding a real win, a real bot-beat unlock, or real
+       gold from a player who sat through a genuine game (including one where
+       the last opponent exploded before the bomb ever reached them) is the
+       kind of arbitrary punishment that makes people stop trusting the
+       economy.
+     · STRICT (`strict`) — the room-level turn count AND a full 60 seconds of
+       wall clock, on top of the above. Reserved for the rewards where being
+       wrong is expensive: chests, and the ranked multiplayer LP that decides
+       the all-time ladder. A farm loop is fast by construction, so this is
+       the gate it cannot pass.
+
+   Net effect: gold, lifetime stats and the token solo LP follow the honest
+   player; the ladder and the chest table do not move for anyone who has not
+   demonstrably sat through a real match. */
+function matchDisqualification(room, player, { strict } = {}) {
+  if ((room.turnsResolved || 0) < 1) return "no-turns-played";
+  if (strict) {
+    if ((player.turnsTaken || 0) < ECON.ANTI_FARM.minPlayerTurns) return "did-not-play";
+    if ((room.turnsResolved || 0) < ECON.ANTI_FARM.minRoomTurns) return "too-few-turns";
+    const durationMs = Date.now() - (room.roundStartedAt || Date.now());
+    if (durationMs < ECON.ANTI_FARM.minMatchMs) return "short-match";
+  }
+  return null;
+}
+
 function matchChestReason(room, player, { multi, humansN, place, isLastAlive }) {
   // --- abuse gates: a chest requires a real match ---
-  const durationMs = Date.now() - (room.roundStartedAt || Date.now());
-  if (durationMs < ECON.ANTI_FARM.minMatchMs) return { chest: null, blocked: "short-match" };
-  if ((room.turnsResolved || 0) < ECON.ANTI_FARM.minRoomTurns) return { chest: null, blocked: "too-few-turns" };
-  if ((player.turnsTaken || 0) < ECON.ANTI_FARM.minPlayerTurns) return { chest: null, blocked: "did-not-play" };
+  const dq = matchDisqualification(room, player, { strict: true });
+  if (dq) return { chest: null, blocked: dq };
 
   if (multi) {
     const table = humansN >= 3 ? ECON.MATCH_CHESTS.podium : ECON.MATCH_CHESTS.duo;
@@ -835,31 +871,48 @@ function grantGameRewards(room) {
         chestNote = `Daily bot-chest limit reached (${ECON.ANTI_FARM.botChestsPerDay}/day). Gold still counts — play a friend for more chests!`;
       } else budget.bronze++;
     }
-    // The whole payout is idempotent as one unit.
-    const fresh = claimOnce(prof, matchId + ":" + p.profileId);
+    /* ---- payout gating ----
+       `blocked` (from matchChestReason) is the STRICT verdict and governs the
+       chest. Gold, stats and the token solo LP use the proof-of-play verdict.
+       Ranked multiplayer LP — the only number that decides the all-time
+       ladder — is held to the strict standard as well: previously it was
+       granted unconditionally, so the fast-loop exploit minted the two things
+       that actually matter (ladder position and currency). */
+    const payoutDq = matchDisqualification(room, p);          // proof-of-play
+    const rankedLpBlocked = multi && !!blocked;               // strict, ladder only
+    const lpAwarded = rankedLpBlocked ? 0 : lp;
+    // The whole payout is idempotent as one unit — `fresh` is false on a
+    // duplicated gameOver, a reconnect, or a replayed room object.
+    const fresh = claimOnce(prof, matchId + ":" + p.profileId) && !payoutDq;
     if (fresh) {
       prof.gamesPlayed++;
       if (isWin) prof.wins++;
       if (chest) grantChest(prof, chest, 1);
     } else { chest = null; chestNote = null; }
-    // Persistent memory: how often this player survives vs gets blown up, and when
-    // they last played. Counted for every game (practice included) — it's history.
-    if (wasEliminated) prof.eliminations = (prof.eliminations || 0) + 1;
-    else prof.survivals = (prof.survivals || 0) + 1;
-    prof.lastPlayed = Date.now();
-    prof.bestStreak = Math.max(prof.bestStreak || 0, p.best || 0);
-    prof.totalCorrect = (prof.totalCorrect || 0) + correct;
-    // V6 progression: "beat the Nerd Bot" style unlocks. Outlasting the whole
-    // lobby counts even in solo practice (that's where bot-beating mostly
-    // happens) — winner here is last-alive, independent of the multi flag.
-    if (winner && winner.id === p.id) {
-      if (!prof.botWins || typeof prof.botWins !== "object") prof.botWins = { easy: 0, medium: 0, hard: 0 };
-      const levelsBeaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
-      for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
+    /* Every write below is now INSIDE the idempotency guard. They used to sit
+       outside it, so a double gameOver (two players losing their last heart in
+       the same Everyone-Spells resolve) permanently inflated lifetime stats
+       and bot-win counts — and bot wins gate Ultra Chest eligibility. */
+    if (fresh) {
+      // Persistent memory: how often this player survives vs gets blown up, and when
+      // they last played. Counted for every qualifying game (practice included).
+      if (wasEliminated) prof.eliminations = (prof.eliminations || 0) + 1;
+      else prof.survivals = (prof.survivals || 0) + 1;
+      prof.lastPlayed = Date.now();
+      prof.bestStreak = Math.max(prof.bestStreak || 0, p.best || 0);
+      prof.totalCorrect = (prof.totalCorrect || 0) + correct;
+      // V6 progression: "beat the Nerd Bot" style unlocks. Outlasting the whole
+      // lobby counts even in solo practice (that's where bot-beating mostly
+      // happens) — winner here is last-alive, independent of the multi flag.
+      if (winner && winner.id === p.id) {
+        if (!prof.botWins || typeof prof.botWins !== "object") prof.botWins = { easy: 0, medium: 0, hard: 0 };
+        const levelsBeaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
+        for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
+      }
+      prof.lp += lpAwarded; prof.coins += coins;
     }
-    if (fresh) { prof.lp += lp; prof.coins += coins; }
     io.to(p.id).emit("rewards", {
-      lp: fresh ? lp : 0, coins: fresh ? coins : 0,
+      lp: fresh ? lpAwarded : 0, coins: fresh ? coins : 0,
       place: place >= 0 ? place + 1 : null, isWin, multi, humans: humansN,
       chest, chestNote, chestBlocked: blocked || null,
       chestInfo: chest ? ECON.chestInfo(chest) : null,
@@ -1311,6 +1364,14 @@ function submitAnswer(room, socketId, guess) {
 function timeoutTurn(room) {
   const t = room.turn; if (!t) return;
   const p = playerById(room, t.playerId);
+  // The holder can be GONE by the time their fuse runs out — kicked, or left,
+  // or dropped inside the last tick of their own turn. Every read below
+  // dereferences `p`, so without this guard the 150 ms ticker throws a
+  // TypeError, which the process-level uncaughtException handler turns into
+  // process.exit(1) — one player rage-quitting at the wrong moment took every
+  // room on the server down with them. Nobody is left to punish: clear the
+  // turn and move the bomb along.
+  if (!p) { room.turn = null; passBomb(room); return; }
   const brokenStreak = p.streak || 0;
   const missStreakBefore = p.missStreak || 0;
   p.streak = 0;
@@ -1327,7 +1388,32 @@ function timeoutTurn(room) {
   explodeBomb(room, `⏰ ${p.name} ${rand(TIMEOUT_LINES)} It was "${word}". ${roast}`);
 }
 
-function endTurn(room) { if (room.turn) room.turn.started = false; io.to(room.code).emit("typing_close"); clearTypingPreview(room); }
+/* The ONE way a next turn is ever scheduled.
+
+   Every pass used to be a bare `setTimeout(() => startTurn(...), 700)` with no
+   handle and no clearing of `room.turn`. Two consequences, both shipped:
+     · `room.turn` stayed non-null through the gap, so a holder who dropped
+       inside that 700 ms still matched the disconnect handler's
+       `room.turn.playerId === socket.id` test and scheduled a SECOND pass —
+       two words read aloud back to back, the fuse restarting, a seat skipped;
+     · an aborted turn left the 150 ms ticker counting toward a dead deadline.
+   Clearing the turn and keeping a single cancellable handle makes a double
+   pass unrepresentable rather than merely unlikely. */
+function scheduleTurn(room, playerId, delayMs) {
+  clearTimeout(room.nextTurnHandle);
+  room.turn = null;                    // no live turn during the gap
+  room.nextTurnHandle = setTimeout(() => {
+    room.nextTurnHandle = null;
+    if (!room.running) return;         // match ended inside the gap
+    startTurn(room, playerId);
+  }, delayMs);
+}
+
+function endTurn(room) {
+  room.turn = null;                    // the turn is over — nothing may fire against it
+  io.to(room.code).emit("typing_close");
+  clearTypingPreview(room);
+}
 
 /* generic pass with no pressure change — used when a turn is aborted (e.g. holder disconnects).
    (The removed Hot Seat turn style used to randomize the pick here; only
@@ -1337,7 +1423,7 @@ function passBomb(room) {
   io.to(room.code).emit("typing_close");
   clearTypingPreview(room);
   const next = nextAlive(room, room.holder);
-  setTimeout(() => startTurn(room, next), 700);
+  scheduleTurn(room, next, 700);
 }
 
 /* successful spell: ramp pressure for THIS round, then pass with the new (shorter, floor-clamped) timer */
@@ -1345,7 +1431,7 @@ function passBombCorrect(room) {
   rewardCorrectSpell(room);                                       // V3: difficulty rises only after clean spelling
   if (!room.running) return;
   const next = nextAlive(room, room.holder);
-  setTimeout(() => startTurn(room, next), 700);
+  scheduleTurn(room, next, 700);
 }
 
 /* ---------------- hearts / elimination / explosion ---------------- */
@@ -1369,6 +1455,9 @@ function explodeBomb(room, message) {
   if (!room.running || !room.turn) return;       // <-- guard: already exploded / turn already resolved
   const holderId = room.turn.playerId;
   const p = playerById(room, holderId);
+  // Same disappearing-holder guard as timeoutTurn: the seat can be gone by the
+  // time the boom resolves, and every line below dereferences `p`.
+  if (!p) { room.turn = null; passBomb(room); return; }
   const lethal = p.hearts <= 1;                  // this boom will eliminate them — the client goes bigger
   room.turn = null;                              // clear FIRST so no other path can fire a second explosion
   io.to(room.code).emit("typing_close");
@@ -1385,11 +1474,17 @@ function explodeBomb(room, message) {
   room.roundPasses = 0;                          // fresh round: timer pressure resets to base
   sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
   const alive = alivePlayers(room);
-  const pool = connectedAlive(room);
-  const nextP = rand(pool.length ? pool : alive);
+  let pool = connectedAlive(room);
+  if (!pool.length) pool = alive;
+  // Don't hand the bomb straight back to the player it just blew up in. With a
+  // uniform draw a 2-player room re-armed the same person 50% of the time,
+  // which reads as the game picking on you — the roast lines even joke about
+  // it. Only exclude them when somebody else is available.
+  const others = pool.filter(x => x.id !== holderId);
+  const nextP = rand(others.length ? others : pool);
   sys(room, `💣 Round ${room.round}! The bomb lands on ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
-  setTimeout(() => startTurn(room, nextP.id), 1200);
+  scheduleTurn(room, nextP.id, 1200);
 }
 
 function gameOver(room) {
@@ -1447,7 +1542,12 @@ function startEveryoneRound(room) {
   io.to(room.code).emit("speak_word", { word, volume: 1, robot: chaos === "robot" });
   io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
   scheduleBotEsAnswers(room); // bots submit their own guesses before the reveal
-  setTimeout(() => resolveEveryoneRound(room), totalMs + 50);
+  // Bind the timer to THIS round object. `resolveEveryoneRound` only checked
+  // that *some* round was live, so a timer left over from round N could resolve
+  // round N+1 early (cutting its clock short) whenever a resumePending restart
+  // overlapped a live round. scheduleBotEsAnswers already guards this way.
+  const es = room.es;
+  setTimeout(() => { if (room.es === es) resolveEveryoneRound(room); }, totalMs + 50);
 }
 function esSubmit(room, socketId, guess) {
   if (!room.es) return;
@@ -1462,6 +1562,12 @@ function resolveEveryoneRound(room) {
   const { word } = room.es;
   const results = [];
   alivePlayers(room).filter(p => p.connected !== false).forEach(p => {
+    // The list was snapshotted before the loop. If two players on their last
+    // heart both miss, the first loseHeart() ends the match — and without this
+    // guard the loop kept going and called gameOver() a second time, rendering
+    // the results modal twice and (before the fix in grantGameRewards) double
+    // -counting lifetime stats and bot wins.
+    if (!room.running) return;
     const guess = room.es.answers.get(p.id);
     const correct = guess === word.toLowerCase();
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
@@ -1481,7 +1587,13 @@ function resolveEveryoneRound(room) {
   io.to(room.code).emit("typing_close");
   const anyWrong = results.some(r => !r.correct);
   const allCorrect = results.length > 0 && results.every(r => r.correct);
-  if (anyWrong) { punishMistake(room, false); masteryOnMistake(room, false); }
+  // `roundPasses` drives the per-round timer squeeze in computeTurnMs. It is
+  // incremented by rewardCorrectSpell but was only ever reset in explodeBomb
+  // and start_game — neither of which runs in Everyone Spells, so an ES match
+  // ratcheted monotonically to the 35% MAX_PRESSURE_RATIO floor and stayed
+  // there even after a whole-lobby wipe. A missed word now relaxes it, the
+  // same way a boom does in Passed Bomb.
+  if (anyWrong) { room.roundPasses = 0; punishMistake(room, false); masteryOnMistake(room, false); }
   if (allCorrect) { rewardCorrectSpell(room); bumpMastery(room, MASTERY_GAIN); room.lobbyStreak = (room.lobbyStreak || 0) + 1; }
   room.es = null; room.round++;
   if (!room.running) return;

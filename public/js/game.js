@@ -142,11 +142,32 @@ const AudioFX = (() => {
     "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
     "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
   const raw={}, buffers={};
-  // Fetch bytes immediately (allowed pre-gesture); decode once the AudioContext exists.
-  SFX_NAMES.forEach(n=>{ fetch("/audio/sfx/"+n+".wav").then(r=>r.ok?r.arrayBuffer():null).then(b=>{ if(b){ raw[n]=b; if(ctx) decode(n); } }).catch(()=>{}); });
+  /* --- two-stage loading -------------------------------------------------
+     The full pack is 89 WAVs / ~2.8 MB, and `audio/wav` is not compressible,
+     so fetching it all at module scope used to put ~2.8 MB of uncompressed
+     audio on the wire before the player had typed their name — competing
+     with the socket handshake and the avatar sprite for the first connection.
+     Now only the handful of sounds the HOME SCREEN can actually trigger are
+     fetched up front; the other ~80 are pulled the moment the AudioContext
+     is created, which by browser policy is the first real user gesture —
+     i.e. once someone is committed to playing, not while they are reading. */
+  const EAGER_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_error","ui_success","room_create","room_join"];
+  let restRequested=false;
+  function fetchOne(n){
+    if(raw[n]||fetchOne._seen&&fetchOne._seen[n]) return;
+    (fetchOne._seen||(fetchOne._seen={}))[n]=1;
+    fetch("/audio/sfx/"+n+".wav").then(r=>r.ok?r.arrayBuffer():null).then(b=>{ if(b){ raw[n]=b; if(ctx) decode(n); } }).catch(()=>{});
+  }
+  EAGER_NAMES.forEach(fetchOne);
+  function fetchRest(){ if(restRequested) return; restRequested=true; SFX_NAMES.forEach(fetchOne); }
+  // Safety net: if the player somehow reaches gameplay without ever tripping
+  // ensure() (all audio muted from a saved setting), still warm the pack when
+  // the tab has been idle for a moment so a later unmute isn't silent.
+  (window.requestIdleCallback||(f=>setTimeout(f,3000)))(()=>fetchRest(),{timeout:8000});
   function decode(n){ if(!raw[n]||buffers[n]) return; ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>{}); }
   function decodeAll(){ SFX_NAMES.forEach(decode); }
   function ensure(){
+    fetchRest(); // first gesture → pull the rest of the pack
     if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)();
       master=ctx.createGain(); master.gain.value=volume; master.connect(ctx.destination);
       tickBus=ctx.createGain(); tickBus.gain.value=1; tickBus.connect(master);

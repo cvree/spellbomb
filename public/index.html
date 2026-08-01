@@ -78,7 +78,7 @@
   <h2>Tap to arm the sound</h2>
   <p>SpellBomb speaks each word out loud. Phones need one tap before the browser is allowed to play audio — this is that tap.</p>
   <button class="btn primary" id="soundGateBtn" type="button">🔊 Enable sound &amp; voice</button>
-  <button class="btn ghosty" id="soundGateSkip" type="button">Play muted (word lengths only)</button>
+  <button class="btn ghosty" id="soundGateSkip" type="button">Play without sound — show me the words</button>
 </div>
 <div class="block-overlay" id="reconnectOverlay" role="alertdialog" aria-modal="true" aria-labelledby="reconnectTitle" aria-describedby="reconnectMsg">
   <div class="spin"></div>
@@ -249,6 +249,9 @@
     <div class="turn-name">🎯 <span class="who" id="turnWho">—</span></div>
     <div class="turn-status" id="turnStatus">get ready…</div>
     <div class="word-hint" id="wordHint"></div>
+    <!-- Accessibility: the spelled-out word, shown only when "Show the word"
+         is on. Only ever carries the word this device already holds. -->
+    <div class="see-word" id="seeWordBox" aria-live="polite" style="display:none"></div>
     <div class="answer-row">
       <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" disabled>
       <button class="btn good action-btn" id="submitBtn" type="button" disabled>GO</button>
@@ -510,6 +513,8 @@
     <div class="setting"><label>Bomb ticks</label><div class="seg" id="setTicks"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
     <div class="setting"><label>Test voice</label><button class="btn ghosty" id="testVoiceBtn" type="button">🔊 Hear a sample word</button></div>
+    <div class="setting"><label title="Shows the word on screen as well as speaking it — for deaf and hard-of-hearing players, silent rooms, and any device where the voice fails">Show the word <span class="setting-note">accessibility</span></label><div class="seg" id="setSeeWord"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <div class="setting"><label title="A heavier, wider-spaced typeface that many dyslexic readers find easier to decode">Dyslexia-friendly text</label><div class="seg" id="setDyslexic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Living background</label><div class="seg" id="setFancyBg"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="bg-status" id="bgStatus">

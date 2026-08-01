@@ -1533,11 +1533,20 @@ function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,bos
 function updateWordInPlace({name,boss,wordLength,tier}){
   $("turnWho").textContent = IS_SPECTATOR ? `WATCHING: ${name} has the bomb` : (myTurn ? "YOU HAVE THE BOMB" : `${name} has the bomb`);
   $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
-  $("wordHint").textContent = boss ? `👑 BOSS WORD · ${wordLength} letters` : `${tier} word · ${wordLength} letters`;
+  renderWordHint({length:wordLength, tier, boss});
 }
 socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
-socket.on("word_hint", ({length,part})=>{ if(!myTurn) $("wordHint").textContent = `word length: ${length}` + (part?` · word ${part} of 2`:""); });
-socket.on("speak_word", ({word,volume,robot,audioOnly})=>{ if(!audioOnly) window.CURRENT_WORD=word; speak(word,{volume,robot}); });
+socket.on("word_hint", ({length,part})=>{
+  // The length hint is public; it was gated on !myTurn, so on word 2 of a
+  // DOUBLE WORD the holder kept staring at word 1's letter count.
+  renderWordHint({length,part,tier:myTurn?null:undefined});
+});
+socket.on("speak_word", ({word,volume,robot,audioOnly})=>{
+  if(!audioOnly) window.CURRENT_WORD=word;
+  speak(word,{volume,robot});
+  // See-the-word repaints as soon as the word this device is entitled to lands.
+  if(!audioOnly && window.SEE_WORD){ const b=$("seeWordBox"); if(b){ b.textContent=String(word||""); b.style.display=word?"":"none"; } }
+});
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
@@ -1556,7 +1565,8 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // Submitting no longer clears the box (answers are editable until the bomb),
   // so each new round starts with a clean input instead of last round's word.
   $("answerInput").value="";
-  $("wordHint").textContent=""; $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+  $("wordHint").textContent=""; { const b2=$("seeWordBox"); if(b2){ b2.textContent=""; b2.style.display="none"; } }
+  $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
 });
 socket.on("es_reveal", ({word,results,meaning})=>{
   feed(meaning ? `📣 The word was "${word}" — ${meaning}` : `📣 The word was "${word}"`,"boom");
@@ -1606,6 +1616,39 @@ function requestRelisten(){
    we quietly discard rather than let it turn a right answer into a boom.
    \p{L} keeps accented letters too, so future non-English packs still work. */
 function stripToLetters(s){ return String(s).replace(/[^\p{L}]/gu,""); }
+/* ---- SEE THE WORD (accessibility) ----------------------------------------
+   SpellBomb dictates every word through speechSynthesis. That makes a deaf or
+   hard-of-hearing player — and anyone in a silent room, on a device with a
+   broken voice engine, or who simply muted the tab — unable to play at all:
+   the only visible information was a letter count. This mode prints the word
+   the player is ALREADY entitled to (their own turn's word, which their
+   client necessarily holds in order to speak it), so it reveals nothing that
+   was not already on that device. It is deliberately per-player and local:
+   turning it on does not weaken anyone else's game. */
+window.SEE_WORD = localStorage.getItem("spellbomb_seeword")==="on";
+window.DYSLEXIC_FONT = localStorage.getItem("spellbomb_dyslexic")==="on";
+if(window.DYSLEXIC_FONT) document.body.classList.add("dyslexic");
+function seeWordText(){
+  if(!window.SEE_WORD) return "";
+  const w = CURRENT_SCREEN==="daily" ? (dailyState && dailyState.word) : window.CURRENT_WORD;
+  return w ? String(w) : "";
+}
+/* Repaint the hint line from whatever the player is entitled to see. */
+function renderWordHint({length,part,tier,boss}={}){
+  const el=$("wordHint"); if(!el) return;
+  const shown=seeWordText();
+  const bits=[];
+  if(boss) bits.push("👑 BOSS WORD");
+  else if(tier) bits.push(`${tier} word`);
+  if(length!=null) bits.push(`${length} letters`);
+  if(part) bits.push(`word ${part} of 2`);
+  el.textContent=bits.join(" · ");
+  const box=$("seeWordBox");
+  if(box){
+    box.textContent=shown;
+    box.style.display=shown?"":"none";
+  }
+}
 /* Mirrors normalizeAnswer() in server.js — keep the two in step. */
 function foldAnswer(s){ return String(s==null?"":s).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
 $("answerInput").addEventListener("keydown",e=>{
@@ -4804,6 +4847,14 @@ function loadWords(){
   // Bomb ticks: persistent, default On, follows Master Volume + Sound mute,
   // fully independent of the Music setting.
   if($("setTicks")) segInit("setTicks", TickEngine.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); TickEngine.setOn(v==="on"); });
+  segInit("setSeeWord", window.SEE_WORD?"on":"off", v=>{
+    window.SEE_WORD=(v==="on"); localStorage.setItem("spellbomb_seeword",v);
+    renderWordHint({});
+  });
+  segInit("setDyslexic", window.DYSLEXIC_FONT?"on":"off", v=>{
+    window.DYSLEXIC_FONT=(v==="on"); localStorage.setItem("spellbomb_dyslexic",v);
+    document.body.classList.toggle("dyslexic", window.DYSLEXIC_FONT);
+  });
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
   // The toggle reflects the player's SAVED preference, not whether the fog is
   // actually running right now (FXE.backdropOn() is the latter — it's also
@@ -4906,7 +4957,15 @@ function unlockAudio(){
   $("soundGate").classList.remove("show");
 }
 $("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); speakVoiceSample(); });
-$("soundGateSkip").addEventListener("click",()=>{ AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show"); showTtsWarn(); });
+$("soundGateSkip").addEventListener("click",()=>{
+  AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show");
+  // Playing without sound used to leave you with a letter count, which is not
+  // a playable game. Choosing it now switches the word on instead.
+  window.SEE_WORD=true; localStorage.setItem("spellbomb_seeword","on");
+  const seg=$("setSeeWord"); if(seg) seg.querySelectorAll("button").forEach(b2=>b2.classList.toggle("on",b2.dataset.v==="on"));
+  renderWordHint({});
+  toast("Sound off — the word will be shown on screen instead.");
+});
 function maybeShowSoundGate(){
   if(CURRENT_SCREEN==="game" && !AUDIO_UNLOCKED && !MUTED && !IS_SPECTATOR) $("soundGate").classList.add("show");
 }

@@ -62,7 +62,13 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--sky);outline-of
 @keyframes bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-10px) rotate(4deg)}}
 .home-actions{display:flex;flex-direction:column;gap:12px;width:min(360px,90vw)}
 .home-actions .btn{width:100%;font-size:1.05rem}
-.home-actions input{width:100%;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;text-align:center;font-weight:700}
+/* The name field lives ABOVE .home-actions in the markup, so it never picked
+   up this padding rule — it rendered as a 24px-tall, zero-padding box: the one
+   control on the landing screen that looked like an unstyled browser input
+   next to the game's own buttons. It is the first thing a new player touches,
+   so it now shares the sizing of every other home control. */
+.home-actions input,#nameInput{width:100%;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;text-align:center;font-weight:700;min-height:48px}
+#nameInput{width:min(360px,90vw);font-size:1.02rem}
 .divider{color:var(--dim);font-size:.8rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 .share-box{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:8px 12px;max-width:92vw}
 .share-box input{flex:1;background:transparent;border:none;font-weight:700;color:var(--fuse)}
@@ -2773,4 +2779,111 @@ body.vault-open{overflow:hidden}
   .pcbg-vitals::after,.pcbg-ribeye::after,.pcbg-gamejam,.pcbg-neural,.pcbg-neural::after,
   .pcbg-overtime::after,.pcbg-xp::after,.pcbg-lane::after,.pcbg-talavera,
   .pcbg-wireframe::after,.pcbg-swatch{animation:none !important}
+}
+
+/* ================= accessibility: see-the-word + dyslexia-friendly text =====
+   SpellBomb dictates every word through speech synthesis, so without these two
+   the game is unplayable for a deaf or hard-of-hearing player, unreadable for
+   many dyslexic ones, and dead on any device whose voice engine is broken. */
+.see-word{
+  margin:6px auto 0;
+  font-family:var(--font-display),system-ui,sans-serif;
+  font-size:clamp(1.6rem,6vw,2.6rem);
+  font-weight:900;
+  letter-spacing:.14em;          /* letter-by-letter reading, not word shape */
+  text-transform:lowercase;
+  color:#fff;
+  text-shadow:0 0 18px rgba(255,183,3,.45),0 2px 0 rgba(0,0,0,.5);
+  word-break:break-word;
+  max-width:100%;
+  line-height:1.15;
+}
+/* Colour is never the only signal: the box keeps its own border so it reads as
+   a distinct region in high-contrast and forced-colours modes too. */
+@media (forced-colors: active){
+  .see-word{border:2px solid CanvasText;padding:4px 10px;border-radius:10px;text-shadow:none}
+}
+/* Heavier weight, wider tracking and taller lines — the three things that
+   reliably help, without shipping a whole extra webfont on the critical path. */
+body.dyslexic{
+  --font-body:"Nunito",system-ui,sans-serif;
+  letter-spacing:.045em;
+  word-spacing:.14em;
+}
+body.dyslexic .screen,
+body.dyslexic .card,
+body.dyslexic p,
+body.dyslexic label,
+body.dyslexic li{line-height:1.72;font-weight:700}
+body.dyslexic .see-word,
+body.dyslexic .word-hint,
+body.dyslexic #answerInput,
+body.dyslexic #dailyInput{letter-spacing:.2em;font-weight:900}
+body.dyslexic .clip-word span,
+body.dyslexic .lb-name,
+body.dyslexic .pcard .nm{letter-spacing:.05em}
+
+/* ================= focus visibility =========================================
+   Inputs, selects and the four range sliders stripped their outline and
+   replaced it with a colour+glow only — which vanishes entirely under Windows
+   High Contrast, leaving keyboard users with no focus indicator at all on the
+   name field, the room code, and every volume slider. A transparent outline
+   keeps the custom look while giving forced-colours a real outline to
+   substitute. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+.shop-search input:focus-visible{
+  outline:2px solid transparent;
+  outline-offset:2px;
+}
+#volumeSlider:focus-visible,
+#setVolume:focus-visible,
+#setVoiceVol:focus-visible,
+#setMusicVol:focus-visible{
+  outline:3px solid var(--sky);
+  outline-offset:4px;
+  border-radius:8px;
+}
+@media (forced-colors: active){
+  input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid Highlight}
+}
+
+/* The one native control left in a fully custom UI — it rendered as an OS
+   dropdown (light chrome on Windows/Android) inside the dark shop. */
+#shopSort{
+  appearance:none;-webkit-appearance:none;
+  padding-right:30px;
+  background-image:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.72) 50%),
+                   linear-gradient(135deg,rgba(255,255,255,.72) 50%,transparent 50%);
+  background-position:calc(100% - 16px) center,calc(100% - 11px) center;
+  background-size:5px 5px,5px 5px;
+  background-repeat:no-repeat;
+}
+
+/* Reduced motion collapsed durations to .001s rather than disabling the
+   animation, so `forwards`-filled keyframes that end at opacity:0 still
+   flashed and vanished — hiding the explosion result and turn labels from
+   exactly the players who asked for less movement. */
+@media (prefers-reduced-motion: reduce){
+  .arena-label.show,.clip-card.show{animation:none!important;opacity:1!important;transform:none!important}
+}
+
+/* Seven interactive controls sat well under the 44px touch minimum on phones;
+   the existing rule only covered .btn. Expand the HIT AREA without changing
+   the painted size, so the layout is untouched. */
+@media (pointer: coarse){
+  .ss-clear,.si-info,.hscroll-arrow,.mute-btn,.sr-close,.vs-close{position:relative}
+  .ss-clear::before,.si-info::before,.hscroll-arrow::before,
+  .mute-btn::before,.sr-close::before,.vs-close::before{
+    content:"";position:absolute;inset:-12px;border-radius:inherit;
+  }
+}
+
+/* The header pill row is all flex:none with no wrap, so on a 360px phone the
+   rightmost pill was simply cut off by body{overflow-x:hidden}. Let it scroll
+   instead of silently truncating. */
+@media (max-width:430px){
+  .app-header{overflow-x:auto;scrollbar-width:none}
+  .app-header::-webkit-scrollbar{display:none}
 }

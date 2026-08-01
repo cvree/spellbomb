@@ -773,6 +773,100 @@ if (section("16. Profile-card backgrounds + name easter-egg celebration")) {
   await page.context().close();
 }
 
+if (section("17. Accessibility: see-the-word, dyslexia text, focus visibility")) {
+  // SpellBomb dictates every word through speechSynthesis. Without a visual
+  // channel a deaf or hard-of-hearing player — or anyone whose voice engine is
+  // broken, or who is in a silent room — could not play at all: the only
+  // information on screen was a letter count. These pin the visual channel.
+  const { page, errors } = await newGame();
+  await intoMyTurn(page);
+
+  // OFF by default: the word must not appear unless the player asked for it.
+  await server(page, "speak_word", { word: "rhythm", volume: 1, robot: false });
+  await sleep(120);
+  const offState = await page.evaluate(() => {
+    const b = document.getElementById("seeWordBox");
+    return { text: b.textContent, visible: getComputedStyle(b).display !== "none" };
+  });
+  ok("see-the-word is OFF by default (word not painted)", !offState.visible && !offState.text);
+
+  // Turn it on the way a player would, then deliver the next word.
+  await page.evaluate(() => {
+    window.SEE_WORD = true;
+    localStorage.setItem("spellbomb_seeword", "on");
+  });
+  await server(page, "speak_word", { word: "onomatopoeia", volume: 1, robot: false });
+  await sleep(120);
+  const onState = await page.evaluate(() => {
+    const b = document.getElementById("seeWordBox");
+    return { text: b.textContent.trim(), visible: getComputedStyle(b).display !== "none",
+             live: b.getAttribute("aria-live"), size: parseFloat(getComputedStyle(b).fontSize) };
+  });
+  ok("see-the-word paints the word when enabled", onState.visible && onState.text === "onomatopoeia", JSON.stringify(onState));
+  ok("see-the-word is announced to screen readers", onState.live === "polite");
+  ok("see-the-word is rendered large enough to read", onState.size >= 20, "font-size " + onState.size);
+
+  // A word this device was NOT given (another player's turn) must never paint.
+  await server(page, "speak_word", { word: "secretword", volume: 1, robot: false, audioOnly: true });
+  await sleep(120);
+  const leak = await page.evaluate(() => document.getElementById("seeWordBox").textContent);
+  ok("an audioOnly word never reaches the see-the-word box", !/secretword/.test(leak), leak);
+
+  // Dyslexia-friendly text is a real, measurable change, not a no-op class.
+  const dys = await page.evaluate(() => {
+    const el = document.getElementById("seeWordBox");
+    const before = getComputedStyle(el).letterSpacing;
+    document.body.classList.add("dyslexic");
+    const after = getComputedStyle(el).letterSpacing;
+    const bodyLs = getComputedStyle(document.body).letterSpacing;
+    document.body.classList.remove("dyslexic");
+    return { before, after, bodyLs };
+  });
+  ok("dyslexia mode widens letter spacing", parseFloat(dys.after) > parseFloat(dys.before),
+    dys.before + " -> " + dys.after);
+  ok("dyslexia mode applies body-wide tracking", parseFloat(dys.bodyLs) > 0, dys.bodyLs);
+
+  // Focus must survive forced-colours, where a colour+glow indicator vanishes.
+  const focus = await page.evaluate(() => {
+    const el = document.getElementById("answerInput");
+    el.focus();
+    const cs = getComputedStyle(el);
+    return { w: cs.outlineWidth, style: cs.outlineStyle };
+  });
+  ok("a focused input declares a real outline (survives High Contrast)",
+    parseFloat(focus.w) > 0 && focus.style !== "none", JSON.stringify(focus));
+
+  ok("no fatal JS errors across the accessibility flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
+if (section("18. The muted path gives you a playable game, not a letter count")) {
+  const { page, errors } = await newGame();
+  await intoMyTurn(page);
+  // "Play without sound" used to leave you with `word length: 7` and nothing
+  // else — not a playable game. It must switch the visual channel on instead.
+  await page.evaluate(() => {
+    window.SEE_WORD = false;
+    localStorage.removeItem("spellbomb_seeword");
+    document.getElementById("soundGate").classList.add("show");
+    document.getElementById("soundGateSkip").click();
+  });
+  await sleep(120);
+  const after = await page.evaluate(() => ({
+    seeWord: !!window.SEE_WORD,
+    saved: localStorage.getItem("spellbomb_seeword"),
+    gateHidden: !document.getElementById("soundGate").classList.contains("show"),
+  }));
+  ok("choosing 'play without sound' turns the word on", after.seeWord && after.saved === "on", JSON.stringify(after));
+  ok("choosing 'play without sound' dismisses the gate", after.gateHidden);
+  await server(page, "speak_word", { word: "silhouette", volume: 1, robot: false });
+  await sleep(120);
+  const shown = await page.evaluate(() => document.getElementById("seeWordBox").textContent.trim());
+  ok("the next word is then readable on screen", shown === "silhouette", shown);
+  ok("no fatal JS errors across the muted-play flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
 // ============================================================
 await browser.close();
 srv.kill();

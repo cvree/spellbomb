@@ -430,6 +430,72 @@ const ECON = require("../lib/economy");
     assert.notStrictEqual(normalizeAnswer("cat"), normalizeAnswer("cot"), "still grades real misspellings wrong");
   });
 
+  /* ================= streak-driven difficulty ================= */
+  await t("a streak accelerates BOTH the clock ladder and the word depth", async () => {
+    const { streakBand } = global.__spellbombTest;
+    // A clean run used to be worth exactly as much as a scrappy one: every
+    // correct answer moved progress by 1 and mastery by a flat amount, so a
+    // lobby rattling off twelve words in a row climbed no faster than one
+    // squeaking past every turn.
+    const cold = streakBand(0), warm = streakBand(5), hot = streakBand(8), blazing = streakBand(14);
+    assert.strictEqual(cold.progress, 1, "a cold lobby still advances at the base rate");
+    assert.strictEqual(cold.mastery, 1, "a cold lobby gets no mastery bonus");
+    assert.ok(warm.progress > cold.progress, "5-streak climbs faster than 0");
+    assert.ok(hot.progress > warm.progress, "8-streak climbs faster than 5");
+    assert.ok(blazing.progress > hot.progress, "12+ climbs faster still");
+    assert.ok(blazing.mastery >= 2, "a long run roughly doubles word-depth gain");
+    // Monotonic in both channels — no band may ever be a downgrade.
+    let prev = null;
+    for (const n of [0, 3, 5, 7, 8, 11, 12, 20]) {
+      const b = streakBand(n);
+      if (prev) {
+        assert.ok(b.progress >= prev.progress, "progress must not fall at streak " + n);
+        assert.ok(b.mastery >= prev.mastery, "mastery must not fall at streak " + n);
+      }
+      prev = b;
+    }
+    assert.strictEqual(streakBand(-5).progress, 1, "a negative/garbage streak falls back to the base band");
+  });
+
+  await t("a player's OWN streak reaches for deeper shelves", async () => {
+    const { obscurityWeights } = global.__spellbombTest;
+    // The room-wide mastery number can stay lukewarm while one player quietly
+    // runs away with the game — they used to keep getting everyone else's
+    // words. Their own run now pulls the deep shelves toward them.
+    const base = obscurityWeights({ tier: 2, mastery: 0, holderStreak: 0 });
+    const onFire = obscurityWeights({ tier: 2, mastery: 0, holderStreak: 10 });
+    const deep = w => (w[3] || 0) + (w[4] || 0);
+    const shallow = w => (w[1] || 0) + (w[2] || 0);
+    assert.ok(deep(onFire) > deep(base),
+      `a personal streak must raise deep-shelf weight (${deep(base)} -> ${deep(onFire)})`);
+    assert.ok(shallow(onFire) < shallow(base),
+      `...and lower the easy-shelf weight (${shallow(base)} -> ${shallow(onFire)})`);
+    // Below the threshold nothing changes — this is earned, not ambient.
+    const barely = obscurityWeights({ tier: 2, mastery: 0, holderStreak: 2 });
+    assert.deepStrictEqual(barely, base, "a 2-streak is not yet a streak");
+  });
+
+  await t("Medium and Hard actually ask for harder words than Easy", async () => {
+    const { obscurityWeights } = global.__spellbombTest;
+    // The tier NAME must match what the tier asks of you. Medium used to draw
+    // 30% of its words from shelf 1 — the same trivial pool as Easy — so it
+    // was really just Easy with a shorter clock.
+    const mean = w => {
+      const tot = Object.values(w).reduce((a, b) => a + b, 0);
+      return Object.entries(w).reduce((a, [k, v]) => a + Number(k) * v, 0) / tot;
+    };
+    const easy = mean(obscurityWeights({ tier: 0, mastery: 0, holderStreak: 0 }));
+    const medium = mean(obscurityWeights({ tier: 1, mastery: 0, holderStreak: 0 }));
+    const hard = mean(obscurityWeights({ tier: 2, mastery: 0, holderStreak: 0 }));
+    const evil = mean(obscurityWeights({ tier: 3, mastery: 0, holderStreak: 0 }));
+    assert.ok(medium > easy + 0.5, `Medium (${medium.toFixed(2)}) must be clearly deeper than Easy (${easy.toFixed(2)})`);
+    assert.ok(hard > medium, `Hard (${hard.toFixed(2)}) must be deeper than Medium (${medium.toFixed(2)})`);
+    assert.ok(evil > hard, `Evil (${evil.toFixed(2)}) must be deeper than Hard (${hard.toFixed(2)})`);
+    const mediumW = obscurityWeights({ tier: 1, mastery: 0, holderStreak: 0 });
+    assert.ok((mediumW[1] || 0) <= 10, "Medium must not lean on the trivial shelf (got " + mediumW[1] + ")");
+    assert.ok(!obscurityWeights({ tier: 2, mastery: 0, holderStreak: 0 })[1], "Hard must never serve shelf 1");
+  });
+
   /* ================= anti-repeat memory ================= */
   await t("anti-repeat memory can never exceed half of the category it draws from", async () => {
     const { recentCapFor, categoryPoolSize } = global.__spellbombTest;

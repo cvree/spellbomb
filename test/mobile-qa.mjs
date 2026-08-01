@@ -470,19 +470,22 @@ if (section("12. Onboarding: the first run is a real turn, not a wall of text"))
   ok("a correct spelling passes the bomb",
     await page.evaluate(() => /passes to the next player/.test(document.getElementById("tutorHint").textContent)));
 
-  // "I can't hear it" is a first-class answer: it turns the visual word on and
-  // carries on, so the accessibility path is found in the first ten seconds
-  // rather than buried in Settings.
+  // "I can't hear it" reveals the word INSIDE THE DEMO only — nothing is
+  // scored there — and tells the player a real match never does this, so they
+  // go fix their volume instead of walking away confused.
   await sleep(1400);
   await page.click("#tutorDeaf");
   await sleep(150);
   const deaf = await page.evaluate(() => ({
-    on: !!window.SEE_WORD,
     saved: localStorage.getItem("spellbomb_seeword"),
     word: document.getElementById("tutorWord").textContent.trim(),
+    hint: document.getElementById("tutorHint").textContent,
   }));
-  ok("'I can't hear it' switches the word on", deaf.on && deaf.saved === "on", JSON.stringify(deaf));
-  ok("'I can't hear it' reveals the current word immediately", deaf.word.length > 0, deaf.word);
+  ok("'I can't hear it' reveals the DEMO word immediately", deaf.word.length > 0, deaf.word);
+  ok("...and says plainly that a real match will not do this",
+    /only ever spoken/i.test(deaf.hint), deaf.hint);
+  ok("...and writes no persistent reveal setting (demo-scoped only)",
+    !deaf.saved, String(deaf.saved));
 
   // Skipping is always available and is remembered.
   await page.click("#tutorSkip");
@@ -818,48 +821,34 @@ if (section("16. Profile-card backgrounds + name easter-egg celebration")) {
   await page.context().close();
 }
 
-if (section("17. Accessibility: see-the-word, dyslexia text, focus visibility")) {
-  // SpellBomb dictates every word through speechSynthesis. Without a visual
-  // channel a deaf or hard-of-hearing player — or anyone whose voice engine is
-  // broken, or who is in a silent room — could not play at all: the only
-  // information on screen was a letter count. These pin the visual channel.
+if (section("17. The answer is never printed on screen in a live match")) {
+  // SpellBomb is a DICTATION game. A "show me the word" mode was briefly
+  // shipped as an accessibility option and removed: printing the answer turns
+  // listening into copying and is a free win for anyone who wants one. These
+  // assertions exist so it cannot come back by accident.
   const { page, errors } = await newGame();
   await intoMyTurn(page);
-
-  // OFF by default: the word must not appear unless the player asked for it.
-  await server(page, "speak_word", { word: "rhythm", volume: 1, robot: false });
-  await sleep(120);
-  const offState = await page.evaluate(() => {
-    const b = document.getElementById("seeWordBox");
-    return { text: b.textContent, visible: getComputedStyle(b).display !== "none" };
-  });
-  ok("see-the-word is OFF by default (word not painted)", !offState.visible && !offState.text);
-
-  // Turn it on the way a player would, then deliver the next word.
-  await page.evaluate(() => {
-    window.SEE_WORD = true;
-    localStorage.setItem("spellbomb_seeword", "on");
-  });
   await server(page, "speak_word", { word: "onomatopoeia", volume: 1, robot: false });
-  await sleep(120);
-  const onState = await page.evaluate(() => {
-    const b = document.getElementById("seeWordBox");
-    return { text: b.textContent.trim(), visible: getComputedStyle(b).display !== "none",
-             live: b.getAttribute("aria-live"), size: parseFloat(getComputedStyle(b).fontSize) };
+  await server(page, "word_hint", { length: 12 });
+  await sleep(150);
+
+  const leak = await page.evaluate(() => {
+    const inGame = document.getElementById("screen-game");
+    return { text: inGame.innerText, hasBox: !!document.getElementById("seeWordBox"),
+             hint: document.getElementById("wordHint").textContent };
   });
-  ok("see-the-word paints the word when enabled", onState.visible && onState.text === "onomatopoeia", JSON.stringify(onState));
-  ok("see-the-word is announced to screen readers", onState.live === "polite");
-  ok("see-the-word is rendered large enough to read", onState.size >= 20, "font-size " + onState.size);
+  ok("no reveal element exists at all", !leak.hasBox);
+  ok("the spoken word is not rendered anywhere on the game screen",
+    !/onomatopoeia/i.test(leak.text), leak.text.slice(0, 120));
+  ok("the length hint is still shown (the only public information)",
+    /12/.test(leak.hint), leak.hint);
+  ok("no 'show the word' setting is offered",
+    await page.evaluate(() => !document.getElementById("setSeeWord")));
 
-  // A word this device was NOT given (another player's turn) must never paint.
-  await server(page, "speak_word", { word: "secretword", volume: 1, robot: false, audioOnly: true });
-  await sleep(120);
-  const leak = await page.evaluate(() => document.getElementById("seeWordBox").textContent);
-  ok("an audioOnly word never reaches the see-the-word box", !/secretword/.test(leak), leak);
-
-  // Dyslexia-friendly text is a real, measurable change, not a no-op class.
+  // Dyslexia-friendly text stays — it changes how text is RENDERED, it never
+  // reveals anything.
   const dys = await page.evaluate(() => {
-    const el = document.getElementById("seeWordBox");
+    const el = document.getElementById("wordHint");
     const before = getComputedStyle(el).letterSpacing;
     document.body.classList.add("dyslexic");
     const after = getComputedStyle(el).letterSpacing;
@@ -867,11 +856,10 @@ if (section("17. Accessibility: see-the-word, dyslexia text, focus visibility"))
     document.body.classList.remove("dyslexic");
     return { before, after, bodyLs };
   });
-  ok("dyslexia mode widens letter spacing", parseFloat(dys.after) > parseFloat(dys.before),
+  ok("dyslexia mode widens letter spacing", parseFloat(dys.after) > parseFloat(dys.before || "0"),
     dys.before + " -> " + dys.after);
   ok("dyslexia mode applies body-wide tracking", parseFloat(dys.bodyLs) > 0, dys.bodyLs);
 
-  // Focus must survive forced-colours, where a colour+glow indicator vanishes.
   const focus = await page.evaluate(() => {
     const el = document.getElementById("answerInput");
     el.focus();
@@ -880,34 +868,26 @@ if (section("17. Accessibility: see-the-word, dyslexia text, focus visibility"))
   });
   ok("a focused input declares a real outline (survives High Contrast)",
     parseFloat(focus.w) > 0 && focus.style !== "none", JSON.stringify(focus));
-
-  ok("no fatal JS errors across the accessibility flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  ok("no fatal JS errors across the flow", errors.length === 0, errors.slice(0, 3).join(" | "));
   await page.context().close();
 }
 
-if (section("18. The muted path gives you a playable game, not a letter count")) {
+if (section("18. Playing muted never reveals the word")) {
   const { page, errors } = await newGame();
   await intoMyTurn(page);
-  // "Play without sound" used to leave you with `word length: 7` and nothing
-  // else — not a playable game. It must switch the visual channel on instead.
   await page.evaluate(() => {
-    window.SEE_WORD = false;
-    localStorage.removeItem("spellbomb_seeword");
     document.getElementById("soundGate").classList.add("show");
     document.getElementById("soundGateSkip").click();
   });
   await sleep(120);
-  const after = await page.evaluate(() => ({
-    seeWord: !!window.SEE_WORD,
-    saved: localStorage.getItem("spellbomb_seeword"),
-    gateHidden: !document.getElementById("soundGate").classList.contains("show"),
-  }));
-  ok("choosing 'play without sound' turns the word on", after.seeWord && after.saved === "on", JSON.stringify(after));
-  ok("choosing 'play without sound' dismisses the gate", after.gateHidden);
+  ok("the muted escape hatch dismisses the gate",
+    await page.evaluate(() => !document.getElementById("soundGate").classList.contains("show")));
   await server(page, "speak_word", { word: "silhouette", volume: 1, robot: false });
-  await sleep(120);
-  const shown = await page.evaluate(() => document.getElementById("seeWordBox").textContent.trim());
-  ok("the next word is then readable on screen", shown === "silhouette", shown);
+  await sleep(150);
+  ok("choosing muted play does NOT print the word",
+    await page.evaluate(() => !/silhouette/i.test(document.getElementById("screen-game").innerText)));
+  ok("no 'show the word' preference is written",
+    await page.evaluate(() => !localStorage.getItem("spellbomb_seeword")));
   ok("no fatal JS errors across the muted-play flow", errors.length === 0, errors.slice(0, 3).join(" | "));
   await page.context().close();
 }
@@ -942,6 +922,55 @@ if (section("19. No screen scrolls sideways on a 360px phone")) {
   }
   ok("no fatal JS errors across every screen at 360px", errors.length === 0, errors.slice(0, 3).join(" | "));
   await ctx.close();
+}
+
+if (section("20. An opened chest stops advertising itself on every screen")) {
+  // REGRESSION: only the Shop re-rendered after an opening. The match-results
+  // card and the Daily result card paint their own "Open it" button and are
+  // never re-rendered, so after opening, the button stayed bright and
+  // clickable — advertising a chest the server had already consumed. Clicking
+  // it again just produced "No chests of that type yet."
+  const { page, errors } = await newGame();
+  await page.evaluate(() => {
+    // PROFILE is a script-scoped `let`, NOT window.PROFILE — a bare assignment
+    // is what actually reaches the binding refreshChestButtons() reads.
+    PROFILE = PROFILE || {};
+    PROFILE.chests = { bronze: 1 };
+    // Stand in for a results/daily card: the affordance, outside the Shop.
+    const d = document.createElement("div");
+    d.id = "qaChestHost";
+    d.innerHTML = '<button class="btn good" data-openchest="bronze">Open it 🎁</button>';
+    document.body.appendChild(d);
+  });
+  const before = await page.evaluate(() => {
+    const b = document.querySelector("#qaChestHost [data-openchest]");
+    return { disabled: b.disabled, text: b.textContent.trim() };
+  });
+  ok("the button is live while the chest is owned", !before.disabled && /Open it/.test(before.text), JSON.stringify(before));
+
+  // The server has now consumed it — this is what chest_opened delivers.
+  await page.evaluate(() => { PROFILE.chests = { bronze: 0 }; refreshChestButtons(); });
+  const after = await page.evaluate(() => {
+    const b = document.querySelector("#qaChestHost [data-openchest]");
+    return { disabled: b.disabled, text: b.textContent.trim(), aria: b.getAttribute("aria-disabled"),
+             claimed: b.classList.contains("chest-claimed") };
+  });
+  ok("an opened chest's button is disabled", after.disabled === true, JSON.stringify(after));
+  ok("...and says it was opened rather than offering again", /opened/i.test(after.text), after.text);
+  ok("...and is marked disabled for assistive tech", after.aria === "true");
+  ok("...and is visually retired", after.claimed);
+
+  // A chest you still hold must NOT be retired by the same sweep.
+  await page.evaluate(() => {
+    PROFILE.chests = { bronze: 2 };
+    const d = document.getElementById("qaChestHost");
+    d.innerHTML = '<button class="btn good" data-openchest="bronze">Open it 🎁</button>';
+    refreshChestButtons();
+  });
+  ok("a chest you still own keeps its button",
+    await page.evaluate(() => !document.querySelector("#qaChestHost [data-openchest]").disabled));
+  ok("no fatal JS errors across the chest-button sweep", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
 }
 
 // ============================================================

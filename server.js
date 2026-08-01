@@ -963,6 +963,32 @@ const MASTERY_CLUTCH_GAIN = 1.5;  // barely made it (<25% of the fuse left) — 
 const MASTERY_WRONG_LOSS = 8;     // a miss cools the room
 const MASTERY_BOOM_LOSS = 14;     // an explosion cools it more
 const TIER_MASTERY_GATE = [0, 18, 38, 58]; // mastery required to ENTER each tier — no skill, no climb
+
+/* ---------------- STREAK ACCELERATION ----------------
+   A clean run used to be worth exactly as much as a scrappy one: every correct
+   answer moved difficultyProgress by 1 and mastery by a flat amount, so a
+   lobby that had just rattled off twelve words in a row climbed at the same
+   rate as one squeaking past every turn. The result was a game that took far
+   too long to get hard against players who were obviously ready for it.
+
+   Now the run itself is the signal. Each band multiplies BOTH channels:
+     · progress — how fast the tier ladder (the CLOCK) climbs
+     · mastery  — how fast the obscurity engine (the WORDS) deepens
+   A 12-streak lobby advances roughly 4x faster and deepens ~2.2x faster than a
+   cold one, so "we're crushing this" turns into visibly nastier words within a
+   round or two instead of ten. A single miss resets the streak to 0 and drops
+   straight back to the base band — the acceleration is always earned, never
+   inherited. */
+const STREAK_BANDS = [
+  { at: 12, progress: 4, mastery: 2.2, label: "UNTOUCHABLE" },
+  { at: 8,  progress: 3, mastery: 1.8, label: "ON FIRE" },
+  { at: 5,  progress: 2, mastery: 1.45, label: "HEATING UP" },
+  { at: 0,  progress: 1, mastery: 1,   label: null }
+];
+function streakBand(streak) {
+  const n = Math.max(0, streak || 0);
+  return STREAK_BANDS.find(b => n >= b.at) || STREAK_BANDS[STREAK_BANDS.length - 1];
+}
 /* Boss Words — rare hype rewards when the lobby is hot. Obscurity 4 only: shocking, never absurd. */
 const BOSS_MIN_STREAK = 4;        // lobby-wide consecutive correct answers required
 const BOSS_MIN_MASTERY = 55;
@@ -1089,11 +1115,23 @@ function computeTurnMs(room, words = []) {
    pushes mastery up, which visibly shifts picks toward obscure/rare shelves —
    while a struggling lobby drifts back to common words. Obscurity 5 never
    appears here. */
+/* Rebalanced so the tier NAME matches what the tier actually asks of you.
+   Medium used to draw 30% of its words from shelf 1 — the same trivially
+   spelled pool as Easy — so "Medium" mostly felt like Easy with a shorter
+   clock. Hard capped shelf 4 at 10%, so the genuinely nasty words almost
+   never showed up until Evil.
+
+     Easy    unchanged: a warm-up should be a warm-up.
+     Medium  shelf 1 drops 30 -> 8; the weight moves onto 2 and 3. You now
+             meet real spelling traps here (rhythm, separate, privilege).
+     Hard    shelf 1 gone entirely, shelf 4 tripled 10 -> 32. This is where
+             the tricky stuff lives (onomatopoeia, surreptitious, phlegm).
+     Evil    leans hardest of all onto shelf 4. */
 const TIER_OBSCURITY = [
   { 1: 75, 2: 25 },              // Easy
-  { 1: 30, 2: 55, 3: 15 },       // Medium
-  { 2: 35, 3: 55, 4: 10 },       // Hard
-  { 2: 12, 3: 58, 4: 30 }        // Evil pacing still uses fair words — just more of the deep shelves
+  { 1: 8,  2: 47, 3: 45 },       // Medium — harder to SPELL, not just faster
+  { 2: 20, 3: 48, 4: 32 },       // Hard — the tricky shelf is now a real presence
+  { 2: 6,  3: 46, 4: 48 }        // Evil pacing still uses fair words — just far more of the deep shelves
 ];
 function obscurityWeights(room) {
   const w = { ...TIER_OBSCURITY[room.tier] };
@@ -1104,6 +1142,19 @@ function obscurityWeights(room) {
   if (room.tier >= 1) w[4] = Math.round((w[4] || 0) * (0.3 + 0.7 * m) + 14 * m * m);
   if (w[1]) w[1] = Math.max(4, Math.round(w[1] * (1 - 0.7 * m)));
   if (w[2]) w[2] = Math.max(6, Math.round(w[2] * (1 - 0.4 * m)));
+  /* PERSONAL streak, on top of the lobby's. The room-wide mastery number can
+     stay lukewarm while one player is quietly running away with the game —
+     they'd keep getting the same words everyone else gets. Their own run now
+     reaches for the deeper shelves, so being good is what makes it hard for
+     YOU, without punishing whoever is struggling in the next seat. */
+  const hs = Math.max(0, room.holderStreak || 0);
+  if (hs >= 3) {
+    const boost = Math.min(1, (hs - 2) / 8);                      // full effect at a 10-streak
+    w[3] = (w[3] || 0) + Math.round(20 * boost);
+    w[4] = (w[4] || 0) + Math.round(18 * boost);
+    if (w[1]) w[1] = Math.max(2, Math.round(w[1] * (1 - 0.6 * boost)));
+    if (w[2]) w[2] = Math.max(4, Math.round(w[2] * (1 - 0.35 * boost)));
+  }
   return w;
 }
 function pickObscurity(room) {
@@ -1123,12 +1174,20 @@ function poolFor(catKey, obscurity) {
   for (let o = obscurity; o >= 1; o--) { if ((category[o] || []).length) return category[o]; }
   return WORDS.normal[1];
 }
+const MAX_SHELF = 5;
 function shelfLadder(obscurity) {
-  // Requested shelf first, then nearest neighbors (easier before harder). Never obscurity 5.
+  /* Requested shelf first, then nearest neighbours (easier before harder).
+
+     Shelf 5 — the deepest words in the bank — used to be structurally
+     UNREACHABLE: pickObscurity never returned 5 and this ladder capped at 4,
+     so 45 hand-picked monsters sat in words.js that no player could ever be
+     asked. They are now exactly what a Boss Word draws from, which is the one
+     moment the game explicitly promises a legend and hands out a heart for
+     beating it. Nothing else reaches shelf 5, so it stays a genuine event. */
   const order = [obscurity];
-  for (let d = 1; d <= 3; d++) {
+  for (let d = 1; d <= 4; d++) {
     if (obscurity - d >= 1) order.push(obscurity - d);
-    if (obscurity + d <= 4) order.push(obscurity + d);
+    if (obscurity + d <= MAX_SHELF) order.push(obscurity + d);
   }
   return order;
 }
@@ -1237,12 +1296,23 @@ function bumpMastery(room, amt) {
 function masteryOnCorrect(room, msLeft, totalMs) {
   const fracLeft = totalMs > 0 ? msLeft / totalMs : 0;
   // Speed matters: crushing it fast proves more than squeaking by at the buzzer.
-  bumpMastery(room, fracLeft >= 0.6 ? MASTERY_FAST_GAIN : fracLeft >= 0.25 ? MASTERY_GAIN : MASTERY_CLUTCH_GAIN);
+  const base = fracLeft >= 0.6 ? MASTERY_FAST_GAIN : fracLeft >= 0.25 ? MASTERY_GAIN : MASTERY_CLUTCH_GAIN;
+  // …and so does the RUN. The streak is counted BEFORE the gain so the answer
+  // that reaches a band is the one that gets paid for reaching it.
   room.lobbyStreak = (room.lobbyStreak || 0) + 1;
+  const band = streakBand(room.lobbyStreak);
+  bumpMastery(room, base * band.mastery);
+  // Announce a band the first time the lobby reaches it, so the ramp is felt
+  // as a reward rather than as the game quietly turning mean.
+  if (band.label && band.label !== room.streakBandLabel) {
+    room.streakBandLabel = band.label;
+    sys(room, `🔥 ${room.lobbyStreak} in a row — ${band.label}. The game is stepping up.`, "boom");
+  }
 }
 function masteryOnMistake(room, exploded) {
   bumpMastery(room, exploded ? -MASTERY_BOOM_LOSS : -MASTERY_WRONG_LOSS);
   room.lobbyStreak = 0;
+  room.streakBandLabel = null;   // the next run has to earn its band again
 }
 function maybeChaos(room) {
   if (room.round < 2) return null;
@@ -1266,7 +1336,8 @@ function rewardCorrectSpell(room) {
     return;
   }
 
-  room.difficultyProgress++;
+  // A hot lobby climbs the tier ladder several times faster than a cold one.
+  room.difficultyProgress += streakBand(room.lobbyStreak).progress;
   if (room.difficultyProgress >= difficultyThreshold(room)) {
     // Passes alone don't open the door — the lobby's mastery has to prove they can handle it.
     const gate = TIER_MASTERY_GATE[room.tier + 1] != null ? TIER_MASTERY_GATE[room.tier + 1] : Infinity;
@@ -1307,8 +1378,11 @@ function startTurn(room, playerId, turnMsOverride) {
     const chance = Math.min(BOSS_MAX_CHANCE, BOSS_BASE_CHANCE + ((room.mastery - BOSS_MIN_MASTERY) / MASTERY_MAX) * 0.5);
     if (Math.random() < chance) { boss = true; room.bossCooldown = BOSS_COOLDOWN_TURNS; }
   }
+  // The obscurity engine reads this: whoever is about to hold the bomb has
+  // their own run counted, not just the lobby's.
+  room.holderStreak = p.streak || 0;
   const chaos = boss ? null : maybeChaos(room);   // bosses stand alone — no chaos stacking on top
-  const words = boss ? pickWords(room, 1, 4)      // obscurity 4: extremely obscure, definitely spellable
+  const words = boss ? pickWords(room, 1, 5)      // shelf 5: the deepest words in the bank — boss-only
                      : pickWords(room, chaos && chaos.id === "double" ? 2 : 1);
   let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room, words);
   if (chaos && chaos.id === "speed") totalMs = Math.max(computeTurnMs(room, words) * 0.65, Math.round(totalMs * 0.6));
@@ -2709,6 +2783,8 @@ if (process.env.SPELLBOMB_TEST === "1") {
     normalizeAnswer,
     recentCapFor,
     categoryPoolSize,
+    streakBand,
+    obscurityWeights,
     resetBotRng() { botRng = Math.random; },
     // Real persistence proof, not a mock: flush the debounced write NOW, then
     // read the actual profiles.json back off disk into a fresh Map — this is

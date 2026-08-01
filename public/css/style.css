@@ -2786,29 +2786,13 @@ body.vault-open{overflow:hidden}
   .pcbg-wireframe::after,.pcbg-swatch{animation:none !important}
 }
 
-/* ================= accessibility: see-the-word + dyslexia-friendly text =====
-   SpellBomb dictates every word through speech synthesis, so without these two
-   the game is unplayable for a deaf or hard-of-hearing player, unreadable for
-   many dyslexic ones, and dead on any device whose voice engine is broken. */
-.see-word{
-  margin:6px auto 0;
-  font-family:var(--font-display),system-ui,sans-serif;
-  font-size:clamp(1.6rem,6vw,2.6rem);
-  font-weight:900;
-  letter-spacing:.14em;          /* letter-by-letter reading, not word shape */
-  text-transform:lowercase;
-  color:#fff;
-  text-shadow:0 0 18px rgba(255,183,3,.45),0 2px 0 rgba(0,0,0,.5);
-  word-break:break-word;
-  max-width:100%;
-  line-height:1.15;
-}
-/* Colour is never the only signal: the box keeps its own border so it reads as
-   a distinct region in high-contrast and forced-colours modes too. */
-@media (forced-colors: active){
-  .see-word{border:2px solid CanvasText;padding:4px 10px;border-radius:10px;text-shadow:none}
-}
-/* Heavier weight, wider tracking and taller lines — the three things that
+/* ================= accessibility: dyslexia-friendly text ====================
+   NOTE: there is deliberately no "show the word" mode. SpellBomb is a
+   dictation game — printing the answer turns listening into copying and is a
+   free win for anyone who wants one. The tutorial can reveal its own demo
+   word (nothing is scored there); a live match never does.
+
+   Heavier weight, wider tracking and taller lines — the three things that
    reliably help, without shipping a whole extra webfont on the critical path. */
 body.dyslexic{
   --font-body:"Nunito",system-ui,sans-serif;
@@ -2820,7 +2804,6 @@ body.dyslexic .card,
 body.dyslexic p,
 body.dyslexic label,
 body.dyslexic li{line-height:1.72;font-weight:700}
-body.dyslexic .see-word,
 body.dyslexic .word-hint,
 body.dyslexic #answerInput,
 body.dyslexic #dailyInput{letter-spacing:.2em;font-weight:900}
@@ -2938,4 +2921,14 @@ select:focus-visible,
   .tutor-bomb,.tutor-bomb.pass{transition:none;transform:none}
   .tutor-bomb.boom{animation:none}
   .tutor-fuse i{transition:none}
+}
+
+/* A chest-open button whose chest has already been consumed. It stays in place
+   (so the card does not reflow under the player's thumb) but reads clearly as
+   spent rather than continuing to advertise a reward that is gone. */
+.btn.chest-claimed{
+  opacity:.62;
+  cursor:default;
+  border-style:dashed;
+  color:var(--good,#3ddc97);
 }

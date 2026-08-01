@@ -1544,8 +1544,6 @@ socket.on("word_hint", ({length,part})=>{
 socket.on("speak_word", ({word,volume,robot,audioOnly})=>{
   if(!audioOnly) window.CURRENT_WORD=word;
   speak(word,{volume,robot});
-  // See-the-word repaints as soon as the word this device is entitled to lands.
-  if(!audioOnly && window.SEE_WORD){ const b=$("seeWordBox"); if(b){ b.textContent=String(word||""); b.style.display=word?"":"none"; } }
 });
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
@@ -1565,7 +1563,7 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // Submitting no longer clears the box (answers are editable until the bomb),
   // so each new round starts with a clean input instead of last round's word.
   $("answerInput").value="";
-  $("wordHint").textContent=""; { const b2=$("seeWordBox"); if(b2){ b2.textContent=""; b2.style.display="none"; } }
+  $("wordHint").textContent="";
   $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
 });
 socket.on("es_reveal", ({word,results,meaning})=>{
@@ -1625,29 +1623,17 @@ function stripToLetters(s){ return String(s).replace(/[^\p{L}]/gu,""); }
    client necessarily holds in order to speak it), so it reveals nothing that
    was not already on that device. It is deliberately per-player and local:
    turning it on does not weaken anyone else's game. */
-window.SEE_WORD = localStorage.getItem("spellbomb_seeword")==="on";
 window.DYSLEXIC_FONT = localStorage.getItem("spellbomb_dyslexic")==="on";
 if(window.DYSLEXIC_FONT) document.body.classList.add("dyslexic");
-function seeWordText(){
-  if(!window.SEE_WORD) return "";
-  const w = CURRENT_SCREEN==="daily" ? (dailyState && dailyState.word) : window.CURRENT_WORD;
-  return w ? String(w) : "";
-}
 /* Repaint the hint line from whatever the player is entitled to see. */
 function renderWordHint({length,part,tier,boss}={}){
   const el=$("wordHint"); if(!el) return;
-  const shown=seeWordText();
   const bits=[];
   if(boss) bits.push("👑 BOSS WORD");
   else if(tier) bits.push(`${tier} word`);
   if(length!=null) bits.push(`${length} letters`);
   if(part) bits.push(`word ${part} of 2`);
   el.textContent=bits.join(" · ");
-  const box=$("seeWordBox");
-  if(box){
-    box.textContent=shown;
-    box.style.display=shown?"":"none";
-  }
 }
 /* Mirrors normalizeAnswer() in server.js — keep the two in step. */
 function foldAnswer(s){ return String(s==null?"":s).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
@@ -4224,6 +4210,7 @@ const ChestStage=(()=>{
     ackPending();
     if(CURRENT_SCREEN==="shop") renderShop();
     renderHeader();
+    refreshChestButtons();   // results / daily cards are not re-rendered on close
   }
 
   /* ---- input: pointer, touch, keyboard, all equal citizens, all driving
@@ -4272,6 +4259,31 @@ function rememberShownOpenIds(openings){
     if(shownChestOpenIds.size>100) shownChestOpenIds.delete(shownChestOpenIds.values().next().value);
   }
 }
+/* Every surface that can hand you a chest paints its own "Open it 🎁" button:
+   the Shop, the Vault, the match-results card and the Daily result card. Only
+   the Shop was ever re-rendered after an opening, so on the results and daily
+   screens the button stayed exactly as it was — still bright, still clickable,
+   advertising a chest the server had already consumed. Clicking it a second
+   time just produced "No chests of that type yet."
+
+   Rather than teach every screen to re-render itself, sweep the document for
+   the affordance and retire any whose chest is gone. Driven off the profile
+   the server just sent, so it can never disagree with the vault. */
+function refreshChestButtons(){
+  const owned = chestsOwned();
+  document.querySelectorAll("[data-openchest]").forEach(btn=>{
+    const id = btn.dataset.openchest;
+    if(!id || owned[id] > 0) return;                 // still have one — leave it alone
+    if(btn.dataset.claimed === "1") return;
+    btn.dataset.claimed = "1";
+    btn.disabled = true;
+    btn.classList.remove("good","primary");
+    btn.classList.add("ghosty","chest-claimed");
+    btn.textContent = "✔ Opened";
+    btn.setAttribute("aria-disabled","true");
+  });
+}
+
 function openChests(chestId, count){
   AudioFX.ensure();
   if(!PROFILE || !(chestsOwned()[chestId]>0)){ toast("No chests of that type yet."); return; }
@@ -4283,6 +4295,7 @@ socket.on("chest_opened", res=>{
   const nonce=pendingChestNonce; pendingChestNonce=null;
   if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest."); return; }
   PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
+  refreshChestButtons();
   window.__chestPendingNonce = res.profile && res.profile.pendingOpening ? res.profile.pendingOpening.nonce : (nonce||null);
   const ids=(res.openings||[]).map(o=>o.openId).filter(Boolean);
   const alreadyShown = ids.length>0 && ids.every(id=>shownChestOpenIds.has(id));
@@ -4693,7 +4706,7 @@ socket.on("rewards", r=>{
           <div class="rc-name">${escapeHtml(ci.name)} earned!</div>
           <div class="rc-sub">${r.multi?`For finishing ${["1st","2nd","3rd"][r.place-1]||"#"+r.place}`:"For beating the bots"} · saved to your vault${ci.guaranteedMinRarity?` · guaranteed ${escapeHtml(ci.guaranteedMinRarity)}-or-better`:""}</div>
         </div>
-        <button class="btn good" id="rwOpenChest">Open it 🎁</button>
+        <button class="btn good" id="rwOpenChest" data-openchest="${r.chest}">Open it 🎁</button>
       </div>` : "";
     const noteHtml = r.chestNote ? `<div class="reward-chest-note">ℹ️ ${escapeHtml(r.chestNote)}</div>`
       : (r.chestBlocked==="short-match" ? '<div class="reward-chest-note">ℹ️ No chest — that match ended too quickly to count. Play a full one!</div>'
@@ -4847,10 +4860,6 @@ function loadWords(){
   // Bomb ticks: persistent, default On, follows Master Volume + Sound mute,
   // fully independent of the Music setting.
   if($("setTicks")) segInit("setTicks", TickEngine.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); TickEngine.setOn(v==="on"); });
-  segInit("setSeeWord", window.SEE_WORD?"on":"off", v=>{
-    window.SEE_WORD=(v==="on"); localStorage.setItem("spellbomb_seeword",v);
-    renderWordHint({});
-  });
   segInit("setDyslexic", window.DYSLEXIC_FONT?"on":"off", v=>{
     window.DYSLEXIC_FONT=(v==="on"); localStorage.setItem("spellbomb_dyslexic",v);
     document.body.classList.toggle("dyslexic", window.DYSLEXIC_FONT);
@@ -4958,13 +4967,7 @@ function unlockAudio(){
 }
 $("soundGateBtn").addEventListener("click",()=>{ unlockAudio(); AudioFX.play("ui_success",{vol:.5}); speakVoiceSample(); });
 $("soundGateSkip").addEventListener("click",()=>{
-  AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show");
-  // Playing without sound used to leave you with a letter count, which is not
-  // a playable game. Choosing it now switches the word on instead.
-  window.SEE_WORD=true; localStorage.setItem("spellbomb_seeword","on");
-  const seg=$("setSeeWord"); if(seg) seg.querySelectorAll("button").forEach(b2=>b2.classList.toggle("on",b2.dataset.v==="on"));
-  renderWordHint({});
-  toast("Sound off — the word will be shown on screen instead.");
+  AUDIO_UNLOCKED=true; $("soundGate").classList.remove("show"); showTtsWarn();
 });
 function maybeShowSoundGate(){
   if(CURRENT_SCREEN==="game" && !AUDIO_UNLOCKED && !MUTED && !IS_SPECTATOR) $("soundGate").classList.add("show");
@@ -5011,6 +5014,12 @@ const TUTORIAL_SEEN_KEY="spellbomb_tutorial_seen";
 const TUTOR_WORDS=["rocket","puzzle"];
 const Tutor=(()=>{
   let idx=0, fuseT=null, startedAt=0, done=false;
+  // DEMO-ONLY reveal. There is no "show me the word" option in a real match:
+  // the game is dictation, so printing the word turns listening into copying
+  // and hands anyone who wants it a free win. Inside this scripted demo
+  // nothing is scored and there is no opponent, so a player who cannot hear
+  // can still be shown what the round looks like before they decide to play.
+  let reveal=false;
   const DURATION=12000;                      // generous: this is a demo, not a test
   const el=id=>$(id);
   function finish(){
@@ -5036,12 +5045,12 @@ const Tutor=(()=>{
     const w=TUTOR_WORDS[idx];
     // The real path: same voice pick, same ducking, same failure banner.
     try{ speak(w,{volume:1}); }catch(e){}
-    if(window.SEE_WORD) el("tutorWord").textContent=w;
+    if(reveal) el("tutorWord").textContent=w;
   }
   function present(){
     const w=TUTOR_WORDS[idx];
     el("tutorStep").textContent="Step "+(idx+1)+" of "+TUTOR_WORDS.length;
-    el("tutorWord").textContent=window.SEE_WORD?w:"";
+    el("tutorWord").textContent=reveal?w:"";
     el("tutorHint").textContent="";
     el("tutorInput").value=""; el("tutorInput").disabled=false;
     el("tutorBomb").classList.remove("pass","boom");
@@ -5080,10 +5089,10 @@ const Tutor=(()=>{
     if(v===foldAnswer(TUTOR_WORDS[idx])) hit(); else miss(false);
   }
   function revealMode(){
-    window.SEE_WORD=true; localStorage.setItem("spellbomb_seeword","on");
-    const seg=$("setSeeWord"); if(seg) seg.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v==="on"));
+    reveal=true;
     el("tutorWord").textContent=TUTOR_WORDS[idx];
-    el("tutorHint").textContent="Words will be shown on screen from now on. You can change this in Settings.";
+    // Honest about the limit: the demo can show it, a real match cannot.
+    el("tutorHint").textContent="Shown here so you can see how a round works. In a real match the word is only ever spoken — check your volume, or try Settings → Test voice.";
   }
   function start(){
     if(localStorage.getItem(TUTORIAL_SEEN_KEY)) return;

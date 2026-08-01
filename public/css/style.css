@@ -70,8 +70,13 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--sky);outline-of
 .home-actions input,#nameInput{width:100%;background:var(--panel);border:2px solid var(--line);border-radius:12px;padding:12px 14px;text-align:center;font-weight:700;min-height:48px}
 #nameInput{width:min(360px,90vw);font-size:1.02rem}
 .divider{color:var(--dim);font-size:.8rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
-.share-box{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:8px 12px;max-width:92vw}
-.share-box input{flex:1;background:transparent;border:none;font-weight:700;color:var(--fuse)}
+/* The link input is a flex child, and a flex item's default min-width:auto is
+   its intrinsic content width — so a long room URL refused to shrink and shoved
+   the Copy button 5px past the right edge of a 360px phone, where
+   body{overflow-x:hidden} silently clipped it. min-width:0 lets it give. */
+.share-box{display:flex;gap:8px;align-items:center;background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:8px 12px;max-width:min(92vw,100%);box-sizing:border-box}
+.share-box input{flex:1;min-width:0;text-overflow:ellipsis;background:transparent;border:none;font-weight:700;color:var(--fuse)}
+.share-box .btn{flex:none}
 .lobby-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .room-code{font-weight:900;letter-spacing:.2em;background:var(--panel);border:1px dashed var(--line);padding:8px 14px;border-radius:10px;color:var(--fuse)}
 h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);margin-bottom:10px}
@@ -2886,4 +2891,51 @@ select:focus-visible,
 @media (max-width:430px){
   .app-header{overflow-x:auto;scrollbar-width:none}
   .app-header::-webkit-scrollbar{display:none}
+}
+
+/* ================= first run: one real turn ================================
+   Replaces the old four-item prose list. Sized to fit a 360px phone and a
+   Discord compact panel without scrolling, because the very first screen is
+   the worst possible place to hide a button below the fold. */
+.block-overlay.tutor{padding:16px}
+.tutor-card{
+  width:min(460px,94vw);
+  background:linear-gradient(180deg,rgba(38,24,64,.96),rgba(22,13,40,.98));
+  border:1px solid rgba(180,130,255,.34);
+  border-radius:20px;
+  padding:20px 18px 16px;
+  box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03) inset;
+  text-align:center;
+}
+.tutor-step{font-size:.7rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+.tutor-card h2{font-size:1.35rem;margin-bottom:4px;color:#fff;text-transform:none;letter-spacing:0}
+.tutor-sub{color:var(--dim);font-size:.92rem;margin-bottom:14px}
+.tutor-stage{display:grid;place-items:center;gap:10px;margin-bottom:10px}
+.tutor-bomb{font-size:3rem;line-height:1;transition:transform .25s ease}
+.tutor-bomb.pass{transform:translateX(46px) rotate(18deg)}
+.tutor-bomb.boom{animation:tutorBoom .45s ease}
+@keyframes tutorBoom{
+  0%{transform:scale(1)}35%{transform:scale(1.35) rotate(-8deg)}100%{transform:scale(1)}
+}
+.tutor-fuse{width:min(280px,80%);height:10px;border-radius:99px;background:rgba(255,255,255,.10);overflow:hidden}
+.tutor-fuse i{display:block;height:100%;width:0%;border-radius:99px;
+  background:linear-gradient(90deg,#3ddc97,#ffb703 62%,#ff4d6d);transition:width .08s linear}
+.tutor-word{
+  min-height:2.1rem;font-family:var(--font-display),system-ui,sans-serif;
+  font-size:clamp(1.4rem,6vw,2.1rem);font-weight:900;letter-spacing:.14em;
+  color:#fff;text-shadow:0 0 16px rgba(255,183,3,.4);margin-bottom:8px;word-break:break-word;
+}
+.tutor-row{display:flex;gap:8px;margin-bottom:10px}
+.tutor-row input{
+  flex:1;min-width:0;background:#120a22;color:#fff;border:2px solid rgba(255,183,3,.7);
+  border-radius:12px;padding:12px 14px;text-align:center;font-weight:800;font-size:1.05rem;min-height:48px;
+}
+.tutor-row .btn{min-height:48px;padding:0 18px}
+.tutor-actions{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-bottom:6px}
+.tutor-actions .btn.tiny{font-size:.78rem;padding:8px 10px;min-height:40px}
+.tutor-hint{min-height:2.4em;font-size:.88rem;font-weight:700;color:var(--dim);line-height:1.35}
+@media (prefers-reduced-motion: reduce){
+  .tutor-bomb,.tutor-bomb.pass{transition:none;transform:none}
+  .tutor-bomb.boom{animation:none}
+  .tutor-fuse i{transition:none}
 }

@@ -62,7 +62,7 @@ async function newGame(url = BASE + "/") {
   // every fresh context starts with empty localStorage (as if brand new), so
   // dismiss it here once for every test the same way a real returning player
   // (who already tapped "Got it") would never see it again.
-  await page.evaluate(() => { const b = document.getElementById("tutorialGotIt"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
+  await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
   return { ctx, page, errors };
 }
 
@@ -430,27 +430,72 @@ if (section("11. Bots replace solo practice: gating, badges, add_bot emit")) {
 }
 
 // ============================================================
-if (section("12. Onboarding: first-visit tutorial, quick practice, voice test")) {
-  // A brand-new visit (bypassing the shared newGame() auto-dismiss) shows the
-  // tutorial once; dismissing it is remembered so a returning visit never sees it again.
+if (section("12. Onboarding: the first run is a real turn, not a wall of text")) {
+  // The old first-visit overlay was a four-item numbered list of prose — the
+  // first thing every new player met. It is now one real turn: a real word
+  // spoken through the real speech path, a real fuse, a real pass. These
+  // assertions pin that it is INTERACTIVE and ESCAPABLE, because a demo you
+  // cannot finish or skip is worse than the text it replaced.
   const ctx = await browser.newContext({ ...iPhone });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(BASE + "/", { waitUntil: "load" });
-  await sleep(80);
-  const shownFirstVisit = await page.evaluate(() => document.getElementById("tutorialGate").classList.contains("show"));
-  ok("tutorial overlay shows on a brand-new visit", shownFirstVisit);
-  await page.click("#tutorialGotIt");
-  const hiddenAfterDismiss = await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show"));
-  ok("dismissing the tutorial hides it immediately", hiddenAfterDismiss);
-  const flagSaved = await page.evaluate(() => localStorage.getItem("spellbomb_tutorial_seen") === "1");
-  ok("dismissal is remembered in localStorage", flagSaved);
+  await sleep(120);
+  ok("first run shows on a brand-new visit",
+    await page.evaluate(() => document.getElementById("tutorialGate").classList.contains("show")));
+
+  // It waits for a gesture (browsers require one before any audio) and only
+  // then starts the turn.
+  await page.mouse.click(5, 5);
+  await sleep(400);
+  ok("a gesture starts the demo turn",
+    await page.evaluate(() => /Step 1/.test(document.getElementById("tutorStep").textContent)));
+
+  // The whole card must be reachable without scrolling on a phone — the first
+  // screen is the worst possible place to hide a control below the fold.
+  ok("the card fits the viewport without scrolling",
+    await page.evaluate(() => document.querySelector(".tutor-card").getBoundingClientRect().bottom <= innerHeight + 1));
+
+  // The fuse actually burns (pressure is felt, not described).
+  const f1 = await page.evaluate(() => document.getElementById("tutorFuseFill").style.width);
+  await sleep(600);
+  const f2 = await page.evaluate(() => document.getElementById("tutorFuseFill").style.width);
+  ok("the fuse visibly burns down", parseFloat(f2) > parseFloat(f1 || "0"), f1 + " -> " + f2);
+
+  // Spelling it correctly passes the bomb.
+  await page.fill("#tutorInput", "rocket");
+  await page.click("#tutorGo");
+  await sleep(300);
+  ok("a correct spelling passes the bomb",
+    await page.evaluate(() => /passes to the next player/.test(document.getElementById("tutorHint").textContent)));
+
+  // "I can't hear it" is a first-class answer: it turns the visual word on and
+  // carries on, so the accessibility path is found in the first ten seconds
+  // rather than buried in Settings.
+  await sleep(1400);
+  await page.click("#tutorDeaf");
+  await sleep(150);
+  const deaf = await page.evaluate(() => ({
+    on: !!window.SEE_WORD,
+    saved: localStorage.getItem("spellbomb_seeword"),
+    word: document.getElementById("tutorWord").textContent.trim(),
+  }));
+  ok("'I can't hear it' switches the word on", deaf.on && deaf.saved === "on", JSON.stringify(deaf));
+  ok("'I can't hear it' reveals the current word immediately", deaf.word.length > 0, deaf.word);
+
+  // Skipping is always available and is remembered.
+  await page.click("#tutorSkip");
+  await sleep(120);
+  ok("skip dismisses it immediately",
+    await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show")));
+  ok("completion is remembered in localStorage",
+    await page.evaluate(() => localStorage.getItem("spellbomb_tutorial_seen") === "1"));
   await page.reload({ waitUntil: "load" });
-  await sleep(80);
-  const hiddenOnReturn = await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show"));
-  ok("a returning visit (same storage) never shows it again", hiddenOnReturn);
-  ok("no fatal JS errors through the tutorial flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await sleep(120);
+  ok("a returning visit never sees it again",
+    await page.evaluate(() => !document.getElementById("tutorialGate").classList.contains("show")));
+  ok("no fatal JS errors through the first-run flow", errors.length === 0, errors.slice(0, 3).join(" | "));
   await ctx.close();
 
   // Voice test button (in Settings): speaks a sample word without throwing.
@@ -865,6 +910,38 @@ if (section("18. The muted path gives you a playable game, not a letter count"))
   ok("the next word is then readable on screen", shown === "silhouette", shown);
   ok("no fatal JS errors across the muted-play flow", errors.length === 0, errors.slice(0, 3).join(" | "));
   await page.context().close();
+}
+
+if (section("19. No screen scrolls sideways on a 360px phone")) {
+  // REGRESSION: the lobby share box held a non-shrinking link input, so the
+  // Copy button sat 5px past the right edge — where body{overflow-x:hidden}
+  // silently CLIPPED it rather than revealing the problem. Horizontal
+  // overflow on a phone is always a bug and it is always invisible, so it
+  // needs a test rather than an eye.
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(150);
+  await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b) b.click(); });
+  for (const screen of ["home", "lobby", "game", "over", "daily", "leaderboard", "shop", "profile", "settings"]) {
+    const res = await page.evaluate((name) => {
+      document.querySelectorAll(".block-overlay.show").forEach((e) => e.classList.remove("show"));
+      try { showScreen(name); } catch (e) {}
+      const de = document.documentElement;
+      const over = de.scrollWidth - de.clientWidth;
+      const bad = [];
+      document.querySelectorAll("#screen-" + name + " *").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.right > de.clientWidth + 0.5) bad.push(el.tagName + "." + String(el.className).slice(0, 30));
+      });
+      return { over, bad: bad.slice(0, 3) };
+    }, screen);
+    ok("no sideways overflow on " + screen, res.over <= 0, "+" + res.over + "px " + res.bad.join(", "));
+  }
+  ok("no fatal JS errors across every screen at 360px", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
 }
 
 // ============================================================

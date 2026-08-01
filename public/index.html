@@ -95,16 +95,40 @@
   <p id="crashMsg">SpellBomb hit an unexpected error and stopped responding. Reloading usually fixes it — your profile, gold and collection are saved on the server.</p>
   <button class="btn primary" id="crashReload" type="button">🔄 Reload SpellBomb</button>
 </div>
-<div class="block-overlay" id="tutorialGate">
-  <div class="bo-ico">💣</div>
-  <h2>New here? The 15-second version</h2>
-  <ol class="tutorial-list">
-    <li><b>Listen</b> — the bomb speaks a word out loud (or shows its length if you're muted).</li>
-    <li><b>Type it</b> — spell it correctly and hit GO before the fuse burns out.</li>
-    <li><b>Pass or boom</b> — a correct spell throws the bomb to the next player; a miss or timeout costs a heart.</li>
-    <li><b>No friends online?</b> Create a room and add a bot from the lobby to play solo anytime.</li>
-  </ol>
-  <button class="btn primary" id="tutorialGotIt" type="button">Got it — let's play</button>
+<!-- FIRST RUN. Not an explanation — one real turn.
+     This used to be a four-item numbered list of prose, which is the first
+     thing every new player met. You now play the game instead of reading
+     about it: a real word is spoken through the real speech path (which
+     doubles as the audio check), a real fuse burns, you type, and the bomb
+     really passes. "I can't hear it" is a first-class answer, not a
+     failure — it switches the word on and keeps the demo going. -->
+<div class="block-overlay tutor" id="tutorialGate" role="dialog" aria-modal="true" aria-labelledby="tutorTitle">
+  <div class="tutor-card">
+    <div class="tutor-step" id="tutorStep">Step 1 of 2</div>
+    <h2 id="tutorTitle">Spell what you hear</h2>
+    <p class="tutor-sub" id="tutorSub">The bomb says a word. Type it before the fuse burns out.</p>
+
+    <div class="tutor-stage">
+      <div class="tutor-bomb" id="tutorBomb">💣</div>
+      <div class="tutor-fuse"><i id="tutorFuseFill"></i></div>
+    </div>
+
+    <div class="tutor-word" id="tutorWord" aria-live="polite"></div>
+
+    <div class="tutor-row">
+      <input id="tutorInput" autocomplete="off" autocapitalize="off" autocorrect="off"
+             spellcheck="false" placeholder="type it…" aria-label="Type the word you heard">
+      <button class="btn good" id="tutorGo" type="button">GO</button>
+    </div>
+
+    <div class="tutor-actions">
+      <button class="btn ghosty tiny" id="tutorReplay" type="button">🔁 Say it again</button>
+      <button class="btn ghosty tiny" id="tutorDeaf" type="button">👀 I can't hear it</button>
+      <button class="btn ghosty tiny" id="tutorSkip" type="button">Skip</button>
+    </div>
+
+    <p class="tutor-hint" id="tutorHint"></p>
+  </div>
 </div>
 <div class="unlock-celebration" id="unlockCelebration">
   <div class="uc-emoji" id="ucEmoji">🔓</div>

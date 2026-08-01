@@ -4991,17 +4991,117 @@ $("testVoiceBtn")?.addEventListener("click",()=>{
   },1900);
 });
 
-/* ---- first-visit tutorial: one dismissible overlay, shown once ever --- */
+/* ---- FIRST RUN: one real turn, not a wall of text ------------------------
+   The old first-visit overlay was a four-item numbered list — the first thing
+   every new player read, and the single biggest reason to bounce before ever
+   hearing the game. This plays instead of explains:
+
+     1. a real word is spoken through the REAL speak() path — which doubles as
+        the audio check, because if nothing comes out, the player finds out
+        here rather than mid-match;
+     2. a real fuse burns down, so the pressure is felt, not described;
+     3. they type it and the bomb really passes;
+     4. "I can't hear it" is a first-class answer that switches the visual
+        word on and carries straight on — the accessibility path is discovered
+        in the first ten seconds instead of buried in Settings.
+
+   Word 1 is short and unambiguous. Getting it wrong is fine: the demo shows
+   the miss, reveals the spelling, and moves on rather than trapping anyone. */
 const TUTORIAL_SEEN_KEY="spellbomb_tutorial_seen";
-function maybeShowTutorial(){
-  if(localStorage.getItem(TUTORIAL_SEEN_KEY)) return;
-  $("tutorialGate")?.classList.add("show");
-}
-$("tutorialGotIt")?.addEventListener("click",()=>{
-  localStorage.setItem(TUTORIAL_SEEN_KEY,"1");
-  $("tutorialGate").classList.remove("show");
-});
-maybeShowTutorial();
+const TUTOR_WORDS=["rocket","puzzle"];
+const Tutor=(()=>{
+  let idx=0, fuseT=null, startedAt=0, done=false;
+  const DURATION=12000;                      // generous: this is a demo, not a test
+  const el=id=>$(id);
+  function finish(){
+    if(done) return; done=true;
+    stopFuse();
+    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    localStorage.setItem(TUTORIAL_SEEN_KEY,"1");
+    el("tutorialGate").classList.remove("show");
+    // Land them on the name field — the one thing they must do next.
+    const n=$("nameInput"); if(n) setTimeout(()=>{ try{ n.focus(); }catch(e){} },120);
+  }
+  function stopFuse(){ clearInterval(fuseT); fuseT=null; }
+  function startFuse(){
+    stopFuse(); startedAt=Date.now();
+    el("tutorFuseFill").style.width="0%";
+    fuseT=setInterval(()=>{
+      const f=Math.min(1,(Date.now()-startedAt)/DURATION);
+      el("tutorFuseFill").style.width=(f*100)+"%";
+      if(f>=1){ stopFuse(); miss(true); }
+    },80);
+  }
+  function say(){
+    const w=TUTOR_WORDS[idx];
+    // The real path: same voice pick, same ducking, same failure banner.
+    try{ speak(w,{volume:1}); }catch(e){}
+    if(window.SEE_WORD) el("tutorWord").textContent=w;
+  }
+  function present(){
+    const w=TUTOR_WORDS[idx];
+    el("tutorStep").textContent="Step "+(idx+1)+" of "+TUTOR_WORDS.length;
+    el("tutorWord").textContent=window.SEE_WORD?w:"";
+    el("tutorHint").textContent="";
+    el("tutorInput").value=""; el("tutorInput").disabled=false;
+    el("tutorBomb").classList.remove("pass","boom");
+    try{ el("tutorInput").focus(); }catch(e){}
+    say(); startFuse();
+  }
+  function miss(timedOut){
+    stopFuse();
+    el("tutorBomb").classList.add("boom");
+    el("tutorWord").textContent=TUTOR_WORDS[idx];
+    el("tutorHint").textContent=timedOut
+      ? "💥 Fuse out — that's a heart gone. It was \u201c"+TUTOR_WORDS[idx]+"\u201d."
+      : "💥 Not quite — it was \u201c"+TUTOR_WORDS[idx]+"\u201d. That costs a heart.";
+    AudioFX.play("bomb_explosion",{vol:.5});
+    setTimeout(next,1500);
+  }
+  function hit(){
+    stopFuse();
+    el("tutorBomb").classList.add("pass");
+    el("tutorInput").disabled=true;
+    el("tutorHint").textContent=idx===0
+      ? "✅ Correct — the bomb passes to the next player. That's the whole game."
+      : "✅ Nice. You're ready.";
+    AudioFX.play("word_correct",{vol:.5});
+    setTimeout(next,1300);
+  }
+  function next(){
+    idx++;
+    if(idx>=TUTOR_WORDS.length) return finish();
+    present();
+  }
+  function submit(){
+    if(done||el("tutorInput").disabled) return;
+    const v=foldAnswer(el("tutorInput").value);
+    if(!v) return;
+    if(v===foldAnswer(TUTOR_WORDS[idx])) hit(); else miss(false);
+  }
+  function revealMode(){
+    window.SEE_WORD=true; localStorage.setItem("spellbomb_seeword","on");
+    const seg=$("setSeeWord"); if(seg) seg.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v==="on"));
+    el("tutorWord").textContent=TUTOR_WORDS[idx];
+    el("tutorHint").textContent="Words will be shown on screen from now on. You can change this in Settings.";
+  }
+  function start(){
+    if(localStorage.getItem(TUTORIAL_SEEN_KEY)) return;
+    el("tutorialGate").classList.add("show");
+    // The first spoken word needs a gesture on most browsers, so wait for one.
+    const kick=()=>{ document.removeEventListener("pointerdown",kick,true); document.removeEventListener("keydown",kick,true); AudioFX.ensure(); present(); };
+    document.addEventListener("pointerdown",kick,true);
+    document.addEventListener("keydown",kick,true);
+    el("tutorHint").textContent="Tap anywhere to begin.";
+  }
+  return { start, submit, replay:say, revealMode, finish };
+})();
+$("tutorGo")?.addEventListener("click",()=>Tutor.submit());
+$("tutorInput")?.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); Tutor.submit(); } });
+$("tutorReplay")?.addEventListener("click",()=>Tutor.replay());
+$("tutorDeaf")?.addEventListener("click",()=>Tutor.revealMode());
+$("tutorSkip")?.addEventListener("click",()=>Tutor.finish());
+Tutor.start();
 
 /* --- screen wake lock: a sleeping screen is a dropped socket --- */
 let wakeLock=null;

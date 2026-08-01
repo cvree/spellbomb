@@ -26,6 +26,7 @@ const {
 } = require("./lib/rules");
 const { dailyWords } = require("./lib/daily-words");
 const { meaningFor } = require("./lib/word-meanings");
+const DIFF = require("./lib/difficulty");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
 const ECON = require("./lib/economy");
@@ -948,47 +949,17 @@ const LONG_WORD_START = 5;             // words longer than this earn extra spel
 const LONG_WORD_BONUS_MS = 450;        // extra time per letter after LONG_WORD_START
 const DOUBLE_WORD_BONUS_MS = 1200;     // extra time when chaos asks for more than one word
 const MAX_PRESSURE_RATIO = 0.35;       // later rounds can speed up, but never erase all fairness time
-const WRONG_LOCK_PASSES = 2;           // after a miss, correct passes pay this off before difficulty moves
-const EXPLOSION_LOCK_PASSES = 4;       // after a boom, stay in the current tier longer
-const EXPLOSION_EASE = 0.10;           // one boom makes upcoming words/timers about 10% easier
-const MAX_MISTAKE_EASE = 0.30;         // repeated booms can help, but not make the game trivial
-const EASE_DECAY_PER_CORRECT = 0.025;  // ease fades only after successful spelling
 
 /* V4 — hidden room mastery. The lobby earns harder words by PROVING skill, never by
    letting time pass. Mastery is 0–100 and moves only on answer events. */
-const MASTERY_MAX = 100;
-const MASTERY_FAST_GAIN = 6;      // correct with 60%+ of the fuse left — they're crushing it
-const MASTERY_GAIN = 4;           // solid correct answer
-const MASTERY_CLUTCH_GAIN = 1.5;  // barely made it (<25% of the fuse left) — count it, but lightly
-const MASTERY_WRONG_LOSS = 8;     // a miss cools the room
-const MASTERY_BOOM_LOSS = 14;     // an explosion cools it more
-const TIER_MASTERY_GATE = [0, 18, 38, 58]; // mastery required to ENTER each tier — no skill, no climb
+const MASTERY_MAX = DIFF.MASTERY_MAX;
 
-/* ---------------- STREAK ACCELERATION ----------------
-   A clean run used to be worth exactly as much as a scrappy one: every correct
-   answer moved difficultyProgress by 1 and mastery by a flat amount, so a
-   lobby that had just rattled off twelve words in a row climbed at the same
-   rate as one squeaking past every turn. The result was a game that took far
-   too long to get hard against players who were obviously ready for it.
+/* Streak acceleration, the tier ladder, the obscurity mix, the mastery curve
+   and the fuse ratchet all live in lib/difficulty.js — one authoritative,
+   pure, monotonic progression module. Nothing in this file may walk any of
+   them backward; see the header of that file for why. */
+const streakBand = DIFF.streakBand;
 
-   Now the run itself is the signal. Each band multiplies BOTH channels:
-     · progress — how fast the tier ladder (the CLOCK) climbs
-     · mastery  — how fast the obscurity engine (the WORDS) deepens
-   A 12-streak lobby advances roughly 4x faster and deepens ~2.2x faster than a
-   cold one, so "we're crushing this" turns into visibly nastier words within a
-   round or two instead of ten. A single miss resets the streak to 0 and drops
-   straight back to the base band — the acceleration is always earned, never
-   inherited. */
-const STREAK_BANDS = [
-  { at: 12, progress: 4, mastery: 2.2, label: "UNTOUCHABLE" },
-  { at: 8,  progress: 3, mastery: 1.8, label: "ON FIRE" },
-  { at: 5,  progress: 2, mastery: 1.45, label: "HEATING UP" },
-  { at: 0,  progress: 1, mastery: 1,   label: null }
-];
-function streakBand(streak) {
-  const n = Math.max(0, streak || 0);
-  return STREAK_BANDS.find(b => n >= b.at) || STREAK_BANDS[STREAK_BANDS.length - 1];
-}
 /* Boss Words — rare hype rewards when the lobby is hot. Obscurity 4 only: shocking, never absurd. */
 const BOSS_MIN_STREAK = 4;        // lobby-wide consecutive correct answers required
 const BOSS_MIN_MASTERY = 55;
@@ -1021,8 +992,11 @@ function newRoom(code) {
     // out; turnsResolved is how the server knows a match was actually PLAYED
     // rather than started and instantly thrown (see matchChestReason).
     matchId: null, turnsResolved: 0,
-    running: false, round: 1, tier: 0, passes: 0, roundPasses: 0, holder: -1,
-    difficultyProgress: 0, mistakeLock: 0, mistakeEase: 0,
+    running: false, round: 1, tier: 0, passes: 0, holder: -1,
+    // The authoritative match progression. Monotonic by construction — see
+    // lib/difficulty.js. Rebuilt ONLY by start_game, never mid-match, so a
+    // reconnect or host migration cannot hand anyone a fresh, easier game.
+    diff: DIFF.createProgression({ growth: "normal", startTier: 0 }),
     mastery: 0, lobbyStreak: 0, masteryStage: 0,   // hidden skill pressure + lobby-wide correct streak
     bossCooldown: 0,                                // turns until another Boss Word may trigger
     recentWords: [],                                // FIFO anti-repeat ring, survives rematches
@@ -1092,22 +1066,16 @@ function playerById(room, id) { return room.players.find(p => p.id === id); }
    time and shrinks a little with each successful pass THIS round to ramp
    pressure, but is always clamped to MIN_TURN_MS so nobody ever gets an
    unfairly short (or zero) window to answer. */
-function wordTimerBonusMs(words) {
-  const list = Array.isArray(words) ? words : (words ? [words] : []);
-  const totalLetters = list.reduce((sum, w) => sum + String(w || "").replace(/[^a-z0-9]/gi, "").length, 0);
-  const longWordBonus = Math.max(0, totalLetters - LONG_WORD_START) * LONG_WORD_BONUS_MS;
-  const multiWordBonus = Math.max(0, list.length - 1) * DOUBLE_WORD_BONUS_MS;
-  return longWordBonus + multiWordBonus;
+function wordTimerBonusMs(words) { return DIFF.wordFairnessMs(words); }
+
+/* The one place a turn length is decided. CORE (ratcheted — can never grow)
+   plus FAIRNESS (per-word allowance, outside the ratchet). `commit` advances
+   the ratchet and must be true exactly once per real turn; previews pass
+   false so bot pacing and estimates cannot move the match state. */
+function computeTurnMs(room, words = [], opts = {}) {
+  return DIFF.turnMs(room.diff, words, { boss: !!opts.boss, commit: opts.commit !== false });
 }
-function computeTurnMs(room, words = []) {
-  const base = TIER_TIME[room.tier] * 1000;
-  const lengthBonus = wordTimerBonusMs(words);
-  const raw = base + lengthBonus;
-  const pressure = Math.min(room.roundPasses * TIMER_STEP_MS, Math.round(raw * MAX_PRESSURE_RATIO));
-  const eased = Math.round((raw - pressure) * (1 + (room.mistakeEase || 0)));
-  const wordAwareFloor = MIN_TURN_MS + Math.round(lengthBonus * 0.45);
-  return Math.max(wordAwareFloor, eased);
-}
+
 
 /* ---------------- word pool: obscurity engine ----------------
    room.tier paces the CLOCK; obscurity paces the WORDS. The mix below is the
@@ -1127,47 +1095,15 @@ function computeTurnMs(room, words = []) {
      Hard    shelf 1 gone entirely, shelf 4 tripled 10 -> 32. This is where
              the tricky stuff lives (onomatopoeia, surreptitious, phlegm).
      Evil    leans hardest of all onto shelf 4. */
-const TIER_OBSCURITY = [
-  { 1: 75, 2: 25 },              // Easy
-  { 1: 8,  2: 47, 3: 45 },       // Medium — harder to SPELL, not just faster
-  { 2: 20, 3: 48, 4: 32 },       // Hard — the tricky shelf is now a real presence
-  { 2: 6,  3: 46, 4: 48 }        // Evil pacing still uses fair words — just far more of the deep shelves
-];
-function obscurityWeights(room) {
-  const w = { ...TIER_OBSCURITY[room.tier] };
-  const m = Math.max(0, Math.min(1, (room.mastery || 0) / MASTERY_MAX));
-  w[3] = (w[3] || 0) + Math.round(28 * m);                        // hot lobby → more obscure-but-fair
-  // Rare (4) is overwhelmingly mastery-earned: a cold lobby keeps only 30% of the tier's
-  // base rare weight, while a proven one adds a quadratic bonus on top.
-  if (room.tier >= 1) w[4] = Math.round((w[4] || 0) * (0.3 + 0.7 * m) + 14 * m * m);
-  if (w[1]) w[1] = Math.max(4, Math.round(w[1] * (1 - 0.7 * m)));
-  if (w[2]) w[2] = Math.max(6, Math.round(w[2] * (1 - 0.4 * m)));
-  /* PERSONAL streak, on top of the lobby's. The room-wide mastery number can
-     stay lukewarm while one player is quietly running away with the game —
-     they'd keep getting the same words everyone else gets. Their own run now
-     reaches for the deeper shelves, so being good is what makes it hard for
-     YOU, without punishing whoever is struggling in the next seat. */
-  const hs = Math.max(0, room.holderStreak || 0);
-  if (hs >= 3) {
-    const boost = Math.min(1, (hs - 2) / 8);                      // full effect at a 10-streak
-    w[3] = (w[3] || 0) + Math.round(20 * boost);
-    w[4] = (w[4] || 0) + Math.round(18 * boost);
-    if (w[1]) w[1] = Math.max(2, Math.round(w[1] * (1 - 0.6 * boost)));
-    if (w[2]) w[2] = Math.max(4, Math.round(w[2] * (1 - 0.35 * boost)));
-  }
-  return w;
+/* The obscurity engine is lib/difficulty.js. These thin wrappers keep the
+   call sites in this file readable while the rules stay in one place. */
+function obscurityWeights(room, holderStreak) {
+  return DIFF.obscurityWeights(room.diff, { holderStreak: holderStreak != null ? holderStreak : room.holderStreak });
 }
 function pickObscurity(room) {
-  // Post-explosion ease: a chance to step one shelf gentler without changing the shown tier.
-  const w = obscurityWeights(room);
-  const entries = Object.entries(w).filter(([, v]) => v > 0);
-  const total = entries.reduce((s, [, v]) => s + v, 0);
-  let roll = Math.random() * total;
-  let picked = 1;
-  for (const [o, v] of entries) { roll -= v; if (roll <= 0) { picked = Number(o); break; } }
-  if (picked > 1 && Math.random() < (room.mistakeEase || 0)) picked--;
-  return picked;
+  return DIFF.pickObscurity(room.diff, { holderStreak: room.holderStreak });
 }
+
 function poolFor(catKey, obscurity) {
   const category = WORDS[catKey] || WORDS.normal;
   // Step down the shelf ladder if a category is missing that obscurity level.
@@ -1278,79 +1214,44 @@ function pickWords(room, n, forceObscurity = null) {
 }
 
 /* ---------------- hidden mastery pressure ---------------- */
-function bumpMastery(room, amt) {
-  // Repeated recent mistakes halve gains — the room stays in friendlier words longer.
-  if (amt > 0 && (room.mistakeLock || 0) > 0) amt *= 0.5;
-  room.mastery = Math.max(0, Math.min(MASTERY_MAX, (room.mastery || 0) + amt));
-  // Flavor-only hints so the adaptation is FELT (thresholds hysteretic to avoid spam).
-  const stage = room.mastery >= 70 ? 2 : room.mastery >= 45 ? 1 : 0;
-  if (stage > (room.masteryStage || 0)) {
-    sys(room, stage === 2 ? "🧠 This lobby is ON FIRE — the dictionary is reaching for its deepest shelves…"
-                          : "📖 The game is noticing… words are getting more interesting.", "boom");
-    room.masteryStage = stage;
-  } else if (stage < (room.masteryStage || 0) && room.mastery < 30) {
-    sys(room, "😮‍💨 Easing up — back to friendlier words for a bit.", "good");
-    room.masteryStage = stage;
-  }
+/* Narration only. The numbers themselves are owned by lib/difficulty.js;
+   these turn its returned events into lobby feed lines. */
+function narrateProgress(room, ev) {
+  if (!ev) return;
+  if (ev.band) sys(room, `🔥 ${room.diff.lobbyStreak} in a row — ${ev.band}. The game is stepping up.`, "boom");
+  if (ev.masteryStage === 2) sys(room, "🧠 This lobby is ON FIRE — the dictionary is reaching for its deepest shelves…", "boom");
+  else if (ev.masteryStage === 1) sys(room, "📖 The game is noticing… words are getting more interesting.", "boom");
+  if (ev.leveledUp) sys(room, `📈 Difficulty up: ${TIERS[room.diff.tier]}. The lobby is spelling cleanly.`, "boom");
 }
-function masteryOnCorrect(room, msLeft, totalMs) {
-  const fracLeft = totalMs > 0 ? msLeft / totalMs : 0;
-  // Speed matters: crushing it fast proves more than squeaking by at the buzzer.
-  const base = fracLeft >= 0.6 ? MASTERY_FAST_GAIN : fracLeft >= 0.25 ? MASTERY_GAIN : MASTERY_CLUTCH_GAIN;
-  // …and so does the RUN. The streak is counted BEFORE the gain so the answer
-  // that reaches a band is the one that gets paid for reaching it.
-  room.lobbyStreak = (room.lobbyStreak || 0) + 1;
-  const band = streakBand(room.lobbyStreak);
-  bumpMastery(room, base * band.mastery);
-  // Announce a band the first time the lobby reaches it, so the ramp is felt
-  // as a reward rather than as the game quietly turning mean.
-  if (band.label && band.label !== room.streakBandLabel) {
-    room.streakBandLabel = band.label;
-    sys(room, `🔥 ${room.lobbyStreak} in a row — ${band.label}. The game is stepping up.`, "boom");
-  }
-}
-function masteryOnMistake(room, exploded) {
-  bumpMastery(room, exploded ? -MASTERY_BOOM_LOSS : -MASTERY_WRONG_LOSS);
-  room.lobbyStreak = 0;
-  room.streakBandLabel = null;   // the next run has to earn its band again
-}
+
 function maybeChaos(room) {
   if (room.round < 2) return null;
   if (Math.random() >= CHAOS_CHANCE[room.settings.chaos]) return null;
   return rand(CHAOS_EVENTS);
 }
-function levelUp(room, reason) {
-  if (room.tier < 3) { room.tier++; room.difficultyProgress = 0; sys(room, `📈 Difficulty up: ${TIERS[room.tier]}. ${reason || ""}`, "boom"); }
-}
-function difficultyThreshold(room) {
-  return GROWTH[room.settings.growth] + room.tier * 2;
-}
-function rewardCorrectSpell(room) {
+/* A resolved turn. Difficulty only ever moves one way from here. */
+function rewardCorrectSpell(room, msLeft, totalMs) {
   room.passes++;
-  room.roundPasses++;
-  if (room.mistakeEase) room.mistakeEase = Math.max(0, room.mistakeEase - EASE_DECAY_PER_CORRECT);
-
-  // If someone recently missed or exploded, keep the lobby in this tier longer.
-  if (room.mistakeLock > 0) {
-    room.mistakeLock--;
-    return;
-  }
-
-  // A hot lobby climbs the tier ladder several times faster than a cold one.
-  room.difficultyProgress += streakBand(room.lobbyStreak).progress;
-  if (room.difficultyProgress >= difficultyThreshold(room)) {
-    // Passes alone don't open the door — the lobby's mastery has to prove they can handle it.
-    const gate = TIER_MASTERY_GATE[room.tier + 1] != null ? TIER_MASTERY_GATE[room.tier + 1] : Infinity;
-    if ((room.mastery || 0) >= gate) levelUp(room, "The lobby is spelling cleanly.");
-    else room.difficultyProgress = difficultyThreshold(room); // hold at the door until skill is proven
-  }
+  narrateProgress(room, DIFF.onCorrect(room.diff, { msLeft, totalMs }));
+  syncTier(room);
 }
+
+/* A miss, a timeout or an explosion.
+
+   It records the turn and clears the streak — and that is ALL. There is no
+   ease, no lock, no setback and no recovery round, because a wrong answer
+   already costs a heart and must not also rewind difficulty for everyone
+   still alive. The next player to hold the bomb inherits the state the match
+   has already reached, never an easier one. */
 function punishMistake(room, exploded = false) {
-  const setback = exploded ? 3 : 2;
-  room.difficultyProgress = Math.max(0, (room.difficultyProgress || 0) - setback);
-  room.mistakeLock = Math.max(room.mistakeLock || 0, exploded ? EXPLOSION_LOCK_PASSES : WRONG_LOCK_PASSES);
-  if (exploded) room.mistakeEase = Math.min(MAX_MISTAKE_EASE, (room.mistakeEase || 0) + EXPLOSION_EASE);
+  DIFF.onMistake(room.diff, { exploded });
+  syncTier(room);
 }
+
+/* room.tier is a read-only MIRROR of the authoritative room.diff.tier, kept
+   because seventeen call sites (payloads, TIERS[] labels, bot pacing) read it.
+   It is written here and nowhere else. */
+function syncTier(room) { room.tier = room.diff.tier; room.mastery = room.diff.mastery; room.lobbyStreak = room.diff.lobbyStreak; }
 
 /* =====================================================================
    TURN FLOW (Passed Bomb; Everyone Spells is separate)
@@ -1458,7 +1359,9 @@ function submitAnswer(room, socketId, guess) {
   if (guess === normalizeAnswer(word)) {
     if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
       p.correct = (p.correct || 0) + 1;
-      bumpMastery(room, 2);                        // half a word solved — a small proof of skill
+      // Half a word solved on a DOUBLE WORD: credit it as a resolved turn so
+      // the match keeps advancing, never as a reason to slow down.
+      narrateProgress(room, DIFF.onCorrect(room.diff, { msLeft: 0, totalMs: t.totalMs })); syncTier(room);
       t.wordIdx++; t.started = false;
       io.to(room.code).emit("feed", { text: `✅ ${p.name} nailed word 1… one more!`, cls: "good" });
       io.to(room.code).emit("sfx", { name: "correct", streak: 1 });
@@ -1466,14 +1369,15 @@ function submitAnswer(room, socketId, guess) {
       return;
     }
     const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
+    room._lastMsLeft = msLeft; room._lastTotalMs = t.totalMs;  // handed to the progression on the pass below
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
     p.correct = (p.correct || 0) + 1;
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play for chest eligibility
-    masteryOnCorrect(room, msLeft, t.totalMs);     // V4: fast+correct heats the room up
+    // (progression is applied by rewardCorrectSpell on the pass below)
     io.to(room.code).emit("turn_result", { type: "correct", playerId: p.id, msLeft });
     io.to(room.code).emit("sfx", { name: "correct", streak: p.streak });
     if (t.boss) {                                   // BOSS DOWN → +1 heart, capped at the room's starting hearts
-      bumpMastery(room, 3);
+      // boss slain — the pass below books the progression
       if (p.hearts < room.settings.hearts) {
         p.hearts++;
         io.to(room.code).emit("heart_gain", { playerId: p.id, hearts: p.hearts, name: p.name });
@@ -1574,7 +1478,7 @@ function passBomb(room) {
 
 /* successful spell: ramp pressure for THIS round, then pass with the new (shorter, floor-clamped) timer */
 function passBombCorrect(room) {
-  rewardCorrectSpell(room);                                       // V3: difficulty rises only after clean spelling
+  rewardCorrectSpell(room, room._lastMsLeft || 0, room._lastTotalMs || 0);  // difficulty only ever rises
   if (!room.running) return;
   const next = nextAlive(room, room.holder);
   scheduleTurn(room, next, 700);
@@ -1615,9 +1519,8 @@ function explodeBomb(room, message) {
   loseHeart(room, p, null);                      // <-- exactly one heart lost per explosion
   if (!room.running) return;                     // game may have just ended (elimination/winner)
   punishMistake(room, true);                         // V3: explosions ease difficulty instead of raising it
-  masteryOnMistake(room, true);                      // V4: a boom cools the room hard and resets the lobby streak
+
   room.round++;
-  room.roundPasses = 0;                          // fresh round: timer pressure resets to base
   sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
   const alive = alivePlayers(room);
   let pool = connectedAlive(room);
@@ -1733,14 +1636,14 @@ function resolveEveryoneRound(room) {
   io.to(room.code).emit("typing_close");
   const anyWrong = results.some(r => !r.correct);
   const allCorrect = results.length > 0 && results.every(r => r.correct);
-  // `roundPasses` drives the per-round timer squeeze in computeTurnMs. It is
-  // incremented by rewardCorrectSpell but was only ever reset in explodeBomb
-  // and start_game — neither of which runs in Everyone Spells, so an ES match
-  // ratcheted monotonically to the 35% MAX_PRESSURE_RATIO floor and stayed
-  // there even after a whole-lobby wipe. A missed word now relaxes it, the
-  // same way a boom does in Passed Bomb.
-  if (anyWrong) { room.roundPasses = 0; punishMistake(room, false); masteryOnMistake(room, false); }
-  if (allCorrect) { rewardCorrectSpell(room); bumpMastery(room, MASTERY_GAIN); room.lobbyStreak = (room.lobbyStreak || 0) + 1; }
+  /* Everyone Spells resolves ONE shared turn. It advances the same monotonic
+     progression a Passed Bomb turn does, in the same direction: a round with a
+     miss in it still moves the match forward, it just does not earn the
+     streak. Nothing here may relax the clock — the old code reset the timer
+     squeeze on any wrong answer, which handed the whole lobby a longer fuse
+     for failing. */
+  if (anyWrong) punishMistake(room, false);
+  else if (allCorrect) rewardCorrectSpell(room, 0, room.es ? room.es.totalMs : 0);
   room.es = null; room.round++;
   if (!room.running) return;
   setTimeout(() => startEveryoneRound(room), 2600);
@@ -2146,15 +2049,20 @@ io.on("connection", socket => {
     // no reconnect, retry or duplicated game_over can ever pay twice.
     room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
     room.turnsResolved = 0;
-    room.running = true; room.round = 1; room.passes = 0; room.roundPasses = 0; room.difficultyProgress = 0; room.mistakeLock = 0; room.mistakeEase = 0; room.eliminationOrder = []; room.duelAnnounced = false;
-    room.mastery = 0; room.lobbyStreak = 0; room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
+    room.running = true; room.round = 1; room.passes = 0; room.eliminationOrder = []; room.duelAnnounced = false;
+    // A NEW match gets a new progression. This is the only place one is built.
+    // Starting Level picks WHERE the ladder begins; growth paces how fast it
+    // climbs from there. This is the ONLY place a progression is constructed —
+    // mid-match nothing may rebuild it, which is what stops a reconnect or a
+    // host migration from handing anyone a fresh, easier game.
+    room.diff = DIFF.createProgression({
+      growth: room.settings.growth,
+      startTier: Math.max(0, TIERS.findIndex(t => t.toLowerCase() === room.settings.startTier))
+    });
+    syncTier(room);
+    room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
     room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
     room.roundStartedAt = Date.now(); room.roundEndedAt = null; // round clock: 00:00, resumes live for everyone
-    // Starting Level picks WHERE the tier ladder begins; growth still paces how fast it climbs
-    // from there (see difficultyThreshold). TIERS is the same Easy/Medium/Hard/Evil ladder
-    // levelUp() climbs during play, so "evil" growth no longer implicitly starts at Medium —
-    // a host who wants that now sets Starting Level to Medium explicitly.
-    room.tier = Math.max(0, TIERS.findIndex(t => t.toLowerCase() === room.settings.startTier));
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
     if (room.settings.turnStyle === "everyone") {

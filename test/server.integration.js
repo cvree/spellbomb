@@ -458,7 +458,9 @@ const ECON = require("../lib/economy");
   });
 
   await t("a player's OWN streak reaches for deeper shelves", async () => {
-    const { obscurityWeights } = global.__spellbombTest;
+    const DIFF = require("../lib/difficulty.js");
+    const at = (tier, mastery = 0) => { const p = DIFF.createProgression({}); p.tier = tier; p.mastery = mastery; p.depthFloor = 1; return p; };
+    const obscurityWeights = (o) => DIFF.obscurityWeights(at(o.tier, o.mastery), { holderStreak: o.holderStreak });
     // The room-wide mastery number can stay lukewarm while one player quietly
     // runs away with the game — they used to keep getting everyone else's
     // words. Their own run now pulls the deep shelves toward them.
@@ -476,7 +478,9 @@ const ECON = require("../lib/economy");
   });
 
   await t("Medium and Hard actually ask for harder words than Easy", async () => {
-    const { obscurityWeights } = global.__spellbombTest;
+    const DIFF = require("../lib/difficulty.js");
+    const at = (tier, mastery = 0) => { const p = DIFF.createProgression({}); p.tier = tier; p.mastery = mastery; p.depthFloor = 1; return p; };
+    const obscurityWeights = (o) => DIFF.obscurityWeights(at(o.tier, o.mastery), { holderStreak: o.holderStreak });
     // The tier NAME must match what the tier asks of you. Medium used to draw
     // 30% of its words from shelf 1 — the same trivial pool as Easy — so it
     // was really just Easy with a shorter clock.

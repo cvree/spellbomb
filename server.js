@@ -10,6 +10,7 @@ const express = require("express");
 const http = require("http");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 const compression = require("compression");
 const { Server } = require("socket.io");
 const {
@@ -88,9 +89,19 @@ app.get("/healthz", (req, res) => {
    that and adds live gauges + a couple of lifetime counters. */
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || null;
 const analytics = { gamesCompleted: 0, peakConcurrentSockets: 0 };
+function safeEqual(a, b) {
+  const ab = Buffer.from(String(a)), bb = Buffer.from(String(b));
+  if (ab.length !== bb.length) { crypto.timingSafeEqual(ab, ab); return false; } // still burn the same work
+  return crypto.timingSafeEqual(ab, bb);
+}
 app.get("/api/stats", (req, res) => {
   if (!ADMIN_TOKEN) return res.status(404).json({ error: "Not enabled — set ADMIN_TOKEN to turn this on." });
-  if (req.query.token !== ADMIN_TOKEN) return res.status(401).json({ error: "Unauthorized." });
+  // Constant-time: a plain !== leaks the token a character at a time to an
+  // attacker who can measure response timing. Accepts an Authorization header
+  // so the secret can stay out of proxy and access logs; ?token= still works.
+  const bearer = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const supplied = bearer || String(req.query.token || "");
+  if (!safeEqual(supplied, ADMIN_TOKEN)) return res.status(401).json({ error: "Unauthorized." });
   res.json({
     uptimeSec: Math.round(process.uptime()),
     storage: pgPool ? "postgres" : "json-file",
@@ -1121,10 +1132,55 @@ function shelfLadder(obscurity) {
   }
   return order;
 }
+/* Answer comparison, used by every mode.
+
+   The Spanish pack ships 22 words carrying diacritics (día, niño, televisión,
+   celebración, electrodoméstico, …). The bomb DICTATES the word — nothing on
+   screen tells you an accent is coming — and a US/UK keyboard cannot type one
+   without a compose sequence most players do not know. Every one of those
+   words was therefore a guaranteed heart loss no matter how well you spelled
+   it. Folding diacritics on BOTH sides accepts "dia" and "día" alike, so the
+   accent becomes optional flourish rather than a hidden trap. Casing and
+   surrounding whitespace are normalised in the same place so the four call
+   sites cannot drift apart again. */
+function normalizeAnswer(s) {
+  return String(s == null ? "" : s)
+    .trim().toLowerCase()
+    .normalize("NFD").replace(/[̀-ͯ]/g, "");   // strip combining marks
+}
+
+/* How many words the room's ACTIVE category can actually offer. Cached per
+   room+category because it only changes when the host changes the setting. */
+function categoryPoolSize(room) {
+  const cat = (room.settings && room.settings.category) || "normal";
+  if (room._poolCat === cat && room._poolSize) return room._poolSize;
+  let size = 0;
+  const shelvesOf = c => Object.values(WORDS[c] || {}).reduce((a, s) => a + (s ? s.length : 0), 0);
+  if (cat === "mix" || !WORDS[cat]) for (const c of Object.keys(WORDS)) size += shelvesOf(c);
+  else size = shelvesOf(cat);
+  room._poolCat = cat; room._poolSize = size;
+  return size;
+}
+
+/* The anti-repeat memory must never be able to swallow the whole pool.
+   RECENT_WORDS_CAP is 140, but SEVEN of the sixteen categories hold fewer
+   words than that (spanish 126, athletes 127, anime 128, hardwords 132,
+   meme 140, geography 141, names 142). Once the FIFO filled, pass 1 of
+   pickWords could never find an unseen word, so anti-repeat silently
+   degraded to "anything goes" for the rest of the session — in exactly the
+   small, themed packs where repeats are most obvious. Holding the memory to
+   half the pool keeps it a real constraint that can always be satisfied. */
+function recentCapFor(room) {
+  const pool = categoryPoolSize(room);
+  if (!pool) return RECENT_WORDS_CAP;
+  return Math.max(12, Math.min(RECENT_WORDS_CAP, Math.floor(pool / 2)));
+}
+
 function rememberWord(room, w) {
   room.recentWords = room.recentWords || [];
   room.recentWords.push(w);
-  if (room.recentWords.length > RECENT_WORDS_CAP) room.recentWords.shift();
+  const cap = recentCapFor(room);
+  while (room.recentWords.length > cap) room.recentWords.shift();
 }
 function pickWords(room, n, forceObscurity = null) {
   room.usedWords = room.usedWords || new Set();
@@ -1283,10 +1339,26 @@ function startTurn(room, playerId, turnMsOverride) {
 function speakToHolder(room) {
   const t = room.turn; if (!t) return;
   const word = t.words[t.wordIdx];
-  // The word is READ ALOUD to the whole room (it's a party game — everyone hears
-  // the caller), but the actual word STRING is sent only to the holder's device.
-  // Everyone else gets audioOnly:true, so their client speaks it without ever
-  // storing the letters — preserving the "no peeking / no autofill" guard.
+  /* HONEST DESCRIPTION OF THE TRUST BOUNDARY — read before "hardening" this.
+
+     The word is READ ALOUD to the whole room, because that is the game: your
+     friends hear what you are being made to spell. Pronunciation happens in
+     each browser via speechSynthesis, which takes TEXT. So every client that
+     is meant to hear the word necessarily receives the string, and `audioOnly`
+     is a rendering hint to the client — NOT a security control. A player who
+     opens devtools can read the answer off the socket. This comment used to
+     claim non-holders "never store the letters", which was simply untrue.
+
+     Why it is nonetheless acceptable HERE: in Passed Bomb only the holder is
+     being scored, and the next player draws a different word. Reading a word
+     you will never be asked confers no scoring advantage — and anyone in the
+     voice chat this game is built for could just say it out loud anyway.
+
+     Where it is NOT acceptable is Everyone Spells, in which every player is
+     graded on this exact string; see startEveryoneRound. Closing that properly
+     requires the dictation audio to be rendered server-side and shipped as
+     bytes rather than text. That is a real, tracked limitation, documented in
+     the README under "What the server does and does not hide". */
   io.to(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
   io.to(room.code).except(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot", audioOnly: true });
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
@@ -1307,9 +1379,9 @@ function submitAnswer(room, socketId, guess) {
   if (!t || t.playerId !== socketId || !t.started) return;
   const p = playerById(room, socketId);
   const word = t.words[t.wordIdx];
-  guess = (guess || "").trim().toLowerCase();
+  guess = normalizeAnswer(guess).slice(0, 64);   // length-capped: an unbounded guess is free work for the server
 
-  if (guess === word.toLowerCase()) {
+  if (guess === normalizeAnswer(word)) {
     if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
       p.correct = (p.correct || 0) + 1;
       bumpMastery(room, 2);                        // half a word solved — a small proof of skill
@@ -1555,7 +1627,7 @@ function esSubmit(room, socketId, guess) {
   const p = playerById(room, socketId); if (!p || !p.alive) return;
   // Answers can be OVERWRITTEN until the deadline — a typo submitted early is no
   // longer a locked-in death sentence. Last write before the bomb wins.
-  room.es.answers.set(socketId, (guess || "").trim().toLowerCase());
+  room.es.answers.set(socketId, normalizeAnswer(guess).slice(0, 64));
 }
 function resolveEveryoneRound(room) {
   if (!room.es || !room.running) return;
@@ -1569,7 +1641,7 @@ function resolveEveryoneRound(room) {
     // -counting lifetime stats and bot wins.
     if (!room.running) return;
     const guess = room.es.answers.get(p.id);
-    const correct = guess === word.toLowerCase();
+    const correct = guess === normalizeAnswer(word);
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play
     const brokenStreak = p.streak || 0, missStreakBefore = p.missStreak || 0;
@@ -1786,9 +1858,25 @@ function clearBotTimers(room) {
    every single client. */
 const MAX_SOCKETS_PER_IP = 40;
 const socketsByIp = new Map(); // ip -> live socket count
+/* X-Forwarded-For is a CLIENT-SETTABLE HEADER. Trusting it unconditionally
+   meant any direct connection could hand us a fresh fake IP per socket, which
+   made MAX_SOCKETS_PER_IP unenforceable and every logged address fiction.
+
+   It is now opt-in via TRUST_PROXY, because only the operator knows whether
+   something is actually in front of this process. When enabled we take the
+   LAST hop rather than the first: a client can prepend entries to the header,
+   but it cannot stop the trusted proxy from appending the address it really
+   saw. When disabled we use the socket's own address, which cannot be forged. */
+const TRUST_PROXY = /^(1|true|yes)$/i.test(process.env.TRUST_PROXY || "");
 function clientIp(socket) {
-  const xff = socket.handshake.headers["x-forwarded-for"];
-  return xff ? xff.split(",")[0].trim() : socket.handshake.address;
+  if (TRUST_PROXY) {
+    const xff = socket.handshake.headers["x-forwarded-for"];
+    if (xff) {
+      const hops = String(xff).split(",").map(h => h.trim()).filter(Boolean);
+      if (hops.length) return hops[hops.length - 1];
+    }
+  }
+  return socket.handshake.address;
 }
 io.on("connection", socket => {
   const ip = clientIp(socket);
@@ -1804,6 +1892,7 @@ io.on("connection", socket => {
   let roomCodeRef = null;
   // light per-socket rate limiting: true = "too fast, ignore this one"
   const lastAt = {};
+  let badJoins = 0;                 // failed room-code attempts on this socket
   function tooFast(key, ms) {
     const now = Date.now();
     if (lastAt[key] && now - lastAt[key] < ms) return true;
@@ -1819,8 +1908,17 @@ io.on("connection", socket => {
   });
 
   socket.on("join_room", ({ code, name, avatar, pid, src }) => {
+    // Room codes are 4 characters over a 23-letter alphabet — 279,841 of them.
+    // Unthrottled, one socket could walk the entire space in seconds and find
+    // every live private lobby on the server. Throttle the attempt, and hang
+    // up on a socket that is clearly enumerating rather than mistyping.
+    if (tooFast("join_room", 750)) return;
     const room = rooms.get((code || "").toUpperCase());
-    if (!room) return socket.emit("error_msg", "Room not found. Check the code and try again.");
+    if (!room) {
+      badJoins++;
+      if (badJoins > 12) { socket.emit("error_msg", "Too many bad room codes."); socket.disconnect(true); return; }
+      return socket.emit("error_msg", "Room not found. Check the code and try again.");
+    }
     // Same person coming back (page reload, new tab, iOS re-opened the site)?
     // Resume their held seat instead of rejecting them or making them spectate.
     if (pid && room.players.some(pl => pl.profileId === pid && pl.connected === false)) {
@@ -1910,6 +2008,7 @@ io.on("connection", socket => {
 
   /* ---------------- reconnect: resume a held seat ---------------- */
   socket.on("rejoin_room", ({ code, pid } = {}) => {
+    if (tooFast("rejoin_room", 1000)) return;   // a held seat is claimed by pid — don't allow guessing at speed
     const room = rooms.get((code || "").toUpperCase());
     if (!room || !pid) return socket.emit("rejoin_failed");
     if (!room.players.some(pl => pl.profileId === pid && pl.connected === false)) return socket.emit("rejoin_failed");
@@ -2020,12 +2119,16 @@ io.on("connection", socket => {
   });
 
   socket.on("submit_answer", ({ text }) => {
+    if (tooFast("submit_answer", 120)) return;  // a human cannot submit faster; a script shouldn't
     const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
     if (room.settings.turnStyle === "everyone") esSubmit(room, socket.id, text);
     else submitAnswer(room, socket.id, text);
   });
 
   socket.on("typing_preview", ({ text }) => {
+    // One inbound frame becomes N outbound broadcasts — free amplification
+    // against the other seats if left unthrottled. 80ms still looks live.
+    if (tooFast("typing_preview", 80)) return;
     const room = rooms.get(roomCodeRef); const t = room && room.turn;
     if (!room || !room.running || !t || t.playerId !== socket.id || !t.started) return;
     const p = playerById(room, socket.id); if (!p || !p.alive) return;
@@ -2499,8 +2602,8 @@ io.on("connection", socket => {
     // Migrate a pre-hardening save ({answers:[strings]}) into the graded shape once.
     if (prog && prog.date === today && Array.isArray(prog.answers) && !Array.isArray(prog.results)) {
       prog.results = prog.answers.slice(0, words.length).map((g, i) => {
-        const guess = String(g || "").trim().toLowerCase();
-        return { guess, correct: guess === words[i].toLowerCase() };
+        const guess = normalizeAnswer(g).slice(0, 64);
+        return { guess, correct: guess === normalizeAnswer(words[i]) };
       });
       delete prog.answers;
       prog.activeMs = Math.max(0, Math.min(Number(prog.activeMs) || 0, 36e5));
@@ -2531,8 +2634,8 @@ io.on("connection", socket => {
     if (idx >= words.length) return finishDaily(prof, words);
     prog.activeMs = (prog.activeMs || 0) + perWordMs(Date.now(), prog.wordAt);
     prog.wordAt = 0;
-    const g = String(guess || "").trim().toLowerCase().slice(0, 64);
-    prog.results.push({ guess: g, correct: g === words[idx].toLowerCase() });
+    const g = normalizeAnswer(guess).slice(0, 64);
+    prog.results.push({ guess: g, correct: g === normalizeAnswer(words[idx]) });
     if (prog.results.length >= words.length) return finishDaily(prof, words);
     issueDailyWord(prof, words, { fresh: false });
   });
@@ -2601,6 +2704,11 @@ if (process.env.SPELLBOMB_TEST === "1") {
     grantGameRewards,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
+    // Pure helpers, exposed so their edge cases can be tested directly rather
+    // than inferred from a whole staged match.
+    normalizeAnswer,
+    recentCapFor,
+    categoryPoolSize,
     resetBotRng() { botRng = Math.random; },
     // Real persistence proof, not a mock: flush the debounced write NOW, then
     // read the actual profiles.json back off disk into a fresh Map — this is

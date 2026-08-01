@@ -135,9 +135,43 @@ Railway.app and Fly.io work the same way if you prefer those.
   guess, request repeat) and render whatever the server broadcasts — so
   everyone always sees the same bomb at the same time, even on different
   devices/networks.
-- The current word is sent only to whoever's turn it is (or to everyone at
-  once in Everyone Spells mode); other players see the word length only,
-  which keeps text-to-speech honest for BombParty-style tension.
+### What the server does and does not hide
+
+Being precise about this, because an earlier version of this README claimed
+the word was sent "only to whoever's turn it is", and that was not true.
+
+**The server is authoritative** for rounds, hearts, the fuse, word selection,
+grading, placements, gold, LP, inventory, chests and every reward. A client
+sends intents; it cannot claim an outcome. That part holds.
+
+**The current word is sent to every client that is meant to hear it.** It has
+to be: pronunciation happens in each browser through `speechSynthesis`, which
+takes text, so a device that speaks the word necessarily has the word. The
+`audioOnly` flag on that event is a rendering hint, not a security control — a
+player with devtools open can read the answer off the socket.
+
+What that does and doesn't cost you:
+
+| Mode | Who is graded on the word | Is the leak exploitable? |
+| --- | --- | --- |
+| **Passed Bomb** | the holder only | **No.** Non-holders draw a different word on their own turn, so reading this one wins them nothing — and anyone in voice chat could just say it aloud. |
+| **Everyone Spells** | *everyone, simultaneously* | **Yes.** Every player is graded on this exact string. A determined player can read it. |
+| **Daily Challenge** | you, solo | **Yes,** but it is solo practice; the daily board is a personal-best list, not the ranked ladder. |
+
+Closing the Everyone Spells hole properly means rendering the dictation audio
+server-side and shipping bytes instead of text. That is the fix; it is not
+done. Until it is, treat Everyone Spells as a party mode among people who
+trust each other, not as a competitive one. The **all-time LP ladder** — the
+one competitive surface — is fed by Passed Bomb placement, and is additionally
+gated behind a minimum match duration and turn count so it cannot be farmed by
+fast scripted loops.
+
+**Client backups cannot mint anything.** The browser keeps a snapshot so a
+player survives a server wipe, but it restores *cosmetics only* — catalog
+-filtered ownership and equipment. Gold, LP, wins, games played, streaks and
+lifetime stats are never taken from it, because an unsigned client blob is
+indistinguishable from a forged one. Set `DATABASE_URL` if you want currency
+and ladder position to actually survive a redeploy.
 
 ## Settings (host-only, in the lobby)
 

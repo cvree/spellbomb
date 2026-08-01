@@ -374,6 +374,127 @@ const ECON = require("../lib/economy");
     assert.ok(fp.owned.backgrounds.includes("bg_sunset"), "a legit (buyable) background in the backup still restores");
   });
 
+  /* ================= turn loop: the holder can vanish ================= */
+  await t("the fuse running out on a player who already left does not crash the server", async () => {
+    // REGRESSION (critical): timeoutTurn/explodeBomb dereferenced the holder,
+    // who can already be gone — kicked, left, or dropped inside the final tick
+    // of their own turn. The TypeError landed inside a setInterval, and the
+    // process-level uncaughtException handler calls process.exit(1): one
+    // player leaving at the wrong moment took EVERY room on the server down.
+    // If this regresses, this test does not merely fail — the runner dies.
+    const a = fakeSocket("sock-vanish-a");
+    a.fire("profile_hello", { pid: "testpid_vanish_a", name: "Stayer", avatar: "\ud83e\uddd9" });
+    await sleep(200);
+    a.fire("create_room", { name: "Stayer", avatar: "\ud83e\uddd9", pid: "testpid_vanish_a" });
+    const code = a.last("joined").code;
+    const b = fakeSocket("sock-vanish-b");
+    b.fire("profile_hello", { pid: "testpid_vanish_b", name: "Vanisher", avatar: "\ud83e\udd8a" });
+    await sleep(200);
+    b.fire("join_room", { code, name: "Vanisher", avatar: "\ud83e\udd8a", pid: "testpid_vanish_b", src: "typed" });
+    await sleep(200);
+    a.fire("start_game");
+    await sleep(1600);
+
+    const room = global.__spellbombTest.rooms.get(code);
+    assert.ok(room && room.turn, "a turn is live");
+    const holderId = room.turn.playerId;
+    // Rip the holder out of the seat list WITHOUT touching room.turn — exactly
+    // the state removePlayerNow/kick could leave behind mid-turn.
+    room.players = room.players.filter(p => p.id !== holderId);
+    room.turn.deadline = Date.now() - 1;        // fuse is already out
+    await sleep(900);                            // let the 150ms ticker run over it
+
+    assert.ok(global.__spellbombTest.rooms.get(code), "the room survived");
+    assert.ok(!room.turn || room.turn.playerId !== holderId,
+      "the dead player no longer holds a live turn");
+    a.fire("leave_room"); b.fire("leave_room");
+  });
+
+  /* ================= answer normalisation ================= */
+  await t("accented words are answerable without the accents (and still with them)", async () => {
+    const { normalizeAnswer } = global.__spellbombTest;
+    // REGRESSION: the Spanish pack ships 22 diacritic-carrying words. The bomb
+    // DICTATES the word — nothing on screen warns you an accent is coming —
+    // and a US/UK keyboard cannot produce one without a compose sequence, so
+    // every one of those words used to be a guaranteed heart loss.
+    const pairs = [["dia", "d\u00eda"], ["nino", "ni\u00f1o"], ["television", "televisi\u00f3n"],
+                   ["celebracion", "celebraci\u00f3n"], ["electrodomestico", "electrodom\u00e9stico"]];
+    for (const [plain, accented] of pairs) {
+      assert.strictEqual(normalizeAnswer(plain), normalizeAnswer(accented),
+        "typing '" + plain + "' must grade the same as '" + accented + "'");
+      assert.strictEqual(normalizeAnswer("  " + accented.toUpperCase() + " "), normalizeAnswer(plain),
+        "case and surrounding whitespace are normalised too");
+    }
+    assert.strictEqual(normalizeAnswer("Rhythm"), "rhythm", "ordinary words are untouched");
+    assert.strictEqual(normalizeAnswer(null), "", "null guesses do not throw");
+    assert.notStrictEqual(normalizeAnswer("cat"), normalizeAnswer("cot"), "still grades real misspellings wrong");
+  });
+
+  /* ================= anti-repeat memory ================= */
+  await t("anti-repeat memory can never exceed half of the category it draws from", async () => {
+    const { recentCapFor, categoryPoolSize } = global.__spellbombTest;
+    const { WORDS } = require("../words.js");
+    // REGRESSION: the cap was a flat 140, but SEVEN of the sixteen categories
+    // hold fewer words than that. Once the FIFO filled, the "unseen word" pass
+    // could never be satisfied and anti-repeat silently switched itself off —
+    // in exactly the small themed packs where repeats are most obvious.
+    for (const cat of Object.keys(WORDS)) {
+      const room = { settings: { category: cat } };
+      const pool = categoryPoolSize(room);
+      const cap = recentCapFor(room);
+      assert.ok(pool > 0, cat + " has a measurable pool");
+      assert.ok(cap <= Math.max(12, Math.floor(pool / 2)),
+        cat + ": cap " + cap + " must stay within half its pool of " + pool);
+      assert.ok(cap >= 12, cat + ": cap stays a meaningful constraint (got " + cap + ")");
+    }
+    const mix = { settings: { category: "mix" } };
+    assert.ok(categoryPoolSize(mix) > categoryPoolSize({ settings: { category: "spanish" } }),
+      "mix draws from a larger pool than a single pack");
+  });
+
+  /* ================= what actually travels on the wire =================
+     The README makes specific claims about which clients receive the answer
+     string. These tests read REAL emitted socket payloads and pin those
+     claims, so that a future change to the dictation path has to update the
+     documented trust boundary deliberately rather than silently. */
+  await t("wire audit: a non-holder's speak_word is flagged audioOnly, and the word_hint leaks only a length", async () => {
+    const host = fakeSocket("sock-wire-host");
+    host.fire("profile_hello", { pid: "testpid_wire_h", name: "WireHost", avatar: "\ud83e\uddd9" });
+    await sleep(200);
+    host.fire("create_room", { name: "WireHost", avatar: "\ud83e\uddd9", pid: "testpid_wire_h" });
+    const code = host.last("joined").code;
+    const other = fakeSocket("sock-wire-other");
+    other.fire("profile_hello", { pid: "testpid_wire_o", name: "WireOther", avatar: "\ud83e\udd8a" });
+    await sleep(200);
+    other.fire("join_room", { code, name: "WireOther", avatar: "\ud83e\udd8a", pid: "testpid_wire_o", src: "typed" });
+    await sleep(200);
+    host.fire("start_game");
+    await sleep(1600);
+
+    const hints = host.all("word_hint").concat(other.all("word_hint"));
+    assert.ok(hints.length, "a word_hint was broadcast");
+    for (const h of hints) {
+      assert.strictEqual(typeof h.length, "number", "word_hint carries a length");
+      assert.ok(!("word" in h), "word_hint must never carry the word itself");
+      assert.ok(!Object.values(h).some(v => typeof v === "string" && v.length > 2),
+        "word_hint carries no string payload that could be the answer: " + JSON.stringify(h));
+    }
+
+    // Exactly one of the two players is the holder this turn. The holder's
+    // payload is un-flagged; the spectator-of-this-turn's is audioOnly.
+    const all = [...host.all("speak_word"), ...other.all("speak_word")];
+    assert.ok(all.length >= 2, "both clients were sent the dictation event");
+    assert.ok(all.some(e => !e.audioOnly), "the holder's copy is not flagged audioOnly");
+    assert.ok(all.some(e => e.audioOnly === true), "the non-holder's copy IS flagged audioOnly");
+    // Documented, deliberately: audioOnly is a RENDERING hint, not a secret.
+    // Both copies carry the string because each browser speaks it locally.
+    // If server-rendered word audio ever lands, this assertion is the one to
+    // flip to `assert.ok(!("word" in e))` for the audioOnly copies.
+    assert.ok(all.every(e => typeof e.word === "string" && e.word.length),
+      "every dictation payload currently carries the word (see README: what the server does and does not hide)");
+    host.fire("leave_room"); other.fire("leave_room");
+  });
+
   await t("a client backup can never mint stats, currency or a daily streak", async () => {
     // REGRESSION: this test used to assert that a forged backup restored
     // "capped" values — 200,000 gold, 2000 LP (the literal top of the all-time

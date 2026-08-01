@@ -124,7 +124,12 @@ function abandonDailyRun(){
   if(done>0) toast(`Daily paused at ${done}/7 — progress saved. Come back anytime today!`);
   else toast("Daily paused — come back anytime today!");
 }
-function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),2000); }
+function toast(msg,{error=false}={}){
+  const t=$("toast"); t.textContent=msg; t.classList.toggle("bad",!!error); t.classList.add("show");
+  // Errors were vanishing in the same 2s as "copied!" — long enough to miss and
+  // short enough to be unreadable if you looked away. They now hold for 5s.
+  clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),error?5000:2000);
+}
 function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 /* ---------------- audio (dopamine-tuned, Web Audio + sample pack) ----------------
@@ -580,7 +585,13 @@ function speak(word,{volume=1,robot=false}={}){
   u.onstart=()=>{ TTS_OK=true; hideTtsWarn(); };
   u.onend=()=>SpeechDuck.release();
   u.onerror=()=>SpeechDuck.release();
-  setTimeout(()=>speechSynthesis.speak(u), 240);
+  // The actual speak is deferred, so speechSynthesis.cancel() above cannot
+  // reach an utterance that has not been queued yet. Without a handle to
+  // clear, two speak() calls less than 240ms apart — a speak_word racing a
+  // reconnect resync, say — both fired and the word was read aloud twice,
+  // over itself. One pending utterance at a time, always the newest.
+  clearTimeout(speak._pending);
+  speak._pending=setTimeout(()=>speechSynthesis.speak(u), 240);
   // Watchdog: if nothing is audibly speaking shortly after, the voice engine is
   // blocked/broken on this device — tell the player instead of letting them lose
   // hearts wondering why the bomb is silent.
@@ -837,7 +848,7 @@ let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
 let deadline=null, isEveryoneTurn=false, myTurn=false;
 
 socket.on("connect", ()=>{
-  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad");
+  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); $("connFlag").setAttribute("aria-label","Connection: live");
   sendProfileHello();
   // If we hold a seat in a room (page reload, iOS tab refresh, network blip →
   // socket.io reconnect), reclaim it automatically.
@@ -849,10 +860,10 @@ socket.on("connect", ()=>{
 // network, blocked host). Previously silent: the pill just stayed on its
 // default "…" forever with no indication anything was wrong.
 socket.on("connect_error", ()=>{
-  $("connFlag").textContent="🟠 connecting…"; $("connFlag").classList.add("bad");
+  $("connFlag").textContent="🟠 connecting…"; $("connFlag").classList.add("bad"); $("connFlag").setAttribute("aria-label","Connection: connecting");
 });
 socket.on("disconnect", ()=>{
-  $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad");
+  $("connFlag").textContent="🔴 offline"; $("connFlag").classList.add("bad"); $("connFlag").setAttribute("aria-label","Connection: offline");
   // No server fuse → no authoritative turn. Kill the tick loop and un-duck;
   // a reconnect's fresh fuse broadcasts will restart ticking cleanly.
   TickEngine.stop(); SpeechDuck.release(true);
@@ -870,6 +881,11 @@ socket.on("disconnect", ()=>{
           ? "Getting you back into the game. Your seat, hearts and streak are safe for 75 seconds."
           : "Getting you back into the lobby. Your seat is held for 30 seconds.";
         $("reconnectOverlay").classList.add("show");
+        const giveUp=$("reconnectGiveUp"); if(giveUp) giveUp.focus();
+        // Hard ceiling: past the server's longest grace window the seat is
+        // gone regardless, so stop spinning at the player and go home.
+        clearTimeout(window._reconnGiveUpT);
+        window._reconnGiveUpT=setTimeout(()=>{ if(!socket.connected) giveUpReconnect(); }, 90000);
       }
     },1200);
   }
@@ -879,6 +895,7 @@ socket.on("rejoin_failed", ()=>{
   sessionStorage.removeItem("spellbomb_room");
   clearRoundTimer();
   clearTimeout(window._reconnShowT);
+  clearTimeout(window._reconnGiveUpT);
   const ov=$("reconnectOverlay");
   if(ov.classList.contains("show")){
     ov.classList.remove("show");
@@ -886,7 +903,45 @@ socket.on("rejoin_failed", ()=>{
     showScreen("home");
   }
 });
-socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg); });
+socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg,{error:true}); });
+
+/* ---------------- recovery paths that used to not exist ----------------
+   Two ways the client could become a dead page with no way out:
+     · the reconnect overlay is a full-viewport modal, and if the SERVER is
+       down socket.io retries forever, so `rejoin_failed` never arrives and
+       the overlay never lifts;
+     · any throw inside a socket handler left the bomb frozen mid-fuse with a
+       green "live" flag and no message at all.
+   Both now end in a visible, actionable state instead of a stare. */
+function giveUpReconnect(){
+  clearTimeout(window._reconnShowT);
+  clearTimeout(window._reconnGiveUpT);
+  sessionStorage.removeItem("spellbomb_room");
+  clearRoundTimer();
+  $("reconnectOverlay").classList.remove("show");
+  showScreen("home");
+  toast("Left the room. Rejoin any time with the code.");
+}
+$("reconnectGiveUp").addEventListener("click", giveUpReconnect);
+
+let CRASHED=false;
+function showCrash(detail){
+  if(CRASHED) return; CRASHED=true;          // one overlay, however many errors follow
+  try{ TickEngine.stop(); SpeechDuck.release(true); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+  const msg=$("crashMsg");
+  if(msg && detail) msg.textContent=msg.textContent+" ("+String(detail).slice(0,120)+")";
+  $("crashOverlay").classList.add("show");
+  const btn=$("crashReload"); if(btn) btn.focus();
+}
+$("crashReload").addEventListener("click",()=>location.reload());
+window.addEventListener("error", e=>{
+  // Ignore asset load failures (an <img>/<audio> that 404s is not a dead app).
+  if(e && e.target && e.target!==window) return;
+  showCrash(e && e.message);
+});
+window.addEventListener("unhandledrejection", e=>{
+  showCrash(e && e.reason && (e.reason.message || e.reason));
+});
 /* Secret name easter eggs (cvree/kurbo/rich). The server has already applied
    the grant and pushed the updated profile; this is just the celebration. */
 socket.on("easter_egg", ({unlocked}={})=>{
@@ -1034,7 +1089,7 @@ $("joinBtn").addEventListener("click",()=>{
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
   { const lc=$("lobbyCodeText"); if(lc) lc.textContent=code; }
-  clearTimeout(window._reconnShowT); $("reconnectOverlay").classList.remove("show");
+  clearTimeout(window._reconnShowT); clearTimeout(window._reconnGiveUpT); $("reconnectOverlay").classList.remove("show");
   if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
   markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
   if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
@@ -1551,6 +1606,8 @@ function requestRelisten(){
    we quietly discard rather than let it turn a right answer into a boom.
    \p{L} keeps accented letters too, so future non-English packs still work. */
 function stripToLetters(s){ return String(s).replace(/[^\p{L}]/gu,""); }
+/* Mirrors normalizeAnswer() in server.js — keep the two in step. */
+function foldAnswer(s){ return String(s==null?"":s).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
 $("answerInput").addEventListener("keydown",e=>{
   if(e.key!=="Enter") return;
   // Enter with an empty box = "say it again"; Enter with text = submit.
@@ -2194,8 +2251,11 @@ function equipSound(type){
     const target = el.id==="dailyInput" ? (dailyState && dailyState.word) : window.CURRENT_WORD;
     if(!target) return;
     if(el.id==="answerInput" && !myTurn && !isEveryoneTurn) return;
-    const v=el.value.trim().toLowerCase(); if(!v) return;
-    if(target.toLowerCase().startsWith(v)) AudioFX.playV("letter_correct",{vol:.16});
+    const v=foldAnswer(el.value); if(!v) return;
+    // Same folding the server grades with (normalizeAnswer in server.js) — the
+    // accented Spanish words are accepted without their accents, so the typing
+    // feedback must not call a correct prefix wrong.
+    if(foldAnswer(target).startsWith(v)) AudioFX.playV("letter_correct",{vol:.16});
     else AudioFX.play("letter_wrong",{vol:.16});
   });
 });

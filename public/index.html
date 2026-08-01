@@ -72,7 +72,7 @@
 </div>
 <div class="boom-flash" id="boomFlash"></div>
 <div class="fx-layer" id="fxLayer"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <div class="block-overlay" id="soundGate">
   <div class="bo-ico">🔊</div>
   <h2>Tap to arm the sound</h2>
@@ -80,10 +80,20 @@
   <button class="btn primary" id="soundGateBtn" type="button">🔊 Enable sound &amp; voice</button>
   <button class="btn ghosty" id="soundGateSkip" type="button">Play muted (word lengths only)</button>
 </div>
-<div class="block-overlay" id="reconnectOverlay">
+<div class="block-overlay" id="reconnectOverlay" role="alertdialog" aria-modal="true" aria-labelledby="reconnectTitle" aria-describedby="reconnectMsg">
   <div class="spin"></div>
-  <h2>Reconnecting…</h2>
+  <h2 id="reconnectTitle">Reconnecting…</h2>
   <p id="reconnectMsg">Getting you back into the game. Your seat, hearts and streak are safe for a little while.</p>
+  <!-- Escape hatch: if the server is down, socket.io retries forever and
+       rejoin_failed never arrives, so without this button the player was
+       locked out of the whole UI with no way back. -->
+  <button class="btn ghosty" id="reconnectGiveUp" type="button">Leave and go home</button>
+</div>
+<div class="block-overlay" id="crashOverlay" role="alertdialog" aria-modal="true" aria-labelledby="crashTitle">
+  <div class="bo-ico">💥</div>
+  <h2 id="crashTitle">Something broke</h2>
+  <p id="crashMsg">SpellBomb hit an unexpected error and stopped responding. Reloading usually fixes it — your profile, gold and collection are saved on the server.</p>
+  <button class="btn primary" id="crashReload" type="button">🔄 Reload SpellBomb</button>
 </div>
 <div class="block-overlay" id="tutorialGate">
   <div class="bo-ico">💣</div>

@@ -91,7 +91,7 @@ function applyCardBackground(el, bg){
   if(has) el.classList.add(bgClass(bg));
   el.classList.toggle("has-bg", has);
 }
-const NAV_SCREENS=["daily","leaderboard","shop","profile","settings","about"]; // "words" hidden for now
+const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 let CURRENT_SCREEN=null;
@@ -2325,7 +2325,12 @@ socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); rend
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop"){ renderShop(); refreshRail(); } if(n==="profile") renderProfile(); }
 });
-function updateDailyDot(){ $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday); }
+function updateDailyDot(){
+  $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday);
+  // Reward drops advertise themselves the same way, from the count the server
+  // stamps on every profile push — no extra round trip per screen change.
+  if(typeof Drops!=="undefined") Drops.updateDot();
+}
 
 /* ---- horizontal scroller: shop category tabs ----
    Drop-in enhancement for a horizontally-overflowing row (see .hscroll-wrap
@@ -4993,6 +4998,284 @@ $("testVoiceBtn")?.addEventListener("click",()=>{
     try{ if(!speechSynthesis.speaking && TTS_OK!==true) toast("Didn't hear it? Check your silent switch, device volume, and that Sound is On above."); }catch(e){}
   },1900);
 });
+
+/* =====================================================================
+   REWARD DROPS — the claim screen.
+
+   Everything shown here is server-computed: ranks, periods, gold, chests. The
+   client sends exactly one thing — a drop id — and re-renders from whatever
+   the server sends back. There is no local reward maths and no optimistic
+   state, which is what makes double-claiming and stale cards impossible
+   rather than merely unlikely.
+
+   The presentation is built from pointer-reactive primitives: magnetic cards
+   that lean toward the cursor, a chroma light that tracks it, ripple feedback
+   from the exact point touched, and a rank numeral with weight behind it. All
+   of it is gated behind (hover:hover) + (prefers-reduced-motion:
+   no-preference) and driven by ONE shared rAF loop that parks itself the
+   moment nothing is moving — so on a phone, inside Discord, or for a player
+   who asked for less motion, the same markup renders as flat, fast cards with
+   no listeners attached at all.
+   ===================================================================== */
+const Drops = (() => {
+  let data = { drops: [], standings: null };
+  let claiming = false;            // one request in flight, ever
+  let countdownTimer = null;
+  const el = id => $(id);
+  const reduced = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const canMotion = () => window.matchMedia
+    && matchMedia("(hover: hover) and (pointer: fine)").matches && !reduced();
+
+  /* ---- pointer reactivity: one rAF for every live card ---- */
+  const magnets = new Set();
+  let rafId = null;
+  function loop() {
+    rafId = null;
+    let moving = false;
+    for (const m of magnets) {
+      if (!m.el.isConnected) { magnets.delete(m); continue; }
+      // Eased toward the target rather than sprung — a spring that overshoots
+      // into a wobble reads as cheap; this reads as weight.
+      m.cx += (m.tx - m.cx) * 0.18; m.cy += (m.ty - m.cy) * 0.18; m.cs += (m.ts - m.cs) * 0.18;
+      const settled = Math.abs(m.tx - m.cx) < 0.001 && Math.abs(m.ty - m.cy) < 0.001 && Math.abs(m.ts - m.cs) < 0.001;
+      if (!settled) moving = true;
+      m.el.style.transform =
+        "perspective(900px) rotateX(" + (-m.cy * 6).toFixed(2) + "deg) rotateY(" + (m.cx * 8).toFixed(2) + "deg)" +
+        " translate3d(" + (m.cx * 6).toFixed(1) + "px," + (m.cy * 6).toFixed(1) + "px,0)" +
+        " scale(" + (1 + m.cs * 0.028).toFixed(3) + ")";
+      m.el.style.setProperty("--mx", ((m.cx * 0.5 + 0.5) * 100).toFixed(1) + "%");
+      m.el.style.setProperty("--my", ((m.cy * 0.5 + 0.5) * 100).toFixed(1) + "%");
+      m.el.style.setProperty("--lift", m.cs.toFixed(3));
+    }
+    if (moving) rafId = requestAnimationFrame(loop);   // parks itself when still
+  }
+  function kick() { if (rafId == null) rafId = requestAnimationFrame(loop); }
+  function magnetise(card) {
+    if (!canMotion()) return;
+    const m = { el: card, cx: 0, cy: 0, cs: 0, tx: 0, ty: 0, ts: 0 };
+    magnets.add(m);
+    card.addEventListener("pointermove", e => {
+      const r = card.getBoundingClientRect();
+      m.tx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+      m.ty = ((e.clientY - r.top) / r.height - 0.5) * 2;
+      m.ts = 1; kick();
+    });
+    card.addEventListener("pointerleave", () => { m.tx = 0; m.ty = 0; m.ts = 0; kick(); });
+  }
+
+  /* Ripple from the exact point touched. Appended, animated, removed — it can
+     never sit on top of anything or trap a click. */
+  function ripple(host, e) {
+    if (reduced()) return;
+    const r = host.getBoundingClientRect();
+    const i = document.createElement("i");
+    i.className = "drip";
+    i.style.left = (e && e.clientX != null ? e.clientX - r.left : r.width / 2) + "px";
+    i.style.top = (e && e.clientY != null ? e.clientY - r.top : r.height / 2) + "px";
+    host.appendChild(i);
+    setTimeout(() => i.remove(), 620);
+  }
+
+  /* ---- rendering ---- */
+  /* The chest is usually the BETTER half of a drop, so it must render even
+     when the economy catalog has not arrived yet (first paint, a slow
+     profile_hello, a reconnect). The artwork comes from a static id set and
+     the name degrades to the id — it never silently disappears, which is what
+     it used to do, leaving a Weekly Champion card advertising only its gold. */
+  function chestPip(id) {
+    const c = chestInfoOf(id);
+    const name = c ? c.name : (String(id).charAt(0).toUpperCase() + String(id).slice(1) + " Chest");
+    return '<span class="dc-chest">' + chestArt(id, "dc-art") + "<b>" + escapeHtml(name) + "</b></span>";
+  }
+  function cardHtml(d) {
+    const tone = d.rank === 1 ? "gold" : d.rank <= 3 ? "silver" : d.rank <= 10 ? "bronze" : "plain";
+    return '<article class="drop-card tone-' + tone + '" data-id="' + escapeHtml(d.id) + '" tabindex="0"' +
+      ' aria-label="' + escapeHtml(d.label) + ", rank " + d.rank + ", " + d.gold + " gold" +
+      (d.chest ? " and a " + escapeHtml(d.chest) + " chest" : "") + '">' +
+      '<span class="dc-chroma" aria-hidden="true"></span>' +
+      '<span class="dc-edge" aria-hidden="true"></span>' +
+      '<header class="dc-head"><span class="dc-kind">' + (d.kind === "weekly" ? "WEEKLY" : "DAILY") + "</span>" +
+      '<span class="dc-period">' + escapeHtml(d.periodKey) + "</span></header>" +
+      '<div class="dc-rank" aria-hidden="true"><b>#' + d.rank + "</b></div>" +
+      '<div class="dc-label">' + escapeHtml(d.badge || "") + " " + escapeHtml(d.label) + "</div>" +
+      '<div class="dc-rewards"><span class="dc-gold">🪙 ' + Number(d.gold).toLocaleString() + "</span>" +
+      (d.chest ? chestPip(d.chest) : "") + "</div>" +
+      '<button class="btn good dc-claim" type="button">Claim</button></article>';
+  }
+  function chestArt(id, cls) {
+    // The shared chest rig — same artwork the Vault and the opening cinematic
+    // use, so a chest never looks like a different object here.
+    return typeof chestArtHtml === "function" ? chestArtHtml(id, cls) : "";
+  }
+  function fmtCountdown(ms) {
+    if (ms <= 0) return "any moment";
+    const h = Math.floor(ms / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+    if (h >= 24) return Math.floor(h / 24) + "d " + (h % 24) + "h";
+    return h > 0 ? h + "h " + m + "m" : m + "m";
+  }
+  function seasonHtml(kind, st) {
+    if (!st) return "";
+    const placed = st.rank > 0 && st.lp >= st.minLp;
+    const tier = st.tiers.find(t => st.rank > 0 && st.rank <= t.maxRank);
+    const top = st.top.map(r =>
+      '<li class="' + (r.you ? "you" : "") + '"><b>#' + r.rank + "</b><span>" +
+      escapeHtml(r.name || "—") + "</span><i>" + r.lp + "</i></li>").join("");
+    return '<section class="season tone-' + kind + '">' +
+      '<header class="se-head"><h3>' + (kind === "weekly" ? "🗓️ Weekly season" : "📅 Daily season") + "</h3>" +
+      '<span class="se-ends" data-ends="' + st.endsInMs + '">ends in ' + fmtCountdown(st.endsInMs) + "</span></header>" +
+      '<div class="se-you ' + (placed ? "in" : "out") + '">' +
+      (placed
+        ? '<b class="se-rank">#' + st.rank + "</b><span>of " + st.entrants + " — " + escapeHtml(tier ? tier.label : "in the running") + "</span>"
+        : '<b class="se-rank">—</b><span>' + st.lp + "/" + st.minLp + " LP to enter this board</span>") +
+      "</div>" +
+      '<ol class="se-top">' + (top || '<li class="se-none">Nobody has placed yet — the board is wide open.</li>') + "</ol>" +
+      '<details class="se-tiers"><summary>What this board pays</summary><ul>' +
+      st.tiers.map(t => "<li><b>" + escapeHtml(t.badge) + " " + escapeHtml(t.label) + "</b><span>🪙 " +
+        Number(t.gold).toLocaleString() + (t.chest ? " + " + escapeHtml(t.chest) + " chest" : "") + "</span></li>").join("") +
+      "</ul></details></section>";
+  }
+
+  function render() {
+    const grid = el("dropGrid");
+    if (!grid) return;
+    const list = data.drops || [];
+    grid.innerHTML = list.map(cardHtml).join("");
+    el("dropsHead").hidden = list.length === 0;
+    el("dropsEmpty").hidden = list.length > 0;
+    el("dropsCount").textContent = String(list.length);
+    magnets.clear();
+    grid.querySelectorAll(".drop-card").forEach((card, i) => {
+      card.style.setProperty("--i", i);
+      magnetise(card);
+      const btn = card.querySelector(".dc-claim");
+      btn.addEventListener("click", e => { ripple(card, e); claimOne(card.dataset.id); });
+      card.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ripple(card); claimOne(card.dataset.id); }
+      });
+    });
+    el("seasonRow").innerHTML = data.standings
+      ? ["daily", "weekly"].map(k => seasonHtml(k, data.standings[k])).join("") : "";
+    startCountdown();
+    updateDot();
+  }
+
+  function startCountdown() {
+    clearInterval(countdownTimer);
+    const nodes = [].slice.call(document.querySelectorAll(".se-ends"));
+    if (!nodes.length) return;
+    // The SERVER sent the remaining ms. This only ticks the display down; the
+    // authoritative boundary is always whatever the next drops_get says.
+    countdownTimer = setInterval(() => {
+      let live = false;
+      nodes.forEach(n => {
+        if (!n.isConnected) return;
+        const left = Math.max(0, (Number(n.dataset.ends) || 0) - 1000);
+        n.dataset.ends = String(left);
+        n.textContent = "ends in " + fmtCountdown(left);
+        live = true;
+      });
+      if (!live) clearInterval(countdownTimer);
+    }, 1000);
+  }
+
+  function updateDot() {
+    const n = (data.drops || []).length || (PROFILE && PROFILE.pendingDropCount) || 0;
+    const dot = $("navDropsDot");
+    if (dot) dot.classList.toggle("show", n > 0);
+  }
+
+  /* ---- claiming ---- */
+  function setBusy(on) {
+    const b = el("claimAllBtn");
+    if (b) { b.disabled = on; b.classList.toggle("busy", on); }
+    document.querySelectorAll(".dc-claim").forEach(x => { x.disabled = on; });
+  }
+  function claimOne(id) {
+    if (claiming || !id) return;
+    claiming = true; setBusy(true);
+    AudioFX.play("ui_click_hi", { vol: .3 });
+    socket.emit("drops_claim", { id });
+    guard();
+  }
+  function claimAll(e) {
+    if (claiming || !(data.drops || []).length) return;
+    claiming = true; setBusy(true);
+    const host = el("claimAllBtn");
+    if (host) ripple(host, e);
+    AudioFX.play("shop_buy", { vol: .4 });
+    socket.emit("drops_claim_all");
+    guard();
+  }
+  /* If the socket drops mid-claim the reply never arrives, and without this
+     the buttons would stay disabled forever with no way back. Re-ask the
+     server rather than guessing locally — it is the only thing that knows
+     whether the claim landed. */
+  let guardTimer = null;
+  function guard() {
+    clearTimeout(guardTimer);
+    guardTimer = setTimeout(() => {
+      if (!claiming) return;
+      claiming = false; setBusy(false);
+      toast("Still checking that reward — refreshing.", { error: true });
+      refresh();
+    }, 8000);
+  }
+
+  /* ---- the Claim All moment ---- */
+  function theatre(claimed, totals) {
+    const t = el("claimTheatre");
+    if (!t || !claimed.length) return;
+    el("ctGold").textContent = "0";
+    el("ctList").innerHTML = claimed.map(d =>
+      '<div class="ctl-row"><b>' + escapeHtml(d.badge || "") + " " + escapeHtml(d.label) +
+      "</b><span>#" + d.rank + "</span><i>🪙 " + Number(d.gold).toLocaleString() + "</i></div>").join("");
+    const chests = Object.entries((totals && totals.chests) || {});
+    el("ctChestWrap").hidden = chests.length === 0;
+    el("ctChests").innerHTML = chests.map(([id, n]) =>
+      '<span class="ctc">' + chestArt(id, "ctc-art") + "<b>x" + n + "</b></span>").join("");
+    t.hidden = false;
+    requestAnimationFrame(() => t.classList.add("show"));
+    animateCount(el("ctGold"), 0, (totals && totals.gold) || 0, 1100, "", " 🪙");
+    AudioFX.play("rare_unlock", { vol: .45 });
+    if (!reduced()) burstFX(24, ["🪙", "✨", "🎁", "⭐"], t);
+    const done = el("ctDone"); if (done) done.focus();
+  }
+  function closeTheatre() {
+    const t = el("claimTheatre");
+    if (!t || t.hidden) return;
+    t.classList.remove("show");
+    setTimeout(() => { t.hidden = true; }, 240);
+  }
+
+  /* ---- server events. The server's reply is the ONLY source of truth. ---- */
+  socket.on("drops_data", d => {
+    clearTimeout(guardTimer);
+    data = d || { drops: [], standings: null };
+    claiming = false; setBusy(false);
+    if (CURRENT_SCREEN === "drops") render(); else updateDot();
+  });
+  socket.on("drops_result", r => {
+    clearTimeout(guardTimer);
+    claiming = false;
+    if (r && r.drops !== undefined) data = { drops: r.drops, standings: r.standings || data.standings };
+    if (r && r.profile) { PROFILE = r.profile; renderHeader(); saveProfileBackup(); refreshChestButtons(); }
+    setBusy(false);
+    if (CURRENT_SCREEN === "drops") render(); else updateDot();
+    if (!r || !r.ok) {
+      AudioFX.play("ui_error", { vol: .3 });
+      toast((r && r.error) || "Couldn't claim that.", { error: true });
+      return;
+    }
+    theatre(r.claimed || [], r.totals || { gold: 0, chests: {} });
+  });
+
+  function open() { render(); socket.emit("drops_get"); }
+  function refresh() { socket.emit("drops_get"); }
+  return { open, refresh, render, updateDot, claimAll, closeTheatre, get data() { return data; } };
+})();
+$("claimAllBtn") && $("claimAllBtn").addEventListener("click", e => Drops.claimAll(e));
+$("ctDone") && $("ctDone").addEventListener("click", () => Drops.closeTheatre());
+$("dropsPlayBtn") && $("dropsPlayBtn").addEventListener("click", () => showScreen("home"));
 
 /* ---- FIRST RUN: one real turn, not a wall of text ------------------------
    The old first-visit overlay was a four-item numbered list — the first thing

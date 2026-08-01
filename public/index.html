@@ -57,6 +57,7 @@
     <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
     <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
+    <button class="nav-item" data-nav="drops"><span class="ni-ico">🎁</span>Rewards<span class="nav-dot" id="navDropsDot"></span></button>
     <button class="nav-item" data-nav="shop"><span class="ni-ico">🛍️</span>Shop</button>
     <button class="nav-item" data-nav="profile"><span class="ni-ico">👤</span>Profile</button>
     <!-- Words page hidden for now — no studying the pools. Re-add this button to bring it back.
@@ -354,6 +355,55 @@
   </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>
+
+<!-- ============================ REWARDS / DROPS ============================
+     The payoff screen for the daily and weekly leaderboard seasons. Every
+     number rendered here came from the server; the client sends only a drop
+     id. See lib/drops.js. -->
+<section class="screen page" id="screen-drops">
+  <div class="page-head">
+    <h1>🎁 Reward Drops</h1>
+    <p class="page-sub">Place on the daily or weekly board and collect.</p>
+  </div>
+
+  <!-- The claimable haul. Empty state and live cards both render into here. -->
+  <div class="drops-stage" id="dropsStage">
+    <div class="drops-head" id="dropsHead" hidden>
+      <div class="dh-text">
+        <span class="dh-count" id="dropsCount">0</span>
+        <span class="dh-label">rewards waiting</span>
+      </div>
+      <button class="btn primary claim-all" id="claimAllBtn" type="button">
+        <span class="ca-label">Claim all</span>
+        <span class="ca-sheen" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div class="drop-grid" id="dropGrid" aria-live="polite"></div>
+    <div class="drops-empty" id="dropsEmpty">
+      <div class="de-ico">🏆</div>
+      <h3>Nothing waiting — yet</h3>
+      <p>Earn Leader Points in a match to enter today's board. The top 50 each day and each week get paid.</p>
+      <button class="btn" id="dropsPlayBtn" type="button">🎮 Play a match</button>
+    </div>
+  </div>
+
+  <!-- Live standings: where you are RIGHT NOW in each running season. -->
+  <div class="season-row" id="seasonRow"></div>
+</section>
+
+<!-- The Claim All moment. One overlay, skippable, never blocking. -->
+<div class="claim-theatre" id="claimTheatre" hidden role="dialog" aria-modal="true" aria-labelledby="ctTitle">
+  <div class="ct-inner">
+    <div class="ct-badge" id="ctBadge" aria-hidden="true">🎁</div>
+    <h2 id="ctTitle">Rewards claimed</h2>
+    <div class="ct-totals">
+      <div class="ct-total"><small>Gold</small><b id="ctGold">0</b></div>
+      <div class="ct-total ct-chests" id="ctChestWrap" hidden><small>Chests</small><span id="ctChests"></span></div>
+    </div>
+    <div class="ct-list" id="ctList"></div>
+    <button class="btn primary" id="ctDone" type="button">Nice</button>
+  </div>
+</div>
 
 <!-- SHOP -->
 <section class="screen page" id="screen-shop">

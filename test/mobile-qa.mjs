@@ -973,6 +973,170 @@ if (section("20. An opened chest stops advertising itself on every screen")) {
   await page.context().close();
 }
 
+const DROP_PAYLOAD = {
+  drops: [
+    { id: "weekly:2026-W31:me", kind: "weekly", periodKey: "2026-W31", rank: 1, gold: 12000, chest: "ultra", label: "Weekly Champion", badge: "\ud83c\udfc6" },
+    { id: "daily:2026-08-01:me", kind: "daily", periodKey: "2026-08-01", rank: 2, gold: 1400, chest: "silver", label: "Podium", badge: "\ud83e\udd48" },
+    { id: "daily:2026-07-31:me", kind: "daily", periodKey: "2026-07-31", rank: 9, gold: 700, chest: "bronze", label: "Top 10", badge: "\ud83d\udd1f" },
+    { id: "daily:2026-07-30:me", kind: "daily", periodKey: "2026-07-30", rank: 31, gold: 150, chest: null, label: "Top 50", badge: "\u2728" }
+  ],
+  standings: {
+    daily: { periodKey: "2026-08-02", rank: 0, lp: 5, minLp: 10, entrants: 37, endsInMs: 5 * 3600000,
+      top: [{ rank: 1, name: "Kestrel", lp: 240, you: false }, { rank: 2, name: "Mothwing", lp: 210, you: false }],
+      tiers: [{ maxRank: 1, gold: 2500, chest: "golden", label: "Champion", badge: "\ud83d\udc51" },
+              { maxRank: 10, gold: 700, chest: "bronze", label: "Top 10", badge: "\ud83d\udd1f" }] },
+    weekly: { periodKey: "2026-W32", rank: 4, lp: 180, minLp: 60, entrants: 37, endsInMs: 3 * 86400000,
+      top: [{ rank: 1, name: "Kestrel", lp: 240, you: false }, { rank: 4, name: "You", lp: 180, you: true }],
+      tiers: [{ maxRank: 1, gold: 12000, chest: "ultra", label: "Weekly Champion", badge: "\ud83c\udfc6" }] }
+  }
+};
+
+if (section("21. Reward drops: the claim screen renders, claims once, never goes stale")) {
+  const { page, errors } = await newGame();
+  await page.evaluate(() => showScreen("drops"));
+  await sleep(120);
+
+  // Empty state first — a player with nothing waiting must not see a dead grid.
+  ok("the empty state is shown when nothing is waiting",
+    await page.evaluate(() => !document.getElementById("dropsEmpty").hidden
+      && document.getElementById("dropsHead").hidden));
+
+  await server(page, "drops_data", DROP_PAYLOAD);
+  await sleep(250);
+  const rendered = await page.evaluate(() => ({
+    cards: document.querySelectorAll(".drop-card").length,
+    seasons: document.querySelectorAll(".season").length,
+    count: document.getElementById("dropsCount").textContent,
+    headShown: !document.getElementById("dropsHead").hidden,
+    emptyHidden: document.getElementById("dropsEmpty").hidden,
+    dot: document.getElementById("navDropsDot").classList.contains("show"),
+    gold: document.querySelector(".drop-card .dc-gold").textContent
+  }));
+  ok("every waiting drop renders as a card", rendered.cards === 4, JSON.stringify(rendered));
+  ok("both live seasons render", rendered.seasons === 2);
+  ok("the waiting count matches", rendered.count === "4");
+  ok("the claim-all header appears and the empty state hides", rendered.headShown && rendered.emptyHidden);
+  ok("the nav badge lights up when rewards are waiting", rendered.dot);
+  ok("gold is formatted, not raw", /12,000|12000/.test(rendered.gold), rendered.gold);
+
+  // REGRESSION: the chest is usually the BETTER half of a drop, and it used to
+  // vanish entirely whenever the economy catalog had not loaded yet — leaving
+  // a Weekly Champion card advertising only its gold.
+  const chestPips = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll(".drop-card")];
+    return cards.map(c => {
+      const pip = c.querySelector(".dc-chest");
+      return pip ? { text: pip.textContent.trim(), art: !!pip.querySelector("svg") } : null;
+    });
+  });
+  ok("a drop that includes a chest always shows it", chestPips[0] && chestPips[0].text.length > 0,
+    JSON.stringify(chestPips[0]));
+  ok("…with its artwork, not just a word", chestPips[0] && chestPips[0].art);
+  ok("a drop with no chest shows no chest pip", chestPips[3] === null, JSON.stringify(chestPips[3]));
+
+  // Rank tone: the card's identity comes from the finish, not from chance.
+  const tones = await page.evaluate(() =>
+    [...document.querySelectorAll(".drop-card")].map(c => c.className.match(/tone-\w+/)[0]));
+  ok("rank 1 gets the gold treatment", tones[0] === "tone-gold", tones.join(","));
+  ok("a 31st-place finish is toned down, not dressed as a win", tones[3] === "tone-plain", tones.join(","));
+
+  // Accessibility: cards are reachable and describe themselves.
+  const a11y = await page.evaluate(() => {
+    const c = document.querySelector(".drop-card");
+    return { tab: c.getAttribute("tabindex"), label: c.getAttribute("aria-label"),
+             live: document.getElementById("dropGrid").getAttribute("aria-live") };
+  });
+  ok("cards are keyboard reachable", a11y.tab === "0");
+  ok("cards carry a full spoken description", /rank 1/.test(a11y.label) && /gold/.test(a11y.label), a11y.label);
+  ok("the grid announces changes politely", a11y.live === "polite");
+
+  // Claiming sends ONLY an id — never a value the client made up.
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.click(".drop-card .dc-claim");
+  await sleep(120);
+  const sent = (await emits(page)).filter(e => e.ev === "drops_claim");
+  ok("claiming emits exactly one request", sent.length === 1, JSON.stringify(sent));
+  ok("…carrying only a drop id, no gold and no rank",
+    sent[0] && Object.keys(sent[0].payload).join(",") === "id", JSON.stringify(sent[0] && sent[0].payload));
+
+  // While a claim is in flight nothing else can be fired — no double-claim.
+  await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await page.evaluate(() => {
+    document.querySelectorAll(".dc-claim").forEach(b => b.click());
+    const ca = document.getElementById("claimAllBtn"); if (ca) ca.click();
+  });
+  await sleep(150);
+  const spam = (await emits(page)).filter(e => /drops_claim/.test(e.ev));
+  ok("a busy claim blocks every further click (no double-claim)", spam.length === 0,
+    "leaked " + spam.length + " extra requests");
+
+  ok("no fatal JS errors across the drops screen", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
+if (section("22. Reward drops: the claim moment, and recovery when it goes wrong")) {
+  const { page, errors } = await newGame();
+  await page.evaluate(() => showScreen("drops"));
+  await server(page, "drops_data", DROP_PAYLOAD);
+  await sleep(200);
+
+  // A successful claim-all: the server's reply is the ONLY source of truth.
+  await page.evaluate(() => document.getElementById("claimAllBtn").click());
+  await sleep(80);
+  await server(page, "drops_result", {
+    ok: true,
+    claimed: DROP_PAYLOAD.drops,
+    totals: { gold: 14250, chests: { ultra: 1, silver: 1, bronze: 1 } },
+    drops: [],                                   // server says: nothing left
+    standings: DROP_PAYLOAD.standings,
+    profile: { coins: 14250, chests: { ultra: 1 }, pendingDropCount: 0, owned: {}, equipped: {}, daily: {} }
+  });
+  await sleep(400);
+  const after = await page.evaluate(() => ({
+    theatreOpen: !document.getElementById("claimTheatre").hidden,
+    rows: document.querySelectorAll(".ctl-row").length,
+    chests: document.querySelectorAll(".ctc").length,
+    cards: document.querySelectorAll(".drop-card").length,
+    emptyBack: !document.getElementById("dropsEmpty").hidden,
+    dot: document.getElementById("navDropsDot").classList.contains("show")
+  }));
+  ok("the claim moment opens", after.theatreOpen);
+  ok("…itemising every reward claimed", after.rows === 4, String(after.rows));
+  ok("…and stacking the chests won", after.chests === 3, String(after.chests));
+  ok("the grid clears to the server's view — no stale cards", after.cards === 0);
+  ok("the empty state returns", after.emptyBack);
+  ok("the nav badge goes out", !after.dot);
+
+  // animateCount runs for ~1.1s; assert the LANDED value, not a frame mid-count.
+  await sleep(1300);
+  const gold = await page.evaluate(() => document.getElementById("ctGold").textContent);
+  ok("the gold total counts up to the claimed amount", /14,?250/.test(gold), gold);
+
+  await page.evaluate(() => document.getElementById("ctDone").click());
+  await sleep(320);
+  ok("the moment is dismissible", await page.evaluate(() => document.getElementById("claimTheatre").hidden));
+
+  // A refused claim must restore the UI and say why — never strand the player.
+  await server(page, "drops_data", DROP_PAYLOAD);
+  await sleep(150);
+  await page.click(".drop-card .dc-claim");
+  await sleep(80);
+  await server(page, "drops_result", { ok: false, error: "Already claimed.", alreadyClaimed: true,
+    drops: DROP_PAYLOAD.drops.slice(1), standings: DROP_PAYLOAD.standings });
+  await sleep(250);
+  const refused = await page.evaluate(() => ({
+    disabled: [...document.querySelectorAll(".dc-claim")].some(b => b.disabled),
+    cards: document.querySelectorAll(".drop-card").length,
+    toast: document.getElementById("toast").textContent
+  }));
+  ok("a refused claim re-enables the buttons", !refused.disabled);
+  ok("…re-renders from the server's list, not a local guess", refused.cards === 3, String(refused.cards));
+  ok("…and tells the player what happened", /already claimed/i.test(refused.toast), refused.toast);
+
+  ok("no fatal JS errors across the claim flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
+
 // ============================================================
 await browser.close();
 srv.kill();

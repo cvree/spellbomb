@@ -16,6 +16,7 @@ const { Server } = require("socket.io");
 const {
   cleanName, sanitizeSettings, nameEasterEgg,
   todayKey, yesterdayKey, msToNextDailyReset,
+  thisWeekKey, msToNextWeeklyReset,
   nextStreak, PER_WORD_MS_CAP, perWordMs,
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
@@ -27,6 +28,7 @@ const {
 const { dailyWords } = require("./lib/daily-words");
 const { meaningFor } = require("./lib/word-meanings");
 const DIFF = require("./lib/difficulty");
+const DROPS = require("./lib/drops");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
 const ECON = require("./lib/economy");
@@ -136,6 +138,40 @@ function countJoin(src) {
    or totalCorrect change (game rewards, daily rewards, backup restores). */
 let lpBoardCache = null;
 const invalidateLpBoard = () => { lpBoardCache = null; };
+
+/* ---------------- leaderboard reward drops ----------------
+   Period keys ALWAYS come from the server clock. Nothing anywhere trusts a
+   client for a date, a period, a rank, or a reward value. */
+function periodKeys() { return { daily: todayKey(), weekly: thisWeekKey() }; }
+
+/* Finished-period boards are immutable (LP only ever accrues to the CURRENT
+   bucket), so once computed they can be cached for the life of the process.
+   Keyed by kind+period so the daily and weekly boards never collide. */
+const periodBoardCache = new Map();
+function boardFor(kind, periodKey) {
+  const ck = kind + "|" + periodKey;
+  const hit = periodBoardCache.get(ck);
+  if (hit) return hit;
+  const cfg = ECON.LEADERBOARD_DROPS[kind];
+  const rows = DROPS.periodBoard([...profiles.values()], kind, periodKey, { minLp: cfg ? cfg.minLp : 0 });
+  // Only a FINISHED period may be cached — the live one is still moving.
+  if (periodKey !== periodKeys()[kind]) {
+    periodBoardCache.set(ck, rows);
+    if (periodBoardCache.size > 64) periodBoardCache.delete(periodBoardCache.keys().next().value);
+  }
+  return rows;
+}
+
+/* Settle every period that has ended for this profile and mint what they
+   earned. Cheap and idempotent, so it is safe to call on every profile read —
+   which is what removes the need for a cron job that must never miss a beat.
+   A player who has been away a fortnight settles the moment they return. */
+function settleDrops(prof) {
+  if (!prof) return [];
+  const minted = DROPS.finalizeFor(prof, { keys: periodKeys(), boardFor, now: Date.now() });
+  if (minted.length) saveProfiles();
+  return minted;
+}
 function lpBoard() {
   // LIFETIME MEMORY: eligibility is "has ever finished a game" (see
   // lib/rules.leaderboardEligible), NOT lp > 0 — the old rule made every
@@ -473,6 +509,11 @@ function getProfile(pid, name, avatar) {
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
     if (p.pendingOpening === undefined) p.pendingOpening = null;
+    // Leaderboard drop state. Purely additive: creates the empty period
+    // buckets and ledger if absent and touches nothing that already exists —
+    // lp, coins, chests, inventory, daily streak and match history are all
+    // left exactly as they were.
+    DROPS.ensureDropState(p);
     // V6: emotes unlock by playing (stat-derived, see lib/rules). owned.emotes
     // survives purely as a legacy record of the brief paid era — anything in
     // it stays unlocked forever, but nothing new is ever added to it.
@@ -637,6 +678,51 @@ function dailySummary(prof) {
     resetInMs: msToNextDailyReset() // the client counts down from this — one clock, the server's
   };
 }
+/* Pay out claimed drops. Gold and chests both flow through the same helpers
+   the rest of the economy uses, so a drop can never mint a chest type or a
+   gold amount that the catalog does not know about. */
+function payDrops(prof, drops) {
+  for (const d of drops) {
+    if (d.gold > 0) prof.coins += d.gold;
+    if (d.chest && ECON.CHESTS[d.chest]) grantChest(prof, d.chest, 1);
+  }
+  invalidateLpBoard();
+}
+function dropTotals(drops) {
+  return drops.reduce((acc, d) => {
+    acc.gold += d.gold || 0;
+    if (d.chest) acc.chests[d.chest] = (acc.chests[d.chest] || 0) + 1;
+    return acc;
+  }, { gold: 0, chests: {} });
+}
+
+/* What a player sees on the Rewards screen: their own pending drops, their
+   LIVE standing in each running period, and when each period ends. Other
+   players' scores are never included — only the viewer's own rank. */
+function dropsPayload(prof) {
+  const keys = periodKeys();
+  const standings = {};
+  for (const kind of DROPS.KINDS) {
+    const cfg = ECON.LEADERBOARD_DROPS[kind];
+    const live = DROPS.periodBoard([...profiles.values()], kind, keys[kind], { minLp: 0 });
+    const idx = live.findIndex(r => r.id === prof.id);
+    const mine = DROPS.scoreFor(prof, kind, keys[kind]);
+    standings[kind] = {
+      periodKey: keys[kind],
+      rank: idx === -1 ? 0 : idx + 1,
+      lp: mine ? mine.lp : 0,
+      minLp: cfg.minLp,
+      entrants: live.length,
+      endsInMs: kind === "daily" ? msToNextDailyReset() : msToNextWeeklyReset(),
+      top: live.slice(0, 10).map((r, i) => ({
+        rank: i + 1, name: r.name, avatar: r.avatar, lp: r.lp, you: r.id === prof.id
+      })),
+      tiers: cfg.tiers
+    };
+  }
+  return { drops: DROPS.publicDrops(prof), standings };
+}
+
 function publicProfile(prof) {
   if (!prof) return null;
   // emoteState is DERIVED server-side every time — the client just renders it.
@@ -645,13 +731,18 @@ function publicProfile(prof) {
   const equippedEmotes = sanitizeEquippedEmotes((prof.equipped && prof.equipped.emotes) || [...FREE_EMOTE_IDS], prof);
   // claims/openLog are internal bookkeeping (idempotency keys and the reward
   // recovery log) — they never leave the server.
-  const { claims, openLog, ...safe } = prof;
+  // dropLedger and the raw period buckets are internal bookkeeping — the
+  // client gets a count and its own standings, never the ledger.
+  const { claims, openLog, dropLedger, periodsPrev, ...safe } = prof;
   return { ...safe, daily: { ...prof.daily }, owned: { ...prof.owned },
     equipped: { ...prof.equipped, emotes: equippedEmotes },
     emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
     // Chest/collection state is DERIVED here too, so the client never has to
     // (and never gets to) compute what it owns or what it's owed.
     chests: { ...(prof.chests || {}) },
+    // How many leaderboard drops are waiting. Drives the header pill without
+    // forcing a second round trip on every screen change.
+    pendingDropCount: Array.isArray(prof.pendingDrops) ? prof.pendingDrops.length : 0,
     pityStatus: ECON.pityStatus(prof.pity || {}),
     collection: ECON.collectionStats(ownedCosmeticIds(prof)),
     botChestBudget: (() => {
@@ -922,6 +1013,9 @@ function grantGameRewards(room) {
         for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
       }
       prof.lp += lpAwarded; prof.coins += coins;
+      // Same number, recorded into the live daily/weekly buckets that decide
+      // the reward drops. Server-granted only — never a client figure.
+      DROPS.accrue(prof, { lp: lpAwarded, win: isWin, correct }, periodKeys());
     }
     io.to(p.id).emit("rewards", {
       lp: fresh ? lpAwarded : 0, coins: fresh ? coins : 0,
@@ -2197,6 +2291,10 @@ io.on("connection", socket => {
     const existed = validPid(pid) && profiles.has(pid);
     const prof = getProfile(pid, name, avatar);
     if (!prof) return socket.emit("error_msg", "Could not load your profile.");
+    // Settle any period that ended while they were away. Doing it on hello
+    // means a player who returns after a fortnight still finds the week they
+    // won waiting for them, with no cron job that has to never miss a beat.
+    settleDrops(prof);
     // Same browser, fresh server data (deploy wipe, DB loss): the client carries a
     // snapshot of coins/LP/wins/items — restore it, but only into a NEW record.
     if (!existed && backup) { restoreFromBackup(prof, backup); saveProfiles(); }
@@ -2455,6 +2553,42 @@ io.on("connection", socket => {
     socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), you });
   });
 
+  /* ---------------- leaderboard reward drops ----------------
+     The client may ask what it has waiting and may ask to claim; it may never
+     assert a rank, a period, or a value. Every number below is computed here
+     from LP this server granted. */
+  socket.on("drops_get", () => {
+    if (tooFast("drops_get", 600)) return;
+    const me = myPid ? profiles.get(myPid) : null;
+    if (!me) return socket.emit("drops_data", { drops: [], standings: null });
+    settleDrops(me);
+    socket.emit("drops_data", dropsPayload(me));
+  });
+
+  socket.on("drops_claim", ({ id } = {}) => {
+    if (tooFast("drops_claim", 250)) return;
+    const me = myPid ? profiles.get(myPid) : null;
+    if (!me) return socket.emit("drops_result", { ok: false, error: "No profile loaded." });
+    settleDrops(me);
+    const r = DROPS.claim(me, typeof id === "string" ? id : "", { now: Date.now() });
+    if (!r.ok) return socket.emit("drops_result", { ok: false, error: r.error, alreadyClaimed: !!r.alreadyClaimed, ...dropsPayload(me), profile: publicProfile(me) });
+    payDrops(me, [r.drop]);
+    saveProfiles();
+    socket.emit("drops_result", { ok: true, claimed: [r.drop], totals: dropTotals([r.drop]), ...dropsPayload(me), profile: publicProfile(me) });
+  });
+
+  socket.on("drops_claim_all", () => {
+    if (tooFast("drops_claim_all", 600)) return;
+    const me = myPid ? profiles.get(myPid) : null;
+    if (!me) return socket.emit("drops_result", { ok: false, error: "No profile loaded." });
+    settleDrops(me);
+    const r = DROPS.claimAll(me, { now: Date.now() });
+    if (!r.ok) return socket.emit("drops_result", { ok: false, error: "Nothing to claim.", ...dropsPayload(me), profile: publicProfile(me) });
+    payDrops(me, r.claimed);
+    saveProfiles();
+    socket.emit("drops_result", { ok: true, claimed: r.claimed, totals: r.totals, ...dropsPayload(me), profile: publicProfile(me) });
+  });
+
   socket.on("daily_leaderboard_get", () => {
     if (tooFast("daily_leaderboard_get", 800)) return;
     const today = todayKey();
@@ -2559,6 +2693,7 @@ io.on("connection", socket => {
     if (better) { prof.daily.bestCorrect = correct; prof.daily.bestMs = elapsedMs; prof.daily.bestDate = today; }
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.coins += coins; prof.lp += lp;
+    DROPS.accrue(prof, { lp, win: false, correct }, periodKeys());
     prof.daily.startedAt = 0;
     prof.lastPlayed = Date.now();
     invalidateLpBoard();

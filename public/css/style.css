@@ -2932,3 +2932,206 @@ select:focus-visible,
   border-style:dashed;
   color:var(--good,#3ddc97);
 }
+
+/* =====================================================================
+   REWARD DROPS — the claim screen.
+
+   Design intent: a neon arcade tournament payout. Dramatic, but FAST — every
+   motion here is under 500ms and nothing blocks input. The pointer-reactive
+   layers (magnet tilt, chroma light, ripple) exist only on precise pointers
+   with motion allowed; on touch, in Discord, and under reduced-motion the
+   exact same markup renders as flat, crisp cards.
+   ===================================================================== */
+
+#screen-drops{max-width:1100px}
+.drops-stage{margin-bottom:18px}
+
+.drops-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-bottom:14px;flex-wrap:wrap;
+}
+.dh-text{display:flex;align-items:baseline;gap:8px}
+.dh-count{
+  font-family:var(--font-display),system-ui,sans-serif;font-size:2.1rem;font-weight:900;
+  line-height:1;color:var(--fuse);text-shadow:0 0 22px rgba(255,183,3,.45);
+}
+.dh-label{font-weight:800;color:var(--dim);letter-spacing:.02em}
+
+/* Claim All: the one button that matters on this screen. */
+.btn.claim-all{position:relative;overflow:hidden;min-height:52px;padding:0 26px;font-size:1.05rem}
+.btn.claim-all .ca-sheen{
+  position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(105deg,transparent 38%,rgba(255,255,255,.42) 50%,transparent 62%);
+  transform:translateX(-120%);
+}
+@media (prefers-reduced-motion: no-preference){
+  .btn.claim-all:not(:disabled) .ca-sheen{animation:caSheen 2.8s ease-in-out infinite}
+}
+@keyframes caSheen{0%,55%{transform:translateX(-120%)}80%,100%{transform:translateX(120%)}}
+.btn.claim-all.busy{opacity:.7}
+
+/* ---- the cards ---- */
+/* auto-FIT, not auto-fill: a lone card on the last row stretches to fill the
+   width instead of hanging in a gap of empty columns. */
+.drop-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(258px,1fr))}
+
+.drop-card{
+  --mx:50%;--my:50%;--lift:0;
+  --tone:#7c5cff;--tone2:#b18cff;
+  position:relative;isolation:isolate;overflow:hidden;
+  display:flex;flex-direction:column;gap:9px;
+  padding:16px 16px 14px;border-radius:18px;
+  background:linear-gradient(170deg,rgba(44,28,74,.96),rgba(22,13,40,.98));
+  border:1px solid rgba(180,130,255,.30);
+  transform-style:preserve-3d;will-change:transform;
+  box-shadow:0 10px 30px rgba(0,0,0,.42);
+  transition:box-shadow .25s ease,border-color .25s ease;
+}
+.drop-card.tone-gold{--tone:#ffb703;--tone2:#ffe08a;border-color:rgba(255,183,3,.5)}
+.drop-card.tone-silver{--tone:#cfe3ff;--tone2:#ffffff;border-color:rgba(207,227,255,.45)}
+.drop-card.tone-bronze{--tone:#ff8a5c;--tone2:#ffc9a8;border-color:rgba(255,138,92,.42)}
+.drop-card:hover,.drop-card:focus-visible{
+  box-shadow:0 20px 46px rgba(0,0,0,.55),0 0 34px color-mix(in srgb,var(--tone) 34%,transparent);
+  border-color:color-mix(in srgb,var(--tone) 62%,transparent);
+}
+.drop-card:focus-visible{outline:3px solid var(--tone);outline-offset:3px}
+
+/* Chroma: a soft light that follows the pointer across the card face. */
+.dc-chroma{
+  position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+  background:radial-gradient(420px circle at var(--mx) var(--my),
+    color-mix(in srgb,var(--tone) 26%,transparent), transparent 62%);
+  opacity:calc(.35 + var(--lift) * .65);
+  transition:opacity .25s ease;
+}
+/* A lit top edge that brightens as the card lifts — cheap dimensional cue. */
+.dc-edge{
+  position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--tone2),transparent);
+  opacity:calc(.25 + var(--lift) * .75);
+}
+
+.dc-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dc-kind{
+  font-size:.66rem;font-weight:900;letter-spacing:.16em;
+  padding:4px 8px;border-radius:99px;
+  color:var(--tone2);background:color-mix(in srgb,var(--tone) 18%,transparent);
+  border:1px solid color-mix(in srgb,var(--tone) 40%,transparent);
+}
+.dc-period{font-size:.72rem;font-weight:700;color:var(--dim);font-variant-numeric:tabular-nums}
+
+/* The rank numeral carries the weight of the card. */
+.dc-rank{line-height:.85}
+.dc-rank b{
+  font-family:var(--font-display),system-ui,sans-serif;
+  font-size:clamp(2.6rem,8vw,3.4rem);font-weight:900;letter-spacing:-.02em;
+  background:linear-gradient(180deg,var(--tone2),var(--tone));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 3px 14px color-mix(in srgb,var(--tone) 45%,transparent));
+}
+.dc-label{font-weight:900;font-size:1rem;color:#fff}
+.dc-rewards{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.dc-gold{font-weight:900;color:var(--fuse);font-variant-numeric:tabular-nums}
+.dc-chest{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:800;color:var(--dim)}
+.dc-chest .dc-art{width:26px;height:26px}
+.dc-claim{margin-top:6px;min-height:44px;width:100%}
+
+/* Ripple, from the exact point touched. */
+.drip{
+  position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;
+  background:radial-gradient(circle,color-mix(in srgb,var(--tone) 70%,transparent),transparent 70%);
+  pointer-events:none;transform:scale(0);opacity:.85;
+  animation:dripOut .6s cubic-bezier(.22,.7,.3,1) forwards;
+}
+@keyframes dripOut{to{transform:scale(34);opacity:0}}
+
+/* Staggered entrance — short, and it never delays interactivity. */
+@media (prefers-reduced-motion: no-preference){
+  .drop-card{animation:dropIn .34s cubic-bezier(.2,.8,.3,1) backwards;animation-delay:calc(var(--i,0) * 45ms)}
+}
+@keyframes dropIn{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+
+/* ---- empty state ---- */
+.drops-empty{text-align:center;padding:34px 18px;border:1px dashed rgba(180,130,255,.28);border-radius:18px;background:rgba(24,15,44,.5)}
+.de-ico{font-size:2.6rem;margin-bottom:6px}
+.drops-empty h3{font-size:1.15rem;margin-bottom:6px;color:#fff}
+.drops-empty p{color:var(--dim);max-width:44ch;margin:0 auto 14px}
+
+/* ---- live seasons ---- */
+.season-row{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.season{padding:16px;border-radius:18px;background:rgba(30,19,54,.72);border:1px solid rgba(180,130,255,.24)}
+.se-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.se-head h3{font-size:.98rem;font-weight:900;color:#fff;text-transform:none;letter-spacing:0;margin:0}
+.se-ends{font-size:.76rem;font-weight:800;color:var(--fuse);font-variant-numeric:tabular-nums}
+.se-you{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.28);margin-bottom:10px}
+.se-you.in{box-shadow:inset 0 0 0 1px rgba(61,220,151,.35)}
+.se-you.out{box-shadow:inset 0 0 0 1px rgba(180,130,255,.2)}
+.se-rank{font-family:var(--font-display),system-ui,sans-serif;font-size:1.7rem;font-weight:900;line-height:1;color:var(--fuse)}
+.se-you span{font-weight:700;color:var(--dim);font-size:.86rem}
+.se-top{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:3px}
+.se-top li{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:8px;padding:5px 8px;border-radius:9px;font-size:.85rem}
+.se-top li.you{background:rgba(255,183,3,.13);box-shadow:inset 0 0 0 1px rgba(255,183,3,.3)}
+.se-top li b{font-weight:900;color:var(--dim);font-variant-numeric:tabular-nums}
+.se-top li span{font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.se-top li i{font-style:normal;font-weight:900;color:var(--fuse);font-variant-numeric:tabular-nums}
+.se-none{color:var(--dim);grid-template-columns:1fr!important}
+.se-tiers summary{cursor:pointer;font-size:.8rem;font-weight:800;color:var(--dim);padding:4px 0}
+.se-tiers summary:focus-visible{outline:2px solid var(--sky);outline-offset:3px;border-radius:6px}
+.se-tiers ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
+.se-tiers li{display:flex;justify-content:space-between;gap:10px;font-size:.79rem;padding:4px 6px;border-radius:7px;background:rgba(0,0,0,.22)}
+.se-tiers li b{font-weight:800;color:#fff}
+.se-tiers li span{color:var(--fuse);font-weight:800;white-space:nowrap}
+
+/* ---- the Claim All moment ---- */
+.claim-theatre{
+  position:fixed;inset:0;z-index:150;display:grid;place-items:center;padding:20px;
+  background:radial-gradient(circle at 50% 40%,rgba(60,32,110,.94),rgba(9,5,18,.97));
+  opacity:0;transition:opacity .22s ease;
+}
+.claim-theatre.show{opacity:1}
+/* NOTE: no dedicated particle canvas here on purpose. The claim burst reuses
+   the shared burstFX layer, so this screen adds ZERO extra live canvases —
+   the performance budget allows two (the living background and the chest
+   cinematic) and a third would have pushed every device over it. */
+.ct-inner{
+  position:relative;width:min(460px,94vw);text-align:center;
+  background:linear-gradient(180deg,rgba(44,28,74,.96),rgba(20,12,38,.98));
+  border:1px solid rgba(255,183,3,.34);border-radius:22px;padding:22px 20px 18px;
+  box-shadow:0 30px 80px rgba(0,0,0,.6);
+  transform:scale(.94);transition:transform .26s cubic-bezier(.2,.9,.3,1.1);
+  max-height:92dvh;overflow-y:auto;
+}
+.claim-theatre.show .ct-inner{transform:scale(1)}
+.ct-badge{font-size:2.8rem;line-height:1;margin-bottom:4px}
+.ct-inner h2{font-size:1.4rem;color:#fff;text-transform:none;letter-spacing:0;margin-bottom:12px}
+.ct-totals{display:flex;justify-content:center;gap:22px;margin-bottom:12px;flex-wrap:wrap}
+.ct-total{display:flex;flex-direction:column;gap:2px}
+.ct-total small{font-size:.68rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.ct-total b{font-family:var(--font-display),system-ui,sans-serif;font-size:1.9rem;font-weight:900;color:var(--fuse);font-variant-numeric:tabular-nums}
+.ct-chests span{display:inline-flex;align-items:center;gap:4px}
+/* Chests stack up rather than sitting in a row — reads as a haul. */
+.ctc{position:relative;display:inline-flex;align-items:center;gap:3px;margin-left:-6px}
+.ctc:first-child{margin-left:0}
+.ctc-art{width:44px;height:44px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
+.ctc b{font-weight:900;color:#fff;font-size:.85rem}
+.ct-list{display:grid;gap:5px;margin-bottom:14px;text-align:left}
+.ctl-row{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:7px 10px;border-radius:10px;background:rgba(0,0,0,.28);font-size:.84rem}
+.ctl-row b{font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctl-row span{color:var(--dim);font-weight:800;font-variant-numeric:tabular-nums}
+.ctl-row i{font-style:normal;font-weight:900;color:var(--fuse);font-variant-numeric:tabular-nums}
+
+@media (prefers-reduced-motion: reduce){
+  .claim-theatre,.ct-inner{transition:none}
+  .ct-inner{transform:none}
+  .drop-card{animation:none}
+  .btn.claim-all .ca-sheen{display:none}
+}
+
+/* Phones and the Discord compact panel: one column, bigger targets, no tilt. */
+@media (max-width:560px){
+  .drop-grid{grid-template-columns:1fr}
+  .drops-head{flex-direction:column;align-items:stretch}
+  .btn.claim-all{width:100%}
+  .dh-text{justify-content:center}
+  .season-row{grid-template-columns:1fr}
+}

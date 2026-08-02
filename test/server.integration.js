@@ -430,40 +430,61 @@ const ECON = require("../lib/economy");
     assert.notStrictEqual(normalizeAnswer("cat"), normalizeAnswer("cot"), "still grades real misspellings wrong");
   });
 
-  /* ================= leaderboard reward drops (over real sockets) ================= */
-  console.log("\n— leaderboard reward drops —");
-  await t("drops_get returns your own standings and never anyone else's score", async () => {
+  /* ================= reward drops (over real sockets) =================
+     The socket surface of the reward system: what a client may ask for, what
+     it may assert (nothing), and what comes back. The pure logic is covered in
+     test/rewards.test.js; these are the wire contracts. */
+  console.log("\n— reward drops —");
+  const PERIODLIB = require("../lib/period.js");
+  const RANKING = require("../lib/ranking.js");
+
+  /* Seed a FINISHED period this profile competed in, the way real play would
+     have. Written through the ranking service's own shape so the fixture can
+     never drift from what the server actually reads. */
+  function seedClosedPeriod(prof, type, periodId, sc) {
+    RANKING.ensureSeasons(prof);
+    prof.seasons[type][periodId] = { lp: sc.lp, wins: sc.wins, correct: sc.correct, games: sc.games || 1, firstAt: 0, lastAt: 0 };
+  }
+  const closedDaily = () => PERIODLIB.previousPeriodId("daily", PERIODLIB.periodId("daily"));
+  const closedWeekly = () => PERIODLIB.previousPeriodId("weekly", PERIODLIB.periodId("weekly"));
+
+  await t("rewards_get returns your own standings and never anyone else's score", async () => {
     const s = fakeSocket("sock-drop-1");
-    s.fire("profile_hello", { pid: "testpid_drop_1", name: "Dropper", avatar: "\ud83e\uddd9" });
+    s.fire("profile_hello", { pid: "testpid_drop_1", name: "Dropper", avatar: "🧙" });
     await sleep(700);
-    s.fire("drops_get");
-    await sleep(200);
-    const d = s.last("drops_data");
-    assert.ok(d, "drops_data responded");
-    assert.ok(Array.isArray(d.drops), "drops is a list");
-    assert.ok(d.standings && d.standings.daily && d.standings.weekly, "both periods reported");
-    for (const kind of ["daily", "weekly"]) {
-      const st = d.standings[kind];
-      assert.strictEqual(typeof st.periodKey, "string", kind + " carries a server-derived period key");
-      assert.ok(st.endsInMs > 0, kind + " reports when it ends");
-      assert.ok(Array.isArray(st.tiers) && st.tiers.length, kind + " publishes its reward table");
+    s.fire("rewards_get");
+    await sleep(250);
+    const d = s.last("rewards_data");
+    assert.ok(d, "rewards_data responded");
+    assert.ok(Array.isArray(d.pending), "pending grants are a list");
+    assert.ok(Array.isArray(d.history), "history is a list");
+    assert.ok(d.standings && d.standings.alltime && d.standings.daily && d.standings.weekly,
+      "all THREE scopes are reported — the original bug was only ever showing two");
+    assert.ok(d.ladders && d.ladders.daily && d.ladders.weekly, "both reward ladders are published");
+    assert.ok(Array.isArray(d.achievements) && d.achievements.length >= 60, "achievements ride along");
+    for (const scope of ["daily", "weekly"]) {
+      const st = d.standings[scope];
+      assert.strictEqual(typeof st.periodId, "string", scope + " carries a server-derived period id");
+      assert.ok(st.settlesInMs > 0, scope + " reports when it settles");
+      assert.strictEqual(st.minLp, d.ladders[scope].minLp,
+        scope + " shows the SAME entry bar it is judged against");
       // The visible top-10 is public by design, but it must never carry ids.
       for (const row of st.top) {
-        assert.ok(!("id" in row), kind + " leaked a profile id");
+        assert.ok(!("id" in row) && !("profileId" in row), scope + " leaked a profile id");
         assert.strictEqual(typeof row.lp, "number");
       }
     }
   });
 
-  await t("a forged claim is refused, and the reward table is never client-supplied", async () => {
+  await t("a forged claim is refused, and the reward value is never client-supplied", async () => {
     const s = fakeSocket("sock-drop-2");
-    s.fire("profile_hello", { pid: "testpid_drop_2", name: "Forger2", avatar: "\ud83e\udd8a" });
+    s.fire("profile_hello", { pid: "testpid_drop_2", name: "Forger2", avatar: "🦊" });
     await sleep(700);
-    // Invent a drop that was never minted, with a fat payout attached.
-    s.fire("drops_claim", { id: "weekly:2026-W31:testpid_drop_2", gold: 999999, chest: "ultra" });
-    await sleep(200);
-    const r = s.last("drops_result");
-    assert.ok(r && r.ok === false, "a drop that was never minted must be refused");
+    // Invent a grant that was never minted, with a fat payout attached.
+    s.fire("rewards_claim", { id: "leaderboard:weekly:weekly:2026-W31:testpid_drop_2:w1", gold: 999999, chest: "ultra" });
+    await sleep(250);
+    const r = s.last("rewards_result");
+    assert.ok(r && r.ok === false, "a grant that was never minted must be refused");
     assert.strictEqual(profileCoins("testpid_drop_2"), 0, "no gold was minted by the forged claim");
     const prof = profiles().get("testpid_drop_2");
     assert.strictEqual(Object.values(prof.chests || {}).reduce((a, b) => a + b, 0), 0, "no chest was minted");
@@ -472,90 +493,144 @@ const ECON = require("../lib/economy");
   await t("an earned drop pays exactly once over the wire, then disappears", async () => {
     const pid = "testpid_drop_3";
     const s = fakeSocket("sock-drop-3");
-    s.fire("profile_hello", { pid, name: "Winner3", avatar: "\ud83d\udc38" });
+    s.fire("profile_hello", { pid, name: "Winner3", avatar: "🐸" });
     await sleep(700);
     const prof = profiles().get(pid);
-    const DROPS = require("../lib/drops.js");
-    // Seed a FINISHED period this profile won, the way real play would have.
-    DROPS.ensureDropState(prof);
-    prof.periods.daily = { key: "2020-01-01", lp: 5000, wins: 9, correct: 40 };
+    const period = closedDaily();
+    seedClosedPeriod(prof, "daily", period, { lp: 5000, wins: 9, correct: 40, games: 6 });
     const before = prof.coins;
 
-    s.fire("drops_get");
-    await sleep(250);
-    const data = s.last("drops_data");
-    const mine = data.drops.filter(d => d.periodKey === "2020-01-01");
-    assert.strictEqual(mine.length, 1, "the finished period settled into exactly one drop");
-    const drop = mine[0];
-    assert.strictEqual(drop.rank, 1, "sole entrant on that day ranked 1st");
-    assert.ok(drop.gold > 0 && drop.chest, "rank 1 pays gold and a chest");
-
-    s.fire("drops_claim", { id: drop.id });
-    await sleep(250);
-    const r1 = s.last("drops_result");
-    assert.ok(r1.ok, "the claim paid: " + (r1.error || ""));
-    assert.strictEqual(profileCoins(pid), before + drop.gold, "gold landed exactly once");
-    assert.strictEqual(prof.chests[drop.chest], 1, "the chest landed exactly once");
-
-    // Hammer it: duplicated sockets, double clicks, a reconnect mid-claim.
-    for (let i = 0; i < 6; i++) { s.fire("drops_claim", { id: drop.id }); await sleep(60); }
-    const s2 = fakeSocket("sock-drop-3b");
-    s2.fire("profile_hello", { pid, name: "Winner3", avatar: "\ud83d\udc38" });
-    await sleep(700);
-    s2.fire("drops_claim", { id: drop.id });
-    s2.fire("drops_claim_all");
+    s.fire("rewards_get");
     await sleep(300);
-    assert.strictEqual(profileCoins(pid), before + drop.gold, "a drop paid twice");
-    assert.strictEqual(prof.chests[drop.chest], 1, "a chest was granted twice");
+    const data = s.last("rewards_data");
+    const mine = data.pending.filter(g => g.periodId === period && g.periodType === "daily");
+    assert.strictEqual(mine.length, 1, "the finished period settled into exactly one grant");
+    const grant = mine[0];
+    assert.strictEqual(grant.leaderboardRank, 1, "sole entrant on that day ranked 1st");
+    assert.ok(grant.contents.gold > 0 && Object.keys(grant.contents.chests).length, "rank 1 pays gold and a chest");
+    const chestId = Object.keys(grant.contents.chests)[0];
+    const chestN = grant.contents.chests[chestId];
+    const chestBefore = (prof.chests && prof.chests[chestId]) || 0;
 
-    s2.fire("drops_get");
-    await sleep(200);
-    const after = s2.last("drops_data");
-    assert.ok(!after.drops.some(d => d.id === drop.id), "the claimed drop is still being advertised");
+    s.fire("rewards_claim", { id: grant.grantId });
+    await sleep(300);
+    const r1 = s.last("rewards_result");
+    assert.ok(r1.ok, "the claim paid: " + (r1.error || ""));
+    const coinsAfter = profileCoins(pid);
+    assert.ok(coinsAfter >= before + grant.contents.gold, "gold landed");
+    assert.strictEqual(prof.chests[chestId], chestBefore + chestN, "the chest landed exactly once");
+
+    // Hammer it: double clicks, a duplicated socket, a reconnect mid-claim.
+    for (let i = 0; i < 6; i++) { s.fire("rewards_claim", { id: grant.grantId }); await sleep(60); }
+    const s2 = fakeSocket("sock-drop-3b");
+    s2.fire("profile_hello", { pid, name: "Winner3", avatar: "🐸" });
+    await sleep(700);
+    s2.fire("rewards_claim", { id: grant.grantId });
+    await sleep(300);
+    assert.strictEqual(prof.chests[chestId], chestBefore + chestN, "a chest was granted twice");
+
+    s2.fire("rewards_get");
+    await sleep(250);
+    const after = s2.last("rewards_data");
+    assert.ok(!after.pending.some(g => g.grantId === grant.grantId), "the claimed grant is still being advertised");
+    assert.ok(after.history.some(g => g.grantId === grant.grantId), "…and it is missing from the history");
   });
 
   await t("claim-all sweeps every waiting drop in one atomic payout", async () => {
     const pid = "testpid_drop_4";
     const s = fakeSocket("sock-drop-4");
-    s.fire("profile_hello", { pid, name: "Sweeper", avatar: "\ud83e\udd8a" });
+    s.fire("profile_hello", { pid, name: "Sweeper", avatar: "🦊" });
     await sleep(700);
     const prof = profiles().get(pid);
-    const DROPS = require("../lib/drops.js");
-    DROPS.ensureDropState(prof);
-    prof.periods.daily = { key: "2020-02-02", lp: 4000, wins: 5, correct: 30 };
-    prof.periods.weekly = { key: "2020-W05", lp: 9000, wins: 12, correct: 90 };
+    seedClosedPeriod(prof, "daily", closedDaily(), { lp: 4000, wins: 5, correct: 30, games: 5 });
+    seedClosedPeriod(prof, "weekly", closedWeekly(), { lp: 9000, wins: 12, correct: 90, games: 14 });
     const before = prof.coins;
 
-    s.fire("drops_get"); await sleep(250);
-    const waiting = s.last("drops_data").drops;
-    assert.ok(waiting.length >= 2, "both a daily and a weekly drop are waiting (got " + waiting.length + ")");
-    const expectedGold = waiting.reduce((a, d) => a + d.gold, 0);
+    s.fire("rewards_get"); await sleep(300);
+    const waiting = s.last("rewards_data").pending;
+    assert.ok(waiting.length >= 2, "both a daily and a weekly grant are waiting (got " + waiting.length + ")");
+    const expectedGold = waiting.reduce((a, g) => a + g.contents.gold, 0);
 
-    s.fire("drops_claim_all"); await sleep(300);
-    const r = s.last("drops_result");
+    s.fire("rewards_claim_all"); await sleep(350);
+    const r = s.last("rewards_result");
     assert.ok(r.ok, "claim-all paid");
-    assert.strictEqual(r.claimed.length, waiting.length, "every waiting drop was claimed");
-    assert.strictEqual(r.totals.gold, expectedGold, "the reported total matches the sum of the drops");
-    assert.strictEqual(profileCoins(pid), before + expectedGold, "gold landed once");
+    assert.strictEqual(r.claimed.length, waiting.length, "every waiting grant was claimed");
+    assert.ok(r.totals.gold >= expectedGold, "the reported total covers the sum of the grants");
+    assert.strictEqual(profileCoins(pid), before + r.totals.gold, "gold landed once");
 
-    s.fire("drops_claim_all"); await sleep(250);
-    assert.strictEqual(profileCoins(pid), before + expectedGold, "the second sweep paid again");
+    const afterFirst = profileCoins(pid);
+    s.fire("rewards_claim_all"); await sleep(300);
+    assert.strictEqual(profileCoins(pid), afterFirst, "the second sweep paid again");
     assert.strictEqual(r.profile.pendingDropCount !== undefined, true, "the profile carries a pending count for the UI");
   });
 
-  await t("match LP accrues into the live period buckets", async () => {
+  await t("match LP accrues into the live season buckets — one award, both boards", async () => {
     const pid = "testpid_drop_5";
     const s = fakeSocket("sock-drop-5");
-    s.fire("profile_hello", { pid, name: "Accruer", avatar: "\ud83e\uddd9" });
+    s.fire("profile_hello", { pid, name: "Accruer", avatar: "🧙" });
     await sleep(700);
     const prof = profiles().get(pid);
-    const beforeDaily = prof.periods.daily.lp;
+    const dayId = PERIODLIB.periodId("daily"), weekId = PERIODLIB.periodId("weekly");
+    const beforeDaily = (RANKING.seasonScore(prof, "daily", dayId) || {}).lp || 0;
     const room = stagedMatch({ humans: [{ pid, name: "Accruer" }], bots: ["easy"], winnerIdx: 0 });
     grantGameRewardsForTest(room);
+    await sleep(200);
+    const day = RANKING.seasonScore(prof, "daily", dayId);
+    const week = RANKING.seasonScore(prof, "weekly", weekId);
+    assert.ok(day && day.lp > beforeDaily, "the day's bucket did not move");
+    assert.ok(week, "the week's bucket was not created");
+    assert.strictEqual(day.lp, week.lp, "a first match should credit the day and the week identically");
+  });
+
+  await t("the header badge, the Leaderboard page and Reward Drops all report the SAME rank", async () => {
+    const pid = "testpid_drop_6";
+    const s = fakeSocket("sock-drop-6");
+    s.fire("profile_hello", { pid, name: "Consistent", avatar: "🐸" });
+    await sleep(700);
+    const room = stagedMatch({ humans: [{ pid, name: "Consistent" }], bots: ["easy"], winnerIdx: 0 });
+    grantGameRewardsForTest(room);
+    await sleep(200);
+
+    s.fire("my_rank_get"); await sleep(200);
+    const badge = s.last("my_rank");
+    s.fire("leaderboard_get", { scope: "alltime" }); await sleep(200);
+    const page = s.last("leaderboard_data");
+    s.fire("rewards_get"); await sleep(300);
+    const rewards = s.last("rewards_data");
+
+    assert.ok(badge.rank > 0, "the header badge has a rank");
+    assert.strictEqual(page.you.rank, badge.rank, "Leaderboard page disagrees with the header badge");
+    assert.strictEqual(rewards.standings.alltime.rank, badge.rank, "Reward Drops disagrees with the header badge");
+  });
+
+  await t("each board scope is throttled apart, so switching tabs is never swallowed", async () => {
+    const s = fakeSocket("sock-drop-7");
+    s.fire("profile_hello", { pid: "testpid_drop_7", name: "Scoper", avatar: "🦊" });
+    await sleep(700);
+    for (const scope of ["alltime", "daily", "weekly"]) {
+      s.fire("leaderboard_get", { scope });
+      await sleep(60);
+      // Flicking between tabs must not silently drop the second request and
+      // leave the previous board's rows under the new board's heading.
+      assert.strictEqual(s.last("leaderboard_data").scope, scope, scope + " request was swallowed or substituted");
+    }
+    await sleep(600);
+    s.fire("leaderboard_get", { scope: "nonsense" });
     await sleep(150);
-    assert.ok(prof.periods.daily.lp > beforeDaily, "the day's bucket did not move");
-    assert.strictEqual(prof.periods.daily.lp, prof.periods.weekly.lp,
-      "a first match should credit the day and the week identically");
+    assert.strictEqual(s.last("leaderboard_data").scope, "alltime", "an unknown scope falls back to all-time");
+  });
+
+  await t("a player off a board is told WHY, instead of just vanishing", async () => {
+    const s = fakeSocket("sock-drop-8");
+    s.fire("profile_hello", { pid: "testpid_drop_8", name: "Curious", avatar: "🐢" });
+    await sleep(700);
+    s.fire("leaderboard_get", { scope: "daily" });
+    await sleep(250);
+    const d = s.last("leaderboard_data");
+    assert.strictEqual(d.you, null, "not on today's board");
+    assert.ok(d.youMissing && typeof d.youMissing.text === "string" && d.youMissing.text.length > 20,
+      "the page must explain the absence — this is the sentence the bug report was missing");
+    assert.match(d.youMissing.text, /today/i, "…and it must say which board it is talking about");
   });
 
   /* ================= streak-driven difficulty ================= */

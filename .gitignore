@@ -2,3 +2,5 @@ node_modules/
 data/
 .env
 test/screenshots/
+# Visual-QA output from `npm run test:rewards` — regenerated on every run.
+.qa-rewards/

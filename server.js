@@ -21,14 +21,29 @@ const {
   RESTORE_CAPS, clampNum,
   BOT_LEVELS, BOT_LEVEL_KEYS, BOT_NAME_POOL, botPlan, botWrongGuess, botTypingFrames,
   pickRoast, pickPraise,
-  leaderboardEligible, sortLeaderboard, leaderboardRank,
+  // leaderboardRank is still used by the DAILY CHALLENGE board, which ranks by
+  // today's puzzle score rather than LP and is not one of the three LP scopes.
+  leaderboardEligible, leaderboardRank,
   QUICK_RESPONSES, EMOTES, EMOTE_EFFECTS, FREE_EMOTE_IDS, EMOTE_COOLDOWN_MS, MAX_EQUIPPED_EMOTES,
   validateEmote, emoteUnlocked, unlockedEmoteIds, sanitizeEquippedEmotes
 } = require("./lib/rules");
 const { dailyWords } = require("./lib/daily-words");
 const { meaningFor } = require("./lib/word-meanings");
 const DIFF = require("./lib/difficulty");
-const DROPS = require("./lib/drops");
+/* ---------------- the reward stack ----------------
+   PERIOD    what "today" and "this week" mean, in real Pacific time.
+   RANK      the ONE ranking service — every board in the game comes from it.
+   CATALOG   every reward tier and prize cosmetic, as data.
+   LEDGER    the grant rows: minted once, claimed once, kept as history.
+   SETTLE    frozen period snapshots -> grants; achievement bars -> grants.
+   ACH       the achievement definitions.
+   Nothing in this file invents a rank, a period boundary or a reward value. */
+const PERIOD = require("./lib/period");
+const RANK = require("./lib/ranking");
+const CATALOG = require("./lib/reward-catalog");
+const LEDGER = require("./lib/reward-ledger");
+const SETTLE = require("./lib/settlement");
+const ACH = require("./lib/achievements");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
 const ECON = require("./lib/economy");
@@ -132,52 +147,105 @@ function countJoin(src) {
   console.log(`[join-source] ${key} · totals ${JSON.stringify(joinStats)}`);
 }
 
-/* ---------------- global LP leaderboard cache ----------------
-   leaderboard_get / my_rank_get used to scan every profile per request.
-   The full sorted board is now cached and invalidated whenever LP, wins,
-   or totalCorrect change (game rewards, daily rewards, backup restores). */
-let lpBoardCache = null;
-const invalidateLpBoard = () => { lpBoardCache = null; };
+/* ---------------- BOARD CACHE — one cache, every scope ----------------
 
-/* ---------------- leaderboard reward drops ----------------
-   Period keys ALWAYS come from the server clock. Nothing anywhere trusts a
-   client for a date, a period, a rank, or a reward value. */
-function periodKeys() { return { daily: todayKey(), weekly: thisWeekKey() }; }
+   All three boards (all-time, today's, this week's) come from lib/ranking and
+   are cached together, because they are invalidated by exactly the same event:
+   somebody scored. `invalidateBoards()` is called from every write that can
+   move a rank, so the Leaderboard page, the header badge and the Reward Drops
+   page are guaranteed to be reading the same generation of the same data.
 
-/* Finished-period boards are immutable (LP only ever accrues to the CURRENT
-   bucket), so once computed they can be cached for the life of the process.
-   Keyed by kind+period so the daily and weekly boards never collide. */
-const periodBoardCache = new Map();
-function boardFor(kind, periodKey) {
-  const ck = kind + "|" + periodKey;
-  const hit = periodBoardCache.get(ck);
+   THIS IS THE FIX FOR THE ORIGINAL BUG. There used to be two board builders
+   with two comparators and two eligibility rules; a profile could be #3 on one
+   and absent from the other, and no screen said which board it was looking at. */
+const boardCache = new Map();          // "scope|periodId" -> ranked rows
+let boardGeneration = 0;               // bumped on every invalidation; rides on payloads
+function invalidateBoards() { boardCache.clear(); boardGeneration++; }
+/* The old name, kept because a dozen call sites already say it and they all
+   mean exactly this. */
+const invalidateLpBoard = invalidateBoards;
+
+/** The period ids currently running, always from the SERVER clock. */
+function periodIds(now = Date.now()) {
+  return { daily: PERIOD.periodId("daily", now), weekly: PERIOD.periodId("weekly", now) };
+}
+
+/* A ranked board for any scope. Period boards apply the reward ladder's own
+   entry bar, so the board a player SEES is the board a reward is PAID from —
+   there is no second, more permissive filter anywhere. */
+function rankedBoard(scope, id = null) {
+  const key = scope + "|" + (id || "-");
+  const hit = boardCache.get(key);
   if (hit) return hit;
-  const cfg = ECON.LEADERBOARD_DROPS[kind];
-  const rows = DROPS.periodBoard([...profiles.values()], kind, periodKey, { minLp: cfg ? cfg.minLp : 0 });
-  // Only a FINISHED period may be cached — the live one is still moving.
-  if (periodKey !== periodKeys()[kind]) {
-    periodBoardCache.set(ck, rows);
-    if (periodBoardCache.size > 64) periodBoardCache.delete(periodBoardCache.keys().next().value);
-  }
+  const ladder = CATALOG.LADDERS[scope] || null;
+  // ensureSeasons migrates legacy profiles in place, so a profile written by
+  // the previous drops implementation is ranked correctly the first time it is
+  // looked at rather than after it next plays.
+  const all = [];
+  for (const p of profiles.values()) { RANK.ensureSeasons(p); all.push(p); }
+  const rows = RANK.board(all, scope, {
+    id, minLp: ladder ? ladder.minLp : 0, minGames: ladder ? ladder.minGames : 1
+  });
+  boardCache.set(key, rows);
+  if (boardCache.size > 64) boardCache.delete(boardCache.keys().next().value);
   return rows;
 }
+/** The all-time board — what the Leaderboard page and the header badge show. */
+function lpBoard() { return rankedBoard("alltime"); }
 
-/* Settle every period that has ended for this profile and mint what they
-   earned. Cheap and idempotent, so it is safe to call on every profile read —
-   which is what removes the need for a cron job that must never miss a beat.
-   A player who has been away a fortnight settles the moment they return. */
-function settleDrops(prof) {
+/* ---------------- period snapshots ----------------
+   A closed period's board, frozen. Written once and read forever after, so a
+   reward paid for last Sunday cannot change because somebody renamed
+   themselves on Tuesday. Persisted alongside the profiles in whichever backend
+   is configured — see loadSnapshots()/saveSnapshots(). */
+const snapshots = new Map();           // "type|periodId" -> snapshot
+let snapshotsDirty = false;
+const snapshotStore = {
+  get: (type, id) => snapshots.get(type + "|" + id) || null,
+  put: (type, id, snap) => {
+    snapshots.set(type + "|" + id, snap);
+    snapshotsDirty = true;
+    saveSnapshots();
+    // Bounded: a year of dailies plus a year of weeklies, oldest evicted first.
+    if (snapshots.size > 400) snapshots.delete(snapshots.keys().next().value);
+  }
+};
+
+/* Settle everything this profile is owed: closed leaderboard periods first
+   (they can complete achievements), then achievements.
+
+   Cheap, idempotent and safe to call on every profile read — which is exactly
+   what removes the need for a cron job that must never miss a beat. A player
+   who has been away a fortnight settles the moment they come back. */
+function settleRewards(prof) {
   if (!prof) return [];
-  const minted = DROPS.finalizeFor(prof, { keys: periodKeys(), boardFor, now: Date.now() });
-  if (minted.length) saveProfiles();
-  return minted;
+  const now = Date.now();
+  const all = [...profiles.values()];
+  const owned = allOwnedIds(prof);
+  const minted = SETTLE.settleLeaderboards(prof, { profiles: all, store: snapshotStore, ownedIds: owned, now });
+  // A settled placement is what makes the "finish a week in the top 3" style
+  // achievements move, so it has to be folded in BEFORE they are evaluated.
+  for (const g of minted) SETTLE.recordPlacement(prof, g);
+  const stats = statsFor(prof);
+  const achMinted = SETTLE.settleAchievements(prof, { stats, ownedIds: allOwnedIds(prof), now });
+  const out = minted.concat(achMinted);
+  if (out.length) { invalidateBoards(); saveProfiles(); }
+  return out;
 }
-function lpBoard() {
-  // LIFETIME MEMORY: eligibility is "has ever finished a game" (see
-  // lib/rules.leaderboardEligible), NOT lp > 0 — the old rule made every
-  // solo-only player permanently invisible because practice games award 0 LP.
-  if (!lpBoardCache) lpBoardCache = sortLeaderboard([...profiles.values()]);
-  return lpBoardCache;
+
+/* The achievement input, joined to the live all-time rank so leaderboard
+   achievements can see where this profile actually stands. */
+function statsFor(prof) {
+  const rank = leaderboardEligible(prof) ? RANK.rankOf(lpBoard(), prof.id) : 0;
+  const owned = ownedCosmeticIds(prof);
+  const coll = ECON.collectionStats(owned);
+  return SETTLE.statsOf(prof, {
+    alltimeRank: rank,
+    collectionPct: coll ? (coll.pct || 0) : 0,
+    cosmetics: owned.length + prizeOwnedIds(prof).length,
+    setsComplete: completedSetCount(prof),
+    now: Date.now()
+  });
 }
 
 /* ---------------- word data ----------------
@@ -341,6 +409,117 @@ function flushProfiles() {
   } catch (e) { console.error("Could not save profiles:", e.message); }
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
+
+/* ---------------- snapshot store: the same two backends as profiles ----------------
+   A closed period's frozen board is the ONLY thing a historical reward is ever
+   paid from, so it has to outlive the process exactly as profiles do. Postgres
+   gets its own tiny table; the JSON fallback gets its own file. Both are
+   written through the same debounce as profiles, and both are loaded at boot
+   before the first socket can ask to settle anything. */
+const SNAPSHOT_FILE = path.join(DATA_DIR, "snapshots.json");
+async function loadSnapshots() {
+  if (pgPool) {
+    try {
+      await pgPool.query(`CREATE TABLE IF NOT EXISTS reward_snapshots (
+        period_key TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now()
+      )`);
+      const res = await pgPool.query("SELECT period_key, data FROM reward_snapshots");
+      for (const row of res.rows) snapshots.set(row.period_key, row.data);
+      console.log(`Snapshots: Postgres — loaded ${res.rows.length} frozen period board(s).`);
+      return;
+    } catch (e) { console.error("Snapshots: Postgres unavailable, falling back to JSON:", e.message); }
+  }
+  try {
+    if (fs.existsSync(SNAPSHOT_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, "utf8"));
+      for (const [k, v] of Object.entries(raw)) snapshots.set(k, v);
+      console.log(`Snapshots: local JSON — loaded ${snapshots.size} frozen period board(s).`);
+    }
+  } catch (e) { console.error("Could not load snapshots:", e.message); }
+}
+let snapSaveHandle = null;
+function saveSnapshots() {
+  clearTimeout(snapSaveHandle);
+  snapSaveHandle = setTimeout(flushSnapshots, 400);
+}
+function flushSnapshots() {
+  if (!snapshotsDirty) return;
+  snapshotsDirty = false;
+  if (pgPool) {
+    for (const [key, snap] of snapshots) {
+      pgPool.query(
+        "INSERT INTO reward_snapshots (period_key, data) VALUES ($1, $2::jsonb) ON CONFLICT (period_key) DO NOTHING",
+        [key, JSON.stringify(snap)]
+      ).catch(e => console.error("Snapshot save failed:", e.message));
+    }
+    return;
+  }
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = SNAPSHOT_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(snapshots)));
+    fs.renameSync(tmp, SNAPSHOT_FILE);
+  } catch (e) { console.error("Could not save snapshots:", e.message); }
+}
+
+/* ---------------- prize cosmetics ----------------
+   Titles, nameplates, badges, fuse colours, trails, explosion palettes,
+   victory flourishes, lobby entrances and announcer packs. They are REAL
+   cosmetics — owned in the profile, equipped through the same `equip` socket
+   event, sanitised the same way, and rendered by the client — but they can
+   only ever arrive from a reward grant, never from the shop and never from a
+   chest. See lib/reward-catalog.js for why that separation is load-bearing. */
+function ensurePrizeState(prof) {
+  if (!prof) return prof;
+  if (!prof.owned || typeof prof.owned !== "object") prof.owned = {};
+  for (const cat of Object.values(CATALOG.PRIZE_CATEGORY)) {
+    if (!Array.isArray(prof.owned[cat])) prof.owned[cat] = [];
+  }
+  if (!prof.equipped || typeof prof.equipped !== "object") prof.equipped = {};
+  for (const [type, def] of Object.entries(CATALOG.PRIZE_DEFAULT)) {
+    const cur = prof.equipped[type];
+    // Re-validated on every read: a slot can never hold something the profile
+    // does not own, however it got there (an old restore, a hand-edited file).
+    if (typeof cur !== "string" || (cur !== def && !ownsPrizeKey(prof, type, cur))) prof.equipped[type] = def;
+  }
+  return prof;
+}
+/** Every prize cosmetic id this profile owns, flat. */
+function prizeOwnedIds(prof) {
+  if (!prof || !prof.owned) return [];
+  return Object.values(CATALOG.PRIZE_CATEGORY)
+    .flatMap(cat => (Array.isArray(prof.owned[cat]) ? prof.owned[cat] : []));
+}
+/** Does this profile own the prize cosmetic wearing `key` in slot `type`? */
+function ownsPrizeKey(prof, type, key) {
+  if (key === CATALOG.PRIZE_DEFAULT[type]) return true;
+  const cat = CATALOG.PRIZE_CATEGORY[type];
+  if (!cat || !prof || !Array.isArray(prof.owned[cat])) return false;
+  return CATALOG.PRIZE_COSMETICS.some(c => c.type === type && c.key === key && prof.owned[cat].includes(c.id));
+}
+/** Grant a prize cosmetic by id. Returns true only if it was actually new. */
+function grantPrize(prof, id) {
+  const item = CATALOG.PRIZE_BY_ID.get(id);
+  if (!item) return false;
+  ensurePrizeState(prof);
+  const cat = CATALOG.PRIZE_CATEGORY[item.type];
+  if (!cat || prof.owned[cat].includes(id)) return false;
+  prof.owned[cat].push(id);
+  return true;
+}
+/** How many themed sets this profile has completed, for the collecting feats. */
+function completedSetCount(prof) {
+  const own = new Set(prizeOwnedIds(prof));
+  let done = 0;
+  for (const setId of Object.keys(CATALOG.SETS)) {
+    const members = CATALOG.PRIZE_COSMETICS.filter(c => c.set === setId);
+    if (members.length && members.every(c => own.has(c.id))) done++;
+  }
+  return done;
+}
+
 /* cleanName + the blocklist live in lib/rules.js so the test suite covers them. */
 /* A brand-new, zeroed chest inventory / stat block. Shared by newProfile and
    the migration below so the two can never drift apart. */
@@ -364,6 +543,13 @@ function newProfile(pid, name, avatar) {
     milestones: [],                                // collection milestones already paid out
     botChests: { date: null, bronze: 0, ultra: 0 },// visible, generous daily bot-farming guard
     botWins: { easy: 0, medium: 0, hard: 0 },
+    /* ---- the reward system (see lib/ranking, lib/reward-ledger) ---- */
+    seasons: { daily: {}, weekly: {} },            // LP earned per competitive period
+    grants: [],                                    // the reward ledger: minted once, claimed once
+    settledPeriods: {},                            // periods already assessed, paid or not
+    feats: {},                                     // in-match counters the achievements read
+    records: {},                                   // personal bests (longest word, best WPM, best rank)
+    goldEarned: 0,                                 // lifetime gold EARNED, not held — spending can't undo an achievement
     equipped: {
       // A brand-new profile can only start on a free starter. resolveAvatarId
       // also lets an old client that still sends an emoji land somewhere sane.
@@ -423,13 +609,20 @@ function grantChest(prof, id, n = 1) {
   prof.chestStats.earned[id] = (prof.chestStats.earned[id] || 0) + n;
   return n;
 }
-/* Every id a profile owns, across all cosmetic categories — the input to
-   every duplicate-protection and collection calculation. */
+/* Every SHOP-ECONOMY id a profile owns — the input to every chest
+   duplicate-protection roll and every collection-completion percentage.
+   Deliberately does NOT include prize cosmetics: they are not in any chest
+   pool and are not buyable, so counting them would let a weekly win inflate a
+   collection percentage that is supposed to measure the shop catalog. */
 function ownedCosmeticIds(prof) {
   if (!prof || !prof.owned) return [];
   return ["avatars", "frames", "bombs", "arrows", "backgrounds"]
     .flatMap(k => (Array.isArray(prof.owned[k]) ? prof.owned[k] : []));
 }
+/* Everything a profile owns, shop and prize alike. This is what the reward
+   system filters against, so a grant never advertises a crown the player is
+   already wearing. */
+function allOwnedIds(prof) { return ownedCosmeticIds(prof).concat(prizeOwnedIds(prof)); }
 /* IDEMPOTENT REWARD LEDGER. Every reward that could conceivably be requested
    twice (a match result replayed after a reconnect, a daily finalized twice by
    a double-tap, a milestone re-checked on every profile load) goes through
@@ -509,11 +702,23 @@ function getProfile(pid, name, avatar) {
     if (p.survivals === undefined) p.survivals = 0;
     if (p.eliminations === undefined) p.eliminations = 0;
     if (p.pendingOpening === undefined) p.pendingOpening = null;
-    // Leaderboard drop state. Purely additive: creates the empty period
-    // buckets and ledger if absent and touches nothing that already exists —
-    // lp, coins, chests, inventory, daily streak and match history are all
-    // left exactly as they were.
-    DROPS.ensureDropState(p);
+    /* Reward-system state. Purely ADDITIVE, every time: it creates the season
+       map, the ledger, the settled-period set, the feat counters and the prize
+       slots if they are absent, migrates a profile written by the previous
+       drops implementation into the new season shape, and touches nothing that
+       already exists — lp, coins, chests, inventory, daily streak, match
+       history and equipped cosmetics are all left exactly as they were. */
+    RANK.ensureSeasons(p);
+    LEDGER.ensureLedger(p);
+    SETTLE.ensureSettled(p);
+    ensurePrizeState(p);
+    if (!p.feats || typeof p.feats !== "object") p.feats = {};
+    if (!p.records || typeof p.records !== "object") p.records = {};
+    /* Lifetime gold EARNED. A legacy profile has no such record, so it seeds
+       from the balance it currently holds — an undercount for anyone who has
+       already spent, never an overcount, which is the right direction for a
+       number that gates an achievement. */
+    if (typeof p.goldEarned !== "number") p.goldEarned = p.coins || 0;
     // V6: emotes unlock by playing (stat-derived, see lib/rules). owned.emotes
     // survives purely as a legacy record of the brief paid era — anything in
     // it stays unlocked forever, but nothing new is ever added to it.
@@ -678,50 +883,264 @@ function dailySummary(prof) {
     resetInMs: msToNextDailyReset() // the client counts down from this — one clock, the server's
   };
 }
-/* Pay out claimed drops. Gold and chests both flow through the same helpers
-   the rest of the economy uses, so a drop can never mint a chest type or a
-   gold amount that the catalog does not know about. */
-function payDrops(prof, drops) {
-  for (const d of drops) {
-    if (d.gold > 0) prof.coins += d.gold;
-    if (d.chest && ECON.CHESTS[d.chest]) grantChest(prof, d.chest, 1);
+/* ---------------- paying a claim out ----------------
+   Gold, chests and prize cosmetics all flow through the same helpers the rest
+   of the game uses, so a grant can never mint a chest type, a cosmetic id or a
+   gold amount that the catalogs do not know about. A prize cosmetic the player
+   somehow already owns is converted to gold rather than silently vanishing. */
+function payGrants(prof, grants) {
+  const applied = { gold: 0, chests: {}, items: [], dupeGold: 0 };
+  for (const g of grants) {
+    const c = g.contents || {};
+    if (c.gold > 0) { prof.coins += c.gold; prof.goldEarned = (prof.goldEarned || 0) + c.gold; applied.gold += c.gold; }
+    for (const [id, n] of Object.entries(c.chests || {})) {
+      if (!ECON.CHESTS[id]) continue;
+      grantChest(prof, id, n);
+      applied.chests[id] = (applied.chests[id] || 0) + n;
+    }
+    for (const id of c.items || []) {
+      if (grantPrize(prof, id)) applied.items.push(id);
+      else {
+        // Already owned — pay the duplicate value on the same scale the chest
+        // economy uses, so a repeat winner is never handed literally nothing.
+        const it = CATALOG.PRIZE_BY_ID.get(id);
+        const gold = it ? (ECON.DUPLICATE_GOLD[it.rarity] || 0) : 0;
+        prof.coins += gold; prof.goldEarned = (prof.goldEarned || 0) + gold;
+        applied.gold += gold; applied.dupeGold += gold;
+      }
+    }
   }
-  invalidateLpBoard();
-}
-function dropTotals(drops) {
-  return drops.reduce((acc, d) => {
-    acc.gold += d.gold || 0;
-    if (d.chest) acc.chests[d.chest] = (acc.chests[d.chest] || 0) + 1;
-    return acc;
-  }, { gold: 0, chests: {} });
+  invalidateBoards();
+  return applied;
 }
 
-/* What a player sees on the Rewards screen: their own pending drops, their
-   LIVE standing in each running period, and when each period ends. Other
-   players' scores are never included — only the viewer's own rank. */
-function dropsPayload(prof) {
-  const keys = periodKeys();
+/* ---------------- the Reward Drops payload ----------------
+
+   ONE call, feeding the whole screen: what is claimable now, where this player
+   stands in every scope, what each board pays, achievement progress, and the
+   claimed history.
+
+   Every rank in here comes from rankedBoard() — the same function the
+   Leaderboard page and the header badge use — so the three screens cannot
+   disagree. Other players' scores never appear; only the top-10 preview each
+   board already shows publicly, plus the viewer's own numbers. */
+function rewardsPayload(prof) {
+  const now = Date.now();
+  const ids = periodIds(now);
+  const ladders = CATALOG.LADDERS;
   const standings = {};
-  for (const kind of DROPS.KINDS) {
-    const cfg = ECON.LEADERBOARD_DROPS[kind];
-    const live = DROPS.periodBoard([...profiles.values()], kind, keys[kind], { minLp: 0 });
-    const idx = live.findIndex(r => r.id === prof.id);
-    const mine = DROPS.scoreFor(prof, kind, keys[kind]);
-    standings[kind] = {
-      periodKey: keys[kind],
-      rank: idx === -1 ? 0 : idx + 1,
-      lp: mine ? mine.lp : 0,
-      minLp: cfg.minLp,
-      entrants: live.length,
-      endsInMs: kind === "daily" ? msToNextDailyReset() : msToNextWeeklyReset(),
-      top: live.slice(0, 10).map((r, i) => ({
-        rank: i + 1, name: r.name, avatar: r.avatar, lp: r.lp, you: r.id === prof.id
-      })),
-      tiers: cfg.tiers
+  for (const scope of RANK.SCOPES) {
+    const isPeriod = scope !== "alltime";
+    const ladder = isPeriod ? ladders[scope] : null;
+    const id = isPeriod ? ids[scope] : null;
+    const rows = rankedBoard(scope, id);
+    const tiers = ladder ? ladder.tiers : [];
+    const prog = RANK.progressOn(rows, prof.id, tiers);
+    const mine = isPeriod ? RANK.seasonScore(prof, scope, id) : null;
+    standings[scope] = {
+      scope, periodId: id,
+      periodLabel: isPeriod ? PERIOD.periodLabel(scope, id, now) : "All time",
+      settlesInMs: isPeriod ? PERIOD.msToSettlement(scope, now) : null,
+      settlesAt: isPeriod ? (PERIOD.periodBounds(scope, id) || {}).end || 0 : 0,
+      settlementLabel: isPeriod ? PERIOD.settlementLabel(scope, now) : null,
+      rank: prog.rank,
+      // On the board: the ranked score. Below the entry bar: what they have
+      // banked so far, so "3 of 10 LP to enter" can be an honest sentence.
+      score: prog.rank > 0 ? prog.score : (mine ? mine.lp || 0 : (scope === "alltime" ? prof.lp || 0 : 0)),
+      entrants: prog.entrants,
+      qualified: prog.rank > 0,
+      minLp: ladder ? ladder.minLp : 0,
+      toNextRank: prog.toNextRank, nextRankName: prog.nextRankName,
+      nextTier: prog.nextTier, toNextTier: prog.toNextTier,
+      tier: RANK.tierForRank(tiers, prog.rank),
+      top: rows.slice(0, 10).map(r => ({
+        rank: r.rank, name: r.name, avatar: r.avatar, frame: r.frame,
+        score: r.score, lp: r.lp, wins: r.wins, you: r.profileId === prof.id
+      }))
     };
   }
-  return { drops: DROPS.publicDrops(prof), standings };
+  const stats = statsFor(prof);
+  const granted = new Set((prof.grants || []).filter(g => g.sourceType === "achievement").map(g => g.sourceId));
+  const grantsById = {};
+  for (const g of prof.grants || []) if (g.sourceType === "achievement") grantsById[g.sourceId] = g;
+  return {
+    generation: boardGeneration,
+    serverNow: now,
+    pending: LEDGER.sortedPending(prof).map(LEDGER.publicGrant),
+    history: LEDGER.sortedHistory(prof, 40).map(LEDGER.publicGrant),
+    standings,
+    ladders: CATALOG.publicLadders(),
+    achievements: ACH.publicList(stats, granted, grantsById),
+    achievementSummary: ACH.summary(stats, granted),
+    achievementCategories: ACH.CATEGORIES,
+    prizeCatalog: PUBLIC_PRIZES,
+    sets: CATALOG.SETS
+  };
 }
+
+/* ---------------- in-match feats ----------------
+
+   Achievements about HOW you played ("pass the bomb with under a second left",
+   "answer in under 1.5 seconds", "win without a single miss") need counters
+   the profile does not otherwise keep. They are accumulated on the ROOM PLAYER
+   during the match — cheap, and thrown away with the room if the match never
+   finishes — and folded into the profile exactly once, inside the same
+   idempotency guard that protects lp and coins. A double game-over therefore
+   cannot inflate them any more than it can inflate LP.
+
+   Every value here is measured by the server from its own clock and its own
+   word list. The browser reports nothing. */
+const FAST_ANSWER_MS = 1500;     // "answered before most people finish reading"
+const CLUTCH_MS_LEFT = 1000;     // "passed it with the fuse basically gone"
+
+/** The per-turn counters, created lazily on the room player. */
+function playerFeats(p) { return p._feats || (p._feats = {
+  passes: 0, fastAnswers: 0, clutch: 0, misses: 0,
+  hardWords: 0, bossWords: 0, longestWord: 0, charsTyped: 0, answerMs: 0, sweetDeath: 0, spellWords: 0
+}); }
+
+/* Record one correct answer. `msLeft` is how much fuse remained, `totalMs` the
+   window it started with — the difference is how long the answer took. */
+function notePlayerCorrect(room, p, word, { msLeft, totalMs, boss, obscurity }) {
+  const f = playerFeats(p);
+  const tookMs = Math.max(0, (totalMs || 0) - (msLeft || 0));
+  f.passes++;
+  f.answerMs += tookMs;
+  f.charsTyped += word.length;
+  if (tookMs > 0 && tookMs < FAST_ANSWER_MS) f.fastAnswers++;
+  if (msLeft > 0 && msLeft < CLUTCH_MS_LEFT) f.clutch++;
+  if (boss) f.bossWords++;
+  if ((obscurity || 0) >= 3) f.hardWords++;
+  f.longestWord = Math.max(f.longestWord, word.length);
+  if (/^spell/i.test(word)) f.spellWords++;
+}
+/** Record one miss (wrong spelling or timeout). */
+function notePlayerMiss(p, word) {
+  const f = playerFeats(p);
+  f.misses++;
+  if (/candy|sweet|sugar/i.test(word || "")) f.sweetDeath++;
+}
+
+/* Fold a finished match's feats into the profile. Called once per player per
+   match, inside the `fresh` guard in grantGameRewards. */
+function foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner, wasEliminated }) {
+  const f = prof.feats || (prof.feats = {});
+  const rec = prof.records || (prof.records = {});
+  const m = p._feats || playerFeats(p);
+  const add = (k, v) => { if (v > 0) f[k] = (f[k] || 0) + v; };
+  add("passes", m.passes);
+  add("fastAnswers", m.fastAnswers);
+  add("clutch", m.clutch);
+  add("misses", m.misses);
+  add("hardWords", m.hardWords);
+  add("bossWords", m.bossWords);
+  add("sweetDeaths", m.sweetDeath);
+  add("spellWords", m.spellWords);
+  rec.longestWord = Math.max(rec.longestWord || 0, m.longestWord);
+
+  /* Words per minute, measured over the time this player actually spent
+     answering — not wall-clock match length, which would punish anyone in a
+     big lobby for waiting their turn. Five characters to a "word", the
+     standard convention. */
+  if (m.answerMs > 2000 && m.charsTyped > 0) {
+    const wpm = Math.round((m.charsTyped / 5) / (m.answerMs / 60000));
+    if (wpm > 0 && wpm < 400) rec.bestWpm = Math.max(rec.bestWpm || 0, wpm);
+  }
+
+  const won = !!(winner && winner.id === p.id);
+  if (won) {
+    if (m.misses === 0) add("perfect", 1);
+    if (multi && humansN >= 2) add("multiWins", 1);
+    if (room.players.length >= 6) add("bigLobbyWins", 1);
+    // A win from the last heart: the player took damage and still finished
+    // alive. `startHearts - hearts` is how much they lost.
+    if ((p.hearts || 0) === 1 && (room.settings.hearts || 3) > 1) add("comebacks", 1);
+    if (isLateNight()) add("lateWins", 1);
+  }
+  void isWin; void wasEliminated;
+  // When you played, in Pacific time — the two "secret" time-of-day feats.
+  const h = PERIOD.zonedParts(Date.now()).hour;
+  if (h >= 0 && h < 4) add("nightGames", 1);
+  else if (h >= 5 && h < 7) add("dawnGames", 1);
+}
+function isLateNight() { const h = PERIOD.zonedParts(Date.now()).hour; return h >= 2 && h < 5; }
+
+/* ---------------- live synchronisation ----------------
+
+   A rank, a score or a reward can change while a player is looking at a page.
+   Rather than making every screen poll, the sockets belonging to a profile are
+   tracked and the new state is PUSHED the moment the server changes it.
+
+   Keyed by profile id, not socket id, so all of a player's open tabs stay in
+   step — which is also what stops two tabs from disagreeing about whether a
+   reward is still claimable. */
+const socketsByProfile = new Map();   // profileId -> Set<socket>
+function trackSocket(socket, pid) {
+  if (!socket || !pid) return;
+  let set = socketsByProfile.get(pid);
+  if (!set) socketsByProfile.set(pid, set = new Set());
+  set.add(socket);
+  socket._rewardPid = pid;            // lets the disconnect handler find it back
+}
+/* Deliberately NOT its own socket.once("disconnect") listener. The connection
+   handler already owns disconnect cleanup in one place, and registering a
+   fresh listener on every profile_hello would accumulate them on a client that
+   re-announces itself after each reconnect. */
+function untrackSocket(socket) {
+  const pid = socket && socket._rewardPid;
+  if (!pid) return;
+  const set = socketsByProfile.get(pid);
+  if (!set) return;
+  set.delete(socket);
+  if (!set.size) socketsByProfile.delete(pid);
+}
+/* Push the whole reward picture to every tab this player has open. Called
+   after anything that can move a rank or mint a grant: a finished match, a
+   finished Daily, a claim. The payload is the SAME one rewards_get returns,
+   so a pushed update and a requested one can never render differently.
+
+   Prunes as it goes, so a socket that died without a clean disconnect cannot
+   keep a profile's entry — or a payload's worth of work — alive forever. */
+function pushRewardState(prof) {
+  const set = prof && socketsByProfile.get(prof.id);
+  if (!set || !set.size) return;
+  const live = [];
+  for (const s of set) { if (s && s.connected !== false) live.push(s); else set.delete(s); }
+  if (!set.size) socketsByProfile.delete(prof.id);
+  if (!live.length) return;
+  const payload = rewardsPayload(prof);
+  const profile = publicProfile(prof);
+  for (const s of live) s.emit("rewards_data", { ...payload, profile, pushed: true });
+}
+
+/* Why a player is NOT on a board they expected to be on. Returned with every
+   leaderboard_data, and it is the single most important sentence on the page:
+   an account sitting at #3 all-time that opens today's board and sees itself
+   missing now gets told exactly why, instead of concluding the game is broken. */
+function missingReason(prof, scope, periodId) {
+  if (!prof) return { code: "no_profile", text: "No profile loaded yet." };
+  if (scope === "alltime") {
+    return (prof.gamesPlayed || 0) > 0
+      ? null
+      : { code: "no_games", text: "Finish one match and you'll appear here for good." };
+  }
+  const ladder = CATALOG.LADDERS[scope];
+  const s = RANK.seasonScore(prof, scope, periodId);
+  const have = s ? s.lp || 0 : 0;
+  const label = scope === "weekly" ? "this week" : "today";
+  if (!s || !(s.games > 0)) {
+    return { code: "not_played", need: ladder.minLp, have: 0,
+      text: `This board only counts Leader Points earned ${label} — it resets ${scope === "weekly" ? PERIOD.settlementLabel("weekly") : "every night"}. Play a match to enter.` };
+  }
+  return { code: "below_min", need: ladder.minLp, have,
+    text: `${have} of ${ladder.minLp} LP needed to enter ${label}'s board.` };
+}
+
+/* The prize catalog as the client renders it. Built once — it is static. */
+const PUBLIC_PRIZES = CATALOG.PRIZE_COSMETICS.map(c => ({
+  id: c.id, type: c.type, key: c.key, name: c.name, rarity: c.rarity,
+  pool: c.pool, flavor: c.flavor, art: c.art, set: c.set || null, hidden: !!c.hidden
+}));
 
 function publicProfile(prof) {
   if (!prof) return null;
@@ -729,20 +1148,22 @@ function publicProfile(prof) {
   // equipped is re-sanitized on read so a stat that somehow went backwards
   // (e.g. an old restore) can never leave a locked emote sitting in the loadout.
   const equippedEmotes = sanitizeEquippedEmotes((prof.equipped && prof.equipped.emotes) || [...FREE_EMOTE_IDS], prof);
-  // claims/openLog are internal bookkeeping (idempotency keys and the reward
-  // recovery log) — they never leave the server.
-  // dropLedger and the raw period buckets are internal bookkeeping — the
-  // client gets a count and its own standings, never the ledger.
-  const { claims, openLog, dropLedger, periodsPrev, ...safe } = prof;
+  /* Internal bookkeeping that never leaves the server: `claims`/`openLog` are
+     idempotency keys and the chest recovery log; `grants` is the reward ledger
+     (the client gets a curated projection of it from rewardsPayload, never the
+     raw rows); `settledPeriods` and the legacy `periods` buckets are settlement
+     state; `seasons` is every period score, of which the client only ever needs
+     the one it is standing in. */
+  const { claims, openLog, grants, settledPeriods, seasons, periods, periodsPrev, pendingDrops, dropLedger, ...safe } = prof;
   return { ...safe, daily: { ...prof.daily }, owned: { ...prof.owned },
     equipped: { ...prof.equipped, emotes: equippedEmotes },
     emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
     // Chest/collection state is DERIVED here too, so the client never has to
     // (and never gets to) compute what it owns or what it's owed.
     chests: { ...(prof.chests || {}) },
-    // How many leaderboard drops are waiting. Drives the header pill without
-    // forcing a second round trip on every screen change.
-    pendingDropCount: Array.isArray(prof.pendingDrops) ? prof.pendingDrops.length : 0,
+    // How many rewards are waiting. Drives the nav dot and the header pill
+    // without forcing a second round trip on every screen change.
+    pendingDropCount: LEDGER.pendingCount(prof),
     pityStatus: ECON.pityStatus(prof.pity || {}),
     collection: ECON.collectionStats(ownedCosmeticIds(prof)),
     botChestBudget: (() => {
@@ -1013,9 +1434,18 @@ function grantGameRewards(room) {
         for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
       }
       prof.lp += lpAwarded; prof.coins += coins;
-      // Same number, recorded into the live daily/weekly buckets that decide
-      // the reward drops. Server-granted only — never a client figure.
-      DROPS.accrue(prof, { lp: lpAwarded, win: isWin, correct }, periodKeys());
+      prof.goldEarned = (prof.goldEarned || 0) + coins;
+      /* The SAME number, recorded into the daily and weekly season buckets the
+         leaderboards rank on. One award, two ledgers, never a client figure —
+         which is what keeps the all-time board and the period boards telling
+         the same story about the same match. */
+      RANK.accrue(prof, { lp: lpAwarded, win: isWin, correct, games: 1 }, periodIds(), Date.now());
+      foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner, wasEliminated });
+      // A finished match can complete an achievement or close out a period, so
+      // settle immediately rather than waiting for the player to open a page.
+      const mintedNow = settleRewards(prof);
+      invalidateBoards();
+      if (mintedNow.length) io.to(p.id).emit("rewards_minted", { grants: mintedNow.map(LEDGER.publicGrant) });
     }
     io.to(p.id).emit("rewards", {
       lp: fresh ? lpAwarded : 0, coins: fresh ? coins : 0,
@@ -1302,9 +1732,21 @@ function pickWords(room, n, forceObscurity = null) {
     }
     room.usedWords.add(chosen);
     rememberWord(room, chosen);
+    /* Remember which shelf this word actually came from. The "hard words"
+       achievements need to know a word WAS obscure, and the only thing that
+       knows is the picker — inferring it later by searching every shelf would
+       be both slow and wrong for a word that appears on two of them. Bounded
+       so a marathon lobby cannot grow it without limit. */
+    room.wordShelf = room.wordShelf || new Map();
+    room.wordShelf.set(chosen, obscurity);
+    if (room.wordShelf.size > 400) room.wordShelf.delete(room.wordShelf.keys().next().value);
     out.push(chosen);
   }
   return out;
+}
+/** The obscurity shelf a word was drawn from this match, or 0 if unknown. */
+function shelfOf(room, word) {
+  return (room.wordShelf && room.wordShelf.get(word)) || 0;
 }
 
 /* ---------------- hidden mastery pressure ---------------- */
@@ -1464,6 +1906,8 @@ function submitAnswer(room, socketId, guess) {
     }
     const msLeft = Math.max(0, (t.deadline || now()) - now()); // how close to the boom the pass was (clutch moments)
     room._lastMsLeft = msLeft; room._lastTotalMs = t.totalMs;  // handed to the progression on the pass below
+    // Achievement counters for THIS answer, measured by the server's own clock.
+    notePlayerCorrect(room, p, word, { msLeft, totalMs: t.totalMs, boss: !!t.boss, obscurity: shelfOf(room, word) });
     p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak);
     p.correct = (p.correct || 0) + 1;
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play for chest eligibility
@@ -1490,6 +1934,7 @@ function submitAnswer(room, socketId, guess) {
   } else {
     const brokenStreak = p.streak || 0;              // capture BEFORE resetting — "lost a streak of N" needs the old value
     const missStreakBefore = p.missStreak || 0;       // how many times in a row THIS player has already exploded/timed out
+    notePlayerMiss(p, word);                          // a miss is what ends a "not a scratch" run
     p.streak = 0;                                   // wrong spelling: drain the timer to 0 and explode now
     p.missStreak = missStreakBefore + 1;
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1;
@@ -1525,6 +1970,7 @@ function timeoutTurn(room) {
   t.started = false;
   clearTypingPreview(room);
   const word = t.words[t.wordIdx];
+  notePlayerMiss(p, word);                            // a timeout is a miss too
   const roast = pickRoast({ isFirstTurnOfMatch, wordLen: word.length, missStreakBefore, brokenStreak }, ROASTS);
   io.to(room.code).emit("turn_result", { type: "timeout", playerId: p.id });
   io.to(room.code).emit("fuse", { frac: 1, seconds: 0, label: "BOOM", warn: "BOOM!" });
@@ -1958,6 +2404,7 @@ io.on("connection", socket => {
   socket.on("disconnect", () => {
     const left = (socketsByIp.get(ip) || 1) - 1;
     if (left <= 0) socketsByIp.delete(ip); else socketsByIp.set(ip, left);
+    untrackSocket(socket);   // stop pushing reward updates at a socket that left
   });
 
   let roomCodeRef = null;
@@ -2294,7 +2741,10 @@ io.on("connection", socket => {
     // Settle any period that ended while they were away. Doing it on hello
     // means a player who returns after a fortnight still finds the week they
     // won waiting for them, with no cron job that has to never miss a beat.
-    settleDrops(prof);
+    settleRewards(prof);
+    // Register this socket against the profile so a rank or reward change can
+    // be PUSHED to every tab this player has open — see pushRewardState.
+    trackSocket(socket, prof.id);
     // Same browser, fresh server data (deploy wipe, DB loss): the client carries a
     // snapshot of coins/LP/wins/items — restore it, but only into a NEW record.
     if (!existed && backup) { restoreFromBackup(prof, backup); saveProfiles(); }
@@ -2512,6 +2962,13 @@ io.on("connection", socket => {
     } else if (type === "frame" || type === "bomb" || type === "arrow" || type === "background") {
       if (!ownsKey(prof, type, value)) return;
       prof.equipped[type] = value;
+    } else if (CATALOG.PRIZE_TYPES.includes(type)) {
+      /* Prize slots: title, nameplate, badge, fuse, trail, boom, victory,
+         entrance, announcer. Ownership is checked against the profile's own
+         prize inventory, so a client that invents a key gets nothing — the
+         same rule the shop cosmetics have always had. */
+      if (typeof value !== "string" || !ownsPrizeKey(prof, type, value)) return;
+      prof.equipped[type] = value;
     } else if (type === "emotes") {
       // value = the whole desired loadout (array of ids). Sanitized hard:
       // known + unlocked + deduped + capped at MAX_EQUIPPED_EMOTES.
@@ -2522,14 +2979,23 @@ io.on("connection", socket => {
     socket.emit("profile_update", { profile: publicProfile(prof) });
   });
 
-  /* global-leaderboard rank for the header pill: full ranking (not just top 50),
-     computed on demand and rate-limited per socket */
+  /* The header rank pill. Full ranking (not just the top 50), from the SAME
+     board the Leaderboard page and Reward Drops read, so the badge can never
+     say #3 while another screen says something else. Ships the daily and
+     weekly ranks too — the pill's tooltip shows all three, which is what makes
+     it obvious that they are different boards. */
   socket.on("my_rank_get", () => {
-    if (tooFast("my_rank_get", 1500)) return;
+    if (tooFast("my_rank_get", 1200)) return;
     const me = myPid ? profiles.get(myPid) : null;
-    if (!leaderboardEligible(me)) return socket.emit("my_rank", { rank: 0 });
-    const rank = lpBoard().findIndex(p => p.id === me.id) + 1; // cached, O(1) amortized
-    socket.emit("my_rank", { rank: rank || 0 });
+    if (!leaderboardEligible(me)) return socket.emit("my_rank", { rank: 0, daily: 0, weekly: 0 });
+    const ids = periodIds();
+    socket.emit("my_rank", {
+      rank: RANK.rankOf(lpBoard(), me.id),
+      daily: RANK.rankOf(rankedBoard("daily", ids.daily), me.id),
+      weekly: RANK.rankOf(rankedBoard("weekly", ids.weekly), me.id),
+      pending: LEDGER.pendingCount(me),
+      generation: boardGeneration
+    });
   });
 
   /* All-time board: EVERY profile that has ever finished a game (lifetime
@@ -2537,56 +3003,105 @@ io.on("connection", socket => {
      `you` carries your TRUE rank computed against the full board, not just
      whatever fit in the top-50 slice, so a #137 player still finds out
      they're #137 instead of silently vanishing. */
-  socket.on("leaderboard_get", () => {
-    if (tooFast("leaderboard_get", 800)) return;
-    const board = lpBoard();
-    const rows = board
-      .slice(0, 50)
-      .map(p => ({ id: p.id, name: p.name, avatar: boardAvatar(p), frame: p.equipped.frame,
-        lp: p.lp, wins: p.wins, gamesPlayed: p.gamesPlayed || 0, bestStreak: p.bestStreak || 0 }));
+  /* `scope` selects which of the THREE boards to send — all-time, today's, or
+     this week's. All three come out of rankedBoard(), the same function Reward
+     Drops uses, so "what rank am I" has exactly one answer on this server no
+     matter which screen is asking. An unknown scope falls back to all-time
+     rather than erroring, because an old client must keep working. */
+  socket.on("leaderboard_get", ({ scope } = {}) => {
+    const wanted = RANK.SCOPES.includes(scope) ? scope : "alltime";
+    /* Throttled PER SCOPE. A single shared bucket would silently swallow the
+       second request whenever a player flicked between the All-time, Daily and
+       Weekly tabs, leaving the page showing the previous board's rows under the
+       new board's heading — which is precisely the class of "the two screens
+       disagree" bug this rebuild exists to remove. */
+    if (tooFast("leaderboard_get:" + wanted, 500)) return;
+    const ids = periodIds();
+    const periodId = wanted === "alltime" ? null : ids[wanted];
+    const board = rankedBoard(wanted, periodId);
     const me = myPid ? profiles.get(myPid) : null;
-    const myRank = leaderboardRank(board, myPid);
-    const you = myRank > 0 ? {
-      rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
-      lp: me.lp, wins: me.wins, gamesPlayed: me.gamesPlayed || 0, bestStreak: me.bestStreak || 0
-    } : null;
-    socket.emit("leaderboard_data", { rows: rows.map(({ id, ...r }, i) => ({ ...r, rank: i + 1, you: id === myPid })), you });
+    const mine = RANK.rowOf(board, myPid);
+    const dress = r => {
+      const p = profiles.get(r.profileId);
+      return {
+        rank: r.rank, name: r.name,
+        avatar: p ? boardAvatar(p) : DEFAULT_AVATAR,
+        frame: r.frame || "none", title: r.title || "none",
+        nameplate: (p && p.equipped && p.equipped.nameplate) || "none",
+        badge: (p && p.equipped && p.equipped.badge) || "none",
+        lp: r.lp, score: r.score, wins: r.wins,
+        gamesPlayed: r.games, bestStreak: r.bestStreak || 0,
+        you: r.profileId === myPid
+      };
+    };
+    socket.emit("leaderboard_data", {
+      scope: wanted, periodId,
+      periodLabel: wanted === "alltime" ? "All time" : PERIOD.periodLabel(wanted, periodId),
+      settlesInMs: wanted === "alltime" ? null : PERIOD.msToSettlement(wanted),
+      entrants: board.length,
+      generation: boardGeneration,
+      rows: board.slice(0, 50).map(dress),
+      // Your TRUE rank against the FULL board, not just whatever fit in the
+      // top-50 slice — a #137 player still finds out they are #137.
+      you: mine ? dress(mine) : null,
+      // Why you are not on this board, when you are not. The page used to just
+      // show nothing, which is how a #3 player concluded the game was broken.
+      youMissing: mine ? null : missingReason(me, wanted, periodId)
+    });
   });
 
-  /* ---------------- leaderboard reward drops ----------------
-     The client may ask what it has waiting and may ask to claim; it may never
-     assert a rank, a period, or a value. Every number below is computed here
-     from LP this server granted. */
-  socket.on("drops_get", () => {
-    if (tooFast("drops_get", 600)) return;
+  /* ---------------- reward drops ----------------
+     The client may ask what it has waiting and may ask to claim ONE named
+     grant. It may never assert a rank, a period, a tier or a value: every
+     number below is computed here, from LP this server granted, against a
+     board this server ranked. */
+  socket.on("rewards_get", () => {
+    if (tooFast("rewards_get", 400)) return;
     const me = myPid ? profiles.get(myPid) : null;
-    if (!me) return socket.emit("drops_data", { drops: [], standings: null });
-    settleDrops(me);
-    socket.emit("drops_data", dropsPayload(me));
+    if (!me) return socket.emit("rewards_data", null);
+    settleRewards(me);
+    socket.emit("rewards_data", rewardsPayload(me));
   });
 
-  socket.on("drops_claim", ({ id } = {}) => {
-    if (tooFast("drops_claim", 250)) return;
+  socket.on("rewards_claim", ({ id } = {}) => {
+    if (tooFast("rewards_claim", 200)) return;
     const me = myPid ? profiles.get(myPid) : null;
-    if (!me) return socket.emit("drops_result", { ok: false, error: "No profile loaded." });
-    settleDrops(me);
-    const r = DROPS.claim(me, typeof id === "string" ? id : "", { now: Date.now() });
-    if (!r.ok) return socket.emit("drops_result", { ok: false, error: r.error, alreadyClaimed: !!r.alreadyClaimed, ...dropsPayload(me), profile: publicProfile(me) });
-    payDrops(me, [r.drop]);
+    if (!me) return socket.emit("rewards_result", { ok: false, error: "No profile loaded." });
+    settleRewards(me);
+    /* claim() flips the status and hands back the contents FROZEN AT MINT
+       TIME, with no I/O in between — so a second tab arriving in the same tick
+       observes `claimed` and is refused. The browser's `id` is the only thing
+       it contributed, and it is validated against this profile's own ledger. */
+    const r = LEDGER.claim(me, typeof id === "string" ? id : "", { now: Date.now() });
+    if (!r.ok) return socket.emit("rewards_result", {
+      ok: false, error: r.error, alreadyClaimed: !!r.alreadyClaimed,
+      ...rewardsPayload(me), profile: publicProfile(me)
+    });
+    const applied = payGrants(me, [r.grant]);
     saveProfiles();
-    socket.emit("drops_result", { ok: true, claimed: [r.drop], totals: dropTotals([r.drop]), ...dropsPayload(me), profile: publicProfile(me) });
+    pushRewardState(me);
+    socket.emit("rewards_result", {
+      ok: true, claimed: [LEDGER.publicGrant(r.grant)], totals: applied,
+      ...rewardsPayload(me), profile: publicProfile(me)
+    });
   });
 
-  socket.on("drops_claim_all", () => {
-    if (tooFast("drops_claim_all", 600)) return;
+  socket.on("rewards_claim_all", () => {
+    if (tooFast("rewards_claim_all", 500)) return;
     const me = myPid ? profiles.get(myPid) : null;
-    if (!me) return socket.emit("drops_result", { ok: false, error: "No profile loaded." });
-    settleDrops(me);
-    const r = DROPS.claimAll(me, { now: Date.now() });
-    if (!r.ok) return socket.emit("drops_result", { ok: false, error: "Nothing to claim.", ...dropsPayload(me), profile: publicProfile(me) });
-    payDrops(me, r.claimed);
+    if (!me) return socket.emit("rewards_result", { ok: false, error: "No profile loaded." });
+    settleRewards(me);
+    const r = LEDGER.claimAll(me, { now: Date.now() });
+    if (!r.ok) return socket.emit("rewards_result", {
+      ok: false, error: "Nothing to claim.", ...rewardsPayload(me), profile: publicProfile(me)
+    });
+    const applied = payGrants(me, r.claimed);
     saveProfiles();
-    socket.emit("drops_result", { ok: true, claimed: r.claimed, totals: r.totals, ...dropsPayload(me), profile: publicProfile(me) });
+    pushRewardState(me);
+    socket.emit("rewards_result", {
+      ok: true, claimed: r.claimed.map(LEDGER.publicGrant), totals: applied,
+      ...rewardsPayload(me), profile: publicProfile(me)
+    });
   });
 
   socket.on("daily_leaderboard_get", () => {
@@ -2693,11 +3208,17 @@ io.on("connection", socket => {
     if (better) { prof.daily.bestCorrect = correct; prof.daily.bestMs = elapsedMs; prof.daily.bestDate = today; }
     prof.totalCorrect = (prof.totalCorrect || 0) + correct;
     prof.coins += coins; prof.lp += lp;
-    DROPS.accrue(prof, { lp, win: false, correct }, periodKeys());
+    prof.goldEarned = (prof.goldEarned || 0) + coins;
+    if (perfect) prof.feats.dailyPerfects = (prof.feats.dailyPerfects || 0) + 1;
+    // The Daily counts toward the competitive seasons too — same LP, same
+    // ledger, so the boards and the profile can never disagree about a run.
+    RANK.accrue(prof, { lp, win: false, correct, games: 1 }, periodIds(), Date.now());
     prof.daily.startedAt = 0;
     prof.lastPlayed = Date.now();
-    invalidateLpBoard();
+    invalidateBoards();
+    settleRewards(prof);
     saveProfiles();
+    pushRewardState(prof);
     socket.emit("daily_result", {
       date: today, correct, outOf: words.length, perfect, coins, lp, streakCoins,
       streak: prof.daily.streak, elapsedMs, results,
@@ -2843,7 +3364,86 @@ if (process.env.SPELLBOMB_TEST === "1") {
         for (const [k, v] of Object.entries(raw)) fresh.set(k, v);
       } catch (e) { /* file not written yet — empty map is a valid (failing) result */ }
       return fresh;
+    },
+    /* ---- the reward system, reachable without a staged match ----
+       These are the REAL functions the sockets call, not test doubles: a test
+       that proves settlement is idempotent here is proving it about the code
+       that actually runs in production. */
+    rewards: {
+      settleRewards, rewardsPayload, payGrants, statsFor,
+      rankedBoard, periodIds, invalidateBoards, missingReason,
+      snapshots, snapshotStore,
+      flushSnapshotsSync() { clearTimeout(snapSaveHandle); snapshotsDirty = true; flushSnapshots(); },
+      reloadSnapshotsFromDisk() {
+        const fresh = new Map();
+        try {
+          const raw = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, "utf8"));
+          for (const [k, v] of Object.entries(raw)) fresh.set(k, v);
+        } catch (e) { /* not written yet */ }
+        return fresh;
+      },
+      diagnose
     }
+  };
+}
+
+/* =====================================================================
+   DEV DIAGNOSTICS — "why am I not getting a reward?"
+
+   The question this whole rebuild started from. Run it against any profile
+   and it prints the canonical id, the rank on all three boards, the reason
+   it is or is not eligible for each, and what is waiting.
+
+     node scripts/rewards-cli.js explain <pid>
+
+   Never mounted as a route and never reachable from a socket: it is a pure
+   function over server state that the CLI (which loads this module in-process)
+   calls directly. See scripts/rewards-cli.js.
+   ===================================================================== */
+function diagnose(pid) {
+  const prof = profiles.get(pid);
+  if (!prof) return { ok: false, error: `No profile with id "${pid}".`, known: profiles.size };
+  RANK.ensureSeasons(prof); LEDGER.ensureLedger(prof); SETTLE.ensureSettled(prof); ensurePrizeState(prof);
+  const now = Date.now();
+  const ids = periodIds(now);
+  const scopes = {};
+  for (const scope of RANK.SCOPES) {
+    const id = scope === "alltime" ? null : ids[scope];
+    const rows = rankedBoard(scope, id);
+    const row = RANK.rowOf(rows, prof.id);
+    const ladder = CATALOG.LADDERS[scope];
+    const season = scope === "alltime" ? null : RANK.seasonScore(prof, scope, id);
+    scopes[scope] = {
+      periodId: id,
+      periodLabel: scope === "alltime" ? "All time" : PERIOD.periodLabel(scope, id, now),
+      settlesInMs: scope === "alltime" ? null : PERIOD.msToSettlement(scope, now),
+      settlementRule: scope === "alltime" ? "never" : PERIOD.settlementLabel(scope, now),
+      rank: row ? row.rank : 0,
+      score: row ? row.score : (season ? season.lp : (scope === "alltime" ? prof.lp || 0 : 0)),
+      entrants: rows.length,
+      eligible: !!row,
+      entryBar: ladder ? ladder.minLp : 0,
+      wouldEarn: row && ladder ? (CATALOG.tierForRank(scope, row.rank) || null) : null,
+      why: row ? "on the board" : (missingReason(prof, scope, id) || {}).text || "-"
+    };
+  }
+  return {
+    ok: true,
+    profileId: prof.id, name: prof.name,
+    lifetime: { lp: prof.lp || 0, wins: prof.wins || 0, games: prof.gamesPlayed || 0, coins: prof.coins || 0 },
+    scopes,
+    seasonsRecorded: {
+      daily: RANK.recordedPeriods(prof, "daily"),
+      weekly: RANK.recordedPeriods(prof, "weekly")
+    },
+    settledPeriods: Object.keys(prof.settledPeriods || {}),
+    pending: LEDGER.sortedPending(prof).map(g => ({
+      grantId: g.grantId, label: g.label, rank: g.leaderboardRank,
+      period: g.periodId, contents: g.contents
+    })),
+    claimed: LEDGER.claimedGrants(prof).length,
+    achievements: (() => { const s = ACH.summary(statsFor(prof)); return { complete: s.complete, total: s.total }; })(),
+    snapshotsHeld: snapshots.size
   };
 }
 
@@ -2875,9 +3475,14 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Something went wrong on our end." });
 });
 
-initStorage().finally(() => {
-  server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));
-});
+/* Snapshots load AFTER profiles (they need pgPool decided) and BEFORE the
+   first connection, so a settlement that runs on the very first hello reads
+   the frozen board it wrote last week instead of rebuilding one. */
+initStorage()
+  .then(loadSnapshots, loadSnapshots)
+  .finally(() => {
+    server.listen(PORT, () => console.log(`SpellBomb online — listening on port ${PORT}`));
+  });
 
 /* ---------------- graceful shutdown ----------------
    Render (and most PaaS) sends SIGTERM, waits a grace period, then SIGKILLs
@@ -2894,6 +3499,12 @@ function gracefulShutdown(signal) {
   console.log(`${signal} received — shutting down gracefully…`);
   clearTimeout(saveHandle);
   flushProfiles();
+  /* Frozen period boards are written through the same 400ms debounce as
+     profiles, so a redeploy landing inside that window would otherwise drop a
+     snapshot that had already been used to mint grants — the grants would
+     survive and the board they were paid from would not. */
+  clearTimeout(snapSaveHandle);
+  flushSnapshots();
   const forceExit = setTimeout(() => { console.error("Shutdown timed out — forcing exit."); process.exit(1); }, 8000);
   forceExit.unref();
   io.close(() => {

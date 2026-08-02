@@ -95,24 +95,33 @@ t("ordinary names (and junk) return null — no accidental eggs", () => {
   assert.strictEqual(R.nameEasterEgg("richie"), null, "substring of a magic name is not a match");
 });
 
-console.log("\n— daily clock (fixed UTC-8 boundary) —");
-t("dayKey rolls over at 08:00 UTC (midnight PST), not UTC midnight", () => {
-  const before = Date.UTC(2026, 6, 12, 7, 59); // 11:59 PM PST Jul 11
-  const after  = Date.UTC(2026, 6, 12, 8, 1);  // 12:01 AM PST Jul 12
+console.log("\n— daily clock (real America/Los_Angeles midnight) —");
+/* The boundary used to be a hardcoded UTC-8, which meant it drifted to 1 AM
+   local for the eight months of the year California is on PDT. It is now the
+   real zone: midnight local, whatever the offset happens to be that day. These
+   tests pin BOTH sides of the year so the DST half can never regress. */
+t("dayKey rolls over at local midnight in summer (PDT = 07:00 UTC)", () => {
+  const before = Date.UTC(2026, 6, 12, 6, 59); // 11:59 PM PDT Jul 11
+  const after  = Date.UTC(2026, 6, 12, 7,  1); // 12:01 AM PDT Jul 12
   assert.strictEqual(R.dayKey(before), "2026-07-11");
   assert.strictEqual(R.dayKey(after), "2026-07-12");
 });
+t("dayKey rolls over at local midnight in winter (PST = 08:00 UTC)", () => {
+  const before = Date.UTC(2026, 0, 12, 7, 59); // 11:59 PM PST Jan 11
+  const after  = Date.UTC(2026, 0, 12, 8,  1); // 12:01 AM PST Jan 12
+  assert.strictEqual(R.dayKey(before), "2026-01-11");
+  assert.strictEqual(R.dayKey(after), "2026-01-12");
+});
 t("a US evening stays a single day", () => {
-  const evening = Date.UTC(2026, 6, 12, 2, 0);  // 7 PM PDT Jul 11 — old UTC key would say Jul 12
+  const evening = Date.UTC(2026, 6, 12, 2, 0);  // 7 PM PDT Jul 11 — a UTC key would say Jul 12
   const night   = Date.UTC(2026, 6, 12, 6, 30); // 11:30 PM PDT Jul 11
   assert.strictEqual(R.dayKey(evening), "2026-07-11");
   assert.strictEqual(R.dayKey(night), R.dayKey(evening));
 });
 t("msToNextDailyReset counts to the same boundary dayKey uses", () => {
-  const ts = Date.UTC(2026, 6, 12, 7, 0); // one hour before the boundary
-  assert.strictEqual(R.msToNextDailyReset(ts), 36e5);
-  // one ms after the boundary → almost a full day left
-  assert.strictEqual(R.msToNextDailyReset(Date.UTC(2026, 6, 12, 8, 0) + 1), 864e5 - 1);
+  const boundary = Date.UTC(2026, 6, 12, 7, 0);   // midnight PDT, Jul 12
+  assert.strictEqual(R.msToNextDailyReset(boundary - 36e5), 36e5, "one hour out");
+  assert.strictEqual(R.msToNextDailyReset(boundary + 1), 864e5 - 1, "just past it — almost a full day left");
 });
 t("yesterdayKey is exactly one key earlier", () => {
   const ts = Date.UTC(2026, 6, 12, 12, 0);
@@ -272,22 +281,11 @@ t("anyone who ever finished a game is eligible — even at 0 LP", () => {
   assert.ok(!R.leaderboardEligible({ gamesPlayed: 0, lp: 0 }), "never finished a game = not listed");
   assert.ok(!R.leaderboardEligible(null));
 });
-t("sort: LP, then wins, then correct words, then recency", () => {
-  const a = { id: "a", gamesPlayed: 1, lp: 10, wins: 0, totalCorrect: 0, lastPlayed: 1 };
-  const b = { id: "b", gamesPlayed: 1, lp: 0,  wins: 2, totalCorrect: 0, lastPlayed: 1 };
-  const c = { id: "c", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 9, lastPlayed: 1 };
-  const d = { id: "d", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 0, lastPlayed: 99 };
-  const e = { id: "e", gamesPlayed: 1, lp: 0,  wins: 0, totalCorrect: 0, lastPlayed: 1 };
-  const ghost = { id: "g", gamesPlayed: 0, lp: 0 }; // never finished → excluded
-  const order = R.sortLeaderboard([e, ghost, d, c, b, a]).map(p => p.id);
-  assert.deepStrictEqual(order, ["a", "b", "c", "d", "e"]);
-});
-t("sortLeaderboard does not mutate its input", () => {
-  const list = [{ id: "x", gamesPlayed: 1, lp: 1 }, { id: "y", gamesPlayed: 1, lp: 2 }];
-  const snapshot = list.map(p => p.id).join(",");
-  R.sortLeaderboard(list);
-  assert.strictEqual(list.map(p => p.id).join(","), snapshot);
-});
+/* Board ORDERING no longer lives in this file. It moved to lib/ranking.js so
+   the game has exactly ONE comparator instead of two that broke ties in
+   opposite directions; its sort order, tie-break chain and per-scope
+   eligibility are covered in test/rewards.test.js. What remains here is the
+   all-time eligibility predicate, which this module still owns. */
 t("leaderboardRank finds a TRUE position beyond any top-N slice, not just within it", () => {
   const board = Array.from({ length: 137 }, (_, i) => ({ id: "p" + i, gamesPlayed: 1, lp: 137 - i }));
   assert.strictEqual(R.leaderboardRank(board, "p0"), 1, "top of the board");

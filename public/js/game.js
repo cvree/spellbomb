@@ -2124,6 +2124,10 @@ function onScreenShown(name){
   }
   window._screenSeen=true;
   if(name==="leaderboard") loadLeaderboard();
+  /* Rewards had NO entry hook at all — the screen only ever had data if a
+     push happened to arrive first, which is why it so often looked empty.
+     Opening it now always asks the server for a fresh settlement. */
+  if(name==="drops") Drops.open();
   if(name==="daily") socket.emit("daily_get");
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
@@ -5000,27 +5004,37 @@ $("testVoiceBtn")?.addEventListener("click",()=>{
 });
 
 /* =====================================================================
-   REWARD DROPS — the claim screen.
+   REWARD DROPS — the trophy room.
 
-   Everything shown here is server-computed: ranks, periods, gold, chests. The
-   client sends exactly one thing — a drop id — and re-renders from whatever
-   the server sends back. There is no local reward maths and no optimistic
-   state, which is what makes double-claiming and stale cards impossible
-   rather than merely unlikely.
+   Five tabs over ONE server payload: Ready, Daily, Weekly, Achievements,
+   History.
 
-   The presentation is built from pointer-reactive primitives: magnetic cards
-   that lean toward the cursor, a chroma light that tracks it, ripple feedback
-   from the exact point touched, and a rank numeral with weight behind it. All
-   of it is gated behind (hover:hover) + (prefers-reduced-motion:
-   no-preference) and driven by ONE shared rAF loop that parks itself the
-   moment nothing is moving — so on a phone, inside Discord, or for a player
-   who asked for less motion, the same markup renders as flat, fast cards with
-   no listeners attached at all.
+   THE CLIENT COMPUTES NOTHING. Ranks, tiers, eligibility, gold, chests,
+   progress bars and countdown start values all arrive from the server. The
+   only thing this module ever sends is a grant id, and the only thing it does
+   with a reply is re-render from it. There is no optimistic state and no local
+   reward arithmetic, which is what makes a double-claim or a stale card
+   impossible rather than merely unlikely.
+
+   WHY IT IS NEVER EMPTY. The old screen had one job — list claimable drops —
+   so a player with nothing waiting got a single grey panel reading "Nothing
+   waiting", with no way to tell that the rank they could see on the
+   Leaderboard belonged to a different board. The rail at the top now always
+   shows all three ranks side by side, every tab has content of its own, and
+   when nothing is claimable the Ready tab shows what is closest instead.
+
+   MOTION IS OPTIONAL, ALWAYS. Pointer tilt, sheen, count-ups, particles and
+   the staged reveal are all gated behind (hover:hover) plus
+   (prefers-reduced-motion: no-preference). Under reduced motion the same
+   markup renders as flat, instant cards with no rAF loop and no listeners
+   attached at all — not a degraded version, just a still one.
    ===================================================================== */
 const Drops = (() => {
-  let data = { drops: [], standings: null };
+  let data = null;                 // the whole server payload; null until it lands
   let claiming = false;            // one request in flight, ever
-  let countdownTimer = null;
+  let tab = "ready";
+  let tickTimer = null;
+  let achFilter = "all";
   const el = id => $(id);
   const reduced = () => window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canMotion = () => window.matchMedia
@@ -5040,9 +5054,9 @@ const Drops = (() => {
       const settled = Math.abs(m.tx - m.cx) < 0.001 && Math.abs(m.ty - m.cy) < 0.001 && Math.abs(m.ts - m.cs) < 0.001;
       if (!settled) moving = true;
       m.el.style.transform =
-        "perspective(900px) rotateX(" + (-m.cy * 6).toFixed(2) + "deg) rotateY(" + (m.cx * 8).toFixed(2) + "deg)" +
-        " translate3d(" + (m.cx * 6).toFixed(1) + "px," + (m.cy * 6).toFixed(1) + "px,0)" +
-        " scale(" + (1 + m.cs * 0.028).toFixed(3) + ")";
+        "perspective(900px) rotateX(" + (-m.cy * 5).toFixed(2) + "deg) rotateY(" + (m.cx * 7).toFixed(2) + "deg)" +
+        " translate3d(" + (m.cx * 5).toFixed(1) + "px," + (m.cy * 5).toFixed(1) + "px,0)" +
+        " scale(" + (1 + m.cs * 0.024).toFixed(3) + ")";
       m.el.style.setProperty("--mx", ((m.cx * 0.5 + 0.5) * 100).toFixed(1) + "%");
       m.el.style.setProperty("--my", ((m.cy * 0.5 + 0.5) * 100).toFixed(1) + "%");
       m.el.style.setProperty("--lift", m.cs.toFixed(3));
@@ -5062,11 +5076,10 @@ const Drops = (() => {
     });
     card.addEventListener("pointerleave", () => { m.tx = 0; m.ty = 0; m.ts = 0; kick(); });
   }
-
   /* Ripple from the exact point touched. Appended, animated, removed — it can
      never sit on top of anything or trap a click. */
   function ripple(host, e) {
-    if (reduced()) return;
+    if (reduced() || !host) return;
     const r = host.getBoundingClientRect();
     const i = document.createElement("i");
     i.className = "drip";
@@ -5076,112 +5089,452 @@ const Drops = (() => {
     setTimeout(() => i.remove(), 620);
   }
 
-  /* ---- rendering ---- */
-  /* The chest is usually the BETTER half of a drop, so it must render even
-     when the economy catalog has not arrived yet (first paint, a slow
-     profile_hello, a reconnect). The artwork comes from a static id set and
-     the name degrades to the id — it never silently disappears, which is what
-     it used to do, leaving a Weekly Champion card advertising only its gold. */
-  function chestPip(id) {
-    const c = chestInfoOf(id);
-    const name = c ? c.name : (String(id).charAt(0).toUpperCase() + String(id).slice(1) + " Chest");
-    return '<span class="dc-chest">' + chestArt(id, "dc-art") + "<b>" + escapeHtml(name) + "</b></span>";
+  /* ---- small formatters ---- */
+  const num = n => Number(n || 0).toLocaleString();
+  const esc = s => escapeHtml(s);
+  function fmtLeft(ms) {
+    if (ms == null) return "";
+    if (ms <= 0) return "settling now";
+    const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5),
+          m = Math.floor(ms % 36e5 / 6e4), s = Math.floor(ms % 6e4 / 1000);
+    if (d > 0) return d + "d " + h + "h";
+    if (h > 0) return h + "h " + m + "m";
+    if (m > 0) return m + "m " + s + "s";
+    return s + "s";
   }
-  function cardHtml(d) {
-    const tone = d.rank === 1 ? "gold" : d.rank <= 3 ? "silver" : d.rank <= 10 ? "bronze" : "plain";
-    return '<article class="drop-card tone-' + tone + '" data-id="' + escapeHtml(d.id) + '" tabindex="0"' +
-      ' aria-label="' + escapeHtml(d.label) + ", rank " + d.rank + ", " + d.gold + " gold" +
-      (d.chest ? " and a " + escapeHtml(d.chest) + " chest" : "") + '">' +
-      '<span class="dc-chroma" aria-hidden="true"></span>' +
-      '<span class="dc-edge" aria-hidden="true"></span>' +
-      '<header class="dc-head"><span class="dc-kind">' + (d.kind === "weekly" ? "WEEKLY" : "DAILY") + "</span>" +
-      '<span class="dc-period">' + escapeHtml(d.periodKey) + "</span></header>" +
-      '<div class="dc-rank" aria-hidden="true"><b>#' + d.rank + "</b></div>" +
-      '<div class="dc-label">' + escapeHtml(d.badge || "") + " " + escapeHtml(d.label) + "</div>" +
-      '<div class="dc-rewards"><span class="dc-gold">🪙 ' + Number(d.gold).toLocaleString() + "</span>" +
-      (d.chest ? chestPip(d.chest) : "") + "</div>" +
-      '<button class="btn good dc-claim" type="button">Claim</button></article>';
+  function fmtWhen(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts), now = Date.now(), diff = now - ts;
+    if (diff < 6e4) return "just now";
+    if (diff < 36e5) return Math.floor(diff / 6e4) + "m ago";
+    if (diff < 864e5) return Math.floor(diff / 36e5) + "h ago";
+    if (diff < 6048e5) return Math.floor(diff / 864e5) + "d ago";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
+  /* Rank -> the tone token the CSS colours a card's border and glow with. */
+  const toneOf = r => !r ? "plain" : r === 1 ? "gold" : r === 2 ? "silver" : r === 3 ? "bronze" : r <= 10 ? "ten" : "plain";
   function chestArt(id, cls) {
-    // The shared chest rig — same artwork the Vault and the opening cinematic
-    // use, so a chest never looks like a different object here.
+    // The shared chest rig — the same artwork the Vault and the opening
+    // cinematic use, so a chest never looks like a different object here.
     return typeof chestArtHtml === "function" ? chestArtHtml(id, cls) : "";
   }
-  function fmtCountdown(ms) {
-    if (ms <= 0) return "any moment";
-    const h = Math.floor(ms / 36e5), m = Math.floor(ms % 36e5 / 6e4);
-    if (h >= 24) return Math.floor(h / 24) + "d " + (h % 24) + "h";
-    return h > 0 ? h + "h " + m + "m" : m + "m";
+  /* The chest is usually the BETTER half of a reward, so it must render even
+     when the economy catalog has not arrived yet (first paint, a slow
+     profile_hello, a reconnect). The name degrades to the id rather than
+     silently disappearing, which is what a Weekly Champion card advertising
+     only its gold used to do. */
+  function chestPip(id, n) {
+    const c = typeof chestInfoOf === "function" ? chestInfoOf(id) : null;
+    const name = c ? c.name : (String(id).charAt(0).toUpperCase() + String(id).slice(1) + " Chest");
+    return '<span class="dc-chest">' + chestArt(id, "dc-art") +
+      "<b>" + (n > 1 ? n + "× " : "") + esc(name) + "</b></span>";
   }
-  function seasonHtml(kind, st) {
-    if (!st) return "";
-    const placed = st.rank > 0 && st.lp >= st.minLp;
-    const tier = st.tiers.find(t => st.rank > 0 && st.rank <= t.maxRank);
-    const top = st.top.map(r =>
-      '<li class="' + (r.you ? "you" : "") + '"><b>#' + r.rank + "</b><span>" +
-      escapeHtml(r.name || "—") + "</span><i>" + r.lp + "</i></li>").join("");
-    return '<section class="season tone-' + kind + '">' +
-      '<header class="se-head"><h3>' + (kind === "weekly" ? "🗓️ Weekly season" : "📅 Daily season") + "</h3>" +
-      '<span class="se-ends" data-ends="' + st.endsInMs + '">ends in ' + fmtCountdown(st.endsInMs) + "</span></header>" +
-      '<div class="se-you ' + (placed ? "in" : "out") + '">' +
-      (placed
-        ? '<b class="se-rank">#' + st.rank + "</b><span>of " + st.entrants + " — " + escapeHtml(tier ? tier.label : "in the running") + "</span>"
-        : '<b class="se-rank">—</b><span>' + st.lp + "/" + st.minLp + " LP to enter this board</span>") +
-      "</div>" +
-      '<ol class="se-top">' + (top || '<li class="se-none">Nobody has placed yet — the board is wide open.</li>') + "</ol>" +
-      '<details class="se-tiers"><summary>What this board pays</summary><ul>' +
-      st.tiers.map(t => "<li><b>" + escapeHtml(t.badge) + " " + escapeHtml(t.label) + "</b><span>🪙 " +
-        Number(t.gold).toLocaleString() + (t.chest ? " + " + escapeHtml(t.chest) + " chest" : "") + "</span></li>").join("") +
-      "</ul></details></section>";
+  function chestPips(chests) {
+    return Object.entries(chests || {}).map(([id, n]) => chestPip(id, n)).join("");
+  }
+  /* A prize cosmetic chip. Looked up in the catalog the server shipped, so a
+     reward can never advertise an item that does not exist. */
+  function prizeOf(id) {
+    const list = (data && data.prizeCatalog) || [];
+    return list.find(p => p.id === id) || null;
+  }
+  function prizeChip(id) {
+    const p = prizeOf(id);
+    if (!p) return "";
+    return '<span class="pz-chip rar-' + esc(p.rarity) + '" title="' + esc(p.flavor || p.name) + '">' +
+      '<i class="pz-swatch" aria-hidden="true" style="' + swatch(p) + '"></i>' +
+      "<b>" + esc(p.name) + "</b><small>" + esc(p.type) + "</small></span>";
+  }
+  /* Every prize type carries its own tiny art token; this turns it into the
+     one inline style the chip needs. Nothing here is raw markup from the
+     server — only colours and a glyph, both read out of known fields. */
+  function swatch(p) {
+    const a = p.art || {};
+    if (a.glyph) return "background:transparent;font-size:14px;line-height:1";
+    if (a.from && a.to) return "background:linear-gradient(135deg," + cssColor(a.from) + "," + cssColor(a.to) + ")";
+    if (a.color) return "background:" + cssColor(a.color);
+    if (a.a && a.b) return "background:radial-gradient(circle," + cssColor(a.a) + "," + cssColor(a.b) + ")";
+    if (a.tint) return "background:" + cssColor(a.tint);
+    return "background:linear-gradient(135deg,#7c5cff,#4cc9f0)";
+  }
+  /* Colours arrive from the server catalog, but they still land in a style
+     attribute — so they are validated as literal hex before they get there.
+     Anything else falls back rather than being injected. */
+  function cssColor(v) { return /^#[0-9a-f]{3,8}$/i.test(String(v || "")) ? v : "#7c5cff"; }
+  function glyphOf(p) { return (p && p.art && p.art.glyph) || ""; }
+
+  /* ---- the status rail: three ranks, always visible ---- */
+  function railHtml() {
+    if (!data) return ['<div class="rw-stat skel"></div>', '<div class="rw-stat skel"></div>', '<div class="rw-stat skel"></div>'].join("");
+    return ["alltime", "daily", "weekly"].map(scope => {
+      const s = data.standings[scope];
+      if (!s) return "";
+      const on = s.rank > 0;
+      const icon = scope === "alltime" ? "🌍" : scope === "daily" ? "📅" : "🗓️";
+      const title = scope === "alltime" ? "All time" : scope === "daily" ? "Today" : "This week";
+      /* `rw-stat`, deliberately NOT `rw-card` — that class already belongs to
+         the chest-opening cinematic's reward tiles, which are a fixed 132px
+         wide and sit at opacity 0 until their reveal runs. Sharing the name
+         silently leaked both of those onto this rail. */
+      return '<article class="rw-stat scope-' + scope + " " + (on ? "is-on tone-" + toneOf(s.rank) : "is-off") + '"' +
+        ' tabindex="0" role="button" data-goto="' + esc(scope) + '"' +
+        ' aria-label="' + esc(title) + ": " + (on ? "rank " + s.rank + " of " + s.entrants : "not on this board") + '">' +
+        '<header class="rwc-top"><span class="rwc-ico" aria-hidden="true">' + icon + "</span>" +
+        "<span class='rwc-title'>" + esc(title) + "</span></header>" +
+        '<div class="rwc-rank">' + (on
+          ? '<b>#' + s.rank + "</b><small>of " + num(s.entrants) + "</small>"
+          : '<b class="none">—</b><small>unranked</small>') + "</div>" +
+        '<div class="rwc-score">' + num(s.score) + " LP</div>" +
+        (s.settlesInMs != null
+          ? '<div class="rwc-ends"><span class="rw-cd" data-ends="' + s.settlesInMs + '" data-at="' + (s.settlesAt || 0) + '">' +
+            fmtLeft(s.settlesInMs) + "</span> left</div>"
+          : '<div class="rwc-ends">never resets</div>') +
+        "</article>";
+    }).join("");
   }
 
+  /* The entrance stagger is capped rather than scaled by index. A player
+     returning after a fortnight can have forty grants waiting; at 45ms each an
+     uncapped stagger would leave the bottom of the page blank for nearly two
+     seconds, which reads as a broken render, not a flourish. Everything past
+     the cap arrives together. */
+  const STAGGER_CAP = 11;
+
+  /* ---- a claimable grant card ---- */
+  function grantCard(g, i) {
+    const tone = g.sourceType === "achievement" ? "feat" : toneOf(g.leaderboardRank);
+    const c = g.contents || {};
+    const items = (c.items || []).map(prizeChip).join("");
+    const where = g.periodType
+      ? (g.periodType === "weekly" ? "Weekly" : "Daily") + " · " + esc(g.periodId || "")
+      : "Achievement";
+    return '<article class="drop-card tone-' + tone + '" data-id="' + esc(g.grantId) + '" style="--i:' + Math.min(i, STAGGER_CAP) + '"' +
+      ' aria-label="' + esc(g.label) + ", " + (g.leaderboardRank ? "rank " + g.leaderboardRank + ", " : "") +
+      num(c.gold) + ' gold">' +
+      '<span class="dc-chroma" aria-hidden="true"></span><span class="dc-edge" aria-hidden="true"></span>' +
+      '<header class="dc-head"><span class="dc-kind">' + where + "</span>" +
+      (g.entrants ? '<span class="dc-period">of ' + num(g.entrants) + "</span>" : "") + "</header>" +
+      (g.leaderboardRank ? '<div class="dc-rank" aria-hidden="true"><b>#' + g.leaderboardRank + "</b></div>"
+                         : '<div class="dc-rank feat" aria-hidden="true"><b>' + esc(g.badge || "🏅") + "</b></div>") +
+      '<div class="dc-label">' + (g.leaderboardRank ? esc(g.badge || "") + " " : "") + esc(g.label) + "</div>" +
+      (g.note ? '<div class="dc-note">' + esc(g.note) + "</div>" : "") +
+      '<div class="dc-rewards">' +
+        (c.gold ? '<span class="dc-gold">🪙 ' + num(c.gold) + "</span>" : "") +
+        chestPips(c.chests) + "</div>" +
+      (items ? '<div class="dc-items">' + items + "</div>" : "") +
+      '<div class="dc-when">earned ' + esc(fmtWhen(g.createdAt)) + "</div>" +
+      '<button class="btn good dc-claim" type="button">Claim</button></article>';
+  }
+
+  /* ---- READY tab ---- */
+  function readyHtml() {
+    if (!data) return skeleton(3);
+    const list = data.pending || [];
+    if (list.length) {
+      return '<div class="drop-grid" id="dropGrid">' + list.map(grantCard).join("") + "</div>";
+    }
+    /* NOTHING CLAIMABLE IS NOT AN EMPTY PAGE. Show what is closest instead:
+       the projected reward on each live board, and the three achievements
+       nearest to completing. */
+    const proj = ["daily", "weekly"].map(k => projectionCard(k)).join("");
+    const near = (data.achievementSummary.nextUp || []).map(nextUpCard).join("");
+    return '<div class="rw-none">' +
+        '<div class="rn-ico" aria-hidden="true">🏆</div>' +
+        "<h3>Nothing to collect this second</h3>" +
+        "<p>Here is what you are closest to. Boards settle on their own — you do not have to be online for it.</p>" +
+      "</div>" +
+      '<h4 class="rw-sub">On track for</h4><div class="rw-proj">' + proj + "</div>" +
+      (near ? '<h4 class="rw-sub">Closest achievements</h4><div class="rw-near">' + near + "</div>" : "");
+  }
+  /* What the CURRENT standing would pay if the period settled right now — or,
+     when below the entry bar, exactly how far off that is. */
+  function projectionCard(scope) {
+    const s = data.standings[scope];
+    if (!s) return "";
+    const ladder = data.ladders[scope];
+    const label = scope === "weekly" ? "🗓️ Weekly" : "📅 Daily";
+    const on = s.rank > 0;
+    const tier = s.tier;
+    const next = s.nextTier;
+    const pct = on && next && s.toNextTier > 0
+      ? Math.max(4, Math.min(100, Math.round(100 - (s.toNextTier / Math.max(1, s.score + s.toNextTier)) * 100)))
+      : (on ? 100 : Math.min(100, Math.round((s.score / Math.max(1, s.minLp)) * 100)));
+    return '<article class="proj-card ' + (on ? "is-on tone-" + toneOf(s.rank) : "is-off") + '">' +
+      '<header class="pj-head"><span>' + label + "</span>" +
+      '<span class="pj-ends"><span class="rw-cd" data-ends="' + s.settlesInMs + '">' + fmtLeft(s.settlesInMs) + "</span></span></header>" +
+      (on
+        ? '<div class="pj-now"><b>#' + s.rank + "</b><span>of " + num(s.entrants) + " — " + esc(tier ? tier.label : "in the running") + "</span></div>" +
+          (tier ? '<div class="pj-pay">' + (tier.gold ? '<span class="dc-gold">🪙 ' + num(tier.gold) + "</span>" : "") + chestPips(tier.chests) + "</div>"
+                : '<div class="pj-pay muted">No reward at this position yet.</div>')
+        : '<div class="pj-now off"><b>—</b><span>' + num(s.score) + " of " + num(s.minLp) + " LP to enter</span></div>" +
+          '<div class="pj-pay muted">' + esc(ladder ? ladder.blurb : "") + "</div>") +
+      progressRing(pct, on ? "to " + (next ? next.label : "the top") : "to entry") +
+      (on && next
+        ? '<div class="pj-next">' + esc(next.badge) + " " + esc(next.label) + " is <b>" + num(s.toNextTier) + " LP</b> away</div>"
+        : (on ? '<div class="pj-next">Top of the board. Hold it.</div>' : "")) +
+      "</article>";
+  }
+  function nextUpCard(a) {
+    return '<article class="near-card rar-' + esc(a.rarity) + '">' +
+      '<span class="nc-ico" aria-hidden="true">' + esc(a.icon) + "</span>" +
+      '<div class="nc-text"><b>' + esc(a.name) + "</b><small>" + esc(a.desc) + "</small></div>" +
+      bar(a.pct, a.progress + " / " + a.goal) + "</article>";
+  }
+  /* A progress bar with its own label. `--p` drives the width so the fill can
+     be transitioned by CSS without the JS touching layout. */
+  function bar(pct, label) {
+    return '<div class="rw-bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"' +
+      ' aria-label="' + esc(label) + '"><i style="--p:' + pct + '%"></i><small>' + esc(label) + "</small></div>";
+  }
+  /* A conic-gradient ring. Pure CSS from one custom property, so it costs
+     nothing to animate and nothing to render still. */
+  function progressRing(pct, label) {
+    const p = Math.max(0, Math.min(100, pct || 0));
+    return '<div class="rw-ring" style="--p:' + p + '" role="img" aria-label="' + esc(p + "% " + label) + '">' +
+      '<b>' + p + '<small>%</small></b><span>' + esc(label) + "</span></div>";
+  }
+
+  /* ---- BOARD tabs (daily / weekly) ---- */
+  function boardHtml(scope) {
+    if (!data) return skeleton(2);
+    const s = data.standings[scope];
+    const ladder = data.ladders[scope];
+    if (!s || !ladder) return "";
+    const rows = (s.top || []).map(r =>
+      '<li class="' + (r.you ? "you " : "") + "r" + Math.min(r.rank, 4) + '">' +
+        "<b>#" + r.rank + "</b><span>" + esc(r.name || "—") + "</span><i>" + num(r.score) + " LP</i></li>").join("");
+    return '<div class="board-wrap">' +
+      '<header class="bw-head">' +
+        "<div><h3>" + esc(ladder.icon + " " + ladder.label + " board") + "</h3>" +
+        '<p class="bw-period">' + esc(s.periodLabel) + " · settles " + esc(s.settlementLabel || "") + "</p></div>" +
+        '<div class="bw-cd"><b class="rw-cd" data-ends="' + s.settlesInMs + '">' + fmtLeft(s.settlesInMs) + "</b><small>remaining</small></div>" +
+      "</header>" +
+      '<div class="bw-you ' + (s.rank > 0 ? "in tone-" + toneOf(s.rank) : "out") + '">' +
+        (s.rank > 0
+          ? '<div class="by-rank"><b>#' + s.rank + "</b><small>of " + num(s.entrants) + "</small></div>" +
+            '<div class="by-mid"><b>' + num(s.score) + " LP</b>" +
+              "<small>" + (s.tier ? esc(s.tier.badge + " " + s.tier.label) + " — qualified" : "on the board") + "</small>" +
+              (s.toNextRank ? "<small>" + num(s.toNextRank) + " LP to pass " + esc(s.nextRankName || "the player above") + "</small>" : "") +
+            "</div>" +
+            '<div class="by-pay">' + (s.tier
+              ? (s.tier.gold ? '<span class="dc-gold">🪙 ' + num(s.tier.gold) + "</span>" : "") + chestPips(s.tier.chests)
+              : '<span class="muted">nothing yet</span>') + "</div>"
+          : '<div class="by-rank"><b>—</b><small>unranked</small></div>' +
+            '<div class="by-mid"><b>' + num(s.score) + " / " + num(s.minLp) + " LP</b>" +
+              "<small>needed to enter this board</small></div>" +
+            '<div class="by-pay">' + bar(Math.min(100, Math.round(s.score / Math.max(1, s.minLp) * 100)), num(s.score) + " / " + num(s.minLp)) + "</div>") +
+      "</div>" +
+      '<div class="bw-cols">' +
+        '<section class="bw-top"><h4>Top 10 right now</h4><ol class="se-top">' +
+          (rows || '<li class="se-none">Nobody has placed yet — the board is wide open.</li>') + "</ol></section>" +
+        '<section class="bw-tiers"><h4>What this board pays</h4><ul class="tier-list">' +
+          ladder.tiers.map(t => tierRow(t, s.rank)).join("") + "</ul></section>" +
+      "</div></div>";
+  }
+  function tierRow(t, myRank) {
+    const held = myRank > 0 && myRank <= t.maxRank;
+    const items = (t.items || []).map(i =>
+      '<span class="tl-item rar-' + esc(i.rarity) + '">' + esc(i.name) + "</span>").join("");
+    return '<li class="' + (held ? "held " : "") + "tone-" + toneOf(t.maxRank) + '">' +
+      '<div class="tl-top"><b>' + esc(t.badge) + " " + esc(t.label) + "</b>" +
+      (held ? '<span class="tl-held">you</span>' : "") + "</div>" +
+      '<div class="tl-pay">' + (t.gold ? '<span class="dc-gold">🪙 ' + num(t.gold) + "</span>" : "") + chestPips(t.chests) + "</div>" +
+      (items ? '<div class="tl-items">' + items + "</div>" : "") + "</li>";
+  }
+
+  /* ---- ACHIEVEMENTS tab ---- */
+  function achHtml() {
+    if (!data) return skeleton(4);
+    const sum = data.achievementSummary;
+    const cats = data.achievementCategories || [];
+    const chips = ['<button class="ach-chip' + (achFilter === "all" ? " is-on" : "") + '" data-cat="all" type="button">All ' +
+        "<i>" + data.achievements.length + "</i></button>"]
+      .concat(cats.map(c => {
+        const n = data.achievements.filter(a => a.cat === c.id).length;
+        if (!n) return "";
+        return '<button class="ach-chip' + (achFilter === c.id ? " is-on" : "") + '" data-cat="' + esc(c.id) + '" type="button">' +
+          esc(c.icon + " " + c.label) + "<i>" + n + "</i></button>";
+      })).join("");
+    const list = data.achievements
+      .filter(a => achFilter === "all" ? true : a.cat === achFilter)
+      // Closest to done first, completed-but-unclaimed pinned to the top.
+      .sort((a, b) => (Number(b.complete && !b.claimed) - Number(a.complete && !a.claimed)) ||
+                      (Number(a.complete) - Number(b.complete)) || (b.pct - a.pct))
+      .map(achCard).join("");
+    return '<div class="ach-head">' +
+        '<div class="ah-num"><b>' + sum.complete + "</b><small>of " + sum.total + " complete</small></div>" +
+        bar(sum.pct, sum.pct + "% complete") +
+      "</div>" +
+      '<div class="ach-chips" role="group" aria-label="Filter achievements">' + chips + "</div>" +
+      '<div class="ach-grid">' + (list || '<p class="muted">Nothing in this category yet.</p>') + "</div>";
+  }
+  function achCard(a) {
+    const state = a.claimed ? "done" : a.complete ? "ready" : "wip";
+    const r = a.reward || {};
+    const items = (r.items || []).map(prizeChip).join("");
+    return '<article class="ach-card is-' + state + " rar-" + esc(a.rarity) + (a.masked ? " is-masked" : "") + '">' +
+      '<span class="ac-ico" aria-hidden="true">' + esc(a.icon) + "</span>" +
+      '<div class="ac-body">' +
+        '<div class="ac-name"><b>' + esc(a.name) + "</b>" +
+          '<span class="ac-rar rar-' + esc(a.rarity) + '">' + esc(a.rarity) + "</span></div>" +
+        '<p class="ac-desc">' + esc(a.desc) + "</p>" +
+        (a.complete
+          ? '<div class="ac-done">' + (a.claimed
+              ? "✔ claimed " + esc(fmtWhen(a.claimedAt))
+              : "🎁 complete — waiting in Ready") + "</div>"
+          : bar(a.pct, num(a.progress) + " / " + num(a.goal))) +
+        '<div class="ac-pay">' + (r.gold ? '<span class="dc-gold">🪙 ' + num(r.gold) + "</span>" : "") +
+          chestPips(r.chests) + items + "</div>" +
+      "</div></article>";
+  }
+
+  /* ---- HISTORY tab ---- */
+  function historyHtml() {
+    if (!data) return skeleton(3);
+    const list = data.history || [];
+    if (!list.length) return '<div class="rw-none"><div class="rn-ico" aria-hidden="true">📜</div>' +
+      "<h3>Nothing collected yet</h3><p>Everything you claim is kept here — what it was, why you got it, and when.</p></div>";
+    return '<ul class="hist-list">' + list.map(g => {
+      const c = g.contents || {};
+      const items = (c.items || []).map(prizeChip).join("");
+      return '<li class="hist-row tone-' + (g.sourceType === "achievement" ? "feat" : toneOf(g.leaderboardRank)) + '">' +
+        '<div class="hr-badge" aria-hidden="true">' + esc(g.badge || "🎁") + "</div>" +
+        '<div class="hr-main">' +
+          '<div class="hr-title"><b>' + esc(g.label) + "</b>" +
+            (g.leaderboardRank ? '<span class="hr-rank">#' + g.leaderboardRank + "</span>" : "") + "</div>" +
+          '<div class="hr-why">' + (g.periodType
+            ? esc((g.periodType === "weekly" ? "Weekly" : "Daily") + " board · " + (g.periodId || "")) +
+              (g.entrants ? " · " + num(g.entrants) + " entrants" : "")
+            : "Achievement · " + esc(g.note || "")) + "</div>" +
+          '<div class="hr-pay">' + (c.gold ? '<span class="dc-gold">🪙 ' + num(c.gold) + "</span>" : "") +
+            chestPips(c.chests) + items + "</div>" +
+        "</div>" +
+        '<div class="hr-when"><small>earned</small><b>' + esc(fmtWhen(g.createdAt)) + "</b>" +
+          "<small>claimed</small><b>" + esc(fmtWhen(g.claimedAt)) + "</b></div>" +
+      "</li>";
+    }).join("") + "</ul>";
+  }
+
+  /* Placeholder cards sized like the real thing. The page must not resize when
+     the socket answers — a layout that jumps on load reads as broken. */
+  function skeleton(n) {
+    return '<div class="rw-skels">' + Array.from({ length: n }, () => '<div class="rw-stat skel tall"></div>').join("") + "</div>";
+  }
+
+  /* ---- render ---- */
   function render() {
+    const rail = el("rwRail");
+    if (!rail) return;
+    rail.innerHTML = railHtml();
+    rail.querySelectorAll("[data-goto]").forEach(c => {
+      const go = c.dataset.goto;
+      const jump = () => { if (go === "daily" || go === "weekly") show(go); };
+      c.addEventListener("click", jump);
+      c.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jump(); } });
+    });
+
+    const n = data ? (data.pending || []).length : 0;
+    const ready = el("rwReady"), pip = el("rwPip");
+    if (ready) ready.hidden = n === 0;
+    if (el("rwReadyCount")) el("rwReadyCount").textContent = String(n);
+    if (pip) { pip.hidden = n === 0; pip.textContent = String(n); }
+    const sub = el("rwSub");
+    if (sub && data) {
+      sub.textContent = n
+        ? (n === 1 ? "One reward is waiting for you." : n + " rewards are waiting for you.")
+        : "Place on a board, finish an achievement, collect the loot.";
+    }
+
+    paint("ready", readyHtml);
+    paint("daily", () => boardHtml("daily"));
+    paint("weekly", () => boardHtml("weekly"));
+    paint("ach", achHtml);
+    paint("history", historyHtml);
+    wireReady();
+    wireAch();
+    startTick();
+  }
+  /* Only the visible panel is built; the rest are emptied so a hidden tab
+     cannot hold stale DOM, duplicate ids, or focusable buttons. */
+  function paint(name, fn) {
+    const p = el("rwpanel-" + name);
+    if (!p) return;
+    if (name !== tab) { p.hidden = true; p.innerHTML = ""; return; }
+    p.hidden = false;
+    p.innerHTML = fn();
+  }
+  function wireReady() {
     const grid = el("dropGrid");
     if (!grid) return;
-    const list = data.drops || [];
-    grid.innerHTML = list.map(cardHtml).join("");
-    el("dropsHead").hidden = list.length === 0;
-    el("dropsEmpty").hidden = list.length > 0;
-    el("dropsCount").textContent = String(list.length);
-    magnets.clear();
-    grid.querySelectorAll(".drop-card").forEach((card, i) => {
-      card.style.setProperty("--i", i);
+    grid.querySelectorAll(".drop-card").forEach(card => {
       magnetise(card);
       const btn = card.querySelector(".dc-claim");
+      if (!btn) return;
       btn.addEventListener("click", e => { ripple(card, e); claimOne(card.dataset.id); });
-      card.addEventListener("keydown", e => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ripple(card); claimOne(card.dataset.id); }
-      });
     });
-    el("seasonRow").innerHTML = data.standings
-      ? ["daily", "weekly"].map(k => seasonHtml(k, data.standings[k])).join("") : "";
-    startCountdown();
-    updateDot();
+  }
+  function wireAch() {
+    const p = el("rwpanel-ach");
+    if (!p) return;
+    p.querySelectorAll(".ach-chip").forEach(c => c.addEventListener("click", () => {
+      achFilter = c.dataset.cat;
+      paint("ach", achHtml); wireAch();
+    }));
   }
 
-  function startCountdown() {
-    clearInterval(countdownTimer);
-    const nodes = [].slice.call(document.querySelectorAll(".se-ends"));
+  /* ---- tabs ---- */
+  function show(name) {
+    tab = name;
+    document.querySelectorAll(".rw-tab").forEach(b => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;                 // roving tabindex: one stop for the whole strip
+    });
+    render();
+  }
+  document.querySelectorAll(".rw-tab").forEach(b => {
+    b.addEventListener("click", () => show(b.dataset.tab));
+    /* Arrow keys move between tabs and Home/End jump to the ends — the
+       standard tablist keyboard contract, so this is navigable without a
+       mouse and announced correctly by a screen reader. */
+    b.addEventListener("keydown", e => {
+      const tabs = [].slice.call(document.querySelectorAll(".rw-tab"));
+      const i = tabs.indexOf(b);
+      let j = -1;
+      if (e.key === "ArrowRight") j = (i + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      tabs[j].focus(); show(tabs[j].dataset.tab);
+    });
+  });
+
+  /* ---- countdowns ----
+     ONE interval for every countdown on the screen. The SERVER sent the
+     remaining milliseconds; this only ticks the display down. The authoritative
+     boundary is always whatever the next rewards_data says, so a client clock
+     that is minutes out can never move a settlement. */
+  function startTick() {
+    clearInterval(tickTimer);
+    const nodes = [].slice.call(document.querySelectorAll(".rw-cd"));
     if (!nodes.length) return;
-    // The SERVER sent the remaining ms. This only ticks the display down; the
-    // authoritative boundary is always whatever the next drops_get says.
-    countdownTimer = setInterval(() => {
+    tickTimer = setInterval(() => {
       let live = false;
-      nodes.forEach(n => {
-        if (!n.isConnected) return;
-        const left = Math.max(0, (Number(n.dataset.ends) || 0) - 1000);
-        n.dataset.ends = String(left);
-        n.textContent = "ends in " + fmtCountdown(left);
+      for (const nd of nodes) {
+        if (!nd.isConnected) continue;
+        const left = Math.max(0, (Number(nd.dataset.ends) || 0) - 1000);
+        nd.dataset.ends = String(left);
+        nd.textContent = fmtLeft(left);
         live = true;
-      });
-      if (!live) clearInterval(countdownTimer);
+        // The moment a period is due, ask the server what actually happened
+        // rather than guessing that a reward appeared.
+        if (left === 0 && !nd.dataset.asked) { nd.dataset.asked = "1"; setTimeout(refresh, 2500); }
+      }
+      if (!live) clearInterval(tickTimer);
     }, 1000);
-  }
-
-  function updateDot() {
-    const n = (data.drops || []).length || (PROFILE && PROFILE.pendingDropCount) || 0;
-    const dot = $("navDropsDot");
-    if (dot) dot.classList.toggle("show", n > 0);
   }
 
   /* ---- claiming ---- */
@@ -5194,16 +5547,16 @@ const Drops = (() => {
     if (claiming || !id) return;
     claiming = true; setBusy(true);
     AudioFX.play("ui_click_hi", { vol: .3 });
-    socket.emit("drops_claim", { id });
+    socket.emit("rewards_claim", { id });
     guard();
   }
   function claimAll(e) {
-    if (claiming || !(data.drops || []).length) return;
+    if (claiming || !data || !(data.pending || []).length) return;
     claiming = true; setBusy(true);
     const host = el("claimAllBtn");
     if (host) ripple(host, e);
     AudioFX.play("shop_buy", { vol: .4 });
-    socket.emit("drops_claim_all");
+    socket.emit("rewards_claim_all");
     guard();
   }
   /* If the socket drops mid-claim the reply never arrives, and without this
@@ -5221,43 +5574,91 @@ const Drops = (() => {
     }, 8000);
   }
 
-  /* ---- the Claim All moment ---- */
+  /* ---- the claim moment ----
+     The rewards are already banked before this opens, so every part of it is
+     skippable and nothing is gated behind an animation finishing. */
+  let revealTimers = [];
   function theatre(claimed, totals) {
     const t = el("claimTheatre");
     if (!t || !claimed.length) return;
+    revealTimers.forEach(clearTimeout); revealTimers = [];
     el("ctGold").textContent = "0";
-    el("ctList").innerHTML = claimed.map(d =>
-      '<div class="ctl-row"><b>' + escapeHtml(d.badge || "") + " " + escapeHtml(d.label) +
-      "</b><span>#" + d.rank + "</span><i>🪙 " + Number(d.gold).toLocaleString() + "</i></div>").join("");
+    el("ctTitle").textContent = claimed.length === 1 ? claimed[0].label : claimed.length + " rewards claimed";
+    el("ctBadge").textContent = claimed.length === 1 ? (claimed[0].badge || "🎁") : "🎁";
+
     const chests = Object.entries((totals && totals.chests) || {});
     el("ctChestWrap").hidden = chests.length === 0;
     el("ctChests").innerHTML = chests.map(([id, n]) =>
-      '<span class="ctc">' + chestArt(id, "ctc-art") + "<b>x" + n + "</b></span>").join("");
+      '<span class="ctc">' + chestArt(id, "ctc-art") + "<b>×" + n + "</b></span>").join("");
+    const items = (totals && totals.items) || [];
+    el("ctItemWrap").hidden = items.length === 0;
+    el("ctItems").innerHTML = items.map(id => {
+      const p = prizeOf(id);
+      return '<span class="cti rar-' + esc(p ? p.rarity : "common") + '">' +
+        (glyphOf(p) || "✨") + "<b>" + esc(p ? p.name : id) + "</b></span>";
+    }).join("");
+
+    /* One row per grant, revealed in sequence so a big haul lands as a series
+       of moments rather than a wall. Capped hard: the whole sequence is under
+       a second and a half however much was claimed, and reduced motion shows
+       every row at once. */
+    const rows = claimed.map(d =>
+      '<div class="ctl-row rar-' + esc(d.rarity || "common") + '" data-hide="1">' +
+        "<b>" + esc(d.badge || "") + " " + esc(d.label) + "</b>" +
+        (d.leaderboardRank ? "<span>#" + d.leaderboardRank + "</span>" : "<span></span>") +
+        "<i>🪙 " + num((d.contents || {}).gold) + "</i></div>").join("");
+    el("ctList").innerHTML = rows;
+    const rowEls = [].slice.call(el("ctList").children);
+    const skip = el("ctSkip");
+    const stepMs = reduced() ? 0 : Math.min(160, Math.floor(1400 / Math.max(1, rowEls.length)));
+    if (skip) skip.hidden = reduced() || rowEls.length < 3;
+    rowEls.forEach((r, i) => {
+      if (!stepMs) { r.removeAttribute("data-hide"); return; }
+      revealTimers.push(setTimeout(() => {
+        r.removeAttribute("data-hide");
+        AudioFX.play("coin_hi", { vol: .18 });
+      }, i * stepMs));
+    });
+
     t.hidden = false;
     requestAnimationFrame(() => t.classList.add("show"));
-    animateCount(el("ctGold"), 0, (totals && totals.gold) || 0, 1100, "", " 🪙");
+    animateCount(el("ctGold"), 0, (totals && totals.gold) || 0, reduced() ? 0 : 1100, "", " 🪙");
     AudioFX.play("rare_unlock", { vol: .45 });
-    if (!reduced()) burstFX(24, ["🪙", "✨", "🎁", "⭐"], t);
+    if (!reduced()) burstFX(20, ["🪙", "✨", "🎁", "⭐"], t);
     const done = el("ctDone"); if (done) done.focus();
+  }
+  function skipReveal() {
+    revealTimers.forEach(clearTimeout); revealTimers = [];
+    document.querySelectorAll("#ctList .ctl-row").forEach(r => r.removeAttribute("data-hide"));
+    const s = el("ctSkip"); if (s) s.hidden = true;
   }
   function closeTheatre() {
     const t = el("claimTheatre");
     if (!t || t.hidden) return;
+    revealTimers.forEach(clearTimeout); revealTimers = [];
     t.classList.remove("show");
     setTimeout(() => { t.hidden = true; }, 240);
   }
 
+  function updateDot() {
+    const n = data ? (data.pending || []).length : ((PROFILE && PROFILE.pendingDropCount) || 0);
+    const dot = $("navDropsDot");
+    if (dot) dot.classList.toggle("show", n > 0);
+  }
+
   /* ---- server events. The server's reply is the ONLY source of truth. ---- */
-  socket.on("drops_data", d => {
+  socket.on("rewards_data", d => {
     clearTimeout(guardTimer);
-    data = d || { drops: [], standings: null };
+    if (!d) return;
+    data = d;
+    if (d.profile) { PROFILE = d.profile; renderHeader(); saveProfileBackup(); }
     claiming = false; setBusy(false);
     if (CURRENT_SCREEN === "drops") render(); else updateDot();
   });
-  socket.on("drops_result", r => {
+  socket.on("rewards_result", r => {
     clearTimeout(guardTimer);
     claiming = false;
-    if (r && r.drops !== undefined) data = { drops: r.drops, standings: r.standings || data.standings };
+    if (r && r.standings) data = r;
     if (r && r.profile) { PROFILE = r.profile; renderHeader(); saveProfileBackup(); refreshChestButtons(); }
     setBusy(false);
     if (CURRENT_SCREEN === "drops") render(); else updateDot();
@@ -5266,16 +5667,37 @@ const Drops = (() => {
       toast((r && r.error) || "Couldn't claim that.", { error: true });
       return;
     }
-    theatre(r.claimed || [], r.totals || { gold: 0, chests: {} });
+    theatre(r.claimed || [], r.totals || { gold: 0, chests: {}, items: [] });
+  });
+  /* A reward minted while the player was elsewhere (a match just ended, a
+     period just closed). Announce it without yanking them off their screen. */
+  socket.on("rewards_minted", ({ grants } = {}) => {
+    if (!grants || !grants.length) return;
+    updateDot();
+    toast("🎁 " + (grants.length === 1 ? grants[0].label + " is waiting in Rewards" : grants.length + " new rewards are waiting"));
+    if (CURRENT_SCREEN === "drops") refresh();
   });
 
-  function open() { render(); socket.emit("drops_get"); }
-  function refresh() { socket.emit("drops_get"); }
-  return { open, refresh, render, updateDot, claimAll, closeTheatre, get data() { return data; } };
+  function open() { render(); socket.emit("rewards_get"); }
+  function refresh() { socket.emit("rewards_get"); }
+
+  /* Re-sync whenever the page could have gone stale under us: a reconnect, a
+     tab regaining focus, or the browser waking a backgrounded tab. Without
+     this a player who left Rewards open overnight would still be looking at
+     yesterday's board. */
+  window.addEventListener("focus", () => { if (CURRENT_SCREEN === "drops") refresh(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && CURRENT_SCREEN === "drops") refresh();
+  });
+  socket.on("connect", () => { if (CURRENT_SCREEN === "drops") refresh(); });
+
+  return { open, refresh, render, updateDot, claimAll, closeTheatre, skipReveal, show,
+           get data() { return data; } };
 })();
 $("claimAllBtn") && $("claimAllBtn").addEventListener("click", e => Drops.claimAll(e));
 $("ctDone") && $("ctDone").addEventListener("click", () => Drops.closeTheatre());
-$("dropsPlayBtn") && $("dropsPlayBtn").addEventListener("click", () => showScreen("home"));
+$("ctSkip") && $("ctSkip").addEventListener("click", () => Drops.skipReveal());
+
 
 /* ---- FIRST RUN: one real turn, not a wall of text ------------------------
    The old first-visit overlay was a four-item numbered list — the first thing

@@ -79,6 +79,10 @@ function makeGameDom() {
     const $ = id => document.getElementById(id);
     const FRAME_KEYS=["gold","neon","fire","ice","rainbow"];
     const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
+    // Prize cosmetics ride on the same room payload as the frame/background,
+    // so the card renderer resolves them through the catalog. Null here = the
+    // "nobody has won anything" case, which is what these tests are about.
+    let CATALOG=null;
     let ME=null, ROOM=null;
     let currentHolderId=null, lastHolderId=null;
     window.FXE=null; // no GSAP flying-bomb in this harness — guarded in the real code
@@ -95,6 +99,16 @@ function makeGameDom() {
     ${extractFunction(GAME_JS, "applyCardBackground")}
     ${extractFunction(GAME_JS, "pulseClass")}
     ${extractFunction(GAME_JS, "showArenaLabel")}
+    const NP_ANIMS=["shimmer","sheen","pulse","drift","scan"];
+    const ENTRANCE_ANIMS=["descend","slide","ignite","fade","boot"];
+    ${extractFunction(GAME_JS, "pzColor")}
+    ${extractFunction(GAME_JS, "prizeDefault")}
+    ${extractFunction(GAME_JS, "prizeItem")}
+    ${extractFunction(GAME_JS, "prizeArtOf")}
+    ${extractFunction(GAME_JS, "prizeBadgeHtml")}
+    ${extractFunction(GAME_JS, "prizeNameHtml")}
+    ${extractFunction(GAME_JS, "prizeTitleHtml")}
+    ${extractFunction(GAME_JS, "playEntrance")}
     ${extractFunction(GAME_JS, "buildPlayerCard")}
     ${extractFunction(GAME_JS, "patchPlayerCard")}
     ${extractFunction(GAME_JS, "renderPlayers")}

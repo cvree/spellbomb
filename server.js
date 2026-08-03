@@ -509,6 +509,35 @@ function grantPrize(prof, id) {
   prof.owned[cat].push(id);
   return true;
 }
+/* The prize slots that are VISIBLE TO OTHER PLAYERS, and therefore the only
+   ones that ride along on a room broadcast.
+
+   `announcer` is deliberately not here: it is the local player's own voice
+   pack, mixed on their own device, and shipping it would let a client know —
+   and act on — something it can never legitimately render. `bomb` follows the
+   same rule for the same reason (see myBombSkin() in the client).
+
+   Everything here defaults to the PRIZE_DEFAULT for its slot, so a profile
+   that has never won anything broadcasts the same shape as one that has. */
+const BROADCAST_PRIZE_SLOTS = ["title", "nameplate", "badge", "fuse", "trail", "boom", "victory", "entrance"];
+function prizeLook(prof) {
+  const eq = (prof && prof.equipped) || {};
+  const out = {};
+  for (const slot of BROADCAST_PRIZE_SLOTS) {
+    const def = CATALOG.PRIZE_DEFAULT[slot];
+    // Re-checked against ownership here as well as in ensurePrizeState: this
+    // is the value that reaches every other player's screen, so it is the last
+    // place a stale slot could turn into a cosmetic somebody never earned.
+    const cur = eq[slot];
+    out[slot] = (typeof cur === "string" && (cur === def || ownsPrizeKey(prof, slot, cur))) ? cur : def;
+  }
+  return out;
+}
+/** The same shape for a player with no profile at all (bots, guests). */
+function defaultPrizeLook() {
+  return BROADCAST_PRIZE_SLOTS.reduce((m, slot) => (m[slot] = CATALOG.PRIZE_DEFAULT[slot], m), {});
+}
+
 /** How many themed sets this profile has completed, for the collecting feats. */
 function completedSetCount(prof) {
   const own = new Set(prizeOwnedIds(prof));
@@ -1141,6 +1170,20 @@ const PUBLIC_PRIZES = CATALOG.PRIZE_COSMETICS.map(c => ({
   id: c.id, type: c.type, key: c.key, name: c.name, rarity: c.rarity,
   pool: c.pool, flavor: c.flavor, art: c.art, set: c.set || null, hidden: !!c.hidden
 }));
+/* The client needs this table on EVERY screen, not just Reward Drops: a title
+   under a name on the leaderboard, a nameplate on a player card in the arena
+   and the equip row on the profile all resolve `key -> art` through it. It
+   rides on the same `catalog` payload the shop uses so there is exactly one
+   place the client learns what a cosmetic looks like.
+
+   It is attached rather than declared inside SHOP because PUBLIC_PRIZES is
+   built from the prize catalog, which loads after the shop one. Nothing
+   downstream iterates SHOP generically — ALL_SHOP_ITEMS names its five
+   buyable lists explicitly — so prizes cannot leak into a purchase path by
+   being here. */
+SHOP.prizes = PUBLIC_PRIZES;
+SHOP.prizeDefaults = CATALOG.PRIZE_DEFAULT;
+SHOP.prizeSets = CATALOG.SETS;
 
 function publicProfile(prof) {
   if (!prof) return null;
@@ -1548,7 +1591,12 @@ function pub(room) {
       connected: p.connected !== false,
       bot: !!p.bot, botLevel: p.botLevel || null,
       frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic",
-      background: p.background || "none"
+      background: p.background || "none",
+      /* Prize cosmetics the rest of the room can see. Spread as one object so
+         adding a slot to BROADCAST_PRIZE_SLOTS reaches every client without a
+         second edit here — the client reads them by name and ignores any it
+         does not know, so an old client keeps working unchanged. */
+      ...(p.prizes || defaultPrizeLook())
     })),
     spectatorCount: room.spectators.length,
     spectators: room.spectators.map(s => ({ name: s.name }))
@@ -2264,7 +2312,8 @@ function promoteSpectators(room) {
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
       arrowSkin: prof ? prof.equipped.arrow : "classic",
-      background: prof ? prof.equipped.background : "none" };
+      background: prof ? prof.equipped.background : "none",
+      prizes: prof ? prizeLook(prof) : defaultPrizeLook() };
     room.players.push(player);
     sock.emit("promoted", { name: nm });
     sys(room, `🎟️ ${nm} left the spectator seats and joined the lobby.`);
@@ -2483,7 +2532,8 @@ io.on("connection", socket => {
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
       arrowSkin: prof ? prof.equipped.arrow : "classic",
-      background: prof ? prof.equipped.background : "none" };
+      background: prof ? prof.equipped.background : "none",
+      prizes: prof ? prizeLook(prof) : defaultPrizeLook() };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
     socket.emit("joined", { code: room.code, you: socket.id, host: isHost });
@@ -2779,6 +2829,10 @@ io.on("connection", socket => {
     p.avatar = allowedAvatar(prof, prof.equipped.avatar);
     p.frame = prof.equipped.frame; p.arrowSkin = prof.equipped.arrow;
     p.background = prof.equipped.background;
+    // Prize slots equip through the same socket event, so they have to
+    // re-sync here too — otherwise equipping a title mid-lobby shows on your
+    // own profile and nowhere else until the next join.
+    p.prizes = prizeLook(prof);
     broadcastRoom(room);
   }
 
@@ -3115,11 +3169,20 @@ io.on("connection", socket => {
     const rows = board
       .slice(0, 50)
       .map(p => ({ id: p.id, name: p.name, avatar: boardAvatar(p), frame: p.equipped.frame,
+        // Same worn cosmetics the ranked boards ship, so a title earned on the
+        // weekly ladder shows up on the daily challenge board too — one player,
+        // one look, on every list that prints their name.
+        title: p.equipped.title || "none",
+        nameplate: p.equipped.nameplate || "none",
+        badge: p.equipped.badge || "none",
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
     const myRank = leaderboardRank(board, myPid);
     const me = myRank > 0 ? board[myRank - 1] : null;
     const you = me ? {
       rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
+      title: me.equipped.title || "none",
+      nameplate: me.equipped.nameplate || "none",
+      badge: me.equipped.badge || "none",
       correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
     } : null;
     socket.emit("daily_leaderboard_data", {

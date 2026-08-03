@@ -262,6 +262,50 @@ entrance animations are off, and the claim reveal is instant.
 
 ---
 
+## Wearing what you won
+
+A prize is granted here and **worn everywhere else**. Every one of the nine
+prize types resolves through one lookup in `public/js/game.js` (`prizeItem` →
+`prizeArtOf`), so the same cosmetic looks identical on a player card, a
+leaderboard row and the profile without any of those surfaces knowing what the
+others do.
+
+| Type | Where it renders | Whose it is |
+| --- | --- | --- |
+| `title` | under the name on player cards, leaderboard rows, the profile | the wearer's |
+| `nameplate` | the plate behind the name, same three surfaces | the wearer's |
+| `badge` | beside the name, same three surfaces | the wearer's |
+| `fuse` | the burning wick + spark on the bomb | the **holder's** |
+| `trail` | the pass arrow's gradient, flow and ping | the **holder's** |
+| `boom` | the full-screen explosion flash | the **exploding player's** |
+| `victory` | glyph rain over the trophy on the results screen | the **winner's** |
+| `entrance` | how a card arrives in the lobby | the wearer's |
+| `announcer` | the sfx variant + pitch of the game's calls | **yours, locally** |
+
+**Art is data, never markup.** Each catalog entry carries a small token — a
+colour, a gradient pair, an animation name, a glyph — and the client turns it
+into a CSS custom property, a class name from a closed set, or escaped text.
+Colours are validated as literal hex/`rgb()` by `pzColor()` before they reach a
+style attribute; animation names that are not in `NP_ANIMS` / `ENTRANCE_ANIMS`
+resolve to no animation rather than to somebody else's class.
+
+**Two rules a prize cosmetic may never break**, both pinned by tests:
+
+1. *It may not hide information.* The fuse ring keeps its green→amber→red
+   ramp under every fuse prize — it is the only readout of remaining time —
+   and panic still overrides an equipped colour. An announcer pack bends only
+   the calls in `ANNOUNCER_SFX`, never the tick engine.
+2. *It may not be visible to nobody or to everybody wrongly.* Only the eight
+   slots in `BROADCAST_PRIZE_SLOTS` ride on a room snapshot; `announcer` is
+   local because no other client could render it. Every broadcast value is
+   re-checked against the wearer's own inventory in `prizeLook()`.
+
+Equipping happens through the **same `equip` socket event** as shop cosmetics,
+from the same Equipped card on the profile — a slot with nothing won in it is
+omitted entirely rather than shown as a lone "none".
+
+---
+
 ## Diagnostics
 
 ```bash
@@ -284,6 +328,11 @@ non-local `DATABASE_URL`.
 npm test                # includes test/rewards.test.js (60 assertions)
 npm run test:rewards    # visual + a11y QA in a real browser (62 assertions)
 ```
+
+`test/prizes.test.js` (30 assertions) covers the render layer: catalog ↔ client
+slot parity, every art token's animation existing in the stylesheet, what is
+and is not broadcast, the colour validator against real injection payloads, and
+the two rules above.
 
 `test/rewards.test.js` covers the third-place bug, board parity, period
 boundaries either side of both DST transitions, Sunday-midnight settlement,

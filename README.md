@@ -47,6 +47,14 @@ anti-farming guards — lives in **one file**: [`lib/economy.js`](lib/economy.js
 Nothing else in the codebase invents an economy number, and the odds table the
 shop renders is literally the same object the server rolls against.
 
+**Prize cosmetics** are a separate catalog ([`lib/reward-catalog.js`](lib/reward-catalog.js)):
+titles, nameplates, badges, fuse colours, pass trails, explosion palettes,
+victory flourishes, lobby entrances and announcer packs. They can only be
+*earned* — from a leaderboard placement or an achievement — never bought and
+never rolled from a chest, and they are worn through the same Equipped card on
+the profile as everything else. See [`docs/REWARDS.md`](docs/REWARDS.md) for
+where each one renders and whose it is.
+
 **Chest sources** (all server-decided; the client can never claim a placement,
 a chest, or a reward):
 
@@ -256,6 +264,11 @@ tool/dependency and a maintained baseline-image set).
 - `lib/rules.js` — pure, zero-dependency game logic shared with the test suite
   (name filter, settings validation, bots, leaderboard, emotes, daily clock).
 - `lib/daily-words.js` — seeded daily-challenge word generator (pure).
+- `lib/economy.js` — the shop economy (prices, chests, odds, pity, duplicates).
+- `lib/reward-catalog.js`, `lib/reward-ledger.js`, `lib/ranking.js`,
+  `lib/period.js`, `lib/settlement.js`, `lib/achievements.js` — Reward Drops:
+  the prize catalog, the grant ledger, the one ranking service every board
+  reads, period clocks, settlement and achievements. See `docs/REWARDS.md`.
 - `words.js` — the word pool, keyed by category and obscurity shelf.
 - `public/index.html` — client UI, neon bomb visuals, Web Audio SFX, browser TTS.
 - `public/js/game.js` — the client app (rendering, socket handlers, screens).

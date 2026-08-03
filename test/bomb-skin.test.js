@@ -63,6 +63,17 @@ function makeGameDom() {
     // in its own scope in testing), so PROFILE can only be mutated from outside via
     // a real function call defined in THIS eval — never by eval-ing an assignment
     // from the test file afterward.
+    // Prize fuse/trail cosmetics hang off the same holder the bomb skin does,
+    // so applyHolderCosmetics now calls into them. Null CATALOG = nothing
+    // equipped, which is the baseline these bomb-skin tests assert against.
+    let CATALOG=null;
+    ${extractFunction(GAME_JS, "pzColor")}
+    ${extractFunction(GAME_JS, "pzVar")}
+    ${extractFunction(GAME_JS, "prizeDefault")}
+    ${extractFunction(GAME_JS, "prizeItem")}
+    ${extractFunction(GAME_JS, "prizeArtOf")}
+    ${extractFunction(GAME_JS, "applyFuseCosmetic")}
+    ${extractFunction(GAME_JS, "applyTrailCosmetic")}
     ${extractFunction(GAME_JS, "myBombSkin")}
     ${extractFunction(GAME_JS, "applyHolderCosmetics")}
   `);

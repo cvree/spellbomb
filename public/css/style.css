@@ -3375,3 +3375,175 @@ select:focus-visible,
   .hr-when b{margin:0}
   .ach-head{grid-template-columns:1fr;gap:10px}
 }
+
+/* =====================================================================
+   PRIZE COSMETICS
+   Titles, nameplates, badges, fuse colours, pass trails, explosion
+   palettes, victory flourishes and lobby entrances — the reward-only
+   cosmetics from lib/reward-catalog.js.
+
+   THE RULE THAT KEEPS THIS FILE SMALL: there is no per-item CSS. Sixty-
+   seven prizes would otherwise be sixty-seven rules that drift from the
+   catalog the moment somebody adds a sixty-eighth. Instead every item's
+   colours arrive as custom properties set by the client from the catalog's
+   own `art` token, and the only things named here are the five nameplate
+   animations and the five entrances — closed sets the client validates
+   against before they ever become a class name.
+
+   Every fallback below is the stock look, so an element that has never
+   been given a prize variable renders exactly as it did before.
+   ===================================================================== */
+
+/* ---- the name block: plate behind, badge beside ---- */
+.pz-name-text{position:relative;z-index:1}
+/* A nameplate has to stay readable under all ten palettes, including the pale
+   golds — so the plate carries its own darkening scrim and the name carries a
+   hard shadow. Without both, white text on Laurel Plate is unreadable, and
+   the fix cannot be "only use dark plates" when the brightest ones are the
+   rarest prizes in the game. */
+.pz-plate{position:absolute;inset:-3px -8px;z-index:0;border-radius:8px;
+  background:linear-gradient(180deg,rgba(4,2,10,.20),rgba(4,2,10,.52)),
+             linear-gradient(100deg,var(--np-from,#7c5cff),var(--np-to,#4cc9f0));
+  box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 2px 10px rgba(0,0,0,.35);
+  opacity:.95;pointer-events:none}
+.pz-plate~.pz-name-text,.pz-plate+.pz-name-text{text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.75)}
+/* The plate is absolutely positioned, so its host has to establish a
+   containing block. Both surfaces that wear one are declared here rather
+   than at each call site — a plate that escaped its row would sit under the
+   whole leaderboard. */
+.pcard .nm,.lb-name,.lb-podium-name,.pz-worn-name{position:relative;isolation:isolate}
+.pz-badge{margin-left:4px;font-size:.9em;line-height:1;vertical-align:baseline;
+  filter:drop-shadow(0 1px 3px rgba(0,0,0,.55));position:relative;z-index:1}
+.pz-title{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--pz-title,#cbd5e1);font-size:.56rem;font-weight:1000;letter-spacing:.1em;
+  text-transform:uppercase;text-shadow:0 0 10px currentColor,0 1px 2px rgba(0,0,0,.7)}
+.pc-title{min-height:0;line-height:1.2;margin-top:1px}
+.pc-title:empty{display:none}
+/* On a leaderboard row the title rides beside the name (rows are a single
+   line by design); on the podium it gets its own line under it. */
+.lb-name .pz-title{margin-left:6px;vertical-align:middle}
+.lb-podium-name+.pz-title{display:block;font-size:.52rem;margin-top:2px}
+
+/* ---- nameplate animations (the closed set NP_ANIMS validates against) ---- */
+.npa-shimmer{background-size:220% 100%;animation:pzShimmer 3.4s linear infinite}
+.npa-sheen{background-size:220% 100%;animation:pzShimmer 5.5s linear infinite}
+.npa-pulse{animation:pzPulse 2.2s ease-in-out infinite}
+.npa-drift{background-size:200% 200%;animation:pzDrift 7s ease-in-out infinite}
+.npa-scan{position:relative;overflow:hidden}
+.npa-scan::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(100deg,transparent 38%,rgba(255,255,255,.55) 50%,transparent 62%);
+  transform:translateX(-100%);animation:pzScan 2.6s linear infinite}
+@keyframes pzShimmer{to{background-position:220% 0}}
+@keyframes pzPulse{0%,100%{opacity:.85;filter:brightness(1)}50%{opacity:1;filter:brightness(1.28)}}
+@keyframes pzDrift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes pzScan{to{transform:translateX(100%)}}
+
+/* ---- fuse: the wick and the spark, never the ring ----
+   The ring arc is the only readout of how much time is left, so it keeps its
+   green→amber→red ramp under every prize (see setTimerFill). What a fuse
+   cosmetic recolours is the part that is actually burning. */
+.bomb-wrap[style*="--pz-fuse"] .fuse-line{
+  background:repeating-linear-gradient(90deg,#3a2614 0 10px,var(--pz-fuse,#f0c36a) 10px 18px,#3a2614 18px 28px);
+  box-shadow:0 0 10px var(--pz-fuse-glow,rgba(255,183,3,.28)),inset 0 0 0 1px rgba(0,0,0,.35)}
+.bomb-wrap[style*="--pz-fuse"] .bomb-fuse .spark{
+  filter:drop-shadow(0 0 10px var(--pz-fuse-glow,rgba(255,183,3,.85)))}
+/* Panic still wins: at the bottom of the fuse everything goes red regardless
+   of what is equipped, because that is a warning and not a decoration. */
+.bomb-wrap.panic[style*="--pz-fuse"] .fuse-line{filter:brightness(1.35) drop-shadow(0 0 9px rgba(255,77,109,.75))}
+.bomb-wrap.panic[style*="--pz-fuse"] .bomb-fuse .spark{filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
+
+/* ---- pass trail ----
+   [data-trail] outranks every .arrowskin-* rule above by specificity, which
+   is the intended precedence: a trail is earned, an arrow skin is bought. */
+.pass-arrow-svg[data-trail] .pass-arrow-body{
+  fill:var(--pz-trail-from,#ffd166);
+  filter:drop-shadow(0 0 14px var(--pz-trail-to,#ff4d6d)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
+.pass-arrow-svg[data-trail] .pass-arrow-pulse{stroke:var(--pz-trail-to,#ff4d6d)}
+.pass-arrow-svg[data-trail] .pass-arrow-flow{stroke:var(--pz-trail-from,#ffd166)}
+
+/* ---- explosion palette ---- */
+.boom-flash[style*="--pz-boom"]{
+  background:radial-gradient(circle,var(--pz-boom-a,#fff6d8) 0%,var(--pz-boom-b,#ffb703) 25%,var(--pz-boom-c,#ff4d6d) 55%,transparent 75%)}
+
+/* ---- lobby entrances (the closed set ENTRANCE_ANIMS validates against) ----
+   All five end on the arena card's resting transform, translate(-50%,-50%)
+   scale(1.09) — the same place cardPassIn lands — so an entrance hands the
+   card over to the normal layout instead of leaving it parked off-centre. */
+.pcard.pz-enter-descend{animation:pzEnterDescend .9s cubic-bezier(.2,1.5,.3,1)}
+.pcard.pz-enter-slide{animation:pzEnterSlide .7s cubic-bezier(.22,1.2,.25,1)}
+.pcard.pz-enter-ignite{animation:pzEnterIgnite .85s ease-out}
+.pcard.pz-enter-fade{animation:pzEnterFade .95s ease-out}
+.pcard.pz-enter-boot{animation:pzEnterBoot .8s steps(9,end)}
+@keyframes pzEnterDescend{
+  0%{transform:translate(-50%,-260%) scale(.7);opacity:0}
+  62%{transform:translate(-50%,-42%) scale(1.16);opacity:1}
+  100%{transform:translate(-50%,-50%) scale(1)}}
+@keyframes pzEnterSlide{
+  0%{transform:translate(-320%,-50%) scale(.9);opacity:0}
+  100%{transform:translate(-50%,-50%) scale(1);opacity:1}}
+@keyframes pzEnterIgnite{
+  0%{transform:translate(-50%,-50%) scale(.6);opacity:0;filter:brightness(3) saturate(2)}
+  40%{transform:translate(-50%,-50%) scale(1.2);opacity:1;filter:brightness(2.2) saturate(1.8)}
+  100%{transform:translate(-50%,-50%) scale(1);filter:none}}
+@keyframes pzEnterFade{
+  0%{opacity:0;filter:blur(7px)}
+  55%{opacity:.55;filter:blur(2px)}
+  100%{opacity:1;filter:none}}
+@keyframes pzEnterBoot{
+  0%{opacity:0;transform:translate(-50%,-50%) scaleY(.04)}
+  35%{opacity:1;transform:translate(-50%,-50%) scaleY(.04)}
+  55%{transform:translate(-50%,-50%) scaleY(1.14)}
+  100%{transform:translate(-50%,-50%) scaleY(1)}}
+
+/* ---- victory flourish ----
+   Sits over the trophy stage and is never interactive: a decoration that
+   could swallow a click on "Play again" would be a decoration that breaks
+   the results screen. */
+/* The flourish is anchored to the trophy but is deliberately much LARGER than
+   it: the stage itself is a ~150px square, so a layer clipped to it would drop
+   its glyphs through a letterbox nobody would notice. This spans the width of
+   the results header and the height the glyphs actually fall through. */
+.trophy-stage{position:relative}
+.pz-victory{position:absolute;left:50%;top:-46px;width:min(560px,92vw);height:400px;
+  transform:translateX(-50%);overflow:hidden;pointer-events:none;z-index:4}
+.pz-victory i{position:absolute;left:var(--x,50%);top:-10%;font-size:calc(22px * var(--s,1));
+  color:var(--pz-victory-tint,#ffb703);
+  filter:drop-shadow(0 0 10px var(--pz-victory-tint,#ffb703));
+  animation:pzVictoryFall 2.4s ease-in var(--d,0s) forwards;opacity:0}
+@keyframes pzVictoryFall{
+  0%{opacity:0;transform:translateY(0) rotate(0)}
+  12%{opacity:1}
+  100%{opacity:0;transform:translateY(320px) rotate(var(--r,40deg))}}
+
+/* ---- equip swatches on the profile ---- */
+.equip-group h3 small{display:block;margin-top:2px;font-size:.66rem;font-weight:700;color:var(--dim);letter-spacing:0}
+.pz-sw{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
+  border-radius:8px;font-size:15px;line-height:1;overflow:hidden}
+/* A title swatch is a WORD, so its button is sized by the word rather than
+   by the 52px square every colour swatch uses — at that width "CERTIFIED
+   SPELLER" clips into nonsense. */
+.equip-swatch.sw-wide{width:auto;min-width:52px;max-width:108px;padding:0 5px}
+.pz-sw-title{width:auto;max-width:98px;padding:0 2px;font-size:.5rem;font-weight:1000;letter-spacing:.05em;
+  white-space:normal;text-align:center;line-height:1.08;overflow-wrap:anywhere;
+  color:var(--pz-title,#cbd5e1);text-shadow:0 0 8px currentColor}
+.pz-sw-plate{background:linear-gradient(100deg,var(--np-from,#7c5cff),var(--np-to,#4cc9f0))}
+.pz-sw-fuse{background:repeating-linear-gradient(90deg,#3a2614 0 5px,var(--pz-fuse,#f0c36a) 5px 9px,#3a2614 9px 14px);
+  box-shadow:0 0 9px var(--pz-fuse-glow,rgba(255,183,3,.85))}
+.pz-sw-trail{background:linear-gradient(90deg,var(--pz-trail-from,#ffd166),var(--pz-trail-to,#ff4d6d))}
+.pz-sw-boom{background:radial-gradient(circle,var(--pz-boom-a,#fff) 0%,var(--pz-boom-b,#ffb703) 45%,var(--pz-boom-c,#ff4d6d) 100%)}
+.pz-sw-victory{color:var(--pz-victory-tint,#ffb703);filter:drop-shadow(0 0 7px var(--pz-victory-tint,#ffb703))}
+.pz-sw-default{color:var(--dim);font-weight:900}
+
+/* ---- the worn preview on your own profile hero ---- */
+.profile-worn{display:flex;flex-direction:column;align-items:center;gap:5px;margin-top:9px}
+.pz-worn-name{display:inline-block;padding:2px 4px;font-weight:900;font-size:.9rem;color:#fff}
+.profile-worn .pz-title{font-size:.6rem}
+
+/* Motion is the one thing every prize here has in common, so reduced motion
+   turns all of it off in one place — the colours, plates and glyphs stay. */
+@media(prefers-reduced-motion:reduce){
+  .npa-shimmer,.npa-sheen,.npa-pulse,.npa-drift,.npa-scan::after,
+  .pcard.pz-enter-descend,.pcard.pz-enter-slide,.pcard.pz-enter-ignite,
+  .pcard.pz-enter-fade,.pcard.pz-enter-boot,.pz-victory i{animation:none !important}
+  .pz-victory{display:none}
+}

@@ -182,11 +182,29 @@ const AudioFX = (() => {
       decodeAll(); }
     if(ctx.state==="suspended") ctx.resume();
   }
+  /* ---- announcer voice packs (a prize cosmetic) ----
+     An announcer is NOT new audio. Every call in ANNOUNCER_SFX already ships
+     hi/base/lo variants and a playback rate, so a pack is just a standing
+     preference over those two dials: which variant to reach for, and how far
+     to bend the pitch. Nothing outside this set is touched — the fuse tick,
+     the typing clicks and every UI sound keep their own timing and pitch,
+     because a pack that slowed the tick engine down would be a gameplay
+     advantage and prize cosmetics are never allowed to be one. */
+  const ANNOUNCER_SFX=new Set(["countdown_start","countdown_1","countdown_2","countdown_3","game_start",
+    "new_round","round_over","game_over","win_sting","lose_sting","final_two","sudden_death",
+    "boss_word","player_eliminated","player_survive","personal_best"]);
+  let announcer=null;
+  /* Variant suffixes are stripped so "game_over_hi" is still recognised as the
+     "game_over" call — playV resolves the variant before play() sees it. */
+  function announcerRate(name){
+    if(!announcer) return 1;
+    return ANNOUNCER_SFX.has(String(name).replace(/_(hi|lo)$/,"")) ? announcer.pitch : 1;
+  }
   function play(name,{vol=1,rate=1,when=0,lp=null,bus=null}={}){
     if(muted) return false; ensure();
     const b=buffers[name]; if(!b) return false;
     const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
-    src.buffer=b; src.playbackRate.value=rate;
+    src.buffer=b; src.playbackRate.value=rate*announcerRate(name);
     g.gain.value=vol;
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
     else src.connect(g);
@@ -196,6 +214,13 @@ const AudioFX = (() => {
   function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
     const variants=[base,base+"_hi",base+"_lo"].filter(n=>buffers[n]);
     if(!variants.length) return play(base,opts);
+    // An equipped announcer pins the variant for its own calls, which is what
+    // makes a pack sound like one voice instead of three. Everything else
+    // keeps the random pick that stops repeated calls sounding machine-gunned.
+    if(announcer && ANNOUNCER_SFX.has(base)){
+      const pinned=base+"_"+announcer.variant;
+      if(buffers[pinned]) return play(pinned,opts);
+    }
     return play(variants[Math.floor(Math.random()*variants.length)],opts);
   }
   function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false,bus=null}={}){
@@ -388,6 +413,16 @@ const AudioFX = (() => {
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
     key(m=1){ if(playV("type_tick",{vol:.2,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07}); },
     setMuted(m){ muted=m; },
+    /* Equip an announcer pack. `art` is the catalog's own token
+       ({variant:"hi"|"lo", pitch:Number}) — anything else, including the
+       default "classic", clears back to the stock mix. The pitch is clamped
+       hard: a pack is a flavour, not a way to make the countdown unreadable. */
+    setAnnouncer(art){
+      const v=art&&art.variant;
+      if(v!=="hi"&&v!=="lo"){ announcer=null; return; }
+      const p=Number(art.pitch);
+      announcer={ variant:v, pitch: Number.isFinite(p) ? Math.max(.8,Math.min(1.25,p)) : 1 };
+    },
     // NB: not `Number(v)||1` — that turned an explicit 0 into full volume,
     // so sliding the master to zero silenced music/ticks but NOT effects.
     setVolume(v){ const n=Number(v); volume=Math.max(0,Math.min(1.35,Number.isFinite(n)?n:1)); if(master) master.gain.value=volume; },
@@ -641,8 +676,22 @@ function setTimerFill(ratio){
   if(arc){
     const circumference=515.22;
     arc.style.strokeDashoffset=(circumference*(1-clamped)).toFixed(2);
+    /* The RING keeps the green→amber→red ramp no matter what is equipped.
+       It is the only thing on screen that says how much time is left, and a
+       cosmetic that could paint it a flat colour would be a cosmetic that
+       makes the game harder to read — which prize cosmetics are never allowed
+       to be. The fuse prize colours the WICK and the SPARK instead: the part
+       that is literally burning, and that carries no information. */
     arc.style.stroke = clamped>.55 ? "#3ddc97" : clamped>.30 ? "#ffb703" : "#ff4d6d";
   }
+}
+/* The holder's fuse colour, not yours: the bomb is in their hands. (Contrast
+   with the bomb SKIN, which is deliberately viewer-local — see myBombSkin.) */
+function applyFuseCosmetic(holderPlayer){
+  const wrap=$("bombWrap"); if(!wrap) return;
+  const art=prizeArtOf("fuse",holderPlayer&&holderPlayer.fuse);
+  pzVar(wrap,"--pz-fuse", art?pzColor(art.color,null):null);
+  pzVar(wrap,"--pz-fuse-glow", art?pzColor(art.glow,null):null);
 }
 function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
 /* The old STABLE/WARM/HOT fuse-status chip is gone: the fuse ring, timebar,
@@ -1420,6 +1469,9 @@ function buildPlayerCard(p){
     `<div class="pc-bg" data-role="bg" aria-hidden="true"></div>`+
     `<div class="avatar" data-role="avatar"></div>`+
     `<div class="nm" data-role="name"></div>`+
+    // The earned title sits between the name and the hearts, its own line, so
+    // it never competes with the name for the card's one ellipsised row.
+    `<div class="pc-title" data-role="title"></div>`+
     `<div class="hearts" data-role="hearts"></div>`+
     // Static "YOU" marker under the local player's own card — replaces the
     // removed Current Holder panel as the only who-am-I anchor in the arena.
@@ -1447,8 +1499,18 @@ function patchPlayerCard(card,p,holder){
   }
   const nm=card.querySelector('[data-role="name"]');
   if(nm){
-    const wantName=escapeHtml(p.name)+(p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:"");
+    // The name block carries the nameplate and badge with it, so all three
+    // are one diffed string — the card still only touches the DOM when the
+    // rendered result actually changed, on a payload that arrives several
+    // times a second.
+    const wantName=prizeNameHtml(p,{name:p.name,
+      suffix:p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""});
     if(nm.dataset.val!==wantName){ nm.innerHTML=wantName; nm.dataset.val=wantName; }
+  }
+  const ttl=card.querySelector('[data-role="title"]');
+  if(ttl){
+    const wantTitle=prizeTitleHtml(p);
+    if(ttl.dataset.val!==wantTitle){ ttl.innerHTML=wantTitle; ttl.dataset.val=wantTitle; }
   }
   const hearts=card.querySelector('[data-role="hearts"]');
   if(hearts){
@@ -1471,7 +1533,10 @@ function renderPlayers(state){
     // A brand-new card (a player actually joining) gets the same energetic
     // pop used for a bomb catch — routine updates to an EXISTING card never
     // touch this, so nobody's card "re-enters" just because their hearts changed.
-    if(isNewCard) pulseClass(card,"pass-in",760);
+    // An equipped ENTRANCE prize replaces that pop with its own arrival; this
+    // is the only moment in a match it ever plays, which is the whole point of
+    // an entrance.
+    if(isNewCard) playEntrance(card,p);
   });
   // Anyone no longer in the roster (left, kicked, disconnected-and-dropped) —
   // remove only their card, leave every other node untouched.
@@ -1479,6 +1544,15 @@ function renderPlayers(state){
   const ghosts=state.players.filter(p=>p.ghost);
   $("ghostBar").style.display = ghosts.some(g=>g.id===ME) ? "flex" : "none";
   requestAnimationFrame(()=>arrangeArena(state));
+}
+/* Entrances are motion and nothing else, so reduced motion drops straight
+   back to the stock pop — which is itself already disabled by the
+   prefers-reduced-motion block in the stylesheet. */
+function playEntrance(card,p){
+  const art=prizeArtOf("entrance",p&&p.entrance);
+  const anim=art&&ENTRANCE_ANIMS.includes(art.anim)?art.anim:null;
+  if(!anim || matchMedia("(prefers-reduced-motion: reduce)").matches) return pulseClass(card,"pass-in",760);
+  pulseClass(card,"pz-enter-"+anim,1000);
 }
 function flashCard(id,cls="hit"){ const c=$("pc-"+id); if(c){ c.classList.remove(cls); void c.offsetWidth; c.classList.add(cls); } }
 function updateHUD(state){
@@ -1709,6 +1783,7 @@ socket.on("boom", ({playerId,fake,lethal}={})=>{
   setTimerFill(0);
   explosionFx(playerId || currentHolderId);
   const fl=$("boomFlash");
+  applyBoomCosmetic(playerId || currentHolderId);
   fl.classList.remove("go","mega"); void fl.offsetWidth;
   fl.classList.add("go"); if(lethal) fl.classList.add("mega");
   const shakeOk = !matchMedia("(prefers-reduced-motion: reduce)").matches && window.SHAKE_ON!==false;
@@ -1830,6 +1905,11 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
   // the standings at all (spectator) → the survivor mark, never a podium cup.
   const myPlace = standings.findIndex(s=>s.id===ME)+1;
   renderTrophy(myPlace);
+  // The WINNER's flourish, on everyone's screen — a victory cosmetic nobody
+  // else can see would be a trophy in a locked room. The trophy tier itself
+  // still reflects YOUR placement (see renderTrophy), so a 5th-place finish
+  // watches the champion's laurels fall over its own survivor mark.
+  playVictoryFlourish(standings[0]);
   TickEngine.stop();                // the fuse is history — no stray tick loop into the standings
   if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
@@ -1981,6 +2061,91 @@ function ownsItem(it){
   const key={avatar:"avatars",frame:"frames",bomb:"bombs",arrow:"arrows",background:"backgrounds"}[it.type];
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
+/* ---------------- prize cosmetics ----------------
+   Titles, nameplates, badges, fuse colours, pass trails, explosion palettes,
+   victory flourishes, lobby entrances and announcer packs. They are earned
+   from Reward Drops only (see lib/reward-catalog.js) and never bought, so
+   they live in their own catalog list — CATALOG.prizes — alongside the shop's.
+
+   THE ONE RULE THIS FILE ENFORCES: art is DATA, never markup. Each catalog
+   entry carries a tiny token — a colour, a gradient pair, an animation name,
+   a glyph — and everything below turns that into a CSS custom property, a
+   known class name, or escaped text. Nothing from the server is ever written
+   into the DOM as HTML, which is why a compromised catalog entry can change
+   a colour and nothing else.
+
+   Every surface resolves through the SAME lookup, so a prize looks identical
+   on a player card, a leaderboard row and the profile hero without any of
+   them knowing what the others do. */
+const PRIZE_SLOTS=["title","nameplate","badge","fuse","trail","boom","victory","entrance","announcer"];
+/* Slot -> the PROFILE.owned array it lands in. Mirrors PRIZE_CATEGORY on the
+   server; asserted against the shipped catalog by test/prizes.test.js. */
+const PRIZE_OWNED_KEY={title:"titles",nameplate:"nameplates",badge:"badges",fuse:"fuses",
+  trail:"trails",boom:"booms",victory:"victories",entrance:"entrances",announcer:"announcers"};
+function prizeDefault(slot){
+  const d=(CATALOG&&CATALOG.prizeDefaults)||null;
+  return (d&&d[slot]) || (slot==="title"||slot==="nameplate"||slot==="badge" ? "none" : "classic");
+}
+/** The catalog entry wearing `key` in `slot`, or null for the default/unknown. */
+function prizeItem(slot,key){
+  if(!CATALOG||!key||key===prizeDefault(slot)) return null;
+  return (CATALOG.prizes||[]).find(p=>p.type===slot && p.key===key) || null;
+}
+function prizeArtOf(slot,key){ const it=prizeItem(slot,key); return (it&&it.art)||null; }
+/** What THIS player has equipped in a slot (for the local-only cosmetics). */
+function myPrizeKey(slot){ return (PROFILE&&PROFILE.equipped&&PROFILE.equipped[slot]) || prizeDefault(slot); }
+/** Every prize this profile owns in a slot, catalog order. */
+function ownedPrizes(slot){
+  const ids=(PROFILE&&PROFILE.owned&&PROFILE.owned[PRIZE_OWNED_KEY[slot]])||[];
+  return (CATALOG&&CATALOG.prizes||[]).filter(p=>p.type===slot && ids.includes(p.id));
+}
+/* Colours reach the DOM through a style attribute, so they are validated as
+   literal CSS colour LITERALS first — a hex triplet or an rgb()/rgba() of
+   plain numbers. Anything else (a url(), a var(), a stray semicolon) falls
+   back rather than being written out. Same rule the Reward Drops page uses. */
+function pzColor(v,fallback){
+  const s=String(v||"").trim();
+  if(/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+  if(/^rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(,\s*[\d.]+\s*)?\)$/i.test(s)) return s;
+  return fallback;
+}
+/* Animation names are a closed set, not free text: the value becomes a class
+   name, so an unknown one has to resolve to "no animation" rather than to a
+   class somebody else defined. */
+const NP_ANIMS=["shimmer","sheen","pulse","drift","scan"];
+const ENTRANCE_ANIMS=["descend","slide","ignite","fade","boot"];
+/* Set (or clear) a CSS custom property — clearing matters as much as setting,
+   because a player card is reused for the life of the match and an unequipped
+   nameplate has to actually leave. */
+function pzVar(el,name,value){ if(!el) return; if(value) el.style.setProperty(name,value); else el.style.removeProperty(name); }
+
+/* ---- the name block: nameplate + title + badge ----
+   These three always render together, on every surface that shows a name, so
+   they are built by one function and the surfaces differ only in class. */
+function prizeNameHtml(p,{name,suffix=""}={}){
+  const art=prizeArtOf("nameplate",p&&p.nameplate);
+  const anim=art&&NP_ANIMS.includes(art.anim)?art.anim:null;
+  const plate=art
+    ? '<i class="pz-plate'+(anim?" npa-"+anim:"")+'" aria-hidden="true" style="'+
+      "--np-from:"+pzColor(art.from,"#7c5cff")+";--np-to:"+pzColor(art.to,"#4cc9f0")+'"></i>'
+    : "";
+  const badge=prizeBadgeHtml(p);
+  return plate+'<span class="pz-name-text">'+escapeHtml(name||"")+suffix+"</span>"+badge;
+}
+function prizeBadgeHtml(p){
+  const art=prizeArtOf("badge",p&&p.badge);
+  const glyph=art&&art.glyph;
+  if(!glyph) return "";
+  const it=prizeItem("badge",p.badge);
+  return '<span class="pz-badge" title="'+escapeHtml((it&&it.name)||"")+'">'+escapeHtml(glyph)+"</span>";
+}
+function prizeTitleHtml(p){
+  const it=prizeItem("title",p&&p.title);
+  if(!it) return "";
+  return '<span class="pz-title" style="--pz-title:'+pzColor(it.art&&it.art.color,"#cbd5e1")+'"'+
+    ' title="'+escapeHtml(it.flavor||"")+'">'+escapeHtml(it.name)+"</span>";
+}
+
 /* emoteState is DERIVED server-side (single source of truth) and shipped on
    every profile payload — the client never re-implements unlock rules. */
 function emoteUnlockedClient(id){ return !!(PROFILE && PROFILE.emoteState && PROFILE.emoteState.unlocked.includes(id)); }
@@ -2002,6 +2167,30 @@ function applyHolderCosmetics(state, holderId){
   const mine=myBombSkin();
   if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(mine) bw.classList.add("bombskin-"+mine); }
   if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
+  applyFuseCosmetic(hp);
+  applyTrailCosmetic(svg,hp);
+}
+/* A trail is the rarer, earned version of an arrow skin, so it wins when both
+   are equipped: the vars land on the same element the arrowskin-* class sits
+   on, and the stylesheet's [data-trail] rules outrank the skin's. */
+function applyTrailCosmetic(svg,holderPlayer){
+  if(!svg) return;
+  const art=prizeArtOf("trail",holderPlayer&&holderPlayer.trail);
+  if(!art){ svg.removeAttribute("data-trail"); pzVar(svg,"--pz-trail-from",null); pzVar(svg,"--pz-trail-to",null); return; }
+  svg.setAttribute("data-trail","on");
+  pzVar(svg,"--pz-trail-from",pzColor(art.from,"#ffd166"));
+  pzVar(svg,"--pz-trail-to",pzColor(art.to,"#ff4d6d"));
+}
+/* The explosion belongs to whoever just blew up, so the palette is theirs —
+   the same rule the fuse follows. Applied to the flash overlay right before
+   the animation is (re)started, so it is in place for the very first frame. */
+function applyBoomCosmetic(playerId){
+  const fl=$("boomFlash"); if(!fl) return;
+  const p=ROOM&&ROOM.players&&ROOM.players.find(pl=>pl.id===playerId);
+  const art=prizeArtOf("boom",p&&p.boom);
+  pzVar(fl,"--pz-boom-a", art?pzColor(art.a,null):null);
+  pzVar(fl,"--pz-boom-b", art?pzColor(art.b,null):null);
+  pzVar(fl,"--pz-boom-c", art?pzColor(art.c,null):null);
 }
 
 /* ---- header ---- */
@@ -2317,6 +2506,10 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   // second device can't leave this one showing a stale pick.
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=AV.resolveAvatarId(PROFILE.equipped.avatar); localStorage.setItem("spellbombAvatar",selectedAvatar); }
   if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
+  // The announcer is the one prize cosmetic that is heard rather than seen, so
+  // it is applied here (with the profile) rather than on a room broadcast —
+  // it is yours, on your device, on every screen including the Daily.
+  AudioFX.setAnnouncer(prizeArtOf("announcer",myPrizeKey("announcer")));
   renderHeader(); renderAvatarPicker(); updateDailyDot(); requestRank(); saveProfileBackup();
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
@@ -2324,6 +2517,7 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   resumePendingChestOpening();
 });
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
+  AudioFX.setAnnouncer(prizeArtOf("announcer",myPrizeKey("announcer"))); // equipping a pack takes effect on the next call, not the next reload
   if(ROOM) applyHolderCosmetics(ROOM); // re-equipping a bomb skin updates YOUR view immediately, mid-lobby or mid-game
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
@@ -2602,6 +2796,41 @@ function renderTrophy(place){
   const big = tier==="gold";
   gsap.fromTo(art,{y:-46,scale:.55,opacity:0,rotation:big?-14:-6},
     {y:0,scale:1,opacity:1,rotation:0,duration:big?.85:.65,ease:"back.out(1.7)",delay:.12});
+}
+/* The winner's victory flourish: their glyphs falling across the trophy stage,
+   tinted with the set's accent. `standing` is the row from the game_over
+   payload; the equipped cosmetic is read off the live room player, because
+   standings carry results, not cosmetics.
+
+   Purely decorative and purely additive — it never replaces the trophy, never
+   blocks a control (pointer-events are off in CSS), and cleans itself up.
+   Reduced motion skips it entirely rather than showing static glyphs, which
+   would just be litter on the results screen. */
+function playVictoryFlourish(standing){
+  const stage=$("trophyStage");
+  if(!stage || !standing || prefersReducedMotion()) return;
+  const p=ROOM&&ROOM.players&&ROOM.players.find(pl=>pl.id===standing.id);
+  const art=prizeArtOf("victory",p&&p.victory);
+  if(!art) return;
+  // Glyphs arrive as one string of emoji; Array.from splits by code point so a
+  // multi-byte glyph is never cut in half.
+  const glyphs=Array.from(String(art.glyphs||"")).filter(g=>g.trim());
+  if(!glyphs.length) return;
+  const layer=document.createElement("div");
+  layer.className="pz-victory";
+  layer.setAttribute("aria-hidden","true");
+  layer.style.setProperty("--pz-victory-tint",pzColor(art.tint,"#ffb703"));
+  for(let i=0;i<14;i++){
+    const s=document.createElement("i");
+    s.textContent=glyphs[i%glyphs.length];
+    s.style.setProperty("--x",(Math.random()*100).toFixed(1)+"%");
+    s.style.setProperty("--d",(Math.random()*.9).toFixed(2)+"s");
+    s.style.setProperty("--r",(Math.random()*120-60).toFixed(0)+"deg");
+    s.style.setProperty("--s",(.7+Math.random()*.6).toFixed(2));
+    layer.appendChild(s);
+  }
+  stage.appendChild(layer);
+  setTimeout(()=>layer.remove(),3200);
 }
 const CHEST_TIER_LABEL={bronze:"Starter Chest",silver:"Mid-Tier Chest",golden:"Premium Chest",daily:"Daily Reward",ultra:"Endgame Chest"};
 function chestTierLabel(id){ return CHEST_TIER_LABEL[id]||"Chest"; }
@@ -4325,6 +4554,80 @@ function resumePendingChestOpening(){
   ChestStage.showSummary({ rewards: (p.openings||[]).flatMap(o=>o.rewards||[]), gold: (p.openings||[]).reduce((s,o)=>s+(o.gold||0),0) }, p.chestId);
 }
 
+/* ---- prize cosmetics on the profile ----
+   Every slot gets the same treatment as a shop cosmetic: a swatch you can
+   recognise at 34px, and a default option that means "wearing nothing". The
+   swatch is built from the catalog's art token exactly like the in-game
+   render is, so what you pick here is what you see in the arena. */
+const PRIZE_SLOT_META={
+  title:     { label:"🏷️ Title",      blurb:"A word under your name.",            def:"No title" },
+  nameplate: { label:"📛 Nameplate",   blurb:"The plate your name sits on.",       def:"Plain" },
+  badge:     { label:"🎖️ Badge",       blurb:"A small emblem beside your name.",   def:"No badge" },
+  fuse:      { label:"🧨 Fuse",        blurb:"The colour of the burning wick.",    def:"Classic" },
+  trail:     { label:"💫 Pass trail",  blurb:"The streak your pass leaves.",       def:"Classic" },
+  boom:      { label:"💥 Explosion",   blurb:"The palette of your detonation.",    def:"Classic" },
+  victory:   { label:"🏆 Victory",     blurb:"Your flourish on the results screen.", def:"Classic" },
+  entrance:  { label:"🚪 Entrance",    blurb:"How your card arrives in the lobby.", def:"Classic" },
+  announcer: { label:"📢 Announcer",   blurb:"Which voice calls the game — only you hear it.", def:"Classic" }
+};
+/* One swatch per slot, driven by the same `art` token the live render reads —
+   which is what stops the preview and the real thing from ever drifting. */
+function prizeSwatchHtml(slot,it){
+  const a=(it&&it.art)||{};
+  switch(slot){
+    case "title":     return '<span class="pz-sw pz-sw-title" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'">'+escapeHtml(it.name)+"</span>";
+    case "nameplate": return '<span class="pz-sw pz-sw-plate'+(NP_ANIMS.includes(a.anim)?" npa-"+a.anim:"")+
+                             '" style="--np-from:'+pzColor(a.from,"#7c5cff")+";--np-to:"+pzColor(a.to,"#4cc9f0")+'"></span>';
+    case "badge":     return '<span class="pz-sw pz-sw-badge">'+escapeHtml(a.glyph||"•")+"</span>";
+    case "fuse":      return '<span class="pz-sw pz-sw-fuse" style="--pz-fuse:'+pzColor(a.color,"#ffb703")+";--pz-fuse-glow:"+pzColor(a.glow,"rgba(255,183,3,.85)")+'"></span>';
+    case "trail":     return '<span class="pz-sw pz-sw-trail" style="--pz-trail-from:'+pzColor(a.from,"#ffd166")+";--pz-trail-to:"+pzColor(a.to,"#ff4d6d")+'"></span>';
+    case "boom":      return '<span class="pz-sw pz-sw-boom" style="--pz-boom-a:'+pzColor(a.a,"#fff")+";--pz-boom-b:"+pzColor(a.b,"#ffb703")+";--pz-boom-c:"+pzColor(a.c,"#ff4d6d")+'"></span>';
+    case "victory":   return '<span class="pz-sw pz-sw-victory" style="--pz-victory-tint:'+pzColor(a.tint,"#ffb703")+'">'+escapeHtml(Array.from(String(a.glyphs||"✨"))[0]||"✨")+"</span>";
+    case "entrance":  return '<span class="pz-sw pz-sw-entrance">'+escapeHtml({descend:"⬇️",slide:"➡️",ignite:"🔥",fade:"👻",boot:"🤖"}[a.anim]||"✨")+"</span>";
+    case "announcer": return '<span class="pz-sw pz-sw-announcer">'+(a.variant==="lo"?"🔈":"🔊")+"</span>";
+    default:          return '<span class="pz-sw"></span>';
+  }
+}
+function prizeDefaultSwatchHtml(slot){
+  if(slot==="title"||slot==="badge"||slot==="nameplate") return "🚫";
+  return '<span class="pz-sw pz-sw-default">—</span>';
+}
+/** The equip groups for every prize slot the player has actually won into. */
+function prizeEquipGroups(){
+  if(!PROFILE||!CATALOG) return [];
+  return PRIZE_SLOTS.map(slot=>{
+    const owned=ownedPrizes(slot);
+    if(!owned.length) return null;
+    const meta=PRIZE_SLOT_META[slot], def=prizeDefault(slot);
+    const cur=myPrizeKey(slot);
+    return {
+      label: meta.label, type: slot, hint: meta.blurb,
+      /* Titles are words, not colours, so their swatch has to be as wide as
+         the word — a 52px square clips "CERTIFIED SPELLER" into nonsense.
+         `cls` widens the button for exactly that slot and nothing else. */
+      items: [{ v:def, html:prizeDefaultSwatchHtml(slot), label:meta.def, on:cur===def, cls:slot==="title"?"sw-wide":"" },
+        ...owned.map(it=>({ v:it.key, html:prizeSwatchHtml(slot,it), label:it.name, on:cur===it.key, cls:slot==="title"?"sw-wide":"" }))]
+    };
+  }).filter(Boolean);
+}
+/* Your name exactly as the rest of the room sees it: nameplate, badge, title.
+   Built by the SAME functions the arena and the leaderboard call, so this is a
+   real preview rather than a second drawing of the same idea — the reason a
+   nameplate is legible on this page at all, since the hero's own name is an
+   editable input and cannot wear one.
+
+   Renders nothing when all three slots are empty, so a player who has never
+   won a prize never sees an unexplained gap under their name. */
+function renderProfileWorn(){
+  const el=$("profileWorn"); if(!el) return;
+  const eq=(PROFILE&&PROFILE.equipped)||{};
+  const dressed=prizeItem("nameplate",eq.nameplate)||prizeItem("badge",eq.badge)||prizeItem("title",eq.title);
+  el.innerHTML=dressed
+    ? '<span class="pz-worn-name">'+prizeNameHtml(eq,{name:(PROFILE&&PROFILE.name)||"You"})+"</span>"+prizeTitleHtml(eq)
+    : "";
+  el.style.display=dressed?"":"none";
+}
+
 /* ---- profile page ---- */
 function renderProfile(){
   if(!PROFILE){ $("profileStats").innerHTML='<div class="empty-note">Connecting…</div>'; return; }
@@ -4332,6 +4635,7 @@ function renderProfile(){
     className:"profile-avatar", frameClass:frameClass(PROFILE.equipped.frame) });
   // The art layer behind the avatar + name: the equipped profile background.
   applyCardBackground($("profileHero"), PROFILE.equipped.background);
+  renderProfileWorn();
   if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
   const s=PROFILE;
   $("profileStats").innerHTML=`
@@ -4350,10 +4654,14 @@ function renderProfile(){
     {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:AV.avatarMarkup({avatarId:equippedAvatarId(), className:"eq-frame-preview", frameClass:frameClass(k), decorative:true}), on:eq.frame===k}))]},
     {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
     {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]},
-    {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]}
+    {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]},
+    // Prize slots. A slot with nothing won in it is omitted entirely rather
+    // than shown as a lone "none" button: nine empty rows would turn the
+    // Equipped card into a list of things the player does not have.
+    ...prizeEquipGroups()
   ];
-  $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
-    g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
+  $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}${g.hint?`<small>${escapeHtml(g.hint)}</small>`:""}</h3><div class="equip-row">${
+    g.items.map(i=>`<button class="equip-swatch ${i.cls||""} ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
   }</div></div>`).join("");
   $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
     AudioFX.ensure(); equipSound(b.dataset.type);
@@ -4420,7 +4728,8 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
     <div class="lb-podium-slot place-${r.rank} ${r.you?"you":""}" style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s">
       ${r.rank===1?'<div class="lb-crown">👑</div>':""}
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-podium-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <div class="lb-podium-name">${escapeHtml(r.name)}${r.you?" (you)":""}</div>
+      <div class="lb-podium-name">${prizeNameHtml(r,{name:r.name,suffix:r.you?" (you)":""})}</div>
+      ${prizeTitleHtml(r)}
       <div class="lb-podium-stat">${stat(r)}</div>
       <div class="lb-podium-flair">${flair(r)}</div>
       <div class="lb-podium-base">${LB_MEDAL[r.rank-1]}</div>
@@ -4429,7 +4738,7 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
     <div class="lb-row ${r.you?"you":""}">
       <span class="lb-rank">#${r.rank}</span>
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <span class="lb-name">${escapeHtml(r.name)}${r.you?" (you)":""}</span>
+      <span class="lb-name">${prizeNameHtml(r,{name:r.name,suffix:r.you?" (you)":""})}${prizeTitleHtml(r)}</span>
       <span class="lb-flair">${flair(r)}</span>
       <span class="lb-stat">${stat(r)}</span>
     </div>`).join("");
@@ -4440,7 +4749,7 @@ function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
     <div class="lb-row lb-you-card you">
       <span class="lb-rank">#${you.rank}</span>
       ${AV.avatarMarkup({avatarId:you.avatar, className:"lb-avatar", frameClass:frameClass(you.frame), decorative:true})}
-      <span class="lb-name">${escapeHtml(you.name)} (you)</span>
+      <span class="lb-name">${prizeNameHtml(you,{name:you.name,suffix:" (you)"})}${prizeTitleHtml(you)}</span>
       <span class="lb-flair">${flair(you)}</span>
       <span class="lb-stat">${stat(you)}</span>
     </div>` : (!you && neverMsg ? `<div class="empty-note">${neverMsg}</div>` : "");

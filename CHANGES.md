@@ -1,3 +1,108 @@
+# SpellBomb V10 — the prizes you won become things you wear
+
+The Reward Drops rebuild shipped 67 prize cosmetics. The server granted them,
+the ledger recorded them, the Reward Drops page showed the chip, and the
+`equip` socket accepted them. **Nothing rendered any of them.** You could win
+the Champion's crown, equip it, and look exactly like somebody who had never
+played — with every test in the suite still green, because the failure was in
+the one place nothing asserted: the gap between owning a cosmetic and wearing
+one.
+
+`server.js` even said so in a comment — "rendered by the client" — next to code
+that did everything except that. This phase makes the comment true.
+
+## What a prize now does
+
+| Type | Where it renders | Whose it is |
+| --- | --- | --- |
+| `title` | under the name — player cards, leaderboard, profile | the wearer's |
+| `nameplate` | the plate behind the name, same three surfaces | the wearer's |
+| `badge` | beside the name, same three surfaces | the wearer's |
+| `fuse` | the burning wick and the spark | the **holder's** |
+| `trail` | the pass arrow's gradient, flow and ping | the **holder's** |
+| `boom` | the full-screen explosion flash | the **exploding player's** |
+| `victory` | glyph rain over the trophy | the **winner's** |
+| `entrance` | how your card arrives in the lobby | the wearer's |
+| `announcer` | the variant and pitch of the game's calls | **yours, locally** |
+
+Ownership of a cosmetic is a design decision, not a default. A bomb skin is
+deliberately viewer-local (you never see anyone else's). A fuse and a trail are
+the **holder's**, because the bomb is in their hands and the arrow points at
+them. A boom belongs to whoever just exploded. A victory belongs to the winner
+and plays on *everyone's* screen — a trophy only its owner can see is a trophy
+in a locked room. The announcer is the one prize nobody else can hear, so it is
+the one prize that is never broadcast.
+
+## Art is data, never markup
+
+Every catalog entry carries a small token — `{color}`, `{from,to,anim}`,
+`{glyph}`, `{a,b,c}`, `{variant,pitch}` — and the client turns it into a CSS
+custom property, a class name **from a closed set**, or escaped text. There is
+no per-item CSS: 67 prizes would be 67 rules that drift the moment somebody
+adds a 68th, so the stylesheet names only the five nameplate animations and the
+five entrances, and everything else arrives as a variable.
+
+Colours land in a style attribute, so they go through `pzColor()` first —
+literal hex or `rgb()`/`rgba()` of plain numbers, anything else falls back.
+A test feeds it `url(javascript:…)`, `red;background:url(x)`, `var(--x)` and
+`expression(…)` and asserts each comes back as the fallback, then asserts that
+every render path that writes a catalog colour actually calls it. Glyphs are
+`escapeHtml`'d or set as `textContent`.
+
+## The two rules a cosmetic may never break
+
+**It may not hide information.** The fuse ring keeps its green→amber→red ramp
+under every fuse prize — it is the only readout of how much time is left, and a
+cosmetic that could paint it a flat colour would be a cosmetic that makes the
+game harder to read. What a fuse prize recolours is the wick and the spark: the
+part that is literally burning and carries no information. Panic still
+overrides everything. An announcer bends only the calls in `ANNOUNCER_SFX` —
+never the tick engine, because a pack that slowed the ticking would be a
+gameplay advantage.
+
+**It may not be legible to nobody.** Nameplates are a fixed palette that
+includes the brightest golds in the game, so the plate carries its own
+darkening scrim and the name a hard shadow. Without both, white text on Laurel
+Plate is unreadable — and "only use dark plates" is not an option when the
+brightest ones are the rarest prizes.
+
+## Where they show up
+
+The eight visible slots ride on the room snapshot, spread as one block so a
+ninth reaches every client without a second edit. `prizeLook()` re-checks each
+one against the wearer's own inventory *on the way out*, because that is the
+last point a stale slot could become a cosmetic somebody never earned.
+Equipping mid-lobby re-syncs immediately (a title that only appeared after your
+next join would read as broken).
+
+Player cards keep their keyed-patch discipline: the whole name block is one
+diffed string, so the several-times-a-second room update still touches the DOM
+only when the rendered result actually changed. The daily leaderboard, which
+built its own rows, now carries the same three worn fields as the ranked
+boards — one player, one look, on every list that prints their name.
+
+On the profile, prize slots are just more equip groups, through the same socket
+event and the same swatch pattern as shop cosmetics. A slot you have won
+nothing in is omitted entirely: nine empty rows would turn the Equipped card
+into a list of things you do not have. Titles get a wider button than the 52px
+square, because a title is a word and "CERTIFIED SPELLER" does not fit in one.
+
+## Tests
+
+`test/prizes.test.js` — 30 assertions across catalog↔client parity, art tokens
+↔ CSS, the wire, injection, and readability. Full suite green (18 suites, 505
+assertions). Verified in a real browser against a running server: the profile
+equip rows, the leaderboard podium, a live three-player bot match (nameplate,
+title, badge, gold fuse, comet trail all rendering, zero console errors), and
+the victory flourish and boom palette on the results screen.
+
+The thing this phase is a lesson about: the previous phase's tests asserted
+that grants were minted, ledgers were idempotent and settlement was
+DST-correct — 61 assertions, all passing, over a feature that was invisible.
+A test that a cosmetic can be *granted* is not a test that it can be *seen*.
+
+---
+
 # SpellBomb V9.1 — the avatars become profile pictures
 
 V9 gave the game 29 original characters. It did not give them a *photo*. Every

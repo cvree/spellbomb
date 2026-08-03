@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "npm run typecheck && node test/difficulty.test.js && node test/rewards.test.js && node test/rules.test.js && node test/economy.test.js && node test/avatars.test.js && node test/client-ui.test.js && node test/audio.test.js && node test/ui.test.js && node test/server.integration.js && node test/static-serve.test.js && node test/turn-flow.test.js && node test/living-background.test.js && node test/bomb-skin.test.js && node test/word-bank.test.js && node test/word-meaning.test.js && node test/victory-art.test.js && node test/cosmetic-art.test.js && node test/dev-cheats.test.js",
+    "test": "npm run typecheck && node test/difficulty.test.js && node test/rewards.test.js && node test/rules.test.js && node test/economy.test.js && node test/avatars.test.js && node test/client-ui.test.js && node test/audio.test.js && node test/ui.test.js && node test/server.integration.js && node test/static-serve.test.js && node test/turn-flow.test.js && node test/living-background.test.js && node test/cosmetic-locality.test.js && node test/word-bank.test.js && node test/word-meaning.test.js && node test/victory-art.test.js && node test/cosmetic-art.test.js && node test/dev-cheats.test.js",
     "test:mobile": "node test/mobile-qa.mjs",
     "test:arena": "node test/arena-layout.test.mjs",
     "test:rewards": "node test/rewards-qa.mjs",
@@ -13,6 +13,7 @@
     "sim": "node scripts/economy-sim.js",
     "load-test": "node scripts/load-test.js",
     "test:shop": "node test/shop-qa.mjs",
+    "test:cosmetics": "node test/cosmetic-visual.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "engines": {

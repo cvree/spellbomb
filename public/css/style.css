@@ -909,12 +909,13 @@ body.spectating .stream-banner.show{
 .pass-arrow{display:none !important}
 .pass-arrow-svg{position:absolute;inset:0;width:100%;height:100%;z-index:8;overflow:visible;pointer-events:none;opacity:0;transition:opacity .16s ease-out}
 .pass-arrow-svg.show{opacity:1}
-.pass-arrow-body{fill:url(#arrowGrad);stroke:rgba(255,255,255,.45);stroke-width:1.6;stroke-linejoin:round;filter:drop-shadow(0 0 12px rgba(255,183,3,.85)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.pass-arrow-flow{stroke:rgba(255,255,255,.9);stroke-width:3.4;stroke-linecap:round;stroke-dasharray:5 17;animation:arrowFlow .6s linear infinite;opacity:.85}
-@keyframes arrowFlow{to{stroke-dashoffset:-22}}
-.pass-arrow-pulse{fill:none;stroke:#ffd166;stroke-width:3;opacity:0;animation:arrowPing 1.3s ease-out infinite}
-@keyframes arrowPing{0%{opacity:.85;r:5}70%{opacity:0;r:26}100%{opacity:0;r:26}}
-@media(prefers-reduced-motion:reduce){.pass-arrow-flow,.pass-arrow-pulse{animation:none;opacity:0}}
+/* .pass-arrow-body / -flow / -pulse / -trail / -accent / -mote / -tip /
+   -ring, every .arrowskin-*, every .bombskin-* and every .pcbg-* rule are
+   GENERATED from the art specs in public/js/cosmetics*.js and injected as
+   one <style id="sbCosmeticCss"> on load. Do not add cosmetic art here:
+   the generator is also what emits the reduced-motion fallbacks, so a rule
+   written by hand in this file would be the one skin that ignores the
+   preference. */
 
 /* Make the desktop bar the authoritative visible timer. */
 .arena-timebar{display:block !important;width:min(260px,48vw);height:15px;background:#05020b;border:1px solid rgba(255,255,255,.18)}
@@ -1007,36 +1008,16 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 /* ---- profile-card backgrounds: real CSS art behind the avatar + name ----
    Each .pcbg-* is a self-contained painting (gradients/animation, no image
    files) so it scales cleanly from the 52px equip swatch up to the full
-   profile-hero banner. Two are secret name-easter-egg unlocks (dev, mexico). */
+   profile-hero banner. The paintings themselves are rows in
+   public/js/cosmetics-backgrounds.js; only the SURFACES that host one — the
+   scrim that keeps names readable over bright art, and the swatch box — are
+   declared here. The scrim is on ::after and the art's own overlay is on
+   ::before, so the two can never fight over the same pseudo-element. */
 .profile-hero.has-bg{position:relative;padding:16px;border-radius:18px;overflow:hidden;isolation:isolate}
 .profile-hero.has-bg::after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(100deg,rgba(8,5,16,.5),rgba(8,5,16,.12) 55%,transparent)}
 .profile-hero.has-bg>*{position:relative;z-index:1}
 .bg-swatch{display:block;width:100%;height:100%;min-height:40px;border-radius:10px;overflow:hidden}
-.pcbg-sunset{background:linear-gradient(160deg,#ff9a3c,#ff5f6d 45%,#7b3fe4)}
-.pcbg-galaxy{background:
-  radial-gradient(1.3px 1.3px at 18% 28%,#fff,transparent),
-  radial-gradient(1.2px 1.2px at 68% 58%,#fff,transparent),
-  radial-gradient(1px 1px at 42% 78%,#cfe8ff,transparent),
-  radial-gradient(1.4px 1.4px at 82% 22%,#fff,transparent),
-  radial-gradient(1px 1px at 32% 52%,#fff,transparent),
-  radial-gradient(130% 120% at 12% 8%,#3a2c72,#180f39 45%,#0a0620)}
-.pcbg-grid{background-color:#0a0724;background-image:
-  linear-gradient(rgba(76,201,240,.45) 1px,transparent 1px),
-  linear-gradient(90deg,rgba(76,201,240,.45) 1px,transparent 1px),
-  radial-gradient(120% 80% at 50% 130%,rgba(124,92,255,.55),transparent 60%);
-  background-size:24px 24px,24px 24px,100% 100%}
-.pcbg-aurora{background:linear-gradient(120deg,#0b3d2e,#134e4a,#3a1c71,#0b3d2e);background-size:300% 300%;animation:auroraShift 9s ease infinite}
-@keyframes auroraShift{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
-.pcbg-dev{background-color:#03140b;color:#3dffa0;background-image:
-  repeating-linear-gradient(0deg,rgba(0,255,120,.07) 0 1px,transparent 1px 3px),
-  radial-gradient(120% 100% at 22% 0%,rgba(0,255,120,.16),transparent 60%),
-  linear-gradient(#03140b,#02100a)}
-.pcbg-mexico{background:
-  linear-gradient(90deg,rgba(255,255,255,0) 0,rgba(255,255,255,.4) 50%,rgba(255,255,255,0) 100%),
-  linear-gradient(90deg,#006847 0 33.33%,#fff 33.33% 66.66%,#ce1126 66.66% 100%);
-  background-size:220% 100%,100% 100%;background-repeat:no-repeat;animation:flagWave 4.5s linear infinite}
-@keyframes flagWave{0%{background-position:-60% 0,0 0}100%{background-position:160% 0,0 0}}
-@media(prefers-reduced-motion:reduce){.pcbg-aurora,.pcbg-mexico{animation:none}}
+
 .shop-balance{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .shop-balance .bal{font-size:1.3rem;font-weight:1000;color:var(--coin)}
 .shop-balance .bal small{display:block;font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:900}
@@ -1125,12 +1106,6 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .shop-item.shake{animation:noFunds .4s}
 @keyframes noFunds{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .mini-bomb{width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#5a4a86 0%,#2b2145 42%,#14101f 100%);border:2px solid #0c0817}
-.arrow-swatch{font-size:1.9rem;font-weight:1000}
-.arrow-swatch.as-classic{color:#ffb703;text-shadow:0 0 12px rgba(255,183,3,.7)}
-.arrow-swatch.as-electric{color:#4cc9f0;text-shadow:0 0 12px rgba(76,201,240,.8)}
-.arrow-swatch.as-toxic{color:#3ddc97;text-shadow:0 0 12px rgba(61,220,151,.8)}
-.arrow-swatch.as-candy{color:#ff8fab;text-shadow:0 0 12px rgba(255,143,171,.8)}
-.arrow-swatch.as-royal{color:#ffd253;text-shadow:0 0 12px rgba(124,92,255,.9)}
 /* ---- leaderboard: podium (top 3) + ranked list (4–50) + your-rank card ---- */
 .lb-list{display:flex;flex-direction:column}
 .lb-list-inner{display:flex;flex-direction:column;gap:8px}
@@ -1253,24 +1228,6 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .frame-rainbow{animation:frameRainbow 3s linear infinite !important;box-shadow:0 0 14px rgba(255,255,255,.35) !important}
 @keyframes framePulse{from{box-shadow:0 0 0 2px rgba(255,123,46,.35),0 0 10px rgba(255,77,30,.55)}to{box-shadow:0 0 0 2px rgba(255,123,46,.5),0 0 22px rgba(255,77,30,.95)}}
 @keyframes frameRainbow{0%{border-color:#ff4d6d}25%{border-color:#ffb703}50%{border-color:#3ddc97}75%{border-color:#4cc9f0}100%{border-color:#ff4d6d}}
-/* bomb skins (live bomb + shop mini previews) */
-.bombskin-gold .bomb-body,.mini-bomb.bs-gold{background:radial-gradient(circle at 34% 30%,#ffe9a3 0%,#e6b422 45%,#8a6508 100%);border-color:#5c430a}
-.bombskin-gold .bomb-cap{background:#c99b1d;border-color:#5c430a}
-.bombskin-pumpkin .bomb-body,.mini-bomb.bs-pumpkin{background:radial-gradient(circle at 34% 30%,#ffb35c 0%,#f4771f 50%,#7a3106 100%);border-color:#571f03}
-.bombskin-pumpkin .bomb-cap{background:#2e7d32;border-color:#571f03}
-.bombskin-beach .bomb-body,.mini-bomb.bs-beach{background:conic-gradient(#ff4d6d 0 60deg,#ffb703 60deg 120deg,#3ddc97 120deg 180deg,#4cc9f0 180deg 240deg,#7c5cff 240deg 300deg,#ff8fab 300deg 360deg);border-color:#fff}
-.bombskin-disco .bomb-body,.mini-bomb.bs-disco{background:radial-gradient(circle at 34% 30%,#ffffff 0%,#b9c6ff 35%,#5560a8 100%);animation:discoHue 2.2s linear infinite}
-.bombskin-melon .bomb-body,.mini-bomb.bs-melon{background:radial-gradient(circle at 50% 58%,#ff6d8a 0 50%,#ffe9ee 53% 58%,#2e9e4f 61% 100%);border-color:#1d6b34}
-@keyframes discoHue{to{filter:hue-rotate(360deg)}}
-/* arrow skins (SVG pass arrow) */
-.arrowskin-electric .pass-arrow-body{fill:#4cc9f0;filter:drop-shadow(0 0 14px rgba(76,201,240,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-electric .pass-arrow-pulse{stroke:#4cc9f0}
-.arrowskin-toxic .pass-arrow-body{fill:#3ddc97;filter:drop-shadow(0 0 14px rgba(61,220,151,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-toxic .pass-arrow-pulse{stroke:#3ddc97}
-.arrowskin-candy .pass-arrow-body{fill:#ff8fab;filter:drop-shadow(0 0 14px rgba(255,143,171,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-candy .pass-arrow-pulse{stroke:#ff8fab}
-.arrowskin-royal .pass-arrow-body{fill:#ffd253;stroke:#7c5cff;stroke-width:2.4;filter:drop-shadow(0 0 14px rgba(255,210,83,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-royal .pass-arrow-pulse{stroke:#7c5cff}
 @media(max-width:720px){
   .app-header{height:50px;gap:6px;padding:0 8px}
   .menu-btn{width:38px;height:38px;font-size:17px}
@@ -1285,7 +1242,7 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
   .shop-item .si-preview{height:48px;font-size:1.7rem}
   .page-head h1{font-size:1.25rem}
 }
-@media(prefers-reduced-motion:reduce){.frame-fire,.frame-rainbow,.bombskin-disco .bomb-body,.mini-bomb.bs-disco{animation:none !important}}
+@media(prefers-reduced-motion:reduce){.frame-fire,.frame-rainbow{animation:none !important}}
 
 /* ================= MOBILE REVAMP ================= */
 html{-webkit-text-size-adjust:100%}
@@ -1841,114 +1798,10 @@ body.kb-open .turn-zone{padding:9px}
 @keyframes solarSpin{from{filter:hue-rotate(0)}to{filter:hue-rotate(28deg)}}
 @keyframes chadPulse{from{box-shadow:0 0 0 3px rgba(255,77,109,.35),0 0 18px rgba(255,77,109,.6)}to{box-shadow:0 0 0 3px rgba(255,77,109,.6),0 0 34px rgba(255,183,3,.85)}}
 
-/* ---- new bomb skins ---- */
-.bombskin-bubble .bomb-body,.mini-bomb.bs-bubble{background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.95) 0%,rgba(160,220,255,.55) 32%,rgba(90,150,220,.45) 70%,rgba(40,70,130,.7) 100%);border-color:rgba(200,240,255,.7)}
-.bombskin-plasma .bomb-body,.mini-bomb.bs-plasma{background:radial-gradient(circle at 36% 30%,#fff 0%,#c084fc 30%,#7c5cff 60%,#2b1060 100%);box-shadow:0 0 18px rgba(192,132,252,.75);animation:plasmaSwirl 3s linear infinite}
-.bombskin-core .bomb-body,.mini-bomb.bs-core{background:radial-gradient(circle at 40% 34%,#fff 0%,#ffd253 22%,#ff4d6d 58%,#40060f 100%);box-shadow:0 0 22px rgba(255,77,109,.85),0 0 44px rgba(255,183,3,.4);animation:corePulse 1.1s ease-in-out infinite alternate}
-.bombskin-core .bomb-cap{background:#ffd253;border-color:#7a2a12}
-@keyframes plasmaSwirl{to{filter:hue-rotate(360deg)}}
-@keyframes corePulse{from{transform:scale(1)}to{transform:scale(1.045)}}
-
-/* ---- animated bomb skins, second wave ----
-   Every one of these MOVES — a still bomb skin is a gradient, and the shop
-   already has plenty of those. Each is built from layered gradients plus one
-   cheap transform/filter/background-position animation so they cost nothing
-   in assets and stay 60fps on a phone. Motion is the flex, so the busier the
-   animation, the higher the rarity. Every skin below is repeated in the
-   reduced-motion block at the end of this section — a moving cosmetic that
-   ignores that preference is a bug, not a feature. */
-
-/* Short Fuse — an ember crawling around the shell, forever about to arrive. */
-.bombskin-fuse .bomb-body,.mini-bomb.bs-fuse{
-  background:
-    conic-gradient(from 0deg,rgba(255,183,3,0) 0deg,rgba(255,183,3,.15) 20deg,#ffd253 46deg,#ff6b1a 60deg,rgba(255,107,26,.12) 82deg,rgba(255,107,26,0) 110deg,rgba(255,107,26,0) 360deg),
-    radial-gradient(circle at 34% 30%,#6b5330 0%,#3a2a14 46%,#170f06 100%);
-  border-color:#4a3410;box-shadow:0 0 14px rgba(255,145,0,.45);
-  animation:fuseCrawl 2.6s linear infinite}
-@keyframes fuseCrawl{to{transform:rotate(360deg)}}
-
-/* Dead Air — a dead TV channel: rolling scanlines and a faint chroma buzz. */
-.bombskin-static .bomb-body,.mini-bomb.bs-static{
-  background:
-    repeating-linear-gradient(0deg,rgba(255,255,255,.18) 0 2px,rgba(0,0,0,.32) 2px 4px),
-    radial-gradient(circle at 34% 30%,#8f97a8 0%,#4b525f 46%,#161a21 100%);
-  background-size:100% 6px,100% 100%;
-  border-color:#0f1218;
-  animation:staticRoll .9s steps(6) infinite}
-@keyframes staticRoll{to{background-position:0 -6px,0 0}}
-
-/* Inkwell — the spelling-bee bomb: dark ink turning over on itself, with a
-   wet nib highlight that never quite settles. */
-.bombskin-ink .bomb-body,.mini-bomb.bs-ink{
-  background:
-    radial-gradient(closest-side at 62% 66%,rgba(120,180,255,.55),rgba(120,180,255,0) 70%),
-    conic-gradient(from 210deg at 45% 42%,#1b2a5e 0deg,#0d1330 120deg,#2b1f5e 220deg,#0a0d22 320deg,#1b2a5e 360deg),
-    radial-gradient(circle at 34% 28%,rgba(255,255,255,.85) 0%,rgba(255,255,255,0) 26%);
-  border-color:#070a18;box-shadow:inset 0 0 18px rgba(0,0,0,.75),0 0 12px rgba(60,110,220,.35);
-  animation:inkTurn 7s ease-in-out infinite}
-@keyframes inkTurn{0%,100%{filter:hue-rotate(0) saturate(1)}50%{filter:hue-rotate(-22deg) saturate(1.35)}}
-
-/* Typo — the mistake made cosmetic. An RGB-split judder that snaps back to
-   clean, so it reads as a glitch rather than as a broken render. */
-.bombskin-glitch .bomb-body,.mini-bomb.bs-glitch{
-  background:radial-gradient(circle at 34% 30%,#e6e9f5 0%,#5a5f8a 44%,#14101f 100%);
-  border-color:#0a0814;
-  animation:glitchSplit 2.9s steps(1,end) infinite}
-@keyframes glitchSplit{
-  0%,72%{filter:none;transform:translateX(0)}
-  74%{filter:drop-shadow(-3px 0 rgba(255,0,80,.9)) drop-shadow(3px 0 rgba(0,220,255,.9));transform:translateX(-2px)}
-  78%{filter:drop-shadow(3px 0 rgba(255,0,80,.9)) drop-shadow(-3px 0 rgba(0,220,255,.9));transform:translateX(2px)}
-  82%{filter:drop-shadow(-2px 0 rgba(255,0,80,.7)) drop-shadow(2px 0 rgba(0,220,255,.7));transform:translateX(-1px)}
-  86%,100%{filter:none;transform:translateX(0)}}
-
-/* Supernova — the top of the animated ladder: a collapsing white core with a
-   shock ring that expands out through the shell on a slow cycle. */
-.bombskin-nova .bomb-body,.mini-bomb.bs-nova{
-  background:
-    radial-gradient(circle at 50% 50%,rgba(255,255,255,.95) 0%,rgba(255,255,255,0) 12%),
-    radial-gradient(circle at 50% 50%,rgba(120,200,255,.75) 0%,rgba(120,200,255,0) 34%),
-    radial-gradient(circle at 40% 34%,#fff 0%,#8be3ff 18%,#3b5bd9 52%,#0a0630 100%);
-  border-color:#050320;
-  box-shadow:0 0 22px rgba(90,160,255,.85),0 0 48px rgba(140,90,255,.45);
-  animation:novaRing 2.4s ease-out infinite}
-@keyframes novaRing{
-  0%{background-size:8% 8%,20% 20%,100% 100%;background-position:50% 50%,50% 50%,center}
-  70%{background-size:150% 150%,190% 190%,100% 100%}
-  100%{background-size:180% 180%,230% 230%,100% 100%;background-position:50% 50%,50% 50%,center}}
-.bombskin-nova .bomb-cap{background:#8be3ff;border-color:#0a0630}
-
-/* ---- new arrow skins ---- */
-.arrow-swatch.as-void{color:#c084fc;text-shadow:0 0 14px rgba(124,92,255,.95)}
-.arrow-swatch.as-sun{color:#ffd253;text-shadow:0 0 14px rgba(255,145,0,.9)}
-.arrowskin-void .pass-arrow-body{fill:#c084fc;stroke:#2b1060;stroke-width:2;filter:drop-shadow(0 0 16px rgba(124,92,255,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-void .pass-arrow-pulse{stroke:#e9d5ff}
-.arrowskin-sun .pass-arrow-body{fill:#ffd253;filter:drop-shadow(0 0 16px rgba(255,183,3,.95)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
-.arrowskin-sun .pass-arrow-pulse{stroke:#fff3c4}
-
-/* ---- new card backgrounds ---- */
-.pcbg-lava{background:
-  radial-gradient(60% 40% at 20% 90%,rgba(255,110,30,.85),transparent 60%),
-  radial-gradient(50% 35% at 80% 100%,rgba(255,60,60,.8),transparent 60%),
-  linear-gradient(180deg,#1a0505,#3b0a06 60%,#7a1c05);background-size:200% 200%;animation:lavaDrift 11s ease-in-out infinite alternate}
-@keyframes lavaDrift{from{background-position:0% 100%}to{background-position:100% 60%}}
-.pcbg-dawn{background:linear-gradient(180deg,#101a3a 0%,#3a3b7a 38%,#e07a5f 72%,#ffd08a 100%)}
-.pcbg-chad{background:
-  repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,77,109,.20) 0deg 12deg,transparent 12deg 24deg),
-  radial-gradient(80% 60% at 50% 40%,rgba(255,183,3,.35),transparent 65%),
-  linear-gradient(160deg,#2a0410,#5a0a1e 55%,#12030a)}
-@media(prefers-reduced-motion:reduce){
-  .pcbg-lava,.frame-solar,.frame-chad,.bombskin-plasma .bomb-body,.mini-bomb.bs-plasma,
-  .bombskin-core .bomb-body,.mini-bomb.bs-core,
-  /* second-wave animated skins — every one of them, or the preference leaks */
-  .bombskin-fuse .bomb-body,.mini-bomb.bs-fuse,
-  .bombskin-static .bomb-body,.mini-bomb.bs-static,
-  .bombskin-ink .bomb-body,.mini-bomb.bs-ink,
-  .bombskin-glitch .bomb-body,.mini-bomb.bs-glitch,
-  .bombskin-nova .bomb-body,.mini-bomb.bs-nova{animation:none !important}
-  /* the glitch skin also carries its judder in a filter/transform — pin those
-     to the clean frame so reduced motion never leaves it mid-split */
-  .bombskin-glitch .bomb-body,.mini-bomb.bs-glitch{filter:none !important;transform:none !important}
-}
+/* The second-wave bomb skins, the arrow skins and the card backgrounds
+   that used to live here are now rows in public/js/cosmetics-*.js and are
+   rendered from generated CSS — see the note by .pass-arrow-svg above. */
+@media(prefers-reduced-motion:reduce){.frame-solar,.frame-chad{animation:none !important}}
 
 /* ---- shop header: gold + vault pill ---- */
 .vault-pill{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:16px;
@@ -2047,12 +1900,15 @@ body.kb-open .turn-zone{padding:9px}
 .si-preview .live-fuse::after{content:"🔥";position:absolute;top:-11px;left:50%;transform:translateX(-50%);font-size:.6rem;
   animation:fuseFlick .7s steps(2) infinite}
 @keyframes fuseFlick{50%{opacity:.35;transform:translateX(-50%) scale(.85)}}
-.si-preview .arrow-track{position:relative;width:60px;height:22px;overflow:hidden}
-.si-preview .arrow-track .arrow-swatch{position:absolute;left:0;top:0;font-size:1.35rem;animation:arrowFly 1.9s ease-in-out infinite}
-@keyframes arrowFly{0%{left:-18%;opacity:0}18%{opacity:1}82%{opacity:1}100%{left:82%;opacity:0}}
+/* Arrow previews are real SVG built by SBCosmetics.arrowPreviewMarkup() from
+   the same path builder the arena uses, so what the shop shows is literally
+   what flies across the arena. The track just gives it a box to fly in. */
+.si-preview .arrow-track{position:relative;width:100%;max-width:132px;height:44px;display:flex;align-items:center;justify-content:center}
+.si-preview .arrow-track .arrow-preview{width:100%;height:100%;animation:arrowFly 2.4s ease-in-out infinite}
+@keyframes arrowFly{0%{transform:translateX(-14%);opacity:.25}22%{opacity:1}78%{opacity:1}100%{transform:translateX(14%);opacity:.25}}
 @media(prefers-reduced-motion:reduce){
-  .si-preview .live-fuse::after,.si-preview .arrow-track .arrow-swatch{animation:none}
-  .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
+  .si-preview .live-fuse::after,.si-preview .arrow-track .arrow-preview{animation:none}
+  .si-preview .arrow-track .arrow-preview{transform:none;opacity:1}
 }
 
 /* ---- sticky category rail ----
@@ -2244,7 +2100,7 @@ body.kb-open .turn-zone{padding:9px}
 .sr-stage .sr-avatar{width:132px;height:132px;font-size:4.2rem;animation:srBob 3.2s ease-in-out infinite}
 .sr-stage .sr-bomb{transform:scale(2.6);transform-origin:center}
 .sr-stage .sr-arrow{width:82%;height:46px}
-.sr-stage .sr-arrow .arrow-swatch{font-size:2.6rem}
+.sr-stage .sr-arrow .arrow-preview{width:100%;height:100%}
 .sr-stage .sr-bg{width:88%;height:150px;border-radius:18px;display:flex;align-items:flex-end;padding:12px}
 .sr-bg-name{font-family:var(--font-display);font-size:1.1rem;font-weight:1000;
   text-shadow:0 2px 10px rgba(0,0,0,.75);color:#fff}
@@ -2687,104 +2543,7 @@ body.vault-open{overflow:hidden}
    52px equip swatch up to a full profile banner. Roughly half of them move —
    an animated background is a flex, so the animated ones are weighted toward
    the rarer tiers, and every one of them stops under reduced motion. */
-.pcbg-vitals{background-color:#04120f;background-image:
-  linear-gradient(90deg,rgba(61,220,151,.10) 1px,transparent 1px),
-  linear-gradient(rgba(61,220,151,.10) 1px,transparent 1px),
-  radial-gradient(120% 90% at 50% 120%,rgba(61,220,151,.28),transparent 62%);
-  background-size:14px 14px,14px 14px,100% 100%;position:relative;overflow:hidden}
-.pcbg-vitals::after{content:"";position:absolute;left:0;right:0;top:50%;height:42%;
-  background:no-repeat left center/60% 100%
-    linear-gradient(transparent,transparent);
-  border-top:2px solid rgba(120,255,200,.9);
-  clip-path:polygon(0 60%,18% 60%,22% 20%,26% 95%,30% 60%,48% 60%,52% 42%,56% 60%,100% 60%,100% 62%,0 62%);
-  animation:vitalSweep 2.6s linear infinite}
-@keyframes vitalSweep{from{transform:translateX(-45%)}to{transform:translateX(45%)}}
-.pcbg-ribeye{background:
-  radial-gradient(40% 30% at 30% 30%,rgba(255,255,255,.22),transparent 60%),
-  radial-gradient(35% 26% at 70% 62%,rgba(255,255,255,.16),transparent 60%),
-  linear-gradient(150deg,#7d1a24,#4a0d16 55%,#2a0509);position:relative;overflow:hidden}
-.pcbg-ribeye::after{content:"";position:absolute;inset:0;
-  background:radial-gradient(circle at 20% 100%,rgba(255,120,30,.55),transparent 34%),
-             radial-gradient(circle at 62% 108%,rgba(255,80,20,.5),transparent 32%);
-  animation:emberRise 3.8s ease-in-out infinite alternate}
-@keyframes emberRise{from{transform:translateY(6%);opacity:.75}to{transform:translateY(-8%);opacity:1}}
-.pcbg-gamejam{background-color:#0b0722;background-image:
-  linear-gradient(rgba(124,92,255,.35) 2px,transparent 2px),
-  linear-gradient(90deg,rgba(124,92,255,.35) 2px,transparent 2px),
-  linear-gradient(180deg,#160b34,#07040f);
-  background-size:16px 16px,16px 16px,100% 100%;
-  animation:jamScroll 6s linear infinite}
-@keyframes jamScroll{from{background-position:0 0,0 0,0 0}to{background-position:-32px 16px,32px 0,0 0}}
-.pcbg-neural{background:linear-gradient(120deg,#04122b,#0b2f5e,#3a1c71,#04122b);background-size:320% 320%;
-  animation:neuralDrift 12s ease infinite;position:relative;overflow:hidden}
-.pcbg-neural::after{content:"";position:absolute;inset:0;
-  background:radial-gradient(2px 2px at 18% 30%,#8ef,transparent),
-             radial-gradient(2px 2px at 62% 22%,#8ef,transparent),
-             radial-gradient(2px 2px at 44% 68%,#c9f,transparent),
-             radial-gradient(2px 2px at 82% 58%,#8ef,transparent),
-             linear-gradient(74deg,transparent 48%,rgba(140,220,255,.35) 49.5%,transparent 51%),
-             linear-gradient(-58deg,transparent 46%,rgba(200,150,255,.3) 47.5%,transparent 49%);
-  animation:neuralPulse 3.4s ease-in-out infinite alternate}
-@keyframes neuralDrift{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
-@keyframes neuralPulse{from{opacity:.5}to{opacity:1}}
-.pcbg-overtime{background:
-  linear-gradient(180deg,rgba(255,255,255,.08),transparent 40%),
-  linear-gradient(100deg,#f06a1e 0 34%,#111 34% 66%,#1d7fe0 66% 100%);position:relative;overflow:hidden}
-.pcbg-overtime::after{content:"";position:absolute;inset:-30%;
-  background:conic-gradient(from 0deg,transparent 0deg 18deg,rgba(255,255,255,.16) 20deg 24deg,transparent 26deg 360deg);
-  animation:stageSweep 5s linear infinite}
-@keyframes stageSweep{to{transform:rotate(360deg)}}
-.pcbg-contour{background-color:#06212a;background-image:
-  repeating-radial-gradient(80% 70% at 26% 78%,rgba(76,201,240,.34) 0 2px,transparent 2px 13px),
-  repeating-radial-gradient(70% 60% at 82% 24%,rgba(61,220,151,.28) 0 2px,transparent 2px 15px),
-  linear-gradient(160deg,#082b36,#04161d)}
-.pcbg-xp{background:linear-gradient(160deg,#1b1040,#0d0722);position:relative;overflow:hidden}
-.pcbg-xp::after{content:"";position:absolute;left:8%;right:8%;bottom:24%;height:16%;border-radius:999px;
-  background:linear-gradient(90deg,#3ddc97,#4cc9f0 60%,rgba(76,201,240,.15) 60%);
-  background-size:220% 100%;box-shadow:0 0 18px rgba(61,220,151,.6);
-  animation:xpFill 4.5s cubic-bezier(.5,0,.2,1) infinite}
-@keyframes xpFill{0%{background-position:100% 0}70%,100%{background-position:0% 0}}
-.pcbg-lane{background:
-  linear-gradient(180deg,rgba(255,255,255,.14),transparent 45%),
-  linear-gradient(180deg,#0d7fb8,#0a4f86 60%,#062f52);position:relative;overflow:hidden}
-.pcbg-lane::after{content:"";position:absolute;inset:-20%;
-  background:repeating-linear-gradient(58deg,rgba(255,255,255,.24) 0 3px,transparent 3px 16px),
-             repeating-linear-gradient(-58deg,rgba(255,255,255,.18) 0 3px,transparent 3px 19px);
-  animation:caustics 5.5s ease-in-out infinite alternate}
-@keyframes caustics{from{transform:translate(-4%,-2%)}to{transform:translate(4%,3%)}}
-.pcbg-trail{background:
-  linear-gradient(180deg,#1b2a5e 0%,#7b4a86 42%,#f0864f 68%,#ffd08a 100%),
-  linear-gradient(#000,#000);
-  background-blend-mode:normal;position:relative;overflow:hidden}
-.pcbg-trail::after{content:"";position:absolute;left:-10%;right:-10%;bottom:0;height:52%;
-  background:#12203f;clip-path:polygon(0 100%,0 62%,16% 24%,30% 58%,44% 18%,62% 62%,78% 34%,100% 70%,100% 100%)}
-.pcbg-talavera{background-color:#0f3b6e;background-image:
-  radial-gradient(circle at 25% 25%,#ffd25e 0 14%,transparent 15%),
-  radial-gradient(circle at 75% 75%,#ffd25e 0 14%,transparent 15%),
-  radial-gradient(circle at 75% 25%,#e8574a 0 11%,transparent 12%),
-  radial-gradient(circle at 25% 75%,#e8574a 0 11%,transparent 12%),
-  linear-gradient(45deg,rgba(255,255,255,.14) 25%,transparent 25% 50%,rgba(255,255,255,.14) 50% 75%,transparent 75%);
-  background-size:38px 38px,38px 38px,38px 38px,38px 38px,38px 38px;
-  animation:tileShift 9s linear infinite}
-@keyframes tileShift{to{background-position:38px 38px,38px 38px,38px 38px,38px 38px,38px 38px}}
-.pcbg-wireframe{background-color:#111318;background-image:
-  linear-gradient(rgba(120,150,255,.16) 1px,transparent 1px),
-  linear-gradient(90deg,rgba(120,150,255,.16) 1px,transparent 1px),
-  linear-gradient(160deg,#181c26,#0b0d12);
-  background-size:12px 12px,12px 12px,100% 100%;position:relative;overflow:hidden}
-.pcbg-wireframe::after{content:"";position:absolute;left:14%;top:22%;width:44%;height:34%;
-  border:2px solid rgba(140,170,255,.75);border-radius:6px;
-  box-shadow:22px 26px 0 -2px rgba(140,170,255,.35),-6px 34px 0 -4px rgba(140,170,255,.25);
-  animation:wireNudge 4.5s ease-in-out infinite alternate}
-@keyframes wireNudge{from{transform:translate(0,0)}to{transform:translate(10%,8%)}}
-.pcbg-swatch{background:linear-gradient(90deg,#ff4d6d 0 20%,#ffb703 20% 40%,#3ddc97 40% 60%,#4cc9f0 60% 80%,#7c5cff 80% 100%);
-  background-size:200% 100%;animation:swatchRoll 8s linear infinite}
-@keyframes swatchRoll{to{background-position:-200% 0}}
-@media(prefers-reduced-motion:reduce){
-  .pcbg-vitals::after,.pcbg-ribeye::after,.pcbg-gamejam,.pcbg-neural,.pcbg-neural::after,
-  .pcbg-overtime::after,.pcbg-xp::after,.pcbg-lane::after,.pcbg-talavera,
-  .pcbg-wireframe::after,.pcbg-swatch{animation:none !important}
-}
+
 
 /* ================= accessibility: dyslexia-friendly text ====================
    NOTE: there is deliberately no "show the word" mode. SpellBomb is a
@@ -3375,3 +3134,59 @@ select:focus-visible,
   .hr-when b{margin:0}
   .ach-head{grid-template-columns:1fr;gap:10px}
 }
+
+/* ================= the Arrow Lab =================
+   An interactive bench inside the item detail panel for arrow cosmetics.
+   Everything it shows is drawn by SBCosmetics.arrowPreviewMarkup(), the
+   same builder the arena arrow uses; these rules only supply the box, the
+   travel animation, and the "reduced motion" simulation that lets a player
+   see the still version before they commit to owning it. */
+.arrow-lab{margin:10px 0 14px;padding:12px;border-radius:16px;background:var(--bg);border:1px solid var(--line)}
+.al-stage{position:relative;height:64px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:12px;
+  background:radial-gradient(120% 140% at 50% 120%,rgba(124,92,255,.18),transparent 62%),rgba(8,5,16,.5)}
+.al-stage .arrow-preview{max-width:100%;height:100%}
+.al-stage.al-fly .arrow-preview{animation:alFly 1.8s cubic-bezier(.4,0,.3,1) infinite}
+.al-stage.al-activate .arrow-preview{animation:alPop .55s cubic-bezier(.2,1.3,.3,1) 1}
+@keyframes alFly{0%{transform:translateX(-32%);opacity:0}18%{opacity:1}82%{opacity:1}100%{transform:translateX(32%);opacity:0}}
+@keyframes alPop{0%{transform:scale(.8);opacity:.2}60%{transform:scale(1.06);opacity:1}100%{transform:scale(1);opacity:1}}
+.al-controls{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.al-btn{padding:6px 11px;border-radius:999px;font-size:.72rem;font-weight:900;background:#1d1233;color:var(--text);
+  border:1px solid rgba(180,130,255,.35);cursor:pointer;transition:background .12s,border-color .12s}
+.al-btn:hover{border-color:var(--cool)}
+.al-btn.on{background:var(--cool);border-color:var(--cool);color:#fff}
+.al-btn:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.al-btn.al-rm{margin-left:auto}
+.al-hint{margin:8px 0 0;font-size:.76rem;font-weight:800;color:var(--dim);min-height:1.2em}
+.al-note{margin:4px 0 0;font-size:.7rem;font-weight:800;color:var(--dim);opacity:.8}
+/* The player-facing preview of the reduced-motion build. Deliberately the
+   same blunt instrument the generated @media block uses, so what they see
+   here is what they would actually get. */
+.arrow-lab.al-reduced .al-stage .arrow-preview,
+.arrow-lab.al-reduced .al-stage .arrow-preview *{animation:none !important;transform:none !important;opacity:1}
+@media(prefers-reduced-motion:reduce){
+  .al-stage.al-fly .arrow-preview,.al-stage.al-activate .arrow-preview{animation:none !important}
+}
+@media(max-width:520px){
+  .al-btn.al-rm{margin-left:0}
+  .al-stage{height:56px}
+}
+/* Equip rows grow with the collection — 78 arrows is a lot of swatches, so
+   the row scrolls instead of pushing the rest of the profile off-screen. */
+.equip-row{max-height:232px;overflow-y:auto;padding-right:2px}
+.equip-swatch .arrow-preview{width:100%;height:100%}
+
+/* Themed-set progress in the Collection tab. Each row is a button: it drops
+   you into the shop filtered to that set, which is the whole point of
+   showing "4 of 12" in the first place. */
+.coll-sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
+.coll-set{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;text-align:left;
+  padding:9px 11px;border-radius:14px;background:var(--card);border:1px solid var(--line);cursor:pointer;
+  transition:border-color .12s,transform .12s}
+.coll-set:hover{border-color:var(--cbc,var(--cool));transform:translateY(-1px)}
+.coll-set:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.coll-set b{font-size:.8rem;font-weight:900;color:var(--text)}
+.coll-set small{font-size:.7rem;font-weight:900;color:var(--dim)}
+.coll-set .cb-track{grid-column:1/-1;height:7px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.coll-set .cb-track i{display:block;height:100%;border-radius:999px;background:var(--cbc,var(--cool))}
+.coll-set.done{border-color:var(--cbc,var(--good))}
+@media(prefers-reduced-motion:reduce){.coll-set{transition:none}.coll-set:hover{transform:none}}

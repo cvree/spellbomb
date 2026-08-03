@@ -577,7 +577,8 @@ section("1. Shop boots, tabs render, nothing throws");
   await bootShop(page);
   ok("shop screen is active", await page.isVisible("#screen-shop"));
   const tabs = await page.$$eval("#shopTabs button", bs => bs.map(b => b.dataset.tab));
-  ok("all nine categories present", tabs.length === 9 && tabs.includes("chests") && tabs.includes("collection"), tabs.join(","));
+  ok("every category tab is present, including the cross-category Everything tab",
+    tabs.length === 10 && tabs.includes("chests") && tabs.includes("collection") && tabs.includes("all"), tabs.join(","));
   ok("Featured is the default tab", await page.$eval('#shopTabs [data-tab="featured"]', b => b.classList.contains("on")));
   const cards = await page.$$eval("#shopGrid .shop-item", n => n.length);
   ok("featured renders cards", cards > 0, "count=" + cards);

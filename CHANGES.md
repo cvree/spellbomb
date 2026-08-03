@@ -1,3 +1,133 @@
+# SpellBomb V10 — the cosmetic registry
+
+The collection was 77 items across five categories, and it was written down in
+three places that were free to disagree: `lib/economy.js` held the catalog, a
+hand-maintained `BOMB_KEYS`/`ARROW_KEYS`/`BG_KEYS` whitelist in `game.js` held
+what the client would actually render, and `style.css` held the art. Nothing
+threw when they drifted — a bomb missing from the whitelist simply equipped to
+nothing, and an animated skin missing from the reduced-motion block simply
+ignored the preference forever.
+
+V10 replaces all three with **one registry**, and grows the collection to 253.
+
+## One source, three tables
+
+`public/js/cosmetics-{bombs,arrows,backgrounds}.js` are pure data: one row per
+asset, carrying its id, key, name, rarity, pool, collection, loot weight,
+description, and a declarative `art` spec. `public/js/cosmetics.js` is the
+engine that reads them. It lives under `public/js/` for the same reason
+`avatars.js` does — the browser needs the art and the server needs the economy
+columns, and the client has no bundler, so the only way to have one copy is a
+file that is both a CommonJS module and a classic `<script>`.
+
+`lib/economy.js` no longer declares a single bomb, arrow or background. It maps
+the registry through `fromRegistry()` and adds what it actually owns: prices,
+odds, duplicate values, chest pools.
+
+**Every id, key and rarity that shipped before this is unchanged**, and a test
+pins all 41 of them by name. Ownership arrays in live profiles key off those
+ids; dropping one deletes a paid-for cosmetic from somebody's account.
+
+## The stylesheet is generated
+
+Every `.bombskin-*`, `.mini-bomb.bs-*`, `.pcbg-*` and `.arrowskin-*` rule is
+now built from the art specs by `buildStylesheet()` and injected once. About
+9,000 lines of hand-written cosmetic CSS came out of `style.css`.
+
+The point is not brevity. **The reduced-motion block is generated from the same
+list that generated the animations**, so "every animated cosmetic has a still
+fallback" stopped being a review checklist and became a structural property.
+The same trick covers readability: the generator measures each background's own
+base luminance and lays a scrim over anything pale enough to swallow a white
+player name, so a future light background cannot forget one.
+
+Bomb art is authored as four fields — a base colour, a cap, a fuse, an optional
+pattern — and the engine derives the highlight, the shade, the rim and the
+edge. Every stop in the generated gradient is a **percentage**, so one rule
+paints a 44px shop swatch and a 146px arena bomb with no second breakpoint and
+no stretched pixel.
+
+## The arrow is yours alone
+
+The equipped arrow used to be the **bomb holder's**, broadcast to the whole room
+on every room payload. Your arrow silently became a stranger's every time the
+bomb moved, and there was no way to see your own.
+
+It is now a strictly local, point-of-view cosmetic:
+
+* `server.js` does not put `arrowSkin` on any payload any client can see. The
+  server persists *your* arrow for *you*.
+* `applyLocalArrowSkin()` in `game.js` is the only function permitted to put an
+  `.arrowskin-*` class on the arena arrow, and it reads the local profile.
+* `applyHolderCosmetics()` no longer looks up the holder at all.
+
+`test/cosmetic-locality.test.js` proves it the way two people on two phones
+actually experience it: two independent DOMs, two profiles, the bomb passing
+back and forth, plus reconnect, spectate, a forged payload carrying somebody
+else's arrow, and a missing asset falling back to the house arrow.
+
+## Arrows became the deep line
+
+Arrows are the cheapest cosmetic to draw well — one SVG path — so they are now
+the deepest: 78 of them, 30 of which are Common.
+
+Silhouettes are authored in **local space** (`t` along the arrow, `s` across)
+and mapped into the arena at the end, which is what lets twenty shapes —
+chevron, curve, pixel staircase, wand, rocket, sword, bolt, feather, dragon,
+crystal — exist without twenty copies of the vector maths. The live arena arrow
+and every preview call the same `buildArrowPaths()`, so a preview cannot
+flatter the real thing.
+
+Colour, glow, trail, motes, tip and accents are CSS custom properties, so a new
+arrow costs **one line** of generated CSS no matter how layered it looks.
+
+## The Arrow Lab
+
+An arrow is the one cosmetic you cannot judge from a still picture, so every
+arrow in the shop opens a bench: idle, movement, activation, impact, and — the
+part that matters for an animated cosmetic — exactly what it looks like with
+motion reduced. Nobody has to join a live match to find out what they are
+buying.
+
+## Lower tiers that are worth claiming
+
+The plain colours are flagged `basic` and priced at 900 gold, under the 2,500
+common tier: roughly one match. They also carry double loot weight, so a Bronze
+Chest mostly hands out something clean and wearable rather than whatever was
+left over.
+
+Fourteen **themed sets** — Classic Colors, Candy Shop, Arctic, Molten, Arcade,
+Classroom, Forest, Ocean, Royal, Cosmic, Haunted, Storm, Workshop, Ultra
+Champion — run *across* bombs, arrows and backgrounds. Every set spans at least
+two categories (a test enforces it), so "finish Arctic" is a real goal rather
+than a category grind. The Collection tab shows per-set progress and each row
+drops you into the shop filtered to that set, via a new cross-category
+**Everything** tab.
+
+## Counts
+
+| | Common | Uncommon | Rare | Epic | Legendary | Total |
+|---|---|---|---|---|---|---|
+| Bombs | 25 | 19 | 11 | 9 | 9 | **73** |
+| Arrows | 30 | 22 | 13 | 8 | 5 | **78** |
+| Backgrounds | 20 | 13 | 17 | 9 | 6 | **65** |
+
+## Tests
+
+* `test/cosmetic-art.test.js` — registry integrity, catalog agreement, generated
+  CSS completeness, reduced-motion coverage, chest odds and loot weights, the
+  arrow path builder.
+* `test/cosmetic-locality.test.js` — the two-client arrow proof above.
+* `test/server.integration.js` — six new cases: arrows persist per profile, are
+  refused when unowned, never appear on a room broadcast, survive a reconnect,
+  and chest rewards are always real registered cosmetics.
+* `test/cosmetic-visual.mjs` (`npm run test:cosmetics`) — renders all 216
+  bombs/arrows/backgrounds at desktop and phone widths, asserts every swatch
+  actually paints, that no cosmetic fetches a bitmap, that reduced motion
+  really stills everything, and that light backgrounds carry their scrim.
+
+---
+
 # SpellBomb V9.1 — the avatars become profile pictures
 
 V9 gave the game 29 original characters. It did not give them a *photo*. Every

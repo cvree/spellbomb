@@ -73,10 +73,18 @@ function makeGameDom() {
     <div class="ghost-bar" id="ghostBar"></div>
     <div class="arena-label" id="arenaLabel"></div>
     <div class="bomb-wrap" id="bombWrap"></div>
+    <svg class="pass-arrow-svg" id="passArrowSvg"></svg>
   </body></html>`, { runScripts: "dangerously", pretendToBeVisual: true });
   const w = dom.window;
+  // The cosmetic registry, loaded the same way index.html loads it, so the
+  // arrow-entrance path below runs against the real skin data.
+  for (const f of ["cosmetics-bombs.js", "cosmetics-arrows.js", "cosmetics-backgrounds.js", "cosmetics.js"]) {
+    w.eval(fs.readFileSync(path.join(__dirname, "..", "public", "js", f), "utf8"));
+  }
   w.eval(`
     const $ = id => document.getElementById(id);
+    const COS = window.SBCosmetics;
+    let PROFILE = null;
     const FRAME_KEYS=["gold","neon","fire","ice","rainbow"];
     const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico"];
     let ME=null, ROOM=null;
@@ -100,6 +108,9 @@ function makeGameDom() {
     ${extractFunction(GAME_JS, "renderPlayers")}
     ${extractFunction(GAME_JS, "animateBombPass")}
     ${extractFunction(GAME_JS, "computeIsNewRound")}
+    ${extractFunction(GAME_JS, "prefersReducedMotion")}
+    ${extractFunction(GAME_JS, "myArrowSkin")}
+    ${extractFunction(GAME_JS, "playArrowEntrance")}
   `);
   return dom;
 }

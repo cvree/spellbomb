@@ -72,10 +72,14 @@ let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, Q
    which is the same table the server rolls against. */
 let ECONOMY=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
-const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core","static","fuse","ink","glitch","nova"];
-const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
-const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad",
-  "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch"];
+/* Bomb, arrow and background keys come STRAIGHT off the cosmetic registry —
+   there is no second list to keep in sync, so a skin can never ship as an
+   invisible cosmetic that equips to nothing (which is exactly what a
+   hand-maintained whitelist used to allow). */
+const COS = window.SBCosmetics;
+const BOMB_KEYS=COS.bombKeys();
+const ARROW_KEYS=COS.arrowKeys();
+const BG_KEYS=COS.backgroundKeys();
 const RARITY_ORDER=["common","uncommon","rare","epic","legendary"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 /* Shared cosmetic-background helper: paints an equipped card background (a
@@ -750,31 +754,45 @@ function updatePassArrow(holderId=currentHolderId){
   // Tail sits just off the bomb, tip just off the player's card — always pointing AT them.
   const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
   const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
-  const len=Math.max(28,Math.hypot(x2-x1,y2-y1));
-  // Tapered arrow: slim rounded tail widening into the shaft, then a broad clean head.
-  const scale=Math.min(1,len/150);
-  const headLen=(small?20:28)*Math.max(.62,scale);
-  const headW=(small?12:16)*Math.max(.62,scale);       // half-width of the head barbs
-  const shaftW=(small?5.5:7)*Math.max(.7,scale);       // half-width where shaft meets head
-  const tailW=Math.max(1.6,shaftW*.38);                // half-width at the tail (taper)
-  const bx=x2-ux*headLen, by=y2-uy*headLen;            // where the head begins
-  const P=(x,y)=>x.toFixed(1)+","+y.toFixed(1);
-  body.setAttribute("d",
-    `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
-    ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
-    ` L ${P(bx+nx*headW,  by+ny*headW)}`+
-    ` L ${P(x2,           y2)}`+
-    ` L ${P(bx-nx*headW,  by-ny*headW)}`+
-    ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
-    ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
+  /* Silhouette, decorations and all: built by the SAME function every shop
+     preview and the Arrow Lab call, from the LOCAL profile's skin. That
+     shared call is what guarantees the preview is the real thing. */
+  const skin=applyLocalArrowSkin(myArrowSkin());
+  const paths=COS.buildArrowPaths(x1,y1,x2,y2,{ geom:COS.geomFor(skin), small });
+  body.setAttribute("d",paths.body);
+  const trail=$("passArrowTrail"), accent=$("passArrowAccent"),
+        tip=$("passArrowTip"), ring=$("passArrowRing");
+  if(trail) trail.setAttribute("d",paths.trail);
+  if(accent) accent.setAttribute("d",paths.accent||"");
   // Run the gradient along the arrow so it always fades tail → hot tip.
   if(grad){ grad.setAttribute("x1",x1); grad.setAttribute("y1",y1); grad.setAttribute("x2",x2); grad.setAttribute("y2",y2); }
+  const sgrad=document.getElementById("arrowGradStroke");
+  if(sgrad){ sgrad.setAttribute("x1",x1); sgrad.setAttribute("y1",y1); sgrad.setAttribute("x2",x2); sgrad.setAttribute("y2",y2); }
   // Energy dashes flowing toward the player.
-  flow.setAttribute("x1",(x1+ux*6).toFixed(1)); flow.setAttribute("y1",(y1+uy*6).toFixed(1));
-  flow.setAttribute("x2",bx.toFixed(1)); flow.setAttribute("y2",by.toFixed(1));
+  flow.setAttribute("x1",paths.flow.x1); flow.setAttribute("y1",paths.flow.y1);
+  flow.setAttribute("x2",paths.flow.x2); flow.setAttribute("y2",paths.flow.y2);
+  if(tip){ tip.setAttribute("cx",paths.tip.x); tip.setAttribute("cy",paths.tip.y); tip.setAttribute("r",paths.tip.r); }
+  if(ring){ ring.setAttribute("cx",paths.ring.x); ring.setAttribute("cy",paths.ring.y); ring.setAttribute("r",paths.ring.r); }
+  svg.querySelectorAll(".pass-arrow-mote").forEach((m,i)=>{
+    const p=paths.motes[i]; if(!p) return;
+    m.setAttribute("cx",p.x); m.setAttribute("cy",p.y); m.setAttribute("r",p.r);
+  });
   // Soft ping right where the arrow lands.
-  pulse.setAttribute("cx",x2.toFixed(1)); pulse.setAttribute("cy",y2.toFixed(1));
+  pulse.setAttribute("cx",paths.pulse.x); pulse.setAttribute("cy",paths.pulse.y);
   svg.classList.add("show");
+}
+/* One-shot arrival flourish, for the legendary arrows that declare one. Kept
+   to a single class that removes itself, so nothing can leak an animation
+   into the next pass — and it never runs under reduced motion. */
+function playArrowEntrance(){
+  const svg=$("passArrowSvg"); if(!svg || prefersReducedMotion()) return;
+  const skin=COS.resolveArrow(myArrowSkin());
+  if(!skin.render || !skin.render.entrance) return;
+  svg.classList.remove("entering");
+  void svg.offsetWidth;                       // restart the animation
+  svg.classList.add("entering");
+  clearTimeout(playArrowEntrance._t);
+  playArrowEntrance._t=setTimeout(()=>svg.classList.remove("entering"),700);
 }
 function animateBombPass(newHolderId,{isNewRound=false}={}){
   currentHolderId=newHolderId;
@@ -789,6 +807,7 @@ function animateBombPass(newHolderId,{isNewRound=false}={}){
     pulseClass($("pc-"+newHolderId),"pass-in",760);
     pulseClass($("bombWrap"),"pass-pop",650);
     updatePassArrow(newHolderId);
+    playArrowEntrance();
     // Only the big center-screen "YOUR TURN!"/"BOMB PASSED!" banner is gated —
     // that's the one piece that made every routine pass feel like a fresh
     // round. A genuinely new round (or the game's very first turn) still gets
@@ -1271,7 +1290,7 @@ socket.on("room_update", state=>{
   // pop the list only when someone actually joined/left — not on every state tick
   if(window.FXE && window._lobbyN!==state.players.length && CURRENT_SCREEN==="lobby") FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
-  applyHolderCosmetics(state);
+  applyLocalCosmetics();
   syncRoundTimer(state.roundElapsedMs, state.roundRunning);
   updateReturnChip();
   updateMusic();
@@ -1514,7 +1533,7 @@ socket.on("turn_start", payload=>{
 });
 function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,boss,isNewRound}){
   isEveryoneTurn=false; myTurn = !IS_SPECTATOR && playerId===ME; currentTurnName=name; currentHolderId=playerId; deadline=null; lastFuseFrac=0;
-  if(ROOM) applyHolderCosmetics(ROOM, playerId);
+  applyLocalCosmetics();
   clearTurnVisuals();
   updateWordInPlace({name,boss,wordLength,tier});
   setTurnZoneActive(myTurn);
@@ -1993,15 +2012,44 @@ function maxEquippedEmotes(){ return (PROFILE && PROFILE.emoteState && PROFILE.e
    there is no more "the lobby's fanciest bomb wins" flex. */
 function myBombSkin(){
   const k = PROFILE && PROFILE.equipped && PROFILE.equipped.bomb;
-  return (k && k!=="classic" && BOMB_KEYS.includes(k)) ? k : null;
+  return (k && k!=="classic" && COS.isBombKey(k)) ? k : null;
 }
-function applyHolderCosmetics(state, holderId){
-  const hid = holderId || (state&&state.holder); if(!state) return;
-  const hp = state.players.find(p=>p.id===hid);
-  const bw=$("bombWrap"), svg=$("passArrowSvg");
+/* ---- the arrow is YOURS, and only yours ----
+   The equipped arrow is a personal, per-device, point-of-view cosmetic:
+
+     · you see YOUR arrow, on YOUR screen, always;
+     · nobody else's equipped arrow can ever change what you see;
+     · your pick never leaves your client — the server persists it for you
+       and does not put it on any broadcast (see the NO arrowSkin note in
+       server.js roomState);
+     · spectating, reconnecting and watching a stream all keep your own
+       arrow, because none of them touch this value.
+
+   THIS IS THE ONLY FUNCTION ALLOWED TO PUT AN .arrowskin-* CLASS ON THE
+   ARENA ARROW. If you find yourself reaching for room state to decide what
+   an arrow looks like, that is the bug. A missing, unknown or forged key
+   falls back to the house arrow rather than rendering nothing. */
+function myArrowSkin(){
+  const k = PROFILE && PROFILE.equipped && PROFILE.equipped.arrow;
+  return COS.resolveArrow(k).key;   // always a real, renderable key
+}
+function applyLocalArrowSkin(key){
+  const svg=$("passArrowSvg"); if(!svg) return COS.DEFAULT_ARROW;
+  return COS.applyArrowSkinTo(svg, key, {
+    grad: document.getElementById("arrowGrad"),
+    strokeGrad: document.getElementById("arrowGradStroke")
+  });
+}
+/* Repaint the two point-of-view cosmetics from the LOCAL profile. It takes no
+   arguments on purpose: it used to be applyHolderCosmetics(state, holderId)
+   and read both, and neither the bomb skin nor the arrow is derived from who
+   is holding the bomb any more. A parameter here would be an invitation to
+   start deriving one again. */
+function applyLocalCosmetics(){
+  const bw=$("bombWrap");
   const mine=myBombSkin();
   if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(mine) bw.classList.add("bombskin-"+mine); }
-  if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
+  applyLocalArrowSkin(myArrowSkin());
 }
 
 /* ---- header ---- */
@@ -2324,7 +2372,10 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   resumePendingChestOpening();
 });
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
-  if(ROOM) applyHolderCosmetics(ROOM); // re-equipping a bomb skin updates YOUR view immediately, mid-lobby or mid-game
+  applyLocalCosmetics(); // re-equipping updates YOUR view immediately, mid-lobby or mid-game
+  // …and so does re-equipping an arrow. This is a purely local repaint: no
+  // other client is told, and none of them change.
+  applyLocalArrowSkin(myArrowSkin());
   const active=document.querySelector(".screen.active");
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop"){ renderShop(); refreshRail(); } if(n==="profile") renderProfile(); }
@@ -2440,7 +2491,7 @@ function initHScroll(track, wrap, prevBtn, nextBtn){
    is no "armed" state left for a stray release to confirm — and expensive
    purchases additionally require a confirm step inside the panel. */
 let shopTab="featured";
-const shopFilters={ q:"", rarity:new Set(), owned:"all", source:"all", sort:"rarity" };
+const shopFilters={ q:"", rarity:new Set(), owned:"all", source:"all", collection:"all", sort:"rarity" };
 // The tabs are hidden (display:none, clientWidth 0) at page load, so the very
 // first edge check is a guess — refreshed for real every time the shop is
 // actually shown, from renderShop() below.
@@ -2632,9 +2683,11 @@ function shopPreview(it){
   // A frame is previewed AROUND the player's own equipped avatar, so the card
   // shows what they'd actually be wearing rather than a decontextualised ring.
   if(it.type==="frame") return `<div class="si-preview">${AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch", frameClass:frameClass(it.key), style:"pointer-events:none", decorative:true})}</div>`;
-  if(it.type==="bomb") return `<div class="si-preview"><span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span></div>`;
-  if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
-  return `<div class="si-preview"><span class="arrow-track"><span class="arrow-swatch as-${it.key}">➤</span></span></div>`;
+  if(it.type==="bomb") return `<div class="si-preview">${COS.bombMarkup(it.key)}</div>`;
+  if(it.type==="background") return `<div class="si-preview">${COS.backgroundMarkup(it.key)}</div>`;
+  // The real arrow, drawn by the real path builder — not a glyph standing in
+  // for one. What you see on the card is what flies across the arena.
+  return `<div class="si-preview"><span class="arrow-track">${COS.arrowPreviewMarkup(it.key,{w:120,h:40})}</span></div>`;
 }
 
 function isEquipped(it){
@@ -2658,6 +2711,10 @@ function allCosmetics(){
 }
 function catalogFor(tab){
   if(tab==="emotes") return CATALOG.emotes||[];
+  // "Everything" is the tab the collection filter lands on: with themed sets
+  // spanning three categories, "show me the rest of Arctic" has to be able
+  // to cross category lines.
+  if(tab==="all") return allCosmetics();
   const map={bombs:"bombs",avatars:"avatars",frames:"frames",backgrounds:"backgrounds",arrows:"arrows"};
   return (CATALOG[map[tab]]||[]).filter(isTradeable);
 }
@@ -2670,8 +2727,12 @@ function passesFilters(it){
   const e=econOf(it.id);
   if(shopFilters.q){
     const q=shopFilters.q.toLowerCase();
-    if(!String(it.name||"").toLowerCase().includes(q)) return false;
+    // Name, themed set and flavour line — searching "arctic" or "stripe"
+    // should find the thing you were picturing, not just exact names.
+    const hay=[it.name, it.collectionName, it.flavor].filter(Boolean).join(" ").toLowerCase();
+    if(!hay.includes(q)) return false;
   }
+  if(shopFilters.collection!=="all" && it.collection!==shopFilters.collection) return false;
   if(shopFilters.rarity.size && !shopFilters.rarity.has(e?e.rarity:(it.rarity||"common"))) return false;
   const owned=ownsItem(it);
   if(shopFilters.owned==="owned" && !owned) return false;
@@ -2857,7 +2918,7 @@ function renderShop(){
   $("shopVaultCount").textContent=String(n);
   $("shopVaultPill").classList.toggle("has-chests", n>0);
   if(typeof Vault!=="undefined" && Vault.isOpen()) Vault.render();
-  renderRarityChips();
+  renderRarityChips(); renderCollectionChips();
   const showToolbar = !["chests","collection"].includes(shopTab);
   $("shopToolbar").style.display=showToolbar?"":"none";
   if(!showToolbar) $("shopFilters").hidden=true;
@@ -2873,7 +2934,7 @@ function renderShop(){
     // An empty state that only says "nothing here" is a dead end. Say WHY it
     // is empty and give the one action that fixes it.
     empty.hidden=false;
-    const filtered = shopFilters.q || shopFilters.rarity.size || shopFilters.owned!=="all" || shopFilters.source!=="all";
+    const filtered = shopFilters.q || shopFilters.rarity.size || shopFilters.owned!=="all" || shopFilters.source!=="all" || shopFilters.collection!=="all";
     empty.innerHTML = filtered
       ? `<div class="se-ico" aria-hidden="true">🔍</div>
          <p>Nothing matches those filters.</p>
@@ -2936,8 +2997,22 @@ function renderRarityChips(){
     updateFilterCount(); renderShop();
   }));
 }
+function renderCollectionChips(){
+  const box=$("sfCollection"); if(!box) return;
+  const sets=(ECONOMY&&ECONOMY.collections)||[];
+  if(!sets.length || box.dataset.built) return;
+  box.innerHTML=`<button type="button" data-collection="all" class="on">All</button>`+
+    sets.map(c=>`<button type="button" data-collection="${escapeHtml(c.id)}" style="--chip:${escapeHtml(c.accent)}">${escapeHtml(c.name)}</button>`).join("");
+  box.dataset.built="1";
+  box.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+    shopFilters.collection=b.dataset.collection;
+    box.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+    updateFilterCount(); renderShop();
+  }));
+}
 function updateFilterCount(){
-  const n=shopFilters.rarity.size + (shopFilters.owned!=="all"?1:0) + (shopFilters.source!=="all"?1:0);
+  const n=shopFilters.rarity.size + (shopFilters.owned!=="all"?1:0) + (shopFilters.source!=="all"?1:0)
+    + (shopFilters.collection!=="all"?1:0);
   const el=$("shopFilterCount"); if(!el) return;
   el.textContent=String(n); el.hidden=n===0;
 }
@@ -2947,9 +3022,10 @@ $("shopFilterBtn")?.addEventListener("click",()=>{
   AudioFX.play(p.hidden?"ui_dropdown_close":"ui_dropdown_open",{vol:.2,lp:4200});
 });
 $("shopFilterReset")?.addEventListener("click",()=>{
-  shopFilters.rarity.clear(); shopFilters.owned="all"; shopFilters.source="all"; shopFilters.q="";
+  shopFilters.rarity.clear(); shopFilters.owned="all"; shopFilters.source="all"; shopFilters.q=""; shopFilters.collection="all";
   $("shopSearch").value=""; $("shopSearchClear").hidden=true;
   document.querySelectorAll("#sfRarity button").forEach(b=>b.classList.remove("on"));
+  document.querySelectorAll("#sfCollection button").forEach(b=>b.classList.toggle("on",b.dataset.collection==="all"));
   document.querySelectorAll("#sfOwned button").forEach(b=>b.classList.toggle("on",b.dataset.owned==="all"));
   document.querySelectorAll("#sfSource button").forEach(b=>b.classList.toggle("on",b.dataset.source==="all"));
   updateFilterCount(); renderShop();
@@ -3106,12 +3182,12 @@ function railStageHtml(it){
     return AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch sr-avatar", frameClass:frameClass(it.key), decorative:true});
   }
   if(it.type==="bomb")
-    return `<span class="live-bomb sr-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span>`;
+    return `<span class="sr-bomb">${COS.bombMarkup(it.key)}</span>`;
   if(it.type==="background")
     return `<span class="bg-swatch sr-bg ${bgClass(it.key)}"><b class="sr-bg-name">${escapeHtml((PROFILE&&PROFILE.name)||"You")}</b></span>`;
   if(it.type==="emote")
     return `<span class="sr-emote ${ownsItem(it)?"":"em-locked"}">${it.emoji}</span>`;
-  return `<span class="arrow-track sr-arrow"><span class="arrow-swatch as-${it.key}">➤</span></span>`;
+  return `<span class="arrow-track sr-arrow">${COS.arrowPreviewMarkup(it.key,{w:210,h:56})}</span>`;
 }
 
 function railHtml(it){
@@ -3334,6 +3410,21 @@ function chestsTabHtml(){
   }).join("");
   return pityNote + `<div class="chest-grid">${cards}</div>`;
 }
+/* The keys of one owned category, in catalog order. Used by every equip
+   menu: the picker offers exactly what the server would accept, and an id
+   in the profile that no longer resolves to a catalog entry is skipped
+   rather than rendered as an empty button. */
+function ownedKeysFor(cat){
+  if(!PROFILE||!PROFILE.owned) return [];
+  const owned=new Set(PROFILE.owned[cat]||[]);
+  return ((CATALOG&&CATALOG[cat])||[]).filter(it=>owned.has(it.id)).map(it=>it.key);
+}
+const COSMETIC_LOOKUP={bomb:COS.bombByKey, arrow:COS.arrowByKey, background:COS.backgroundByKey};
+function cosmeticNameFor(type,key){
+  const lookup=COSMETIC_LOOKUP[type];
+  const hit=lookup&&lookup(key);
+  return hit?hit.name:key;
+}
 function ownsCosmeticId(id){
   if(!PROFILE||!PROFILE.owned) return false;
   return ["avatars","frames","bombs","arrows","backgrounds"].some(k=>(PROFILE.owned[k]||[]).includes(id));
@@ -3403,6 +3494,16 @@ function renderCollectionTab(){
       <div class="pity-row"><span>${escapeHtml(pity.newText)}</span>
         <div class="pity-bar"><i style="width:${Math.round((pity.sinceNew/((ECONOMY&&ECONOMY.pity.newItemAfter)||1))*100)}%"></i></div></div>
     </div>` : "";
+  /* Themed sets span bombs, arrows and backgrounds on purpose — this is the
+     panel that turns "I own 41%" into "I am four items off finishing
+     Arctic", which is a goal somebody can actually act on. Clicking one
+     drops you into the shop filtered to exactly that set. */
+  const setBars=((PROFILE&&PROFILE.collections)||[]).map(cs=>`
+    <button type="button" class="coll-set ${cs.complete?"done":""}" data-collection="${escapeHtml(cs.id)}"
+      style="--cbc:${escapeHtml(cs.accent)}" aria-label="${escapeHtml(cs.name)}: ${cs.owned} of ${cs.total} collected">
+      <b>${cs.complete?"🏅 ":""}${escapeHtml(cs.name)}</b>
+      <div class="cb-track"><i style="width:${cs.pct}%"></i></div>
+      <small>${cs.owned} / ${cs.total}</small></button>`).join("");
   const missing=sortItems(allCosmetics().filter(it=>visibleInShop(it)&&!ownsItem(it))).slice(0,12);
   grid.className="shop-grid";
   grid.innerHTML=`
@@ -3419,11 +3520,20 @@ function renderCollectionTab(){
       <div class="coll-bars">${catBars}</div>
       <h2 style="margin:14px 0 8px">By rarity</h2>
       <div class="coll-bars">${rarBars}</div>
+      <h2 style="margin:14px 0 8px">Themed sets</h2>
+      <div class="coll-sets">${setBars}</div>
       <h2 style="margin:14px 0 8px">Collection milestones</h2>
       <div class="coll-milestones">${milestones}</div>
       <h2 style="margin:14px 0 8px">Still missing</h2>
     </div>
     ${missing.map(itemCardHtml).join("") || '<div class="empty-note" style="grid-column:1/-1">🏆 You own every cosmetic in the game. Absolute legend.</div>'}`;
+  grid.querySelectorAll(".coll-set").forEach(b=>b.addEventListener("click",()=>{
+    AudioFX.play("ui_click",{vol:.18});
+    shopFilters.collection=b.dataset.collection;
+    document.querySelectorAll("#sfCollection button").forEach(x=>x.classList.toggle("on",x.dataset.collection===b.dataset.collection));
+    updateFilterCount();
+    setShopTab("all");
+  }));
   wireItemCards();
 }
 
@@ -3450,6 +3560,7 @@ function openItemDetail(id){
   $("itemDetailCard").innerHTML=`
     <button class="id-close" id="idClose" aria-label="Close">✕</button>
     <div class="id-hero" style="--rar:${rarityColor(rar)}">${detailPreviewHtml(it)}</div>
+    ${it.type==="arrow"?arrowLabHtml(it.key):""}
     <h2 id="idName">${escapeHtml(it.name)}</h2>
     <b class="id-rar" style="--rar:${rarityColor(rar)}">${rarityLabel(rar)}${e&&e.pool!=="core"&&e.badge?" · "+escapeHtml(e.badge):""}</b>
     <p class="id-flavor">${escapeHtml(itemFlavor(it,rar))}</p>
@@ -3475,34 +3586,99 @@ function openItemDetail(id){
   panel.hidden=false;
   $("itemDetailCard").focus();
   AudioFX.play("ui_page_open",{vol:.16});
+  wireArrowLab($("itemDetailCard"));
   $("idClose").addEventListener("click",closeItemDetail);
   $("idEquip")?.addEventListener("click",()=>{ if(it.type==="emote") toggleEmoteEquip(it,null); else doEquipItem(it); closeItemDetail(); });
   $("idBuy")?.addEventListener("click",()=>{ tryBuy(it,null); closeItemDetail(); });
   $("idGoChest")?.addEventListener("click",()=>{ closeItemDetail(); setShopTab("chests"); });
   panel.querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
 }
+/* ---- the Arrow Lab ----
+   An arrow is the one cosmetic you cannot judge from a still picture: half
+   of what you are buying is how it moves, what it trails, and what it does
+   when it lands. Nobody should have to join a live match to find that out,
+   so every arrow ships with its own bench: idle, movement, activation,
+   trail, impact, and — because an animated cosmetic has to be honest about
+   this — exactly what it looks like with motion reduced.
+
+   It renders through SBCosmetics.arrowPreviewMarkup(), which is the same
+   path builder the arena uses, so the bench cannot flatter the real thing. */
+const ARROW_LAB_MODES=[
+  {id:"idle",     label:"Idle",       hint:"Sitting still, mid-turn."},
+  {id:"fly",      label:"Movement",   hint:"Crossing the arena toward a player."},
+  {id:"activate", label:"Activation", hint:"The moment the bomb is passed to someone."},
+  {id:"impact",   label:"Impact",     hint:"The ping where it lands on their card."}
+];
+function arrowLabHtml(key){
+  const skin=COS.resolveArrow(key);
+  return `<div class="arrow-lab" data-key="${escapeHtml(skin.key)}">
+    <div class="al-stage">${COS.arrowPreviewMarkup(skin.key,{w:240,h:64})}</div>
+    <div class="al-controls" role="group" aria-label="Preview this arrow">
+      ${ARROW_LAB_MODES.map((m,i)=>`<button type="button" class="al-btn${i===0?" on":""}" data-al="${m.id}" aria-pressed="${i===0}">${m.label}</button>`).join("")}
+      <button type="button" class="al-btn al-rm" data-al-reduced="1" aria-pressed="false">Reduced motion</button>
+    </div>
+    <p class="al-hint" aria-live="polite">${escapeHtml(ARROW_LAB_MODES[0].hint)}</p>
+    <p class="al-note">Only you ever see your arrow — it is drawn from your own profile, on your own device.</p>
+  </div>`;
+}
+function wireArrowLab(root){
+  const lab=root&&root.querySelector(".arrow-lab"); if(!lab) return;
+  const stage=lab.querySelector(".al-stage"), hint=lab.querySelector(".al-hint");
+  const setMode=id=>{
+    stage.classList.remove("al-fly","al-activate","al-impact");
+    const svg=stage.querySelector("svg");
+    if(svg) svg.classList.remove("entering","impact");
+    // Force a reflow so re-picking the same mode replays it instead of
+    // silently doing nothing.
+    void stage.offsetWidth;
+    if(id==="fly") stage.classList.add("al-fly");
+    if(id==="activate"){ stage.classList.add("al-activate"); if(svg) svg.classList.add("entering"); }
+    if(id==="impact"){ stage.classList.add("al-impact"); if(svg) svg.classList.add("impact"); }
+    const m=ARROW_LAB_MODES.find(x=>x.id===id);
+    if(hint&&m) hint.textContent=m.hint;
+  };
+  lab.querySelectorAll("[data-al]").forEach(b=>b.addEventListener("click",()=>{
+    lab.querySelectorAll("[data-al]").forEach(x=>{ x.classList.toggle("on",x===b); x.setAttribute("aria-pressed",String(x===b)); });
+    AudioFX.play("ui_click",{vol:.14});
+    setMode(b.dataset.al);
+  }));
+  const rm=lab.querySelector("[data-al-reduced]");
+  if(rm) rm.addEventListener("click",()=>{
+    const on=!lab.classList.contains("al-reduced");
+    lab.classList.toggle("al-reduced",on);
+    rm.setAttribute("aria-pressed",String(on));
+    rm.classList.toggle("on",on);
+    if(hint) hint.textContent=on
+      ? "With motion reduced: the same silhouette and colours, nothing moving."
+      : "Motion restored.";
+  });
+}
 function detailPreviewHtml(it){
   if(it.type==="emote") return it.emoji;
   if(it.type==="avatar") return AV.avatarMarkup({avatarId:it.id, size:"xl", decorative:true});
   if(it.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"lg", frameClass:frameClass(it.key), decorative:true});
-  if(it.type==="bomb") return `<span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}" style="width:76px;height:76px"></span></span>`;
-  if(it.type==="background") return `<span class="bg-swatch ${bgClass(it.key)}" style="width:180px;height:84px;border-radius:14px"></span>`;
-  return `<span class="arrow-track" style="width:120px;height:44px"><span class="arrow-swatch as-${it.key}" style="font-size:2.4rem">➤</span></span>`;
+  if(it.type==="bomb") return COS.bombMarkup(it.key,{size:76});
+  if(it.type==="background") return COS.backgroundMarkup(it.key,{style:"width:180px;height:84px;border-radius:14px"});
+  return COS.arrowPreviewMarkup(it.key,{w:180,h:56});
 }
 function setIcon(x){
   if(x.type==="emote") return x.emoji;
   if(x.type==="avatar") return AV.avatarMarkup({avatarId:x.id, size:"sm", decorative:true});
   if(x.type==="bomb") return `<span class="mini-bomb bs-${x.key}" style="width:28px;height:28px"></span>`;
-  if(x.type==="background") return `<span class="bg-swatch ${bgClass(x.key)}" style="width:28px;height:28px;border-radius:7px"></span>`;
+  if(x.type==="background") return COS.backgroundMarkup(x.key,{style:"width:28px;height:28px;border-radius:7px"});
   if(x.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"xs", frameClass:frameClass(x.key), decorative:true});
-  return `<span class="arrow-swatch as-${x.key}" style="font-size:1rem">➤</span>`;
+  return COS.arrowPreviewMarkup(x.key,{w:42,h:20,pad:4});
 }
 function itemFlavor(it,rar){
   const e=econOf(it.id);
+  /* Bombs, arrows and backgrounds carry their own written line in the
+     registry — use it, and keep the generic per-type sentence only as the
+     fallback for the categories that have none. */
   const byType={avatar:"Your face in every lobby.",frame:"The ring around your card.",
     bomb:"The bomb you watch all match. Yours alone — nobody else sees it.",
-    arrow:"The trail your pass leaves across the arena.",background:"The art behind your name and avatar.",
+    arrow:"Your pointer, on your screen only. Nobody else ever sees it.",background:"The art behind your name and avatar.",
     emote:"A reaction, not a chat message."};
+  if(it.flavor) return [it.flavor, it.collectionName?`Part of the ${it.collectionName} set.`:"" ].filter(Boolean).join(" ");
   const bySource={chest:"Only found in chests.",daily:"Only found in Daily Chests.",
     ultra:"Only in Ultra Chests, from the Chad Bot's own loot table.",
     shop:"Bought outright. No chest will ever drop it.",secret:"You were not meant to find this one."};
@@ -4348,9 +4524,9 @@ function renderProfile(){
   const groups=[
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(id=>({v:id, html:AV.avatarMarkup({avatarId:id, decorative:true}), label:AV.labelFor(id, eq.avatar===id?"equipped":null), on:eq.avatar===id}))},
     {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:AV.avatarMarkup({avatarId:equippedAvatarId(), className:"eq-frame-preview", frameClass:frameClass(k), decorative:true}), on:eq.frame===k}))]},
-    {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
-    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]},
-    {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]}
+    {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...ownedKeysFor("bombs").map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, label:cosmeticNameFor("bomb",k), on:eq.bomb===k}))]},
+    {label:"➤ Arrow skin (only you see this)", type:"arrow", items:[{v:"classic",html:COS.arrowPreviewMarkup("classic",{w:48,h:26,pad:4}),label:"Classic Arrow",on:eq.arrow==="classic"}, ...ownedKeysFor("arrows").map(k=>({v:k, html:COS.arrowPreviewMarkup(k,{w:48,h:26,pad:4}), label:cosmeticNameFor("arrow",k), on:eq.arrow===k}))]},
+    {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",label:"No background",on:(eq.background||"none")==="none"}, ...ownedKeysFor("backgrounds").map(k=>({v:k, html:COS.backgroundMarkup(k), label:cosmeticNameFor("background",k), on:eq.background===k}))]}
   ];
   $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
     g.items.map(i=>`<button class="equip-swatch ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")

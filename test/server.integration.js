@@ -2143,6 +2143,139 @@ const ECON = require("../lib/economy");
     assert.strictEqual(p.equipped.avatar, "av_ninja", "and the legacy emoji resolved onto it");
   });
 
+  /* ================= cosmetics: the arrow never leaves its owner ==========
+     The client-side half of this is proved in test/cosmetic-locality.test.js
+     with two real DOMs. This half proves the SERVER's half of the same
+     contract against the real socket handlers: your equipped arrow is
+     persisted for you, is returned to you, and appears on no payload that
+     any other client can see. */
+  console.log("\n— cosmetics: the equipped arrow is local-only —");
+
+  await t("equipping an arrow persists it on YOUR profile and returns it to YOU", async () => {
+    const pid = "testpid_arrow_owner";
+    const s = fakeSocket("sock-arrow-owner");
+    s.fire("profile_hello", { pid, name: "ArrowOwner" });
+    await sleep(120);
+    const prof = profiles().get(pid);
+    // Grant it the honest way the shop would, then equip it.
+    prof.owned.arrows.push("ar_inferno");
+    prof.coins = 100000;
+    s.fire("equip", { type: "arrow", value: "inferno" });
+    await sleep(80);
+    assert.strictEqual(profiles().get(pid).equipped.arrow, "inferno", "the server stored it");
+    const upd = s.last("profile_update");
+    assert.strictEqual(upd.profile.equipped.arrow, "inferno", "and handed it back to its owner");
+  });
+
+  await t("an arrow the profile does not own is refused", async () => {
+    const pid = "testpid_arrow_forge";
+    const s = fakeSocket("sock-arrow-forge");
+    s.fire("profile_hello", { pid, name: "ArrowForger" });
+    await sleep(120);
+    s.fire("equip", { type: "arrow", value: "ultra" });   // Ultra Chest exclusive
+    await sleep(60);
+    assert.strictEqual(profiles().get(pid).equipped.arrow, "classic", "an unowned arrow never equips");
+    s.fire("equip", { type: "arrow", value: "../../etc/passwd" });
+    await sleep(60);
+    assert.strictEqual(profiles().get(pid).equipped.arrow, "classic", "and neither does a forged key");
+  });
+
+  await t("no room broadcast ever carries an arrowSkin, for anybody", async () => {
+    const pidA = "testpid_arrow_a", pidB = "testpid_arrow_b";
+    const a = fakeSocket("sock-arrow-a"), b = fakeSocket("sock-arrow-b");
+    a.fire("profile_hello", { pid: pidA, name: "Ada" });
+    b.fire("profile_hello", { pid: pidB, name: "Bo" });
+    await sleep(140);
+    // Two players with two DIFFERENT arrows equipped, in one room.
+    const pa = profiles().get(pidA), pb = profiles().get(pidB);
+    pa.owned.arrows.push("ar_inferno"); pb.owned.arrows.push("ar_ice");
+    a.fire("equip", { type: "arrow", value: "inferno" });
+    b.fire("equip", { type: "arrow", value: "ice" });
+    await sleep(80);
+    a.fire("create_room", { name: "Ada", avatar: "av_bomb_bob", settings: {} });
+    await sleep(140);
+    const code = (a.last("joined") || {}).code;
+    assert.ok(code, "room created");
+    b.fire("join_room", { code, name: "Bo", avatar: "av_bomb_bob" });
+    await sleep(160);
+
+    const states = [...a.all("room_update"), ...b.all("room_update"),
+      ...broadcasts.filter(x => x.ev === "room_update").map(x => x.payload)];
+    assert.ok(states.length > 0, "there were room payloads to inspect");
+    for (const st of states) {
+      for (const p of (st.players || [])) {
+        assert.ok(!("arrowSkin" in p), "a room payload carried an arrowSkin for " + p.name);
+      }
+    }
+    // …and each player's own profile still holds their own pick.
+    assert.strictEqual(profiles().get(pidA).equipped.arrow, "inferno");
+    assert.strictEqual(profiles().get(pidB).equipped.arrow, "ice");
+  });
+
+  await t("reconnecting hands a player back their own arrow, not the room's", async () => {
+    const pid = "testpid_arrow_reconnect";
+    const s1 = fakeSocket("sock-arrow-rc1");
+    s1.fire("profile_hello", { pid, name: "Rejoiner" });
+    await sleep(120);
+    profiles().get(pid).owned.arrows.push("ar_stardust");
+    s1.fire("equip", { type: "arrow", value: "stardust" });
+    await sleep(80);
+    s1.disconnect();
+    const s2 = fakeSocket("sock-arrow-rc2");
+    s2.fire("profile_hello", { pid, name: "Rejoiner" });
+    await sleep(140);
+    const data = s2.last("profile_data");
+    assert.strictEqual(data.profile.equipped.arrow, "stardust", "the same arrow came back after reconnecting");
+  });
+
+  await t("a bomb, arrow or background bought in the shop is owned, equipped and persisted", async () => {
+    const pid = "testpid_cos_buy";
+    const s = fakeSocket("sock-cos-buy");
+    s.fire("profile_hello", { pid, name: "Buyer" });
+    await sleep(120);
+    profiles().get(pid).coins = 200000;
+    for (const [itemId, type, key] of [["bs_crimson", "bomb", "crimson"], ["ar_red", "arrow", "red"], ["bg_plum", "background", "plum"]]) {
+      s.fire("shop_buy", { itemId });
+      await sleep(360);   // shop_buy is rate-limited to one every 300ms
+      const p = profiles().get(pid);
+      const cat = { bomb: "bombs", arrow: "arrows", background: "backgrounds" }[type];
+      assert.ok(p.owned[cat].includes(itemId), itemId + " was not added to the inventory");
+      assert.strictEqual(p.equipped[type], key, itemId + " was not equipped on purchase");
+    }
+    // Survives a full round trip through the store.
+    const reloaded = reloadProfilesFromDisk().get(pid);
+    assert.ok(reloaded.owned.bombs.includes("bs_crimson"), "the purchase survived a reload");
+    assert.strictEqual(reloaded.equipped.arrow, "red", "…and so did the equipped arrow");
+  });
+
+  await t("a chest reward is always a real, registered, equippable cosmetic", async () => {
+    const pid = "testpid_cos_chest";
+    const s = fakeSocket("sock-cos-chest");
+    s.fire("profile_hello", { pid, name: "Opener" });
+    await sleep(120);
+    const p = profiles().get(pid);
+    p.coins = 500000;
+    p.chests = { ...(p.chests || {}), golden: 12 };
+    s.fire("chest_open", { chestId: "golden", count: 6, nonce: "cos-chest-1" });
+    await sleep(260);
+    const res = s.last("chest_opened");
+    assert.ok(res && res.ok, "the chests opened: " + JSON.stringify(res && res.error));
+    const rewards = (res.openings || []).flatMap(o => o.rewards || []);
+    assert.ok(rewards.length > 0, "a Golden Chest produced rewards");
+    for (const r of rewards) {
+      if (r.kind === "gold") continue;
+      const item = ECON.COSMETIC_BY_ID.get(r.id);
+      assert.ok(item, "chest granted an unregistered id: " + r.id);
+      assert.strictEqual(item.rarity, r.rarity, r.id + ": the reward's rarity disagrees with the catalog");
+      if (r.kind === "duplicate") assert.ok(r.gold > 0, "a duplicate must always convert to gold");
+    }
+    const after = profiles().get(pid);
+    for (const r of rewards.filter(x => x.kind === "cosmetic")) {
+      const cat = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "arrows", background: "backgrounds" }[r.type];
+      assert.ok(after.owned[cat].includes(r.id), r.id + " was granted but not added to the inventory");
+    }
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

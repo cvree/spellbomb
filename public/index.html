@@ -234,6 +234,10 @@
   <button type="button" class="stop-watching-chip" id="stopWatchingBtn">👋 Stop watching</button>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
+      <!-- The local player's pass arrow. Every layer below is driven by ONE
+           skin — the LOCAL profile's equipped arrow — through
+           applyLocalArrowSkin(). Nothing here is ever set from room state,
+           from the bomb holder, or from a spectated player. -->
       <svg class="pass-arrow-svg" id="passArrowSvg" aria-hidden="true">
         <defs>
           <linearGradient id="arrowGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
@@ -242,9 +246,20 @@
             <stop offset=".78" stop-color="#ffb703"/>
             <stop offset="1" stop-color="#ff4d6d"/>
           </linearGradient>
+          <linearGradient id="arrowGradStroke" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+            <stop offset="0" stop-color="#ff4d6d"/>
+            <stop offset="1" stop-color="#7c5cff"/>
+          </linearGradient>
         </defs>
+        <path id="passArrowTrail" class="pass-arrow-trail" d=""></path>
+        <path id="passArrowAccent" class="pass-arrow-accent" d=""></path>
         <path id="passArrowBody" class="pass-arrow-body" d=""></path>
         <line id="passArrowFlow" class="pass-arrow-flow" x1="0" y1="0" x2="0" y2="0"></line>
+        <circle id="passArrowRing" class="pass-arrow-ring" cx="-99" cy="-99" r="6"></circle>
+        <circle id="passArrowTip" class="pass-arrow-tip" cx="-99" cy="-99" r="3"></circle>
+        <circle class="pass-arrow-mote" data-mote="0" cx="-99" cy="-99" r="2"></circle>
+        <circle class="pass-arrow-mote" data-mote="1" cx="-99" cy="-99" r="2"></circle>
+        <circle class="pass-arrow-mote" data-mote="2" cx="-99" cy="-99" r="2"></circle>
         <circle id="passArrowPulse" class="pass-arrow-pulse" cx="-99" cy="-99" r="6"></circle>
       </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
@@ -442,6 +457,7 @@
     <div class="shop-tabs hscroll-track" id="shopTabs" data-lenis-prevent tabindex="0" role="tablist" aria-label="Shop categories — drag, scroll, or use arrow keys">
       <button data-tab="featured" class="on" role="tab">✨ Featured</button>
       <button data-tab="chests" role="tab">🎁 Chests</button>
+      <button data-tab="all" role="tab">🗂️ Everything</button>
       <button data-tab="bombs" role="tab">💣 Bombs</button>
       <button data-tab="avatars" role="tab">😀 Avatars</button>
       <button data-tab="frames" role="tab">🖼️ Frames</button>
@@ -484,6 +500,10 @@
       <button type="button" data-source="ultra">Ultra exclusive</button>
       <button type="button" data-source="shop">Gold only</button>
     </div></div>
+    <!-- Themed sets run across bombs, arrows and backgrounds, so this is the
+         one filter that answers "what's left in Arctic?" — populated from
+         the server's collection vocabulary in renderCollectionChips(). -->
+    <div class="sf-group"><span class="sf-label">Collection</span><div class="sf-chips" id="sfCollection"></div></div>
     <button type="button" class="btn ghosty sf-reset" id="shopFilterReset">Reset filters</button>
   </div>
   <div class="shop-stage" id="shopStage">
@@ -664,6 +684,16 @@
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->
 <script src="/js/avatars.js"></script>
+<!-- Cosmetic registry: three data tables + the engine that turns their art
+     specs into the stylesheet and the arrow geometry. The tables MUST load
+     before cosmetics.js (it reads window.SBCosmeticData at module scope),
+     and cosmetics.js MUST load before game.js. Also require()d by
+     lib/economy.js, so bombs, arrows and backgrounds are written down in
+     exactly one place for both halves of the app. -->
+<script src="/js/cosmetics-bombs.js"></script>
+<script src="/js/cosmetics-arrows.js"></script>
+<script src="/js/cosmetics-backgrounds.js"></script>
+<script src="/js/cosmetics.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

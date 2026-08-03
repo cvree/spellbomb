@@ -1166,6 +1166,10 @@ function publicProfile(prof) {
     pendingDropCount: LEDGER.pendingCount(prof),
     pityStatus: ECON.pityStatus(prof.pity || {}),
     collection: ECON.collectionStats(ownedCosmeticIds(prof)),
+    // Themed-set progress (Arctic, Candy Shop, Royal…). Derived here for the
+    // same reason as `collection`: the client renders progress, it never
+    // decides what counts toward it.
+    collections: ECON.collectionSets(ownedCosmeticIds(prof)),
     botChestBudget: (() => {
       const b = botChestBudget(prof);
       return { bronzeLeft: Math.max(0, ECON.ANTI_FARM.botChestsPerDay - b.bronze),
@@ -1194,6 +1198,9 @@ function economyPayload() {
     duplicateGold: ECON.DUPLICATE_GOLD,
     pity: { epicAfter: ECON.PITY.epicAfter, newItemAfter: ECON.PITY.newItemAfter, epicEligible: ECON.PITY.epicEligible },
     milestones: ECON.COLLECTION_MILESTONES,
+    // The themed sets themselves (id → name/accent/blurb). Progress per
+    // profile rides on publicProfile; this is just the vocabulary.
+    collections: ECON.COLLECTIONS,
     antiFarm: {
       minMatchSeconds: Math.round(ECON.ANTI_FARM.minMatchMs / 1000),
       minRoomTurns: ECON.ANTI_FARM.minRoomTurns,
@@ -1547,8 +1554,14 @@ function pub(room) {
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
       connected: p.connected !== false,
       bot: !!p.bot, botLevel: p.botLevel || null,
-      frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic",
+      frame: p.frame || "none",
       background: p.background || "none"
+      /* NO arrowSkin. The equipped arrow is a LOCAL, point-of-view
+         cosmetic: it is rendered from the viewer's own profile on the
+         viewer's own device and is never broadcast, so nobody else's pick
+         can change what you see and yours can never leak into what they
+         see. Putting it back on this payload is the bug this comment
+         exists to prevent — see applyLocalArrowSkin() in game.js. */
     })),
     spectatorCount: room.spectators.length,
     spectators: room.spectators.map(s => ({ name: s.name }))
@@ -2263,7 +2276,6 @@ function promoteSpectators(room) {
       alive: true, ghost: false, streak: 0, best: 0,
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
-      arrowSkin: prof ? prof.equipped.arrow : "classic",
       background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
     sock.emit("promoted", { name: nm });
@@ -2299,7 +2311,7 @@ function makeBot(room, level) {
     avatar: cfg.avatar, color: cfg.color,
     hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
     profileId: null, correct: 0, outRound: null,
-    frame: "none", arrowSkin: "classic", background: "none"
+    frame: "none", background: "none"
   };
 }
 
@@ -2482,7 +2494,6 @@ io.on("connection", socket => {
       alive: true, ghost: false, streak: 0, best: 0,
       profileId: prof ? prof.id : null, correct: 0, outRound: null,
       frame: prof ? prof.equipped.frame : "none",
-      arrowSkin: prof ? prof.equipped.arrow : "classic",
       background: prof ? prof.equipped.background : "none" };
     room.players.push(player);
     if (isHost) room.hostId = socket.id;
@@ -2777,8 +2788,10 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room) return;
     const p = room.players.find(pl => pl.id === socket.id); if (!p) return;
     p.avatar = allowedAvatar(prof, prof.equipped.avatar);
-    p.frame = prof.equipped.frame; p.arrowSkin = prof.equipped.arrow;
+    p.frame = prof.equipped.frame;
     p.background = prof.equipped.background;
+    /* prof.equipped.arrow is deliberately NOT copied onto the room entry:
+       it never travels to another client. */
     broadcastRoom(room);
   }
 

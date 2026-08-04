@@ -283,7 +283,22 @@ section("0e. Skeletons, empty and error states");
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
   await bootShop(page);
-  await sleep(400);
+  // Real cards arrive under FXE.gridReveal, which tweens y:12->0 and
+  // scale:0.97->1. A fixed sleep measures whatever progress that tween happens
+  // to have reached, so on a contended runner this sampled the card in flight
+  // and reported a "layout shift" that was really an unfinished entrance —
+  // the y and scale residuals both worked out to the same 75% progress.
+  // Wait for the geometry to actually stop moving instead of guessing at a
+  // duration; this asserts the same thing without assuming a frame rate.
+  await page.waitForFunction(() => {
+    const e = document.querySelector("#shopGrid .shop-item");
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    const key = Math.round(r.width) + ":" + Math.round(r.top);
+    window.__settle = (window.__settleKey === key) ? (window.__settle || 0) + 1 : 0;
+    window.__settleKey = key;
+    return window.__settle >= 5;      // five identical frames = arrived
+  }, null, { timeout: 15000, polling: "raf" });
   const realRect = await page.$eval("#shopGrid .shop-item", e => {
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
@@ -296,8 +311,13 @@ section("0e. Skeletons, empty and error states");
   // Empty state must offer the action that fixes it, not just state the fact.
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
   await page.fill("#shopSearch", "zzzzznotathing");
-  await sleep(400);
-  ok("an empty filtered result explains itself", await page.isVisible("#shopEmpty"));
+  // Same reasoning as the footprint check above: the filtered re-render runs
+  // through the grid's exit/enter pair, so a fixed sleep asserts on whatever
+  // has painted by then. Wait for the state itself to appear — still a real
+  // assertion (it fails if the empty state never shows), just not a timed one.
+  const emptyShown = await page.waitForSelector("#shopEmpty", { state: "visible", timeout: 10000 })
+    .then(() => true).catch(() => false);
+  ok("an empty filtered result explains itself", emptyShown);
   ok("…and offers a way out", await page.isVisible("#shopEmptyReset"));
   await page.click("#shopEmptyReset"); await sleep(400);
   ok("the escape hatch actually restores the grid",

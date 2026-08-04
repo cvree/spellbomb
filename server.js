@@ -2140,7 +2140,13 @@ function gameOver(room) {
   // name would hand the wrong trophy to the wrong person. Player ids are
   // already public in every room_update — this leaks nothing new.
   const standings = order.map(id => playerById(room, id)).filter(Boolean)
-    .map(pl => ({ id: pl.id, name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null, correct: pl.correct || 0, best: pl.best || 0 }));
+    // Worn prize cosmetics ride along too, so the results screen can dress the
+    // standings and play the winner's victory flourish from the payload it was
+    // handed. It used to read them back off the live room, which is a race: a
+    // player who disconnects between game_over and the render would lose their
+    // own trophy on their own results screen.
+    .map(pl => ({ id: pl.id, name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null,
+      correct: pl.correct || 0, best: pl.best || 0, ...(pl.prizes || defaultPrizeLook()) }));
   const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
   io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round });
   grantGameRewards(room);

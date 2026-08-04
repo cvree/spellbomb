@@ -3411,7 +3411,11 @@ select:focus-visible,
    containing block. Both surfaces that wear one are declared here rather
    than at each call site — a plate that escaped its row would sit under the
    whole leaderboard. */
-.pcard .nm,.lb-name,.lb-podium-name,.pz-worn-name{position:relative;isolation:isolate}
+.pcard .nm,.lb-name,.lb-podium-name,.pz-worn-name,.lobby-name,.standings .st-name{position:relative;isolation:isolate}
+/* Both list rows are flex, so the name has to be allowed to shrink or a long
+   name pushes the pills (HOST / YOU / BOT) off the end of the row. */
+.lobby-name,.standings .st-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lobby-item .pz-title,.standings .pz-title{flex:none}
 .pz-badge{margin-left:4px;font-size:.9em;line-height:1;vertical-align:baseline;
   filter:drop-shadow(0 1px 3px rgba(0,0,0,.55));position:relative;z-index:1}
 .pz-title{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
@@ -3466,34 +3470,40 @@ select:focus-visible,
   background:radial-gradient(circle,var(--pz-boom-a,#fff6d8) 0%,var(--pz-boom-b,#ffb703) 25%,var(--pz-boom-c,#ff4d6d) 55%,transparent 75%)}
 
 /* ---- lobby entrances (the closed set ENTRANCE_ANIMS validates against) ----
-   All five end on the arena card's resting transform, translate(-50%,-50%)
-   scale(1.09) — the same place cardPassIn lands — so an entrance hands the
-   card over to the normal layout instead of leaving it parked off-centre. */
-.pcard.pz-enter-descend{animation:pzEnterDescend .9s cubic-bezier(.2,1.5,.3,1)}
-.pcard.pz-enter-slide{animation:pzEnterSlide .7s cubic-bezier(.22,1.2,.25,1)}
-.pcard.pz-enter-ignite{animation:pzEnterIgnite .85s ease-out}
-.pcard.pz-enter-fade{animation:pzEnterFade .95s ease-out}
-.pcard.pz-enter-boot{animation:pzEnterBoot .8s steps(9,end)}
+   An entrance plays on TWO surfaces with different resting transforms: an
+   arena card is absolutely positioned and rests at translate(-50%,-50%), a
+   lobby row is a flex child and rests at translate(0,0). Rather than write
+   the five animations twice, the resting offset is a pair of custom
+   properties the keyframes read — so every frame is expressed relative to
+   wherever the host element actually sits, and each animation ends exactly
+   there instead of leaving the element parked off its laid-out position. */
+:root{--pz-rest-x:0px;--pz-rest-y:0px}
+.arena-players .pcard{--pz-rest-x:-50%;--pz-rest-y:-50%}
+.pcard.pz-enter-descend,.lobby-item.pz-enter-descend{animation:pzEnterDescend .9s cubic-bezier(.2,1.5,.3,1)}
+.pcard.pz-enter-slide,.lobby-item.pz-enter-slide{animation:pzEnterSlide .7s cubic-bezier(.22,1.2,.25,1)}
+.pcard.pz-enter-ignite,.lobby-item.pz-enter-ignite{animation:pzEnterIgnite .85s ease-out}
+.pcard.pz-enter-fade,.lobby-item.pz-enter-fade{animation:pzEnterFade .95s ease-out}
+.pcard.pz-enter-boot,.lobby-item.pz-enter-boot{animation:pzEnterBoot .8s steps(9,end)}
 @keyframes pzEnterDescend{
-  0%{transform:translate(-50%,-260%) scale(.7);opacity:0}
-  62%{transform:translate(-50%,-42%) scale(1.16);opacity:1}
-  100%{transform:translate(-50%,-50%) scale(1)}}
+  0%{transform:translate(var(--pz-rest-x),calc(var(--pz-rest-y) - 210%)) scale(.7);opacity:0}
+  62%{transform:translate(var(--pz-rest-x),calc(var(--pz-rest-y) + 8%)) scale(1.16);opacity:1}
+  100%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(1)}}
 @keyframes pzEnterSlide{
-  0%{transform:translate(-320%,-50%) scale(.9);opacity:0}
-  100%{transform:translate(-50%,-50%) scale(1);opacity:1}}
+  0%{transform:translate(calc(var(--pz-rest-x) - 270%),var(--pz-rest-y)) scale(.9);opacity:0}
+  100%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(1);opacity:1}}
 @keyframes pzEnterIgnite{
-  0%{transform:translate(-50%,-50%) scale(.6);opacity:0;filter:brightness(3) saturate(2)}
-  40%{transform:translate(-50%,-50%) scale(1.2);opacity:1;filter:brightness(2.2) saturate(1.8)}
-  100%{transform:translate(-50%,-50%) scale(1);filter:none}}
+  0%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(.6);opacity:0;filter:brightness(3) saturate(2)}
+  40%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(1.2);opacity:1;filter:brightness(2.2) saturate(1.8)}
+  100%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(1);filter:none}}
 @keyframes pzEnterFade{
-  0%{opacity:0;filter:blur(7px)}
+  0%{opacity:0;filter:blur(7px);transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(.96)}
   55%{opacity:.55;filter:blur(2px)}
-  100%{opacity:1;filter:none}}
+  100%{opacity:1;filter:none;transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scale(1)}}
 @keyframes pzEnterBoot{
-  0%{opacity:0;transform:translate(-50%,-50%) scaleY(.04)}
-  35%{opacity:1;transform:translate(-50%,-50%) scaleY(.04)}
-  55%{transform:translate(-50%,-50%) scaleY(1.14)}
-  100%{transform:translate(-50%,-50%) scaleY(1)}}
+  0%{opacity:0;transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scaleY(.04)}
+  35%{opacity:1;transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scaleY(.04)}
+  55%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scaleY(1.14)}
+  100%{transform:translate(var(--pz-rest-x),var(--pz-rest-y)) scaleY(1)}}
 
 /* ---- victory flourish ----
    Sits over the trophy stage and is never interactive: a decoration that
@@ -3534,6 +3544,33 @@ select:focus-visible,
 .pz-sw-victory{color:var(--pz-victory-tint,#ffb703);filter:drop-shadow(0 0 7px var(--pz-victory-tint,#ffb703))}
 .pz-sw-default{color:var(--dim);font-weight:900}
 
+/* ---- the trophy case (Collection tab) ----
+   A set's accent colour is the only thing that varies between groups, so it
+   arrives as one custom property and everything below reads it. A completed
+   set lights its border up in that colour — the one visible payoff for
+   finishing one, since completing a set grants nothing else by design. */
+.pz-set{border:1px solid var(--line);border-radius:14px;padding:11px 13px;margin-bottom:10px;
+  background:linear-gradient(180deg,rgba(255,255,255,.03),transparent)}
+.pz-set.done{border-color:var(--pz-set,#9fb0c9);box-shadow:0 0 18px -6px var(--pz-set,#9fb0c9)}
+.pz-set-head{display:flex;align-items:baseline;gap:8px}
+.pz-set-head b{color:var(--pz-set,#e8eef7);font-size:.98rem;letter-spacing:.01em}
+.pz-set-count{margin-left:auto;font-size:.76rem;font-weight:900;color:var(--dim)}
+.pz-set.done .pz-set-count{color:var(--pz-set,#9fb0c9)}
+.pz-set-blurb{margin:3px 0 9px;font-size:.78rem;color:var(--dim);line-height:1.35}
+.pz-set-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:7px}
+.pz-case{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:10px;
+  background:#120a22;border:1px solid rgba(180,130,255,.22);border-left:3px solid var(--rc,#9fb0c9)}
+.pz-case.locked{opacity:.5;filter:grayscale(.55)}
+.pz-case-art{flex:none;display:flex;align-items:center;justify-content:center;width:30px;height:30px}
+.pz-case-txt{min-width:0;display:flex;flex-direction:column;line-height:1.2}
+.pz-case-txt b{font-size:.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pz-case-txt small{font-size:.64rem;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pz-sw-locked{background:transparent;font-size:13px}
+/* The compact stand-in for a title: the word is printed beside it, so the
+   swatch only has to carry the colour. */
+.pz-sw-titlebar{background:var(--pz-title,#cbd5e1);box-shadow:0 0 10px var(--pz-title,#cbd5e1);
+  width:22px;height:8px;border-radius:999px;align-self:center}
+
 /* ---- the worn preview on your own profile hero ---- */
 .profile-worn{display:flex;flex-direction:column;align-items:center;gap:5px;margin-top:9px}
 .pz-worn-name{display:inline-block;padding:2px 4px;font-weight:900;font-size:.9rem;color:#fff}
@@ -3544,6 +3581,8 @@ select:focus-visible,
 @media(prefers-reduced-motion:reduce){
   .npa-shimmer,.npa-sheen,.npa-pulse,.npa-drift,.npa-scan::after,
   .pcard.pz-enter-descend,.pcard.pz-enter-slide,.pcard.pz-enter-ignite,
-  .pcard.pz-enter-fade,.pcard.pz-enter-boot,.pz-victory i{animation:none !important}
+  .pcard.pz-enter-fade,.pcard.pz-enter-boot,
+  .lobby-item.pz-enter-descend,.lobby-item.pz-enter-slide,.lobby-item.pz-enter-ignite,
+  .lobby-item.pz-enter-fade,.lobby-item.pz-enter-boot,.pz-victory i{animation:none !important}
   .pz-victory{display:none}
 }

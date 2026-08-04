@@ -973,170 +973,176 @@ if (section("20. An opened chest stops advertising itself on every screen")) {
   await page.context().close();
 }
 
-const DROP_PAYLOAD = {
-  drops: [
-    { id: "weekly:2026-W31:me", kind: "weekly", periodKey: "2026-W31", rank: 1, gold: 12000, chest: "ultra", label: "Weekly Champion", badge: "\ud83c\udfc6" },
-    { id: "daily:2026-08-01:me", kind: "daily", periodKey: "2026-08-01", rank: 2, gold: 1400, chest: "silver", label: "Podium", badge: "\ud83e\udd48" },
-    { id: "daily:2026-07-31:me", kind: "daily", periodKey: "2026-07-31", rank: 9, gold: 700, chest: "bronze", label: "Top 10", badge: "\ud83d\udd1f" },
-    { id: "daily:2026-07-30:me", kind: "daily", periodKey: "2026-07-30", rank: 31, gold: 150, chest: null, label: "Top 50", badge: "\u2728" }
-  ],
-  standings: {
-    daily: { periodKey: "2026-08-02", rank: 0, lp: 5, minLp: 10, entrants: 37, endsInMs: 5 * 3600000,
-      top: [{ rank: 1, name: "Kestrel", lp: 240, you: false }, { rank: 2, name: "Mothwing", lp: 210, you: false }],
-      tiers: [{ maxRank: 1, gold: 2500, chest: "golden", label: "Champion", badge: "\ud83d\udc51" },
-              { maxRank: 10, gold: 700, chest: "bronze", label: "Top 10", badge: "\ud83d\udd1f" }] },
-    weekly: { periodKey: "2026-W32", rank: 4, lp: 180, minLp: 60, entrants: 37, endsInMs: 3 * 86400000,
-      top: [{ rank: 1, name: "Kestrel", lp: 240, you: false }, { rank: 4, name: "You", lp: 180, you: true }],
-      tiers: [{ maxRank: 1, gold: 12000, chest: "ultra", label: "Weekly Champion", badge: "\ud83c\udfc6" }] }
-  }
+/* Sections 21–22 used to drive the ORIGINAL Reward Drops screen — `drops_data`,
+   `#dropsEmpty`, `.drop-card`, `#claimTheatre`. The rewards rebuild replaced
+   that whole surface with the five-tab UI and the `rewards_*` socket API, and
+   shipped test/rewards-qa.mjs to cover it in depth. The old sections were left
+   behind pointing at DOM that no longer exists, so this file crashed here on
+   every run and everything after it never executed.
+
+   What is left below is the part mobile QA uniquely owns and rewards-qa.mjs
+   does not: these surfaces at PHONE WIDTH, and the worn prize cosmetics — a
+   nameplate behind a name and a title under it are exactly the kind of thing
+   that fits at 1280px and overflows at 360px. */
+
+/* One profile that owns and wears a prize in every slot, shaped like the
+   server's payload. Keys, not ids — that is what `equipped` holds. */
+const WORN = {
+  title: "champion", nameplate: "laurel", badge: "crown", fuse: "gold",
+  trail: "comet", boom: "goldburst", victory: "laurels", entrance: "descend"
 };
+const PRIZE_CATALOG = [
+  { id: "ti_champion", type: "title", key: "champion", name: "CHAMPION", rarity: "legendary", pool: "ladder", flavor: "Won a whole week.", art: { color: "#ffb703" }, set: "champion" },
+  { id: "np_laurel", type: "nameplate", key: "laurel", name: "Laurel Plate", rarity: "legendary", pool: "ladder", flavor: "Gold laurels.", art: { from: "#ffb703", to: "#fff1a8", anim: "shimmer" }, set: "champion" },
+  { id: "bd_crown", type: "badge", key: "crown", name: "Crown", rarity: "legendary", pool: "ladder", flavor: "One per week.", art: { glyph: "👑" }, set: "champion" },
+  { id: "fu_gold", type: "fuse", key: "gold", name: "Gold Fuse", rarity: "legendary", pool: "ladder", flavor: "Burns rich.", art: { color: "#ffb703", glow: "rgba(255,183,3,.85)" }, set: "champion" },
+  { id: "tr_comet", type: "trail", key: "comet", name: "Comet Trail", rarity: "legendary", pool: "ladder", flavor: "Gold streak.", art: { from: "#fff1a8", to: "#ffb703" }, set: "champion" },
+  { id: "bo_goldburst", type: "boom", key: "goldburst", name: "Gold Burst", rarity: "legendary", pool: "ladder", flavor: "Expensive.", art: { a: "#fff6d8", b: "#ffb703", c: "#ff9e00" }, set: "champion" },
+  { id: "vi_laurels", type: "victory", key: "laurels", name: "Laurel Rain", rarity: "legendary", pool: "ladder", flavor: "Gold laurels fall.", art: { glyphs: "🏆👑✨", tint: "#ffb703" }, set: "champion" },
+  { id: "en_descend", type: "entrance", key: "descend", name: "Grand Descent", rarity: "legendary", pool: "ladder", flavor: "From above.", art: { anim: "descend" }, set: "champion" },
+  { id: "ti_locked", type: "title", key: "locked", name: "UNWON", rarity: "rare", pool: "feat", flavor: "Not yours.", art: { color: "#4cc9f0" } }
+];
 
-if (section("21. Reward drops: the claim screen renders, claims once, never goes stale")) {
+if (section("21. Reward drops at phone width")) {
   const { page, errors } = await newGame();
   await page.evaluate(() => showScreen("drops"));
-  await sleep(120);
-
-  // Empty state first — a player with nothing waiting must not see a dead grid.
-  ok("the empty state is shown when nothing is waiting",
-    await page.evaluate(() => !document.getElementById("dropsEmpty").hidden
-      && document.getElementById("dropsHead").hidden));
-
-  await server(page, "drops_data", DROP_PAYLOAD);
-  await sleep(250);
-  const rendered = await page.evaluate(() => ({
-    cards: document.querySelectorAll(".drop-card").length,
-    seasons: document.querySelectorAll(".season").length,
-    count: document.getElementById("dropsCount").textContent,
-    headShown: !document.getElementById("dropsHead").hidden,
-    emptyHidden: document.getElementById("dropsEmpty").hidden,
-    dot: document.getElementById("navDropsDot").classList.contains("show"),
-    gold: document.querySelector(".drop-card .dc-gold").textContent
-  }));
-  ok("every waiting drop renders as a card", rendered.cards === 4, JSON.stringify(rendered));
-  ok("both live seasons render", rendered.seasons === 2);
-  ok("the waiting count matches", rendered.count === "4");
-  ok("the claim-all header appears and the empty state hides", rendered.headShown && rendered.emptyHidden);
-  ok("the nav badge lights up when rewards are waiting", rendered.dot);
-  ok("gold is formatted, not raw", /12,000|12000/.test(rendered.gold), rendered.gold);
-
-  // REGRESSION: the chest is usually the BETTER half of a drop, and it used to
-  // vanish entirely whenever the economy catalog had not loaded yet — leaving
-  // a Weekly Champion card advertising only its gold.
-  const chestPips = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll(".drop-card")];
-    return cards.map(c => {
-      const pip = c.querySelector(".dc-chest");
-      return pip ? { text: pip.textContent.trim(), art: !!pip.querySelector("svg") } : null;
-    });
-  });
-  ok("a drop that includes a chest always shows it", chestPips[0] && chestPips[0].text.length > 0,
-    JSON.stringify(chestPips[0]));
-  ok("…with its artwork, not just a word", chestPips[0] && chestPips[0].art);
-  ok("a drop with no chest shows no chest pip", chestPips[3] === null, JSON.stringify(chestPips[3]));
-
-  // Rank tone: the card's identity comes from the finish, not from chance.
-  const tones = await page.evaluate(() =>
-    [...document.querySelectorAll(".drop-card")].map(c => c.className.match(/tone-\w+/)[0]));
-  ok("rank 1 gets the gold treatment", tones[0] === "tone-gold", tones.join(","));
-  ok("a 31st-place finish is toned down, not dressed as a win", tones[3] === "tone-plain", tones.join(","));
-
-  // Accessibility: cards are reachable and describe themselves.
-  const a11y = await page.evaluate(() => {
-    const c = document.querySelector(".drop-card");
-    return { tab: c.getAttribute("tabindex"), label: c.getAttribute("aria-label"),
-             live: document.getElementById("dropGrid").getAttribute("aria-live") };
-  });
-  ok("cards are keyboard reachable", a11y.tab === "0");
-  ok("cards carry a full spoken description", /rank 1/.test(a11y.label) && /gold/.test(a11y.label), a11y.label);
-  ok("the grid announces changes politely", a11y.live === "polite");
-
-  // Claiming sends ONLY an id — never a value the client made up.
-  await page.evaluate(() => { window.__mock.emits.length = 0; });
-  await page.click(".drop-card .dc-claim");
-  await sleep(120);
-  const sent = (await emits(page)).filter(e => e.ev === "drops_claim");
-  ok("claiming emits exactly one request", sent.length === 1, JSON.stringify(sent));
-  ok("…carrying only a drop id, no gold and no rank",
-    sent[0] && Object.keys(sent[0].payload).join(",") === "id", JSON.stringify(sent[0] && sent[0].payload));
-
-  // While a claim is in flight nothing else can be fired — no double-claim.
-  await page.evaluate(() => { window.__mock.emits.length = 0; });
-  await page.evaluate(() => {
-    document.querySelectorAll(".dc-claim").forEach(b => b.click());
-    const ca = document.getElementById("claimAllBtn"); if (ca) ca.click();
-  });
-  await sleep(150);
-  const spam = (await emits(page)).filter(e => /drops_claim/.test(e.ev));
-  ok("a busy claim blocks every further click (no double-claim)", spam.length === 0,
-    "leaked " + spam.length + " extra requests");
-
-  ok("no fatal JS errors across the drops screen", errors.length === 0, errors.slice(0, 3).join(" | "));
-  await page.context().close();
-}
-
-if (section("22. Reward drops: the claim moment, and recovery when it goes wrong")) {
-  const { page, errors } = await newGame();
-  await page.evaluate(() => showScreen("drops"));
-  await server(page, "drops_data", DROP_PAYLOAD);
   await sleep(200);
 
-  // A successful claim-all: the server's reply is the ONLY source of truth.
-  await page.evaluate(() => document.getElementById("claimAllBtn").click());
-  await sleep(80);
-  await server(page, "drops_result", {
-    ok: true,
-    claimed: DROP_PAYLOAD.drops,
-    totals: { gold: 14250, chests: { ultra: 1, silver: 1, bronze: 1 } },
-    drops: [],                                   // server says: nothing left
-    standings: DROP_PAYLOAD.standings,
-    profile: { coins: 14250, chests: { ultra: 1 }, pendingDropCount: 0, owned: {}, equipped: {}, daily: {} }
-  });
-  await sleep(400);
-  const after = await page.evaluate(() => ({
-    theatreOpen: !document.getElementById("claimTheatre").hidden,
-    rows: document.querySelectorAll(".ctl-row").length,
-    chests: document.querySelectorAll(".ctc").length,
-    cards: document.querySelectorAll(".drop-card").length,
-    emptyBack: !document.getElementById("dropsEmpty").hidden,
-    dot: document.getElementById("navDropsDot").classList.contains("show")
+  const shell = await page.evaluate(() => ({
+    tabs: document.querySelectorAll(".rw-tab").length,
+    tablist: !!document.querySelector('[role="tablist"]'),
+    rail: !!document.getElementById("rwRail"),
+    selected: document.querySelectorAll('.rw-tab[aria-selected="true"]').length,
+    roving: [...document.querySelectorAll(".rw-tab")].filter(t => t.getAttribute("tabindex") === "-1").length,
+    hScroll: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
   }));
-  ok("the claim moment opens", after.theatreOpen);
-  ok("…itemising every reward claimed", after.rows === 4, String(after.rows));
-  ok("…and stacking the chests won", after.chests === 3, String(after.chests));
-  ok("the grid clears to the server's view — no stale cards", after.cards === 0);
-  ok("the empty state returns", after.emptyBack);
-  ok("the nav badge goes out", !after.dot);
+  ok("the five-tab rewards shell renders", shell.tabs === 5, JSON.stringify(shell));
+  ok("...as a real tablist", shell.tablist);
+  ok("...with the standings rail above it", shell.rail);
+  ok("exactly one tab is selected", shell.selected === 1, String(shell.selected));
+  ok("the other four are out of the tab order (roving tabindex)", shell.roving === 4, String(shell.roving));
+  ok("nothing overflows sideways at 360px", !shell.hScroll);
 
-  // animateCount runs for ~1.1s; assert the LANDED value, not a frame mid-count.
-  await sleep(1300);
-  const gold = await page.evaluate(() => document.getElementById("ctGold").textContent);
-  ok("the gold total counts up to the claimed amount", /14,?250/.test(gold), gold);
+  // Arrow keys move between tabs — the reason a roving tabindex exists at all.
+  await page.evaluate(() => document.getElementById("rwtab-ready").focus());
+  await page.keyboard.press("ArrowRight");
+  await sleep(120);
+  ok("arrow keys move the selection", await page.evaluate(() =>
+    document.activeElement.id === "rwtab-daily"));
 
-  await page.evaluate(() => document.getElementById("ctDone").click());
-  await sleep(320);
-  ok("the moment is dismissible", await page.evaluate(() => document.getElementById("claimTheatre").hidden));
-
-  // A refused claim must restore the UI and say why — never strand the player.
-  await server(page, "drops_data", DROP_PAYLOAD);
-  await sleep(150);
-  await page.click(".drop-card .dc-claim");
-  await sleep(80);
-  await server(page, "drops_result", { ok: false, error: "Already claimed.", alreadyClaimed: true,
-    drops: DROP_PAYLOAD.drops.slice(1), standings: DROP_PAYLOAD.standings });
-  await sleep(250);
-  const refused = await page.evaluate(() => ({
-    disabled: [...document.querySelectorAll(".dc-claim")].some(b => b.disabled),
-    cards: document.querySelectorAll(".drop-card").length,
-    toast: document.getElementById("toast").textContent
-  }));
-  ok("a refused claim re-enables the buttons", !refused.disabled);
-  ok("…re-renders from the server's list, not a local guess", refused.cards === 3, String(refused.cards));
-  ok("…and tells the player what happened", /already claimed/i.test(refused.toast), refused.toast);
-
-  ok("no fatal JS errors across the claim flow", errors.length === 0, errors.slice(0, 3).join(" | "));
+  ok("no fatal JS errors on the rewards screen", errors.length === 0, errors.slice(0, 3).join(" | "));
   await page.context().close();
 }
 
+if (section("22. Worn prize cosmetics fit on a phone")) {
+  const { page, errors } = await newGame();
+
+  // Give the client a catalog and an inventory, exactly as the server would.
+  // PROFILE/CATALOG are script-scoped `let`s, not window properties — a bare
+  // assignment reaches them, `window.PROFILE` does not (see section 20).
+  await page.evaluate(({ cat, worn }) => {
+    CATALOG = Object.assign({ avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] },
+      CATALOG || {}, {
+        prizes: cat,
+        prizeDefaults: { title: "none", nameplate: "none", badge: "none", fuse: "classic",
+          trail: "classic", boom: "classic", victory: "classic", entrance: "classic", announcer: "classic" },
+        prizeSets: { champion: { id: "champion", name: "Champion's Regalia",
+          blurb: "Gold leaf and a very smug glow.", accent: "#ffb703" } }
+      });
+    PROFILE = Object.assign({
+      name: "Wolfsbane", wins: 7, gamesPlayed: 22, survivals: 2, eliminations: 0,
+      bestStreak: 9, totalCorrect: 150, lp: 420, coins: 99999, chests: {},
+      collection: { owned: 0, total: 0, pct: 0, byCategory: {}, byRarity: {}, chestExclusive: { owned: 0, total: 0 } }
+    }, PROFILE || {}, {
+      owned: {
+        avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [],
+        titles: ["ti_champion"], nameplates: ["np_laurel"], badges: ["bd_crown"], fuses: ["fu_gold"],
+        trails: ["tr_comet"], booms: ["bo_goldburst"], victories: ["vi_laurels"],
+        entrances: ["en_descend"], announcers: []
+      },
+      equipped: Object.assign({ avatar: "av_bomb_bob", frame: "none", bomb: "classic",
+        arrow: "classic", background: "none", emotes: [] }, worn)
+    });
+  }, { cat: PRIZE_CATALOG, worn: WORN });
+
+  // --- the profile: what you are wearing, and a row per slot you have won into
+  await page.evaluate(() => { showScreen("profile"); renderProfile(); });
+  await sleep(250);
+  const prof = await page.evaluate(() => {
+    const worn = document.getElementById("profileWorn");
+    const groups = [...document.querySelectorAll("#profileEquip .equip-group h3")]
+      .map(h => h.firstChild.textContent.trim());
+    return { plate: !!worn.querySelector(".pz-plate"), badge: !!worn.querySelector(".pz-badge"),
+             title: (worn.querySelector(".pz-title") || {}).textContent || "",
+             groups, hScroll: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+             rowScroll: [...document.querySelectorAll("#profileEquip .equip-row")]
+               .some(r => r.scrollWidth > r.clientWidth + 1) };
+  });
+  ok("the profile shows the nameplate you are wearing", prof.plate, JSON.stringify(prof));
+  ok("...the badge beside your name", prof.badge);
+  ok("...and the title under it", prof.title === "CHAMPION", prof.title);
+  ok("a row appears for every prize slot you have won into",
+    ["🏷️ Title", "📛 Nameplate", "🎖️ Badge"].every(l => prof.groups.includes(l)),
+    prof.groups.join(" | "));
+  ok("the announcer row is absent — nothing won in that slot",
+    !prof.groups.some(g => /Announcer/.test(g)), prof.groups.join(" | "));
+  ok("the profile does not scroll sideways at 360px", !prof.hScroll);
+  ok("no equip row overflows its own width", !prof.rowScroll);
+
+  // --- the arena card: name block, title row, and the fuse/trail variables
+  const card = await page.evaluate(({ worn }) => {
+    ME = "me";
+    const st = { holder: "me", hostId: "me", running: true, players: [
+      Object.assign({ id: "me", name: "Wolfsbane", avatar: "av_bomb_bob", color: "#ffb703",
+        hearts: 3, alive: true, frame: "none", background: "none", arrowSkin: "classic" }, worn) ] };
+    ROOM = st;
+    renderPlayers(st);
+    applyHolderCosmetics(st, "me");
+    const c = document.querySelector("#playerCards .pcard");
+    const nm = c.querySelector('[data-role="name"]');
+    return {
+      plate: !!nm.querySelector(".pz-plate"),
+      badge: !!nm.querySelector(".pz-badge"),
+      title: (c.querySelector('[data-role="title"]') || {}).textContent || "",
+      nameFits: nm.scrollWidth <= nm.clientWidth + 1,
+      cardFits: c.scrollWidth <= c.clientWidth + 1,
+      fuse: (document.getElementById("bombWrap").getAttribute("style") || ""),
+      trail: document.getElementById("passArrowSvg").getAttribute("data-trail")
+    };
+  }, { worn: WORN });
+  ok("an arena card wears its nameplate", card.plate, JSON.stringify(card));
+  ok("...and its badge", card.badge);
+  ok("...and prints the title on its own row", card.title === "CHAMPION", card.title);
+  ok("a dressed name still fits its card at 360px", card.nameFits);
+  ok("...and the card itself does not overflow", card.cardFits);
+  ok("the holder's fuse colour reaches the bomb", /--pz-fuse:\s*#ffb703/.test(card.fuse), card.fuse);
+  ok("the holder's trail reaches the pass arrow", card.trail === "on", String(card.trail));
+
+  // --- the trophy case
+  await page.evaluate(() => { showScreen("shop"); shopTab = "collection"; renderShop(); });
+  await sleep(300);
+  const tcase = await page.evaluate(() => {
+    const set = document.querySelector(".pz-set");
+    return set ? {
+      done: set.classList.contains("done"),
+      count: set.querySelector(".pz-set-count").textContent.trim(),
+      have: set.querySelectorAll(".pz-case.have").length,
+      locked: set.querySelectorAll(".pz-case.locked").length,
+      lockedSaysHow: [...document.querySelectorAll(".pz-case.locked small")].every(s => s.textContent.trim().length > 0),
+      hScroll: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+    } : null;
+  });
+  ok("the trophy case renders its sets", !!tcase, JSON.stringify(tcase));
+  ok("a fully-owned set is marked complete", tcase && tcase.done, tcase && tcase.count);
+  ok("...and counts its members", tcase && tcase.have === 8, tcase && String(tcase.have));
+  ok("a prize you have not won is listed but locked", await page.evaluate(() =>
+    document.querySelectorAll(".pz-case.locked").length >= 1));
+  ok("every locked prize says how it is earned", tcase && tcase.lockedSaysHow);
+  ok("the trophy case does not scroll sideways at 360px", tcase && !tcase.hScroll);
+
+  ok("no fatal JS errors across the prize surfaces", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await page.context().close();
+}
 // ============================================================
 await browser.close();
 srv.kill();

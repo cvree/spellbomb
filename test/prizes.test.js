@@ -48,6 +48,27 @@ const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.c
 const SERVER_JS = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
 
+/* Pull one @keyframes body out of the stylesheet by BALANCING BRACES.
+   The obvious `[\s\S]*?\n\}` regex silently over-matches: keyframe blocks end
+   in `}}` on the last frame's line, so it ran on to the next rule that happened
+   to start a line with `}` and made every assertion against `block` vacuous.
+   That is exactly the failure this file exists to catch, so it does not get to
+   have it. */
+function keyframes(name) {
+  const at = CSS.indexOf("@keyframes " + name + "{");
+  if (at < 0) return "";
+  let depth = 0, i = CSS.indexOf("{", at);
+  for (let j = i; j < CSS.length; j++) {
+    if (CSS[j] === "{") depth++;
+    else if (CSS[j] === "}") { depth--; if (depth === 0) return CSS.slice(at, j + 1); }
+  }
+  return "";
+}
+/* Every `NN%{...}` frame inside a keyframes body. */
+function framesOf(body) {
+  return [...body.matchAll(/(\d+)%\s*\{([^}]*)\}/g)].map(m => ({ pct: Number(m[1]), decl: m[2] }));
+}
+
 /* Read the client's own tables out of the real source, so a rename in
    game.js fails this file instead of silently un-testing it. */
 function jsArray(name) {
@@ -126,17 +147,49 @@ t("every entrance animation is in ENTRANCE_ANIMS and has a keyframes rule", () =
   }
 });
 
-t("every entrance keyframe ends on the card's resting transform", () => {
-  /* An entrance that finishes anywhere else leaves the card parked off its
-     laid-out position for the rest of the match — the animation ends, the
-     transform snaps back, and the card visibly jumps. */
+t("the brace-balanced keyframes reader really is scoped to one block", () => {
+  // Guards the guard: if this ever returns the rest of the stylesheet again,
+  // every assertion built on it goes quietly true.
+  const d = keyframes("pzEnterDescend");
+  assert.ok(d.startsWith("@keyframes pzEnterDescend{"), "wrong block");
+  assert.ok(d.endsWith("}"), "unterminated block");
+  assert.ok(!d.includes("@keyframes pzEnterSlide"), "over-matched into the next block");
+  assert.ok(!d.includes("prefers-reduced-motion"), "over-matched to the end of the file");
+  assert.ok(framesOf(d).length >= 2, "no frames parsed");
+});
+
+t("every entrance keyframe ends exactly on the host element's resting position", () => {
+  /* An entrance that finishes anywhere else leaves the element parked off its
+     laid-out position — the animation ends, the transform snaps back, and it
+     visibly jumps. The rest position is a pair of variables because the same
+     five animations run on an arena card (which rests at -50%,-50%) and a
+     lobby row (which rests at 0,0). */
+  const REST = "translate(var(--pz-rest-x),var(--pz-rest-y))";
   for (const a of ENTRANCE_ANIMS) {
     const name = "pzEnter" + a[0].toUpperCase() + a.slice(1);
-    const block = (CSS.match(new RegExp("@keyframes " + name + "\\{[\\s\\S]*?\\n\\}")) || [])[0] || "";
-    assert.ok(block, "missing keyframes " + name);
-    const last = block.slice(block.lastIndexOf("100%"));
-    assert.ok(/translate\(-50%,-50%\)/.test(last) || !/transform/.test(last),
-      name + " does not land on translate(-50%,-50%)");
+    const body = keyframes(name);
+    assert.ok(body, "missing keyframes " + name);
+    const frames = framesOf(body);
+    const last = frames.find(f => f.pct === 100);
+    assert.ok(last, name + " has no 100% frame");
+    assert.ok(last.decl.replace(/\s/g, "").includes(REST),
+      name + " does not land on the resting transform");
+    // And no frame may hardcode the arena's offset, which would break the
+    // lobby row that shares these animations.
+    for (const f of frames) {
+      assert.ok(!/-50%,\s*-50%/.test(f.decl),
+        name + " " + f.pct + "% hardcodes the arena offset instead of using the variables");
+    }
+  }
+});
+
+t("both surfaces that play an entrance declare a resting position", () => {
+  assert.ok(/:root\{[^}]*--pz-rest-x:0px/.test(CSS), "no default rest position");
+  assert.ok(/\.arena-players \.pcard\{--pz-rest-x:-50%;--pz-rest-y:-50%\}/.test(CSS),
+    "the arena card must override the rest position or its entrance flies off-centre");
+  for (const a of ENTRANCE_ANIMS) {
+    assert.ok(CSS.includes(".lobby-item.pz-enter-" + a),
+      "the lobby row cannot play " + a + ", but the catalog calls entrances a lobby cosmetic");
   }
 });
 
@@ -317,12 +370,133 @@ t("player-card prize dressing is diffed, not rebuilt every tick", () => {
   assert.ok(/ttl\.dataset\.val!==wantTitle/.test(patch), "the title must be diffed too — this runs several times a second");
 });
 
+t("every surface that prints a player's name dresses it", () => {
+  /* The whole point of a worn cosmetic is that it is worn EVERYWHERE. A
+     surface that prints a bare name is a surface where winning looks like
+     nothing, so each one is named here rather than left to inspection. */
+  const surfaces = {
+    "arena player card": ["function patchPlayerCard", "function renderPlayers"],
+    "lobby list":        ['$("lobbyList").innerHTML', "// pop the list only when"],
+    "final standings":   ['$("standings").innerHTML', "// Memorable match stats"]
+  };
+  for (const [what, [from, to]] of Object.entries(surfaces)) {
+    const a = GAME_JS.indexOf(from), b = GAME_JS.indexOf(to);
+    assert.ok(a > -1 && b > a, "could not locate the " + what + " renderer");
+    const body = GAME_JS.slice(a, b);
+    assert.ok(body.includes("prizeNameHtml("), what + " prints a bare name");
+    assert.ok(body.includes("prizeTitleHtml("), what + " drops the title");
+  }
+});
+
+t("the final standings are dressed from the payload, not from the live room", () => {
+  /* game_over fires before the room is re-broadcast, and a player who drops
+     in between would lose their own trophy on their own results screen. */
+  const st = SERVER_JS.slice(SERVER_JS.indexOf("const standings = order.map"),
+                             SERVER_JS.indexOf("const matchDurationMs"));
+  assert.ok(/\.\.\.\(pl\.prizes \|\| defaultPrizeLook\(\)\)/.test(st),
+    "standings must carry the worn cosmetics");
+  const vic = GAME_JS.slice(GAME_JS.indexOf("function playVictoryFlourish"));
+  assert.ok(/standing\.victory\s*\|\|/.test(vic.slice(0, vic.indexOf("\n}"))),
+    "the flourish must prefer the standing over the live-room lookup");
+});
+
+t("a lobby entrance plays once per arrival, not on every room update", () => {
+  /* The lobby list is rebuilt with innerHTML several times a second. An
+     entrance class written in unconditionally would restart the animation on
+     every tick, for everyone, forever. */
+  const fn = GAME_JS.slice(GAME_JS.indexOf("function lobbyEntranceClass"));
+  const body = fn.slice(0, fn.indexOf("\n}"));
+  assert.ok(/lobbySeen\.has\(p\.id\)/.test(body), "not gated on a seen-set");
+  assert.ok(/lobbySeen\.add\(p\.id\)/.test(body), "the seen-set is never populated");
+  assert.ok(/prefers-reduced-motion/.test(body), "ignores reduced motion");
+  // Leaving a room has to clear it, or re-joining never plays an entrance.
+  assert.strictEqual((GAME_JS.match(/resetLobbyEntrances\(\)/g) || []).length, 3,
+    "expected the definition plus a reset on each of the two room teardowns");
+});
+
 t("all three leaderboard surfaces render the worn cosmetics", () => {
   const body = GAME_JS.slice(GAME_JS.indexOf("function renderLeaderboardBoard"));
   const fn = body.slice(0, body.indexOf("socket.on(\"leaderboard_data\""));
   assert.strictEqual((fn.match(/prizeNameHtml\(/g) || []).length, 3,
     "podium, row and the out-of-top-50 card must all dress the name");
   assert.ok((fn.match(/prizeTitleHtml\(/g) || []).length >= 3);
+});
+
+section("the trophy case: prizes are browsable, sets are legible");
+
+t("the themed sets the server ships are actually rendered somewhere", () => {
+  /* SETS is pure metadata — completing one grants nothing, it only means you
+     look like you won a week. If nothing renders it, it is dead data. */
+  assert.ok(/SHOP\.prizeSets = CATALOG\.SETS/.test(SERVER_JS), "sets are not shipped");
+  assert.ok(/CATALOG&&CATALOG\.prizeSets/.test(GAME_JS), "sets are shipped but never read");
+  assert.ok(GAME_JS.includes("function prizeSetGroups"), "no set grouping");
+  assert.ok(/\$\{prizeCaseHtml\(\)\}/.test(GAME_JS), "the trophy case is built but never placed");
+});
+
+t("every set in the catalog can render, and every prize lands in a group", () => {
+  const setIds = Object.keys(CATALOG.SETS);
+  assert.ok(setIds.length, "no sets — this test would be vacuous");
+  const grouped = new Set();
+  for (const id of setIds) {
+    const members = CATALOG.PRIZE_COSMETICS.filter(c => c.set === id);
+    assert.ok(members.length, "set '" + id + "' has no members and would render an empty card");
+    members.forEach(m => grouped.add(m.id));
+  }
+  // Anything not in a set has to be caught by the standalone group, or it is
+  // simply absent from the case with nothing saying so.
+  const loose = CATALOG.PRIZE_COSMETICS.filter(c => !grouped.has(c.id));
+  assert.ok(GAME_JS.includes('id:"solo"'),
+    loose.length + " prizes belong to no set and there is no standalone group");
+});
+
+t("every set accent survives the colour validator", () => {
+  const src = GAME_JS.slice(GAME_JS.indexOf("function pzColor"));
+  const fn = new Function("return " + src.slice(0, src.indexOf("\n}") + 2))();
+  for (const [id, s] of Object.entries(CATALOG.SETS)) {
+    assert.strictEqual(fn(s.accent, "REJECTED"), s.accent,
+      "set " + id + "'s accent would fall back to grey");
+  }
+});
+
+t("hidden prizes stay hidden until they are owned", () => {
+  const hidden = CATALOG.PRIZE_COSMETICS.filter(c => c.hidden);
+  assert.ok(hidden.length, "no hidden prizes — this test would be vacuous");
+  const fn = GAME_JS.slice(GAME_JS.indexOf("function prizeVisible"));
+  assert.ok(/!it\.hidden \|\| ownsPrize\(it\)/.test(fn.slice(0, fn.indexOf("\n"))),
+    "prizeVisible must reveal a hidden prize only once it is owned");
+  assert.ok(/allPrizes\(\)\.filter\(prizeVisible\)/.test(GAME_JS),
+    "the case must filter through prizeVisible or it spoils the hidden ones");
+});
+
+t("set completion counts hidden members too", () => {
+  /* Counting only visible members would let a set with a hidden piece read
+     "complete" while the piece is still unwon. */
+  const at = GAME_JS.indexOf("const setsDone=");
+  assert.ok(at > -1, "no set-completion count");
+  const body = GAME_JS.slice(at, at + 260);
+  assert.ok(/allPrizes\(\)\.filter\(p=>p\.set===id\)/.test(body),
+    "completion must be measured against full membership, not the visible subset");
+  assert.ok(!/prizeVisible/.test(body), "completion must not filter by visibility");
+});
+
+t("nothing in the trophy case offers a way to buy a prize", () => {
+  /* A Champion's crown you can buy is not a Champion's crown — the catalog
+     says so, and the case is the one screen where that could slip. */
+  const a = GAME_JS.indexOf("function prizeCaseHtml"), b = GAME_JS.indexOf("function renderCollectionTab");
+  const body = GAME_JS.slice(a, b);
+  for (const forbidden of ["shop_buy", "tryBuy(", "data-buy", "econOf("]) {
+    assert.ok(!body.includes(forbidden), "the trophy case exposes " + forbidden);
+  }
+  assert.ok(body.includes("prizeSourceLabel("), "a locked prize must say how it is earned");
+});
+
+t("every prize pool has a plain-language source line", () => {
+  const m = GAME_JS.match(/const PRIZE_SOURCE=\{([^}]*)\}/);
+  assert.ok(m, "PRIZE_SOURCE not found");
+  for (const pool of CATALOG.PRIZE_POOLS) {
+    assert.ok(new RegExp("\\b" + pool + ":").test(m[1]),
+      "pool '" + pool + "' would render the generic fallback instead of how to earn it");
+  }
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

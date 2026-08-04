@@ -272,15 +272,30 @@ others do.
 
 | Type | Where it renders | Whose it is |
 | --- | --- | --- |
-| `title` | under the name on player cards, leaderboard rows, the profile | the wearer's |
-| `nameplate` | the plate behind the name, same three surfaces | the wearer's |
-| `badge` | beside the name, same three surfaces | the wearer's |
+| `title` | under the name — arena cards, lobby list, leaderboard, standings, profile | the wearer's |
+| `nameplate` | the plate behind the name, same five surfaces | the wearer's |
+| `badge` | beside the name, same five surfaces | the wearer's |
 | `fuse` | the burning wick + spark on the bomb | the **holder's** |
 | `trail` | the pass arrow's gradient, flow and ping | the **holder's** |
 | `boom` | the full-screen explosion flash | the **exploding player's** |
 | `victory` | glyph rain over the trophy on the results screen | the **winner's** |
-| `entrance` | how a card arrives in the lobby | the wearer's |
+| `entrance` | how a row arrives in the lobby, and a card in the arena | the wearer's |
 | `announcer` | the sfx variant + pitch of the game's calls | **yours, locally** |
+
+**Entrances run on two surfaces with different resting transforms** — an arena
+card is absolutely positioned (`translate(-50%,-50%)`), a lobby row is a flex
+child (`0,0`). Rather than duplicate five animations, the resting offset is a
+pair of custom properties (`--pz-rest-x` / `--pz-rest-y`) that the keyframes
+read, so every frame is relative to wherever the host element sits and each
+animation ends exactly there.
+
+The lobby list is rebuilt with `innerHTML` on every room update, so the
+entrance class is gated on a set of already-drawn ids (`lobbySeen`) — it plays
+once per genuine arrival, not on every tick. Leaving a room clears the set.
+
+The **final standings** are dressed from the `game_over` payload, not from the
+live room: the room is re-broadcast *after* `game_over`, so reading cosmetics
+back off it loses them for anyone who disconnects in between.
 
 **Art is data, never markup.** Each catalog entry carries a small token — a
 colour, a gradient pair, an animation name, a glyph — and the client turns it
@@ -303,6 +318,25 @@ resolve to no animation rather than to somebody else's class.
 Equipping happens through the **same `equip` socket event** as shop cosmetics,
 from the same Equipped card on the profile — a slot with nothing won in it is
 omitted entirely rather than shown as a lone "none".
+
+### The trophy case
+
+Prize cosmetics are excluded from the collection percentage on purpose (you
+cannot buy one, so counting them would leave most players permanently
+"incomplete"). The **Collection tab** ends with a trophy case so they still
+have somewhere to be seen: every prize grouped by themed set, owned pieces
+showing their real swatch, unwon ones locked with how they are earned, and a
+completed set lit in its own accent — the only payoff for finishing one, since
+`SETS` grants nothing by design.
+
+- Nothing in the case links to a purchase. A prize with a buy path is not a
+  prize; a test asserts the markup contains no `shop_buy` / `tryBuy` /
+  `data-buy` / `econOf`.
+- `hidden` prizes stay out of the case until owned (the secret-background
+  rule), but set completion counts them — otherwise a hidden piece would
+  quietly make a set read finished.
+- Prizes with no set fall into a "Standalone prizes" group, so nothing in the
+  catalog is silently absent.
 
 ---
 
@@ -329,10 +363,18 @@ npm test                # includes test/rewards.test.js (60 assertions)
 npm run test:rewards    # visual + a11y QA in a real browser (62 assertions)
 ```
 
-`test/prizes.test.js` (30 assertions) covers the render layer: catalog ↔ client
+`test/prizes.test.js` (42 assertions) covers the render layer: catalog ↔ client
 slot parity, every art token's animation existing in the stylesheet, what is
-and is not broadcast, the colour validator against real injection payloads, and
-the two rules above.
+and is not broadcast, the colour validator against real injection payloads, the
+two rules above, every surface that prints a name, entrance gating, and the
+trophy case.
+
+`npm run test:mobile` sections 21–22 cover the rewards shell and the worn
+cosmetics at **360px** — whether a dressed name still fits a 96px player card,
+whether an equip row overflows, whether the case scrolls sideways. (Those two
+sections previously drove the pre-rebuild Reward Drops DOM and crashed the
+whole suite before it reached the end; they were rewritten against the current
+UI.)
 
 `test/rewards.test.js` covers the third-place bug, board parity, period
 boundaries either side of both DST transitions, Sunday-midnight settlement,

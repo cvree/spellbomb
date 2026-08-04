@@ -1,3 +1,93 @@
+# SpellBomb V10.1 — the rest of the surfaces, and a QA suite that had stopped running
+
+V10 made the 67 prize cosmetics render. It did not make them render
+*everywhere*, and it left the one thing the catalog calls pure metadata —
+themed sets — shipped to the client and used by nothing.
+
+## Where a prize now appears that it did not
+
+**The lobby list.** An entrance is described in the catalog as "how your card
+arrives in the lobby", and it was playing on the arena card instead. It now
+plays on both. That took one change of shape rather than a second copy of five
+animations: an arena card is absolutely positioned and rests at
+`translate(-50%,-50%)`, a lobby row is a flex child and rests at `0,0`, so the
+resting offset became a pair of custom properties the keyframes read. Every
+frame is expressed relative to wherever the host element actually sits.
+
+The lobby list is rebuilt with `innerHTML` on **every** room update, several
+times a second, so an entrance class written into that markup would restart
+the animation on every tick for everyone forever. It is gated on a set of ids
+already drawn — an entrance plays exactly once, when the player genuinely
+arrives, which is the only thing an entrance means. Leaving a room clears the
+set. Verified with a `MutationObserver`: the class is present on the first
+render of a row and on none of the five after it.
+
+**The final standings.** Dressed like every other list that prints a name —
+and dressed from the `game_over` payload rather than from the live room, which
+was a race: the room is re-broadcast *after* `game_over`, so a player who
+dropped in between would have lost their own trophy on their own results
+screen. The winner's victory flourish now reads from the same payload.
+
+## The trophy case
+
+Prize cosmetics are deliberately outside the collection percentage — you
+cannot buy your way to a Champion's crown, so counting them would leave most
+players permanently "incomplete". That decision left them with nowhere to be
+*seen* except the slots you happened to have filled. You could not find out
+what existed, what a set was, or how close you were to one.
+
+The Collection tab now ends with a trophy case: every prize grouped by themed
+set, owned pieces showing their real swatch, unwon ones locked and saying how
+they are earned ("Leaderboard placement", "Achievement", "Seasonal event"),
+and a completed set lighting its border in the set's own accent — the one
+visible payoff for finishing one, since completing a set grants nothing else
+by design. Nothing in it links to a purchase, and a test asserts that: a
+Champion's crown you can buy is not a Champion's crown.
+
+Hidden prizes (MADE OF GLASS, Bomb Skull, The Goat) stay out of the case until
+they are owned, the same rule the secret backgrounds follow. Set completion
+still counts them, so a hidden piece cannot quietly make a set read finished.
+
+## The test that was passing because it had stopped meaning anything
+
+The V10 assertion "every entrance keyframe ends on the card's resting
+transform" was matching **6,790 characters** — the naive
+`@keyframes NAME\{[\s\S]*?\n\}` regex ran past the end of its own block
+(keyframe bodies end `}}` on the last frame's line, so there is no line
+starting with `}`) and on to the reduced-motion rule at the end of the file.
+Every assertion built on that string was vacuously true. It is now a
+brace-balanced reader with a test *of the reader*, and a mutation check
+confirms the assertion fails when the keyframes are actually broken.
+
+## The mobile QA suite had been dead since the previous phase
+
+`npm run test:mobile` crashed at section 21 with
+`Cannot read properties of null (reading 'hidden')` and never reached the end.
+Sections 21–22 were driving the **original** Reward Drops screen — `drops_data`,
+`#dropsEmpty`, `.drop-card`, `#claimTheatre` — all of which the rewards rebuild
+removed. This predates V10; the suite has not completed a run since `d62117d`.
+
+Both sections are replaced with what mobile QA uniquely owns and
+`test/rewards-qa.mjs` does not: these surfaces at **phone width**. The five-tab
+shell, its tablist and roving tabindex at 360px; and the worn cosmetics —
+whether a dressed name still fits a 96px player card, whether an equip row
+overflows, whether the trophy case scrolls sideways. A nameplate behind a name
+is exactly the kind of thing that fits at 1280px and breaks at 360px.
+
+## Tests
+
+`test/prizes.test.js` 30 → **42**: the brace-balanced keyframes reader and its
+own guard, both entrance surfaces, entrance gating, standings dressed from the
+payload, every name-printing surface named explicitly, and seven trophy-case
+assertions including "nothing here offers a way to buy a prize".
+
+Everything green: unit/integration **18 suites**, mobile QA **163**, shop QA
+**211**, rewards QA **62**. Verified in a real browser: the trophy case with a
+completed set beside a partial one and an untouched one, entrance timing under
+a MutationObserver, and the dressed standings.
+
+---
+
 # SpellBomb V10 — the prizes you won become things you wear
 
 The Reward Drops rebuild shipped 67 prize cosmetics. The server granted them,

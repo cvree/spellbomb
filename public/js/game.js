@@ -1311,7 +1311,7 @@ socket.on("room_update", state=>{
   $("startBtn").textContent = canStart ? "🚀 Start game" : "➕ Add a bot to start";
   renderBotBar(state);
   $("lobbyList").innerHTML = state.players.map(p=>`
-    <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""}">${AV.avatarMarkup({avatarId:p.avatar, className:"lobby-avatar", frameClass:frameClass(p.frame), style:"border-color:"+p.color, decorative:true})}${escapeHtml(p.name)}
+    <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""} ${lobbyEntranceClass(p)}">${AV.avatarMarkup({avatarId:p.avatar, className:"lobby-avatar", frameClass:frameClass(p.frame), style:"border-color:"+p.color, decorative:true})}<span class="lobby-name">${prizeNameHtml(p,{name:p.name})}</span>${prizeTitleHtml(p)}
       ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:""}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
@@ -1334,6 +1334,23 @@ socket.on("room_update", state=>{
 });
 
 
+/* The lobby list is rebuilt with innerHTML on EVERY room_update — several
+   times a second once a game is running — so an entrance class written into
+   that markup unconditionally would re-play the animation on every tick for
+   everybody in the room. It is gated on a set of ids we have already drawn:
+   an entrance plays exactly once, when the player genuinely arrives, which is
+   the only thing an entrance means. The set is cleared when the room is left
+   (see resetLobbyEntrances) so re-joining plays it again. */
+const lobbySeen=new Set();
+function resetLobbyEntrances(){ lobbySeen.clear(); }
+function lobbyEntranceClass(p){
+  if(lobbySeen.has(p.id)) return "";
+  lobbySeen.add(p.id);
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches) return "";
+  const art=prizeArtOf("entrance",p.entrance);
+  return art && ENTRANCE_ANIMS.includes(art.anim) ? "pz-enter-"+art.anim : "";
+}
+
 /* Host kick: one delegated listener survives every lobbyList re-render */
 $("lobbyList").addEventListener("click",e=>{
   const b=e.target.closest("[data-kick]"); if(!b || !IS_HOST) return;
@@ -1343,6 +1360,7 @@ $("lobbyList").addEventListener("click",e=>{
 socket.on("kicked",()=>{
   ROOM=null; IS_SPECTATOR=false; IS_HOST=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
+  resetLobbyEntrances();   // a fresh room is a fresh arrival for everybody in it
   TickEngine.stop();
   clearRoundTimer();
   document.body.classList.remove("spectating");
@@ -1881,7 +1899,8 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
   $("winnerName").textContent=winnerName;
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
-    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span>${escapeHtml(p.name)}${p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""}</div>`).join("");
+    <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span><span class="st-name">${
+      prizeNameHtml(p,{name:p.name,suffix:p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""})}</span>${prizeTitleHtml(p)}</div>`).join("");
   // Memorable match stats: top speller + hottest streak, computed from fields
   // already tracked live during play (p.correct/p.best) — nothing new measured,
   // just surfaced. Skipped for a 1-player result (nothing to compare).
@@ -2099,6 +2118,19 @@ function ownedPrizes(slot){
   const ids=(PROFILE&&PROFILE.owned&&PROFILE.owned[PRIZE_OWNED_KEY[slot]])||[];
   return (CATALOG&&CATALOG.prizes||[]).filter(p=>p.type===slot && ids.includes(p.id));
 }
+function allPrizes(){ return (CATALOG&&CATALOG.prizes)||[]; }
+function ownsPrize(it){
+  const ids=(PROFILE&&PROFILE.owned&&PROFILE.owned[PRIZE_OWNED_KEY[it.type]])||[];
+  return ids.includes(it.id);
+}
+/* `hidden` prizes are the joke ones (MADE OF GLASS, Bomb Skull, The Goat) —
+   the same rule the secret backgrounds follow: never advertised, only ever
+   revealed by turning up in your inventory. Listing them would turn the
+   surprise into a checklist. */
+function prizeVisible(it){ return !it.hidden || ownsPrize(it); }
+/** Plain-language answer to "how do I get this?", from the pool alone. */
+const PRIZE_SOURCE={ ladder:"Leaderboard placement", feat:"Achievement", season:"Seasonal event" };
+function prizeSourceLabel(it){ return PRIZE_SOURCE[it.pool]||"Reward"; }
 /* Colours reach the DOM through a style attribute, so they are validated as
    literal CSS colour LITERALS first — a hex triplet or an rgb()/rgba() of
    plain numbers. Anything else (a url(), a var(), a stray semicolon) falls
@@ -2265,6 +2297,7 @@ function leaveRoomForDaily(){
   // Local teardown mirrors what a fresh page would look like: no room, no seat.
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
+  resetLobbyEntrances();   // a fresh room is a fresh arrival for everybody in it
   TickEngine.stop();
   clearRoundTimer();
   sessionStorage.removeItem("spellbomb_room");
@@ -2809,8 +2842,10 @@ function renderTrophy(place){
 function playVictoryFlourish(standing){
   const stage=$("trophyStage");
   if(!stage || !standing || prefersReducedMotion()) return;
+  // The standing carries the winner's own cosmetics. The live-room lookup is
+  // only a fallback for an older server that does not send them yet.
   const p=ROOM&&ROOM.players&&ROOM.players.find(pl=>pl.id===standing.id);
-  const art=prizeArtOf("victory",p&&p.victory);
+  const art=prizeArtOf("victory",standing.victory||(p&&p.victory));
   if(!art) return;
   // Glyphs arrive as one string of emoji; Array.from splits by code point so a
   // multi-byte glyph is never cut in half.
@@ -3604,6 +3639,70 @@ socket.on("chest_result", res=>{
 });
 
 /* ---- COLLECTION TAB ---- */
+/* ---- the trophy case ----
+   Prize cosmetics are deliberately outside the collection percentage (you
+   cannot buy your way to a Champion's crown, so counting them would leave
+   most players permanently "incomplete"). That decision left them with
+   nowhere to be SEEN except the slots you happen to have filled — you could
+   not find out what exists, what a set is, or how close you were to one.
+
+   This is that place. Grouped by themed set, because a set is the only thing
+   in the prize catalog that is pure metadata: completing one grants nothing,
+   it just means you look like you won a week rather than wearing five
+   unrelated colours. Nothing here is buyable and nothing links to the shop —
+   the source line is the whole call to action. */
+function prizeSetGroups(){
+  const sets=(CATALOG&&CATALOG.prizeSets)||{};
+  const items=allPrizes().filter(prizeVisible);
+  const groups=Object.keys(sets).map(id=>({
+    id, name:sets[id].name, blurb:sets[id].blurb, accent:sets[id].accent,
+    items:items.filter(p=>p.set===id)
+  })).filter(g=>g.items.length);
+  const loose=items.filter(p=>!p.set||!sets[p.set]);
+  if(loose.length) groups.push({ id:"solo", name:"Standalone prizes",
+    blurb:"Earned on their own terms — no set, no matching pieces.", accent:"#9fb0c9", items:loose });
+  return groups;
+}
+function prizeCaseHtml(){
+  const groups=prizeSetGroups();
+  if(!groups.length) return "";
+  const all=allPrizes().filter(prizeVisible);
+  const won=all.filter(ownsPrize).length;
+  // A set counts as complete only against its FULL membership, hidden pieces
+  // included — otherwise a hidden item would quietly make a set look finished.
+  const sets=(CATALOG&&CATALOG.prizeSets)||{};
+  const setsDone=Object.keys(sets).filter(id=>{
+    const members=allPrizes().filter(p=>p.set===id);
+    return members.length && members.every(ownsPrize);
+  }).length;
+  return `
+    <h2 style="margin:18px 0 8px">🏆 Trophy case</h2>
+    <p class="hint" style="margin:0 0 10px">Won, never bought. ${won} of ${all.length} prizes${
+      Object.keys(sets).length?` · ${setsDone} of ${Object.keys(sets).length} sets complete`:""}.</p>
+    ${groups.map(g=>{
+      const owned=g.items.filter(ownsPrize).length, done=owned===g.items.length;
+      return `<div class="pz-set ${done?"done":""}" style="--pz-set:${pzColor(g.accent,"#9fb0c9")}">
+        <div class="pz-set-head">
+          <b>${escapeHtml(g.name)}</b>
+          <span class="pz-set-count">${owned} / ${g.items.length}${done?" ✔":""}</span>
+        </div>
+        <p class="pz-set-blurb">${escapeHtml(g.blurb)}</p>
+        <div class="pz-set-items">${g.items.map(prizeCaseChip).join("")}</div>
+      </div>`;
+    }).join("")}`;
+}
+function prizeCaseChip(it){
+  const have=ownsPrize(it);
+  return `<div class="pz-case ${have?"have":"locked"}" style="--rc:${rarityColor(it.rarity)}"
+      title="${escapeHtml(have?(it.flavor||it.name):prizeSourceLabel(it))}">
+    <span class="pz-case-art">${have?prizeSwatchHtml(it.type,it,{compact:true}):'<span class="pz-sw pz-sw-locked">🔒</span>'}</span>
+    <span class="pz-case-txt">
+      <b>${escapeHtml(it.name)}</b>
+      <small>${escapeHtml(have?rarityLabel(it.rarity)+" · "+it.type:prizeSourceLabel(it))}</small>
+    </span>
+  </div>`;
+}
+
 function renderCollectionTab(){
   const grid=$("shopGrid");
   const c=(PROFILE&&PROFILE.collection)||{owned:0,total:0,pct:0,byCategory:{},byRarity:{},chestExclusive:{owned:0,total:0}};
@@ -3650,6 +3749,7 @@ function renderCollectionTab(){
       <div class="coll-bars">${rarBars}</div>
       <h2 style="margin:14px 0 8px">Collection milestones</h2>
       <div class="coll-milestones">${milestones}</div>
+      ${prizeCaseHtml()}
       <h2 style="margin:14px 0 8px">Still missing</h2>
     </div>
     ${missing.map(itemCardHtml).join("") || '<div class="empty-note" style="grid-column:1/-1">🏆 You own every cosmetic in the game. Absolute legend.</div>'}`;
@@ -4572,10 +4672,16 @@ const PRIZE_SLOT_META={
 };
 /* One swatch per slot, driven by the same `art` token the live render reads —
    which is what stops the preview and the real thing from ever drifting. */
-function prizeSwatchHtml(slot,it){
+function prizeSwatchHtml(slot,it,{compact=false}={}){
   const a=(it&&it.art)||{};
   switch(slot){
-    case "title":     return '<span class="pz-sw pz-sw-title" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'">'+escapeHtml(it.name)+"</span>";
+    /* A title's swatch is normally the word itself — that IS the cosmetic.
+       In a compact cell the word is already printed beside the swatch, so
+       repeating it in a 30px box just produces an illegible second copy;
+       there it becomes a bar in the title's own colour instead. */
+    case "title":     return compact
+      ? '<span class="pz-sw pz-sw-titlebar" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'"></span>'
+      : '<span class="pz-sw pz-sw-title" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'">'+escapeHtml(it.name)+"</span>";
     case "nameplate": return '<span class="pz-sw pz-sw-plate'+(NP_ANIMS.includes(a.anim)?" npa-"+a.anim:"")+
                              '" style="--np-from:'+pzColor(a.from,"#7c5cff")+";--np-to:"+pzColor(a.to,"#4cc9f0")+'"></span>';
     case "badge":     return '<span class="pz-sw pz-sw-badge">'+escapeHtml(a.glyph||"•")+"</span>";

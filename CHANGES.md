@@ -28,6 +28,11 @@ once per profile with no migration pass and no stale key on broadcasts.
 
 ## Daily and weekly goals
 
+Three of each, rotating. They live in Reward Drops, in that screen's existing
+Daily and Weekly tabs, above the board for the same period — what you can still
+do this period, then where you stand in it. The Daily Challenge screen shows
+the challenge and nothing else.
+
 Three of each, rotating. Daily pays 300-500 gold or a Bronze Chest; weekly pays
 up to 3,000 gold, a Silver Chest, or gold plus a Bronze.
 

@@ -2344,10 +2344,7 @@ function onScreenShown(name){
      push happened to arrive first, which is why it so often looked empty.
      Opening it now always asks the server for a fresh settlement. */
   if(name==="drops") Drops.open();
-  /* Opening the Daily page refreshes goal progress too: it is the only screen
-     that shows goals, and the numbers move after every match. rewards_get is
-     what settles them server-side, so this doubles as "pay me what I earned". */
-  if(name==="daily"){ socket.emit("daily_get"); socket.emit("rewards_get"); }
+  if(name==="daily") socket.emit("daily_get");
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
@@ -4949,39 +4946,37 @@ function msToNextDailyReset(){
 function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
 socket.on("daily_data", d=>{ DAILY={...d,_at:Date.now()}; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
 /* ---- daily + weekly goals ----
+   Rendered inside Reward Drops' own Daily and Weekly tabs, beside the board
+   standings for the same period — not on the Daily Challenge screen, which is
+   for the challenge and nothing else.
+
    Progress is computed server-side against a per-period baseline and arrives
-   on the rewards payload; this only draws it. A finished goal is NOT claimed
-   here — it has already been minted into the Reward Drops queue, so the card
-   says where it went rather than offering a second, competing claim button. */
+   on the rewards payload; this only draws it. A finished goal is never claimed
+   here: it has already been minted into the drops queue, so the row says so
+   rather than offering a second, competing claim button. */
 let GOALS_DATA=null;
-function renderGoals(){
-  const card=$("goalsCard"), body=$("goalsBody");
-  if(!card||!body) return;
-  if(!GOALS_DATA){ card.style.display="none"; return; }
-  const rewardText=r=>{
-    const bits=[];
-    if(r.gold) bits.push(gold(r.gold));
-    for(const [id,n] of Object.entries(r.chests||{}))
-      bits.push((n>1?n+" × ":"")+(chestInfoOf(id)||{name:id}).name);
-    return bits.join(" + ")||"—";
-  };
-  const block=(scope,title)=>{
-    const g=GOALS_DATA[scope]; if(!g||!g.items||!g.items.length) return "";
-    const done=g.items.filter(i=>i.complete).length;
-    return `<div class="goal-block">
-      <h3>${title} <small>${done}/${g.items.length} done · resets in ${fmtCountdown(g.resetInMs)}</small></h3>
-      ${g.items.map(i=>`<div class="goal-row${i.complete?" done":""}">
-        <div class="goal-top"><span class="goal-label">${i.complete?"✅ ":""}${escapeHtml(i.label)}</span>
-          <span class="goal-reward">${escapeHtml(rewardText(i.reward))}</span></div>
-        <div class="goal-bar"><i style="width:${Math.round(i.progress/i.goal*100)}%"></i></div>
-        <div class="goal-count">${i.progress} / ${i.goal}</div>
-      </div>`).join("")}
-    </div>`;
-  };
-  const html=block("daily","☀️ Today")+block("weekly","🗓️ This week");
-  body.innerHTML=html+(html.includes("goal-row done")
-    ? '<p class="hint">Finished goals are waiting in Reward Drops.</p>' : "");
-  card.style.display=html?"":"none";
+function goalRewardText(r){
+  const bits=[];
+  if(r.gold) bits.push(gold(r.gold));
+  for(const [id,n] of Object.entries(r.chests||{}))
+    bits.push((n>1?n+" \u00d7 ":"")+(chestInfoOf(id)||{name:id}).name);
+  return bits.join(" + ")||"\u2014";
+}
+/** The goals block for one scope, or "" when there is nothing to show. */
+function goalsBlockHtml(scope){
+  const g=GOALS_DATA&&GOALS_DATA[scope];
+  if(!g||!g.items||!g.items.length) return "";
+  const done=g.items.filter(i=>i.complete).length;
+  return `<div class="goal-block">
+    <h3>\ud83c\udfaf Goals <small>${done}/${g.items.length} done \u00b7 resets in ${fmtCountdown(g.resetInMs)}</small></h3>
+    ${g.items.map(i=>`<div class="goal-row${i.complete?" done":""}">
+      <div class="goal-top"><span class="goal-label">${i.complete?"\u2705 ":""}${escapeHtml(i.label)}</span>
+        <span class="goal-reward">${escapeHtml(goalRewardText(i.reward))}</span></div>
+      <div class="goal-bar"><i style="width:${Math.round(i.progress/i.goal*100)}%"></i></div>
+      <div class="goal-count">${i.progress} / ${i.goal}</div>
+    </div>`).join("")}
+    ${done?'<p class="hint">Finished goals are waiting in the Ready tab.</p>':""}
+  </div>`;
 }
 function fmtCountdown(ms){
   const s=Math.max(0,Math.floor((ms||0)/1000));
@@ -4991,7 +4986,6 @@ function fmtCountdown(ms){
   return Math.floor(s/60)+"m";
 }
 function renderDailyIntro(){
-  renderGoals();
   if(!DAILY || dailyState) return; // never repaint the intro over an active run
   $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
   $("dailyStreak").textContent = DAILY.streak>0 ? `🔥 ${DAILY.streak} day streak` : "🔥 Start a streak today";
@@ -5959,8 +5953,10 @@ const Drops = (() => {
     }
 
     paint("ready", readyHtml);
-    paint("daily", () => boardHtml("daily"));
-    paint("weekly", () => boardHtml("weekly"));
+    // Goals sit above the board for the same period: what you can still do
+    // this period, then where you currently stand in it.
+    paint("daily", () => goalsBlockHtml("daily") + boardHtml("daily"));
+    paint("weekly", () => goalsBlockHtml("weekly") + boardHtml("weekly"));
     paint("ach", achHtml);
     paint("history", historyHtml);
     wireReady();
@@ -6165,9 +6161,9 @@ const Drops = (() => {
     if (!d) return;
     data = d;
     if (d.profile) { PROFILE = d.profile; renderHeader(); saveProfileBackup(); }
-    // Goals ride on this payload — repaint them wherever the player is, so
-    // the Daily screen is current the moment it is opened.
-    if (d.goals) { GOALS_DATA = d.goals; renderGoals(); }
+    // Goals ride on this payload and are drawn by the Daily/Weekly panels
+    // below, so they just need to be in hand before render() runs.
+    if (d.goals) GOALS_DATA = d.goals;
     claiming = false; setBusy(false);
     if (CURRENT_SCREEN === "drops") render(); else updateDot();
   });

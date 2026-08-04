@@ -77,7 +77,6 @@ function jsArray(name) {
   return JSON.parse(m[1].replace(/'/g, '"'));
 }
 const PRIZE_SLOTS = jsArray("PRIZE_SLOTS");
-const NP_ANIMS = jsArray("NP_ANIMS");
 const ENTRANCE_ANIMS = jsArray("ENTRANCE_ANIMS");
 const BROADCAST_SLOTS = JSON.parse(
   (SERVER_JS.match(/const BROADCAST_PRIZE_SLOTS = (\[[^\]]*\])/) || [])[1].replace(/'/g, '"')
@@ -122,17 +121,6 @@ t("every prize type has a labelled equip group", () => {
 });
 
 section("art tokens ↔ CSS: every animation a prize asks for exists");
-
-t("every nameplate animation is in NP_ANIMS and has a keyframes rule", () => {
-  const wanted = [...new Set(CATALOG.PRIZE_COSMETICS
-    .filter(c => c.type === "nameplate" && c.art && c.art.anim && c.art.anim !== "none")
-    .map(c => c.art.anim))];
-  assert.ok(wanted.length, "no animated nameplates — this test would be vacuous");
-  for (const a of wanted) {
-    assert.ok(NP_ANIMS.includes(a), a + " is not in the client's closed set — it would silently do nothing");
-    assert.ok(CSS.includes(".npa-" + a), "no .npa-" + a + " rule in the stylesheet");
-  }
-});
 
 t("every entrance animation is in ENTRANCE_ANIMS and has a keyframes rule", () => {
   const wanted = [...new Set(CATALOG.PRIZE_COSMETICS
@@ -207,7 +195,7 @@ t("no prize art asks for an announcer variant the sfx pack does not ship", () =>
 section("the wire: worn prizes reach the room, private ones do not");
 
 t("every prize the arena renders is broadcast in the room snapshot", () => {
-  for (const slot of ["title", "nameplate", "badge", "fuse", "trail", "boom", "victory", "entrance"]) {
+  for (const slot of ["title", "badge", "fuse", "trail", "boom", "victory", "entrance"]) {
     assert.ok(BROADCAST_SLOTS.includes(slot), slot + " is rendered from the room payload but never sent");
   }
 });
@@ -250,10 +238,10 @@ t("leaderboard rows carry the worn cosmetics on every board", () => {
   // own rows and used to omit them entirely.
   const dress = SERVER_JS.slice(SERVER_JS.indexOf("const dress = r =>"),
                                 SERVER_JS.indexOf("const dress = r =>") + 700);
-  for (const f of ["title", "nameplate", "badge"]) assert.ok(dress.includes(f + ":"), "ranked rows drop " + f);
+  for (const f of ["title", "badge"]) assert.ok(dress.includes(f + ":"), "ranked rows drop " + f);
   const daily = SERVER_JS.slice(SERVER_JS.indexOf('socket.on("daily_leaderboard_get"'),
                                 SERVER_JS.indexOf('socket.on("daily_get"'));
-  for (const f of ["title", "nameplate", "badge"]) assert.ok(daily.includes(f + ":"), "daily rows drop " + f);
+  for (const f of ["title", "badge"]) assert.ok(daily.includes(f + ":"), "daily rows drop " + f);
 });
 
 section("injection: catalog colours are validated before they reach a style attribute");
@@ -291,7 +279,9 @@ t("every render path that writes a catalog colour routes it through pzColor", ()
   /* A raw art value interpolated straight into a style attribute is the one
      way this layer could become an injection point, so the shape of each
      call is pinned rather than trusted. */
-  for (const fname of ["prizeNameHtml", "prizeTitleHtml", "prizeSwatchHtml", "applyFuseCosmetic",
+  // prizeNameHtml is deliberately absent: with nameplates gone it writes no
+  // catalog colour at all, only an escaped name and the badge glyph.
+  for (const fname of ["prizeTitleHtml", "prizeSwatchHtml", "applyFuseCosmetic",
                        "applyTrailCosmetic", "applyBoomCosmetic", "playVictoryFlourish"]) {
     const at = GAME_JS.indexOf("function " + fname);
     assert.ok(at > -1, fname + " is gone — this test needs updating");
@@ -339,7 +329,6 @@ t("the victory flourish can never swallow a click on the results screen", () => 
 
 t("every prize animation is turned off under reduced motion", () => {
   const rm = CSS.slice(CSS.lastIndexOf("@media(prefers-reduced-motion:reduce)"));
-  for (const a of NP_ANIMS) assert.ok(rm.includes(".npa-" + a), ".npa-" + a + " ignores reduced motion");
   for (const a of ENTRANCE_ANIMS) assert.ok(rm.includes(".pz-enter-" + a), ".pz-enter-" + a + " ignores reduced motion");
   assert.ok(rm.includes(".pz-victory"), "the victory flourish ignores reduced motion");
 });
@@ -497,7 +486,7 @@ t("chest-pool prizes stay out of the shop entirely — no price, no chest pool, 
      chest's cosmetic pool, and the shop catalog itself. */
   const ECON = require("../lib/economy");
   const chestPrizes = CATALOG.PRIZE_COSMETICS.filter(c => c.pool === "chest");
-  assert.ok(chestPrizes.length >= 30, "only " + chestPrizes.length + " chest prizes");
+  assert.ok(chestPrizes.length >= 26, "only " + chestPrizes.length + " chest prizes");
   const shopIds = new Set(ECON.ALL_COSMETICS.map(c => c.id));
   for (const c of chestPrizes) {
     assert.strictEqual(c.price, null, c.id + " is priced");

@@ -43,6 +43,7 @@ const RANK = require("./lib/ranking");
 const CATALOG = require("./lib/reward-catalog");
 const LEDGER = require("./lib/reward-ledger");
 const SETTLE = require("./lib/settlement");
+const GOALS = require("./lib/goals");
 const ACH = require("./lib/achievements");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
@@ -394,7 +395,11 @@ function settleRewards(prof) {
   for (const g of minted) SETTLE.recordPlacement(prof, g);
   const stats = statsFor(prof);
   const achMinted = SETTLE.settleAchievements(prof, { stats, ownedIds: allOwnedIds(prof), now });
-  const out = minted.concat(achMinted);
+  // Goals settle from the SAME stats snapshot, after achievements, and mint
+  // through the same ledger — so a finished goal is a pending reward drop
+  // exactly like a placement, with the same one-time guarantee.
+  const goalMinted = SETTLE.settleGoals(prof, { stats, now });
+  const out = minted.concat(achMinted, goalMinted);
   if (out.length) { invalidateBoards(); saveProfiles(); }
   return out;
 }
@@ -631,7 +636,7 @@ function flushSnapshots() {
 }
 
 /* ---------------- prize cosmetics ----------------
-   Titles, nameplates, badges, fuse colours, trails, explosion palettes,
+   Titles, badges, fuse colours, trails, explosion palettes,
    victory flourishes, lobby entrances and announcer packs. They are REAL
    cosmetics — owned in the profile, equipped through the same `equip` socket
    event, sanitised the same way, and rendered by the client — but they can
@@ -650,6 +655,13 @@ function ensurePrizeState(prof) {
     // does not own, however it got there (an old restore, a hand-edited file).
     if (typeof cur !== "string" || (cur !== def && !ownsPrizeKey(prof, type, cur))) prof.equipped[type] = def;
   }
+  /* Nameplates were removed. A profile saved before that still carries the
+     slot and the owned array, and the equipped key would otherwise sit there
+     forever pointing at a cosmetic nothing renders. Drop both on read, so the
+     migration happens once per profile with no separate migration pass and no
+     stale key riding along on every broadcast. */
+  if (prof.owned && prof.owned.nameplates) delete prof.owned.nameplates;
+  if (prof.equipped && "nameplate" in prof.equipped) delete prof.equipped.nameplate;
   return prof;
 }
 /** Every prize cosmetic id this profile owns, flat. */
@@ -685,7 +697,7 @@ function grantPrize(prof, id) {
 
    Everything here defaults to the PRIZE_DEFAULT for its slot, so a profile
    that has never won anything broadcasts the same shape as one that has. */
-const BROADCAST_PRIZE_SLOTS = ["title", "nameplate", "badge", "fuse", "trail", "boom", "victory", "entrance"];
+const BROADCAST_PRIZE_SLOTS = ["title", "badge", "fuse", "trail", "boom", "victory", "entrance"];
 function prizeLook(prof) {
   const eq = (prof && prof.equipped) || {};
   const out = {};
@@ -1168,9 +1180,29 @@ function rewardsPayload(prof) {
     achievements: ACH.publicList(stats, granted, grantsById),
     achievementSummary: ACH.summary(stats, granted),
     achievementCategories: ACH.CATEGORIES,
+    /* Live goal progress for both periods. Derived, never stored: the three
+       goals come from the period id and the numbers come from the same
+       baseline settleGoals just used, so the card the player reads and the
+       payout they receive cannot disagree. */
+    goals: goalsPayload(prof, stats, now),
     prizeCatalog: PUBLIC_PRIZES,
     sets: CATALOG.SETS
   };
+}
+
+/* The goal cards for both scopes, plus when each period rolls over. */
+function goalsPayload(prof, stats, now = Date.now()) {
+  const out = {};
+  for (const scope of ["daily", "weekly"]) {
+    const periodId = PERIOD.periodId(scope, now);
+    const state = GOALS.ensureState(prof, scope, periodId, stats);
+    out[scope] = {
+      periodId,
+      resetInMs: PERIOD.msToSettlement(scope, now),
+      items: GOALS.listFor(scope, periodId, state.base, stats)
+    };
+  }
+  return out;
 }
 
 /* ---------------- in-match feats ----------------
@@ -1337,7 +1369,7 @@ const PUBLIC_PRIZES = CATALOG.PRIZE_COSMETICS.map(c => ({
   pool: c.pool, flavor: c.flavor, art: c.art, set: c.set || null, hidden: !!c.hidden
 }));
 /* The client needs this table on EVERY screen, not just Reward Drops: a title
-   under a name on the leaderboard, a nameplate on a player card in the arena
+   under a name on the leaderboard, a badge on a player card in the arena
    and the equip row on the profile all resolve `key -> art` through it. It
    rides on the same `catalog` payload the shop uses so there is exactly one
    place the client learns what a cosmetic looks like.
@@ -3071,7 +3103,7 @@ io.on("connection", socket => {
   }
 
   /* ---- the chest prize slot ----
-     Titles, nameplates and badges from the `chest` prize pool. This runs
+     Titles and badges from the `chest` prize pool. This runs
      ALONGSIDE the ordinary chest result rather than inside it, which is the
      whole point: lib/economy.js never learns that prizes exist, so a prize
      can never pick up a price, never pay out as duplicate gold, and never
@@ -3243,7 +3275,7 @@ io.on("connection", socket => {
       if (!ownsKey(prof, type, value)) return;
       prof.equipped[type] = value;
     } else if (CATALOG.PRIZE_TYPES.includes(type)) {
-      /* Prize slots: title, nameplate, badge, fuse, trail, boom, victory,
+      /* Prize slots: title, badge, fuse, trail, boom, victory,
          entrance, announcer. Ownership is checked against the profile's own
          prize inventory, so a client that invents a key gets nothing — the
          same rule the shop cosmetics have always had. */
@@ -3307,7 +3339,6 @@ io.on("connection", socket => {
         rank: r.rank, name: r.name,
         avatar: p ? boardAvatar(p) : DEFAULT_AVATAR,
         frame: r.frame || "none", title: r.title || "none",
-        nameplate: (p && p.equipped && p.equipped.nameplate) || "none",
         badge: (p && p.equipped && p.equipped.badge) || "none",
         lp: r.lp, score: r.score, wins: r.wins,
         gamesPlayed: r.games, bestStreak: r.bestStreak || 0,
@@ -3399,7 +3430,6 @@ io.on("connection", socket => {
         // weekly ladder shows up on the daily challenge board too — one player,
         // one look, on every list that prints their name.
         title: p.equipped.title || "none",
-        nameplate: p.equipped.nameplate || "none",
         badge: p.equipped.badge || "none",
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
     const myRank = leaderboardRank(board, myPid);
@@ -3407,7 +3437,6 @@ io.on("connection", socket => {
     const you = me ? {
       rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
       title: me.equipped.title || "none",
-      nameplate: me.equipped.nameplate || "none",
       badge: me.equipped.badge || "none",
       correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
     } : null;

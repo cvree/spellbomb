@@ -1,3 +1,78 @@
+# SpellBomb V10.4 — the fuse reconnects, nameplates go, goals arrive
+
+## The fuse was not attached to the bomb
+
+The wick rotated around an arbitrary point in its own box, which left its left
+end floating 19px above the cap — measured, not guessed. It now pivots around
+the wick's ROOT: `.fuse-line` sits at left:18px with its centre 33px down, so a
+transform-origin of `18px 33px` holds that point still while the -24deg
+rotation swings the rest away, and `bottom` only has to place that one point
+3px inside the cap. Verified at every width where the linear fuse is visible;
+below 720px the game uses the ring instead and the linear fuse is hidden, which
+is why this was a desktop-only bug.
+
+## Nameplates are gone
+
+The whole slot, not just the items: 19 catalog entries, the type in
+PRIZE_TYPES / PRIZE_CATEGORY / PRIZE_DEFAULT, the broadcast slot, the render
+path in prizeNameHtml, the equip row, the swatch branch, the five plate
+animations and their keyframes, and every test that pinned them. Twelve
+achievements granted one; three kept another cosmetic and simply lost the
+plate, and the nine whose ONLY reward was a nameplate now pay a chest scaled to
+their rarity instead — the payout is redistributed, not deleted. Four ladder
+tiers lost their plate the same way.
+
+Profiles saved before this carry a dead `nameplates` array and an equipped
+`nameplate` key; ensurePrizeState drops both on read, so the migration happens
+once per profile with no migration pass and no stale key on broadcasts.
+
+## Daily and weekly goals
+
+Three of each, rotating. Daily pays 300-500 gold or a Bronze Chest; weekly pays
+up to 3,000 gold, a Silver Chest, or gold plus a Bronze.
+
+Progress cannot read a lifetime counter directly, so each period stores a
+BASELINE of the relevant stats the first time it is seen and progress is
+`current - baseline`. The rollover is an id comparison, not a cron: when the
+period id moves, the baseline is retaken. Only monotonic counters are allowed —
+a goal on `bestStreak` or `accuracyPct` would be meaningless under subtraction,
+and GOAL_STATS pins the permitted set.
+
+Which three appear is derived by hashing the period id (FNV-1a seeding an
+xorshift shuffle), so the server, a test and the client all compute the same
+answer from the id alone and nothing has to be stored.
+
+A finished goal MINTS INTO THE EXISTING REWARD LEDGER under
+`goal:<id>:<scope>:<periodId>:<profileId>`. That deterministic id is what makes
+it one-time, so — exactly like achievements — the checker runs on every profile
+read, can never pay twice, and a goal finished offline is waiting on return.
+Goals pay gold and chests only; cosmetics stay tied to placing, achieving or
+opening.
+
+## The chest card is clickable, and says what it holds
+
+The card's art and empty space did nothing; only the small "View contents"
+button worked. The whole card now opens the details via a delegated click that
+ignores anything landing on a control — deliberately not `role="button"` on the
+card, because the card already contains buttons and a button inside a button is
+invalid and confuses assistive tech. Mouse users get the whole surface,
+keyboard and screen-reader users keep the real button.
+
+Chest copy is now factual. "A beat-up crate with sparks leaking out of the
+seams" said nothing a player could act on; "The entry chest. Common and
+uncommon items, with a small chance of rare" says what the thing is and what it
+pays. Same for the other four, and for the twelve set blurbs, which now state
+how the set is earned instead of describing its mood.
+
+## Tests
+
+The goal path is proven end to end through the real socket handler: stats are
+pushed past each live goal's target, the grant appears with gold or chests and
+never a cosmetic, and three further reads mint nothing more. Full suite green:
+npm test (18 suites), mobile QA 161, shop QA 211.
+
+---
+
 # SpellBomb V10.3 — 50 earned-only cosmetics, and a profile with no Save button
 
 ## The bomb loses its face

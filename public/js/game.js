@@ -1516,7 +1516,7 @@ function patchPlayerCard(card,p,holder){
   }
   const nm=card.querySelector('[data-role="name"]');
   if(nm){
-    // The name block carries the nameplate and badge with it, so all three
+    // The name block carries the badge with it, so both
     // are one diffed string — the card still only touches the DOM when the
     // rendered result actually changed, on a payload that arrives several
     // times a second.
@@ -2082,7 +2082,7 @@ function ownsItem(it){
   return (PROFILE.owned[key]||[]).includes(it.id);
 }
 /* ---------------- prize cosmetics ----------------
-   Titles, nameplates, badges, fuse colours, pass trails, explosion palettes,
+   Titles, badges, fuse colours, pass trails, explosion palettes,
    victory flourishes, lobby entrances and announcer packs. They are earned
    from Reward Drops only (see lib/reward-catalog.js) and never bought, so
    they live in their own catalog list — CATALOG.prizes — alongside the shop's.
@@ -2097,14 +2097,14 @@ function ownsItem(it){
    Every surface resolves through the SAME lookup, so a prize looks identical
    on a player card, a leaderboard row and the profile hero without any of
    them knowing what the others do. */
-const PRIZE_SLOTS=["title","nameplate","badge","fuse","trail","boom","victory","entrance","announcer"];
+const PRIZE_SLOTS=["title","badge","fuse","trail","boom","victory","entrance","announcer"];
 /* Slot -> the PROFILE.owned array it lands in. Mirrors PRIZE_CATEGORY on the
    server; asserted against the shipped catalog by test/prizes.test.js. */
-const PRIZE_OWNED_KEY={title:"titles",nameplate:"nameplates",badge:"badges",fuse:"fuses",
+const PRIZE_OWNED_KEY={title:"titles",badge:"badges",fuse:"fuses",
   trail:"trails",boom:"booms",victory:"victories",entrance:"entrances",announcer:"announcers"};
 function prizeDefault(slot){
   const d=(CATALOG&&CATALOG.prizeDefaults)||null;
-  return (d&&d[slot]) || (slot==="title"||slot==="nameplate"||slot==="badge" ? "none" : "classic");
+  return (d&&d[slot]) || (slot==="title"||slot==="badge" ? "none" : "classic");
 }
 /** The catalog entry wearing `key` in `slot`, or null for the default/unknown. */
 function prizeItem(slot,key){
@@ -2145,25 +2145,18 @@ function pzColor(v,fallback){
 /* Animation names are a closed set, not free text: the value becomes a class
    name, so an unknown one has to resolve to "no animation" rather than to a
    class somebody else defined. */
-const NP_ANIMS=["shimmer","sheen","pulse","drift","scan"];
 const ENTRANCE_ANIMS=["descend","slide","ignite","fade","boot"];
 /* Set (or clear) a CSS custom property — clearing matters as much as setting,
    because a player card is reused for the life of the match and an unequipped
-   nameplate has to actually leave. */
+   cosmetic has to actually leave. */
 function pzVar(el,name,value){ if(!el) return; if(value) el.style.setProperty(name,value); else el.style.removeProperty(name); }
 
-/* ---- the name block: nameplate + title + badge ----
+/* ---- the name block: title + badge ----
    These three always render together, on every surface that shows a name, so
    they are built by one function and the surfaces differ only in class. */
 function prizeNameHtml(p,{name,suffix=""}={}){
-  const art=prizeArtOf("nameplate",p&&p.nameplate);
-  const anim=art&&NP_ANIMS.includes(art.anim)?art.anim:null;
-  const plate=art
-    ? '<i class="pz-plate'+(anim?" npa-"+anim:"")+'" aria-hidden="true" style="'+
-      "--np-from:"+pzColor(art.from,"#7c5cff")+";--np-to:"+pzColor(art.to,"#4cc9f0")+'"></i>'
-    : "";
   const badge=prizeBadgeHtml(p);
-  return plate+'<span class="pz-name-text">'+escapeHtml(name||"")+suffix+"</span>"+badge;
+  return '<span class="pz-name-text">'+escapeHtml(name||"")+suffix+"</span>"+badge;
 }
 function prizeBadgeHtml(p){
   const art=prizeArtOf("badge",p&&p.badge);
@@ -2351,7 +2344,10 @@ function onScreenShown(name){
      push happened to arrive first, which is why it so often looked empty.
      Opening it now always asks the server for a fresh settlement. */
   if(name==="drops") Drops.open();
-  if(name==="daily") socket.emit("daily_get");
+  /* Opening the Daily page refreshes goal progress too: it is the only screen
+     that shows goals, and the numbers move after every match. rewards_get is
+     what settles them server-side, so this doubles as "pay me what I earned". */
+  if(name==="daily"){ socket.emit("daily_get"); socket.emit("rewards_get"); }
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
@@ -3619,6 +3615,19 @@ function wireChestCards(){
     if(open) open.addEventListener("click",()=>openChests(id, Math.max(1, Number(open.dataset.n)||1)));
     const info2=card.querySelector("[data-chestinfo]");
     if(info2) info2.addEventListener("click",()=>openChestDetail(id));
+    /* The whole card opens the details, not just the "View contents" button —
+       the art and the empty space below the blurb are the largest targets on
+       the card and clicking them used to do nothing at all.
+
+       Deliberately a delegated click rather than role="button" on the card:
+       the card already CONTAINS buttons, and a button inside a button is
+       invalid and confuses assistive tech. So mouse users get the whole
+       surface, keyboard and screen-reader users keep the real button, and
+       clicks that land on any control are left to that control. */
+    card.addEventListener("click",e=>{
+      if(e.target.closest("button,a,input,[role=button]")) return;
+      openChestDetail(id);
+    });
     card.addEventListener("mouseenter",()=>{
       const now=Date.now();
       if(wireChestCards._hoverAt && now-wireChestCards._hoverAt<90) return;
@@ -4437,7 +4446,7 @@ const ChestStage=(()=>{
   }
   function typeLabel(t){
     return {avatar:"Avatar",frame:"Frame",bomb:"Bomb skin",arrow:"Arrow skin",background:"Card background",
-      title:"Title",nameplate:"Nameplate",badge:"Badge"}[t]||"Cosmetic";
+      title:"Title",badge:"Badge"}[t]||"Cosmetic";
   }
 
   /* ---- REVEALING: cards stagger in; a tap/hold advances the same queue
@@ -4679,7 +4688,6 @@ function resumePendingChestOpening(){
    render is, so what you pick here is what you see in the arena. */
 const PRIZE_SLOT_META={
   title:     { label:"🏷️ Title",      blurb:"A word under your name.",            def:"No title" },
-  nameplate: { label:"📛 Nameplate",   blurb:"The plate your name sits on.",       def:"Plain" },
   badge:     { label:"🎖️ Badge",       blurb:"A small emblem beside your name.",   def:"No badge" },
   fuse:      { label:"🧨 Fuse",        blurb:"The colour of the burning wick.",    def:"Classic" },
   trail:     { label:"💫 Pass trail",  blurb:"The streak your pass leaves.",       def:"Classic" },
@@ -4700,8 +4708,6 @@ function prizeSwatchHtml(slot,it,{compact=false}={}){
     case "title":     return compact
       ? '<span class="pz-sw pz-sw-titlebar" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'"></span>'
       : '<span class="pz-sw pz-sw-title" style="--pz-title:'+pzColor(a.color,"#cbd5e1")+'">'+escapeHtml(it.name)+"</span>";
-    case "nameplate": return '<span class="pz-sw pz-sw-plate'+(NP_ANIMS.includes(a.anim)?" npa-"+a.anim:"")+
-                             '" style="--np-from:'+pzColor(a.from,"#7c5cff")+";--np-to:"+pzColor(a.to,"#4cc9f0")+'"></span>';
     case "badge":     return '<span class="pz-sw pz-sw-badge">'+escapeHtml(a.glyph||"•")+"</span>";
     case "fuse":      return '<span class="pz-sw pz-sw-fuse" style="--pz-fuse:'+pzColor(a.color,"#ffb703")+";--pz-fuse-glow:"+pzColor(a.glow,"rgba(255,183,3,.85)")+'"></span>';
     case "trail":     return '<span class="pz-sw pz-sw-trail" style="--pz-trail-from:'+pzColor(a.from,"#ffd166")+";--pz-trail-to:"+pzColor(a.to,"#ff4d6d")+'"></span>';
@@ -4713,7 +4719,7 @@ function prizeSwatchHtml(slot,it,{compact=false}={}){
   }
 }
 function prizeDefaultSwatchHtml(slot){
-  if(slot==="title"||slot==="badge"||slot==="nameplate") return "🚫";
+  if(slot==="title"||slot==="badge") return "🚫";
   return '<span class="pz-sw pz-sw-default">—</span>';
 }
 /** The equip groups for every prize slot the player has actually won into. */
@@ -4734,18 +4740,16 @@ function prizeEquipGroups(){
     };
   }).filter(Boolean);
 }
-/* Your name exactly as the rest of the room sees it: nameplate, badge, title.
+/* Your name exactly as the rest of the room sees it: badge and title.
    Built by the SAME functions the arena and the leaderboard call, so this is a
-   real preview rather than a second drawing of the same idea — the reason a
-   nameplate is legible on this page at all, since the hero's own name is an
-   editable input and cannot wear one.
+   real preview rather than a second drawing of the same idea.
 
-   Renders nothing when all three slots are empty, so a player who has never
+   Renders nothing when both slots are empty, so a player who has never
    won a prize never sees an unexplained gap under their name. */
 function renderProfileWorn(){
   const el=$("profileWorn"); if(!el) return;
   const eq=(PROFILE&&PROFILE.equipped)||{};
-  const dressed=prizeItem("nameplate",eq.nameplate)||prizeItem("badge",eq.badge)||prizeItem("title",eq.title);
+  const dressed=prizeItem("badge",eq.badge)||prizeItem("title",eq.title);
   el.innerHTML=dressed
     ? '<span class="pz-worn-name">'+prizeNameHtml(eq,{name:(PROFILE&&PROFILE.name)||"You"})+"</span>"+prizeTitleHtml(eq)
     : "";
@@ -4944,7 +4948,50 @@ function msToNextDailyReset(){
 }
 function fmtHMS(ms){ const s=Math.max(0,Math.floor(ms/1000)); return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m ${s%60}s`; }
 socket.on("daily_data", d=>{ DAILY={...d,_at:Date.now()}; updateDailyDot(); if(!dailyState) renderDailyIntro(); });
+/* ---- daily + weekly goals ----
+   Progress is computed server-side against a per-period baseline and arrives
+   on the rewards payload; this only draws it. A finished goal is NOT claimed
+   here — it has already been minted into the Reward Drops queue, so the card
+   says where it went rather than offering a second, competing claim button. */
+let GOALS_DATA=null;
+function renderGoals(){
+  const card=$("goalsCard"), body=$("goalsBody");
+  if(!card||!body) return;
+  if(!GOALS_DATA){ card.style.display="none"; return; }
+  const rewardText=r=>{
+    const bits=[];
+    if(r.gold) bits.push(gold(r.gold));
+    for(const [id,n] of Object.entries(r.chests||{}))
+      bits.push((n>1?n+" × ":"")+(chestInfoOf(id)||{name:id}).name);
+    return bits.join(" + ")||"—";
+  };
+  const block=(scope,title)=>{
+    const g=GOALS_DATA[scope]; if(!g||!g.items||!g.items.length) return "";
+    const done=g.items.filter(i=>i.complete).length;
+    return `<div class="goal-block">
+      <h3>${title} <small>${done}/${g.items.length} done · resets in ${fmtCountdown(g.resetInMs)}</small></h3>
+      ${g.items.map(i=>`<div class="goal-row${i.complete?" done":""}">
+        <div class="goal-top"><span class="goal-label">${i.complete?"✅ ":""}${escapeHtml(i.label)}</span>
+          <span class="goal-reward">${escapeHtml(rewardText(i.reward))}</span></div>
+        <div class="goal-bar"><i style="width:${Math.round(i.progress/i.goal*100)}%"></i></div>
+        <div class="goal-count">${i.progress} / ${i.goal}</div>
+      </div>`).join("")}
+    </div>`;
+  };
+  const html=block("daily","☀️ Today")+block("weekly","🗓️ This week");
+  body.innerHTML=html+(html.includes("goal-row done")
+    ? '<p class="hint">Finished goals are waiting in Reward Drops.</p>' : "");
+  card.style.display=html?"":"none";
+}
+function fmtCountdown(ms){
+  const s=Math.max(0,Math.floor((ms||0)/1000));
+  const h=Math.floor(s/3600), d=Math.floor(h/24);
+  if(d>=1) return d+"d "+(h%24)+"h";
+  if(h>=1) return h+"h "+Math.floor((s%3600)/60)+"m";
+  return Math.floor(s/60)+"m";
+}
 function renderDailyIntro(){
+  renderGoals();
   if(!DAILY || dailyState) return; // never repaint the intro over an active run
   $("dailyPlay").style.display="none"; $("dailyResult").style.display="none"; $("dailyIntro").style.display="";
   $("dailyStreak").textContent = DAILY.streak>0 ? `🔥 ${DAILY.streak} day streak` : "🔥 Start a streak today";
@@ -6118,6 +6165,9 @@ const Drops = (() => {
     if (!d) return;
     data = d;
     if (d.profile) { PROFILE = d.profile; renderHeader(); saveProfileBackup(); }
+    // Goals ride on this payload — repaint them wherever the player is, so
+    // the Daily screen is current the moment it is opened.
+    if (d.goals) { GOALS_DATA = d.goals; renderGoals(); }
     claiming = false; setBusy(false);
     if (CURRENT_SCREEN === "drops") render(); else updateDot();
   });

@@ -982,18 +982,17 @@ if (section("20. An opened chest stops advertising itself on every screen")) {
 
    What is left below is the part mobile QA uniquely owns and rewards-qa.mjs
    does not: these surfaces at PHONE WIDTH, and the worn prize cosmetics — a
-   nameplate behind a name and a title under it are exactly the kind of thing
+   badge beside a name and a title under it are exactly the kind of thing
    that fits at 1280px and overflows at 360px. */
 
 /* One profile that owns and wears a prize in every slot, shaped like the
    server's payload. Keys, not ids — that is what `equipped` holds. */
 const WORN = {
-  title: "champion", nameplate: "laurel", badge: "crown", fuse: "gold",
+  title: "champion", badge: "crown", fuse: "gold",
   trail: "comet", boom: "goldburst", victory: "laurels", entrance: "descend"
 };
 const PRIZE_CATALOG = [
   { id: "ti_champion", type: "title", key: "champion", name: "CHAMPION", rarity: "legendary", pool: "ladder", flavor: "Won a whole week.", art: { color: "#ffb703" }, set: "champion" },
-  { id: "np_laurel", type: "nameplate", key: "laurel", name: "Laurel Plate", rarity: "legendary", pool: "ladder", flavor: "Gold laurels.", art: { from: "#ffb703", to: "#fff1a8", anim: "shimmer" }, set: "champion" },
   { id: "bd_crown", type: "badge", key: "crown", name: "Crown", rarity: "legendary", pool: "ladder", flavor: "One per week.", art: { glyph: "👑" }, set: "champion" },
   { id: "fu_gold", type: "fuse", key: "gold", name: "Gold Fuse", rarity: "legendary", pool: "ladder", flavor: "Burns rich.", art: { color: "#ffb703", glow: "rgba(255,183,3,.85)" }, set: "champion" },
   { id: "tr_comet", type: "trail", key: "comet", name: "Comet Trail", rarity: "legendary", pool: "ladder", flavor: "Gold streak.", art: { from: "#fff1a8", to: "#ffb703" }, set: "champion" },
@@ -1044,7 +1043,7 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
     CATALOG = Object.assign({ avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] },
       CATALOG || {}, {
         prizes: cat,
-        prizeDefaults: { title: "none", nameplate: "none", badge: "none", fuse: "classic",
+        prizeDefaults: { title: "none", badge: "none", fuse: "classic",
           trail: "classic", boom: "classic", victory: "classic", entrance: "classic", announcer: "classic" },
         prizeSets: { champion: { id: "champion", name: "Champion's Regalia",
           blurb: "Gold leaf and a very smug glow.", accent: "#ffb703" } }
@@ -1056,7 +1055,7 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
     }, PROFILE || {}, {
       owned: {
         avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [],
-        titles: ["ti_champion"], nameplates: ["np_laurel"], badges: ["bd_crown"], fuses: ["fu_gold"],
+        titles: ["ti_champion"], badges: ["bd_crown"], fuses: ["fu_gold"],
         trails: ["tr_comet"], booms: ["bo_goldburst"], victories: ["vi_laurels"],
         entrances: ["en_descend"], announcers: []
       },
@@ -1078,11 +1077,10 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
              rowScroll: [...document.querySelectorAll("#profileEquip .equip-row")]
                .some(r => r.scrollWidth > r.clientWidth + 1) };
   });
-  ok("the profile shows the nameplate you are wearing", prof.plate, JSON.stringify(prof));
-  ok("...the badge beside your name", prof.badge);
+  ok("the profile shows the badge beside your name", prof.badge, JSON.stringify(prof));
   ok("...and the title under it", prof.title === "CHAMPION", prof.title);
   ok("a row appears for every prize slot you have won into",
-    ["🏷️ Title", "📛 Nameplate", "🎖️ Badge"].every(l => prof.groups.includes(l)),
+    ["🏷️ Title", "🎖️ Badge"].every(l => prof.groups.includes(l)),
     prof.groups.join(" | "));
   ok("the announcer row is absent — nothing won in that slot",
     !prof.groups.some(g => /Announcer/.test(g)), prof.groups.join(" | "));
@@ -1110,8 +1108,7 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
       trail: document.getElementById("passArrowSvg").getAttribute("data-trail")
     };
   }, { worn: WORN });
-  ok("an arena card wears its nameplate", card.plate, JSON.stringify(card));
-  ok("...and its badge", card.badge);
+  ok("an arena card wears its badge", card.badge, JSON.stringify(card));
   ok("...and prints the title on its own row", card.title === "CHAMPION", card.title);
   ok("a dressed name still fits its card at 360px", card.nameFits);
   ok("...and the card itself does not overflow", card.cardFits);
@@ -1134,7 +1131,8 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
   });
   ok("the trophy case renders its sets", !!tcase, JSON.stringify(tcase));
   ok("a fully-owned set is marked complete", tcase && tcase.done, tcase && tcase.count);
-  ok("...and counts its members", tcase && tcase.have === 8, tcase && String(tcase.have));
+  // 7, not 8: the Champion set lost its nameplate when that slot was removed.
+  ok("...and counts its members", tcase && tcase.have === 7, tcase && String(tcase.have));
   ok("a prize you have not won is listed but locked", await page.evaluate(() =>
     document.querySelectorAll(".pz-case.locked").length >= 1));
   ok("every locked prize says how it is earned", tcase && tcase.lockedSaysHow);

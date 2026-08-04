@@ -261,7 +261,16 @@ select:-webkit-autofill{
 
 /* ================= timer accuracy + wick/arrow polish ================= */
 .fuse-ring{display:none !important}
-.bomb-fuse{position:absolute;left:50%;bottom:158px;width:150px;height:58px;transform:translateX(-22px) rotate(-24deg);transform-origin:18px 46px;z-index:7;pointer-events:none}
+/* The fuse pivots around the WICK'S OWN ROOT, not an arbitrary point in its
+   box: .fuse-line sits at left:18px with its centre 33px down, so an origin of
+   18px 33px keeps that exact point fixed while the -24deg rotation swings the
+   rest of the wick away. Position then only has to put that one point on the
+   cap. bottom is derived: the box is 58px tall and the root is 33px from its
+   top, so the root sits (bottom + 25px) above the wrap's base — the cap's top
+   is at 158px, and 130px lands the root 3px inside the cap so the wick reads
+   as plugged into it rather than hovering above it. Both numbers move together
+   at every breakpoint below; changing one alone re-opens the gap. */
+.bomb-fuse{position:absolute;left:50%;bottom:130px;width:150px;height:58px;transform:translateX(-18px) rotate(-24deg);transform-origin:18px 33px;z-index:7;pointer-events:none}
 .fuse-line{position:absolute;left:18px;top:28px;width:132px;height:10px;border-radius:999px;background:repeating-linear-gradient(90deg,#3a2614 0 10px,#f0c36a 10px 18px,#3a2614 18px 28px);box-shadow:0 0 8px rgba(255,183,3,.28), inset 0 0 0 1px rgba(0,0,0,.35);transform-origin:left center;transition:width .12s linear, filter .12s linear}
 .bomb-fuse .spark{position:absolute;left:150px;top:18px;bottom:auto;transform:translate(-50%,-50%);font-size:25px;z-index:8;animation:fuseSpark .22s linear infinite alternate;filter:drop-shadow(0 0 9px rgba(255,183,3,.85))}
 .bomb-wrap.panic .fuse-line{filter:brightness(1.35) drop-shadow(0 0 9px rgba(255,77,109,.75))}
@@ -1198,6 +1207,24 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .daily-streak{display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 14px;border-radius:999px;background:#2a1c45;border:1px solid rgba(255,123,46,.5);color:#ffb703;font-weight:1000;font-size:.84rem}
 .daily-desc{color:var(--dim);font-weight:700;font-size:.9rem;margin:12px auto 6px;max-width:420px}
 .daily-reward-hint{color:#d8ccff;font-weight:800;font-size:.78rem;margin-bottom:16px}
+/* ---- daily / weekly goal rows ---- */
+.goal-block{margin-bottom:14px}
+.goal-block:last-child{margin-bottom:0}
+.goal-block h3{font-size:.9rem;margin-bottom:8px}
+.goal-block h3 small{font-weight:800;font-size:.68rem;color:#b8a8dd;margin-left:6px}
+.goal-row{padding:9px 11px;margin-bottom:7px;border-radius:12px;
+  background:rgba(18,10,34,.5);border:1px solid rgba(180,130,255,.18)}
+.goal-row.done{border-color:rgba(61,220,151,.45);background:rgba(20,48,38,.42)}
+.goal-top{display:flex;gap:10px;align-items:baseline;justify-content:space-between}
+.goal-label{font-weight:900;font-size:.84rem}
+.goal-reward{font-weight:800;font-size:.72rem;color:var(--gold,#ffb703);white-space:nowrap}
+/* The bar is decorative: .goal-count states the same numbers as text, so the
+   progress is never carried by width alone. */
+.goal-bar{height:7px;margin-top:7px;border-radius:999px;overflow:hidden;background:#0d0720}
+.goal-bar i{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,#7c5cff,#3ddc97);transition:width .3s ease-out}
+.goal-row.done .goal-bar i{background:linear-gradient(90deg,#3ddc97,#c7ffdf)}
+.goal-count{margin-top:4px;font-size:.68rem;font-weight:800;color:#b8a8dd}
 .daily-hero .btn{min-width:min(300px,80vw);font-size:1.02rem}
 .daily-done{margin-top:6px}
 .daily-done .big-check{font-size:40px}
@@ -2308,7 +2335,9 @@ body.kb-open .turn-zone{padding:9px}
 .chest-tab-note{font-size:.74rem;font-weight:800;color:var(--dim);margin:0 0 12px;line-height:1.4}
 .chest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-items:stretch}
 @media(max-width:520px){.chest-grid{grid-template-columns:1fr}}
-.chest-card{position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
+/* cursor:pointer because the whole card opens its details, not only the
+   button — without it the largest click target on the page looks inert. */
+.chest-card{cursor:pointer;position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
   border-radius:22px;padding:16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
   border-top:3px solid var(--ct,var(--fuse));transition:border-color .18s,transform .18s}
 .chest-card:hover{border-color:color-mix(in srgb,var(--ct,var(--fuse)) 55%,var(--line))}
@@ -3388,39 +3417,24 @@ select:focus-visible,
 
 /* =====================================================================
    PRIZE COSMETICS
-   Titles, nameplates, badges, fuse colours, pass trails, explosion
-   palettes, victory flourishes and lobby entrances — the reward-only
-   cosmetics from lib/reward-catalog.js.
+   Titles, badges, fuse colours, pass trails, explosion palettes, victory
+   flourishes and lobby entrances — the reward-only cosmetics from
+   lib/reward-catalog.js.
 
    THE RULE THAT KEEPS THIS FILE SMALL: there is no per-item CSS. Sixty-
    seven prizes would otherwise be sixty-seven rules that drift from the
    catalog the moment somebody adds a sixty-eighth. Instead every item's
    colours arrive as custom properties set by the client from the catalog's
-   own `art` token, and the only things named here are the five nameplate
-   animations and the five entrances — closed sets the client validates
-   against before they ever become a class name.
+   own `art` token, and the only things named here are the five entrances —
+   a closed set the client validates against before it ever becomes a class
+   name.
 
    Every fallback below is the stock look, so an element that has never
    been given a prize variable renders exactly as it did before.
    ===================================================================== */
 
-/* ---- the name block: plate behind, badge beside ---- */
+/* ---- the name block: badge beside the name ---- */
 .pz-name-text{position:relative;z-index:1}
-/* A nameplate has to stay readable under all ten palettes, including the pale
-   golds — so the plate carries its own darkening scrim and the name carries a
-   hard shadow. Without both, white text on Laurel Plate is unreadable, and
-   the fix cannot be "only use dark plates" when the brightest ones are the
-   rarest prizes in the game. */
-.pz-plate{position:absolute;inset:-3px -8px;z-index:0;border-radius:8px;
-  background:linear-gradient(180deg,rgba(4,2,10,.20),rgba(4,2,10,.52)),
-             linear-gradient(100deg,var(--np-from,#7c5cff),var(--np-to,#4cc9f0));
-  box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 2px 10px rgba(0,0,0,.35);
-  opacity:.95;pointer-events:none}
-.pz-plate~.pz-name-text,.pz-plate+.pz-name-text{text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.75)}
-/* The plate is absolutely positioned, so its host has to establish a
-   containing block. Both surfaces that wear one are declared here rather
-   than at each call site — a plate that escaped its row would sit under the
-   whole leaderboard. */
 .pcard .nm,.lb-name,.lb-podium-name,.pz-worn-name,.lobby-name,.standings .st-name{position:relative;isolation:isolate}
 /* Both list rows are flex, so the name has to be allowed to shrink or a long
    name pushes the pills (HOST / YOU / BOT) off the end of the row. */
@@ -3438,19 +3452,6 @@ select:focus-visible,
 .lb-name .pz-title{margin-left:6px;vertical-align:middle}
 .lb-podium-name+.pz-title{display:block;font-size:.52rem;margin-top:2px}
 
-/* ---- nameplate animations (the closed set NP_ANIMS validates against) ---- */
-.npa-shimmer{background-size:220% 100%;animation:pzShimmer 3.4s linear infinite}
-.npa-sheen{background-size:220% 100%;animation:pzShimmer 5.5s linear infinite}
-.npa-pulse{animation:pzPulse 2.2s ease-in-out infinite}
-.npa-drift{background-size:200% 200%;animation:pzDrift 7s ease-in-out infinite}
-.npa-scan{position:relative;overflow:hidden}
-.npa-scan::after{content:"";position:absolute;inset:0;
-  background:linear-gradient(100deg,transparent 38%,rgba(255,255,255,.55) 50%,transparent 62%);
-  transform:translateX(-100%);animation:pzScan 2.6s linear infinite}
-@keyframes pzShimmer{to{background-position:220% 0}}
-@keyframes pzPulse{0%,100%{opacity:.85;filter:brightness(1)}50%{opacity:1;filter:brightness(1.28)}}
-@keyframes pzDrift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
-@keyframes pzScan{to{transform:translateX(100%)}}
 
 /* ---- fuse: the wick and the spark, never the ring ----
    The ring arc is the only readout of how much time is left, so it keeps its
@@ -3546,7 +3547,6 @@ select:focus-visible,
 .pz-sw-title{width:auto;max-width:98px;padding:0 2px;font-size:.5rem;font-weight:1000;letter-spacing:.05em;
   white-space:normal;text-align:center;line-height:1.08;overflow-wrap:anywhere;
   color:var(--pz-title,#cbd5e1);text-shadow:0 0 8px currentColor}
-.pz-sw-plate{background:linear-gradient(100deg,var(--np-from,#7c5cff),var(--np-to,#4cc9f0))}
 .pz-sw-fuse{background:repeating-linear-gradient(90deg,#3a2614 0 5px,var(--pz-fuse,#f0c36a) 5px 9px,#3a2614 9px 14px);
   box-shadow:0 0 9px var(--pz-fuse-glow,rgba(255,183,3,.85))}
 .pz-sw-trail{background:linear-gradient(90deg,var(--pz-trail-from,#ffd166),var(--pz-trail-to,#ff4d6d))}
@@ -3589,7 +3589,6 @@ select:focus-visible,
 /* Motion is the one thing every prize here has in common, so reduced motion
    turns all of it off in one place — the colours, plates and glyphs stay. */
 @media(prefers-reduced-motion:reduce){
-  .npa-shimmer,.npa-sheen,.npa-pulse,.npa-drift,.npa-scan::after,
   .pcard.pz-enter-descend,.pcard.pz-enter-slide,.pcard.pz-enter-ignite,
   .pcard.pz-enter-fade,.pcard.pz-enter-boot,
   .lobby-item.pz-enter-descend,.lobby-item.pz-enter-slide,.lobby-item.pz-enter-ignite,

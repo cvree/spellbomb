@@ -1701,6 +1701,63 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(s.last("chest_opened").ok, false, "opening with an empty inventory is refused");
   });
 
+  await t("a finished goal mints a reward drop, once, with gold or chests", async () => {
+    const pid = "testpid_goals";
+    const s = seedPlayer(pid, "Goalie");
+    await sleep(200);
+    const p = profiles().get(pid);
+    // Which goals are live is derived from the period id, so the test asks the
+    // same function the server does rather than hardcoding today's three.
+    const GOALS = require("../lib/goals");
+    const PERIOD = require("../lib/period");
+    const scope = "daily", periodId = PERIOD.periodId(scope, Date.now());
+    const live = GOALS.goalsFor(scope, periodId);
+    // rewards_get is rate-limited at 400ms, so every fire below is spaced
+    // past it — otherwise the settle simply never runs and this test would
+    // "fail" on a limiter rather than on the behaviour under test.
+    s.fire("rewards_get", {});
+    await sleep(500);
+    const before = (profiles().get(pid).grants || []).filter(g => g.sourceType === "goal").length;
+    // Push every live goal's stat past its target. The baseline was taken on
+    // the read above, so this is a genuine in-period gain.
+    // Where each goal stat actually lives on the profile (see SETTLE.statsOf).
+    const setStat = (prof, stat, v) => {
+      prof.feats = prof.feats || {}; prof.botWins = prof.botWins || {};
+      prof.chestStats = prof.chestStats || { opened: {} };
+      prof.chestStats.opened = prof.chestStats.opened || {};
+      prof.daily = prof.daily || {};
+      switch (stat) {
+        case "games": prof.gamesPlayed = v; break;
+        case "wins": prof.wins = v; break;
+        case "correct": prof.totalCorrect = v; break;
+        case "survivals": prof.survivals = v; break;
+        case "eliminations": prof.eliminations = v; break;
+        case "dailyTotal": prof.daily.total = v; break;
+        case "botHard": prof.botWins.hard = v; break;
+        case "chestsOpened": prof.chestStats.opened.bronze = v; break;
+        default: prof.feats[stat] = v;            // passes, fastAnswers, clutch, perfect, hardWords, multiWins
+      }
+    };
+    const base = profiles().get(pid).goalState[scope].base;
+    for (const g of live) setStat(p, g.stat, base[g.stat] + g.goal + 5);
+    s.fire("rewards_get", {});
+    await sleep(500);
+    const grants = (profiles().get(pid).grants || []).filter(g => g.sourceType === "goal");
+    assert.ok(grants.length >= before + live.length,
+      "expected " + live.length + " goal grants, got " + (grants.length - before));
+    for (const g of grants) {
+      assert.strictEqual(g.periodType && g.periodId ? true : false, true, "goal grant is not period-scoped");
+      const paid = (g.contents.gold || 0) + Object.keys(g.contents.chests || {}).length;
+      assert.ok(paid > 0, g.sourceId + " paid nothing");
+      assert.deepStrictEqual(g.contents.items, [], g.sourceId + " paid a cosmetic — goals must not");
+    }
+    // Idempotent: re-reading the profile must not mint a second copy.
+    const n1 = grants.length;
+    for (let i = 0; i < 3; i++) { s.fire("rewards_get", {}); await sleep(500); }
+    const n2 = (profiles().get(pid).grants || []).filter(g => g.sourceType === "goal").length;
+    assert.strictEqual(n2, n1, "goals re-minted on a second read");
+  });
+
   await t("chests drop prize cosmetics, and they land in the prize inventory", async () => {
     /* The drop is a low-probability slot, so this opens a large batch of the
        chest with the best rate rather than asserting on a single open — the

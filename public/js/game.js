@@ -714,7 +714,6 @@ function clearTurnVisuals({keepTimer=false}={}){
     setTimerFill(1);
     lastFuseFrac=0;
     document.body.style.setProperty("--danger","0");
-    const face=$("bombFace"); if(face) face.textContent="😐";
   }
 }
 /* The separate holder panel is gone: the bomb's position, the pass arrow,
@@ -1766,8 +1765,10 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   // repaint a bar that boom/wrong/timeout already forced to empty.
   if(!turnTimerActive){ TickEngine.stop(); return; }
   lastFuseFrac=f;
+  // No face on the bomb: the fuse ring, the --danger tint and the panic shake
+  // already carry the urgency, and a second emoji channel on top of them read
+  // as clutter rather than escalation.
   document.body.style.setProperty("--danger",f.toFixed(3));
-  $("bombFace").textContent = f<.4?"😐":f<.7?"😬":f<.9?"😱":"🤯";
   const remaining=1-f;
   setTimerFill(remaining);
   const panic=f>.7;
@@ -2129,7 +2130,7 @@ function ownsPrize(it){
    surprise into a checklist. */
 function prizeVisible(it){ return !it.hidden || ownsPrize(it); }
 /** Plain-language answer to "how do I get this?", from the pool alone. */
-const PRIZE_SOURCE={ ladder:"Leaderboard placement", feat:"Achievement", season:"Seasonal event" };
+const PRIZE_SOURCE={ ladder:"Leaderboard placement", feat:"Achievement", chest:"Found in a chest", season:"Seasonal event" };
 function prizeSourceLabel(it){ return PRIZE_SOURCE[it.pool]||"Reward"; }
 /* Colours reach the DOM through a style attribute, so they are validated as
    literal CSS colour LITERALS first — a hex triplet or an rgb()/rgba() of
@@ -4402,6 +4403,7 @@ const ChestStage=(()=>{
   }
 
   function rewardCardHtml(r,i){
+    if(r.kind==="prize") return prizeCardHtml(r,i);
     if(r.kind==="gold"){
       return `<div class="rw-card" data-rarity="common" data-i="${i}">
         <div class="rw-ico">🪙</div><div class="rw-name">${gold(r.gold)}</div>
@@ -4420,8 +4422,22 @@ const ChestStage=(()=>{
       <b class="rw-rar">${rarityLabel(r.rarity)}</b>
       <span class="rw-tag">${escapeHtml(typeLabel(r.type))}</span></div>`;
   }
+  /* A chest prize is not a shop item, so findShopItem can't ice it and the
+     generic gift icon would undersell the rarest thing in the chest. Render
+     the cosmetic itself — the title in its own colour, the plate, the badge
+     glyph — and say plainly that it cannot be bought, since that is the
+     entire reason it is worth having. */
+  function prizeCardHtml(r,i){
+    const it=allPrizes().find(p=>p.id===r.id);
+    const swatch=it?prizeSwatchHtml(it.type,it,{compact:true}):"🎁";
+    return `<div class="rw-card is-new is-prize" data-rarity="${r.rarity}" data-i="${i}">
+      <div class="rw-ico">${swatch}</div><div class="rw-name">${escapeHtml(r.name)}</div>
+      <b class="rw-rar">${rarityLabel(r.rarity)}</b>
+      <span class="rw-tag">${escapeHtml(typeLabel(r.type))} · not sold in the shop</span></div>`;
+  }
   function typeLabel(t){
-    return {avatar:"Avatar",frame:"Frame",bomb:"Bomb skin",arrow:"Arrow skin",background:"Card background"}[t]||"Cosmetic";
+    return {avatar:"Avatar",frame:"Frame",bomb:"Bomb skin",arrow:"Arrow skin",background:"Card background",
+      title:"Title",nameplate:"Nameplate",badge:"Badge"}[t]||"Cosmetic";
   }
 
   /* ---- REVEALING: cards stagger in; a tap/hold advances the same queue
@@ -4523,7 +4539,9 @@ const ChestStage=(()=>{
     el("chestDone").hidden=false;
     const rar=current.topRarity;
     AudioFX.chestPayoff(rar, current.chestId);
-    if(!current.rewards.some(r=>r.kind==="cosmetic")) AudioFX.play("ui_success",{vol:.2});
+    // The consolation cue is for a chest that produced nothing NEW. A prize is
+    // new — rarer than any cosmetic in here — so it must not trigger it.
+    if(!current.rewards.some(r=>r.kind==="cosmetic"||r.kind==="prize")) AudioFX.play("ui_success",{vol:.2});
     // The payoff beat: the whole stage celebrates once, at the end, rather
     // than every card trying to be the finale.
     if(!reduceMotion() && (rar==="epic"||rar==="legendary")){
@@ -4742,7 +4760,9 @@ function renderProfile(){
   // The art layer behind the avatar + name: the equipped profile background.
   applyCardBackground($("profileHero"), PROFILE.equipped.background);
   renderProfileWorn();
-  if(document.activeElement!==$("profileNameInput")) $("profileNameInput").value=PROFILE.name||"";
+  // Track what the server already holds, so the debounced auto-save can tell
+  // a real edit from a re-render and stays quiet when nothing changed.
+  if(document.activeElement!==$("profileNameInput")){ $("profileNameInput").value=PROFILE.name||""; lastSavedName=PROFILE.name||null; }
   const s=PROFILE;
   $("profileStats").innerHTML=`
     <div class="stat-tile"><b>${s.wins}</b><small>Wins</small></div>
@@ -4772,17 +4792,48 @@ function renderProfile(){
   $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
     AudioFX.ensure(); equipSound(b.dataset.type);
     socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
-    if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); }
+    if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); renderAvatarPicker(); }
+    // Paint the new selection now rather than waiting for the server echo, so
+    // a tap reads as instant on a slow connection. profile_update re-renders
+    // from the authoritative profile a moment later and agrees with this.
+    b.parentElement.querySelectorAll(".equip-swatch").forEach(o=>{
+      o.classList.toggle("on", o===b); o.setAttribute("aria-pressed", o===b ? "true" : "false");
+    });
+    flashSaved();
   }));
   if($("transferCode")) $("transferCode").value=PID;
 }
-$("profileNameSave").addEventListener("click",()=>{
-  const n=$("profileNameInput").value.trim(); if(!n) return toast("Enter a name first.");
+/* ---- the profile saves itself ----
+   Tapping a swatch already equipped instantly; the name was the one field
+   that still needed a button, which made the whole screen feel like it had
+   an unsaved state. It does not. Typing is debounced so a pause writes once
+   instead of once per keystroke, and blur flushes the pending write so
+   leaving the field can never drop an edit. An empty name is not saved —
+   that would erase an identity rather than change it — but it is not
+   nagged about either, since a half-cleared field is a normal step on the
+   way to typing a new one. */
+let nameSaveTimer=null, lastSavedName=null;
+function flashSaved(msg="Saved"){
+  const el=$("profileSaveHint"); if(!el) return;
+  el.textContent=msg; el.classList.add("show");
+  clearTimeout(flashSaved._t);
+  flashSaved._t=setTimeout(()=>el.classList.remove("show"),1400);
+}
+function saveProfileName(){
+  clearTimeout(nameSaveTimer); nameSaveTimer=null;
+  const n=$("profileNameInput").value.trim();
+  if(!n || n===lastSavedName) return;
+  lastSavedName=n;
   localStorage.setItem("spellbomb_name",n); $("nameInput").value=n;
   socket.emit("profile_hello",{pid:PID, name:n, avatar:selectedAvatar});
-  AudioFX.play("ui_success",{vol:.26});
-  toast("Name saved!");
+  AudioFX.play("ui_success",{vol:.22});
+  flashSaved("Name saved");
+}
+$("profileNameInput").addEventListener("input",()=>{
+  clearTimeout(nameSaveTimer); nameSaveTimer=setTimeout(saveProfileName,650);
 });
+$("profileNameInput").addEventListener("blur",saveProfileName);
+$("profileNameInput").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); saveProfileName(); $("profileNameInput").blur(); } });
 $("transferCopyBtn").addEventListener("click",()=>{
   AudioFX.ensure();
   navigator.clipboard?.writeText($("transferCode").value).then(()=>{ AudioFX.play("ui_success",{vol:.26}); toast("Transfer code copied!"); })

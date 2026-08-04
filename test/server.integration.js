@@ -133,6 +133,7 @@ function fakeSocket(id, ip) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const RULES = require("../lib/rules");
 const ECON = require("../lib/economy");
+const CATALOG = require("../lib/reward-catalog");
 
 (async () => {
   let passed = 0, failed = 0;
@@ -1698,6 +1699,63 @@ const ECON = require("../lib/economy");
     s.fire("chest_open", { chestId: "bronze", count: 1, nonce: "batch-nonce-2" });
     await sleep(50);
     assert.strictEqual(s.last("chest_opened").ok, false, "opening with an empty inventory is refused");
+  });
+
+  await t("chests drop prize cosmetics, and they land in the prize inventory", async () => {
+    /* The drop is a low-probability slot, so this opens a large batch of the
+       chest with the best rate rather than asserting on a single open — the
+       claim under test is "this path pays out at all and pays out correctly",
+       not "it pays out on any given chest". */
+    const pid = "testpid_chestprize";
+    const s = seedPlayer(pid, "Prizer");
+    await sleep(200);
+    const p = profiles().get(pid);
+    const seen = [];
+    for (let batch = 0; batch < 12 && !seen.length; batch++) {
+      p.chests.ultra = 20;
+      s.fire("chest_open", { chestId: "ultra", count: 20, nonce: "prize-batch-" + batch });
+      await sleep(60);
+      const res = s.last("chest_opened");
+      assert.strictEqual(res.ok, true, res.error);
+      for (const o of res.openings) seen.push(...(o.rewards || []).filter(r => r.kind === "prize"));
+      await sleep(220);
+    }
+    assert.ok(seen.length, "240 Ultra chests produced no prize at all — the slot is not wired up");
+    const prof = profiles().get(pid);
+    for (const r of seen) {
+      const item = CATALOG.PRIZE_BY_ID.get(r.id);
+      assert.ok(item, r.id + " is not in the prize catalog");
+      assert.strictEqual(item.pool, "chest", r.id + " came from a chest but is not a chest-pool prize");
+      assert.strictEqual(item.price, null, r.id + " has a price — a prize must never be buyable");
+      const bucket = CATALOG.PRIZE_CATEGORY[item.type];
+      assert.ok(prof.owned[bucket].includes(r.id), r.id + " was announced but never banked in " + bucket);
+    }
+    // The whole reason this is rolled outside economy.js: prizes must not
+    // count towards the shop collection the player is trying to complete.
+    const shopIds = new Set(ECON.ALL_COSMETICS.map(c => c.id));
+    for (const r of seen) assert.ok(!shopIds.has(r.id), r.id + " leaked into the shop catalog");
+  });
+
+  await t("a chest prize is never a duplicate of one you already own", async () => {
+    const pid = "testpid_prizedupe";
+    const s = seedPlayer(pid, "NoDupes");
+    await sleep(200);
+    const p = profiles().get(pid);
+    // Own every chest-pool prize, then open a lot: the slot must go quiet
+    // rather than re-award something, because a duplicate prize pays nothing.
+    for (const c of CATALOG.PRIZE_COSMETICS.filter(c => c.pool === "chest")) {
+      const bucket = CATALOG.PRIZE_CATEGORY[c.type];
+      if (!p.owned[bucket].includes(c.id)) p.owned[bucket].push(c.id);
+    }
+    let prizes = 0;
+    for (let batch = 0; batch < 4; batch++) {
+      p.chests.ultra = 20;
+      s.fire("chest_open", { chestId: "ultra", count: 20, nonce: "prize-full-" + batch });
+      await sleep(60);
+      for (const o of s.last("chest_opened").openings) prizes += (o.rewards || []).filter(r => r.kind === "prize").length;
+      await sleep(220);
+    }
+    assert.strictEqual(prizes, 0, "a fully-collected player was still handed " + prizes + " prize(s)");
   });
 
   await t("a forged open for a chest you don't own is refused", async () => {

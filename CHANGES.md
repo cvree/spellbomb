@@ -1,3 +1,76 @@
+# SpellBomb V10.3 — 50 earned-only cosmetics, and a profile with no Save button
+
+## The bomb loses its face
+
+The bomb carried an emoji that swapped 😐→😬→😱→🤯 as the fuse burned. The
+fuse ring, the `--danger` tint and the panic shake were already saying the
+same thing, louder and without a second symbolic channel competing with the
+word the player is trying to spell. The face is gone — markup, both drivers,
+and its four responsive rules.
+
+## The profile saves itself
+
+Equipping already persisted on tap; the name did not, and one Save button was
+enough to make the whole screen feel like it had unsaved state. It does not
+now. Typing is debounced so a pause writes once instead of once per keystroke,
+blur and Enter flush the pending write, and an empty name is never saved —
+that would erase an identity rather than change it. Equip taps paint the new
+selection immediately instead of waiting for the server echo, so a tap reads
+as instant on a slow connection, and a small live-region hint confirms each
+save rather than asking the player to trust it.
+
+Verified rather than assumed: a probe drove the real client, clicked an avatar,
+reloaded, and checked what came back. Avatar equips already persisted before
+this change — the name was the only real gap, and it now survives a reload with
+no Save step.
+
+## Fifty cosmetics you cannot buy
+
+Thirty titles, ten nameplates and ten badges, in two pools:
+
+  chest  32 items, rolled when a chest is opened
+  feat   18 items, named by a new achievement
+
+Six new sets group them — The Vault, Arcade Row, Tempest, The Archive, Gremlin
+Tier and Apex — so a finished set reads as one look rather than five unrelated
+colours. Nameplates reuse the five whitelisted plate animations, so nothing
+here needs a new render path or a new asset.
+
+Fourteen new achievements carry the eighteen `feat` items. They sit deliberately
+above the existing ceilings — 150 WPM, 25,000 correct words, 5,000 matches — so
+each is a number a committed player passes eventually and a casual one never
+sees, which is what makes the prize attached to it worth wearing.
+
+## Why the chest prizes are not in the chest pools
+
+The obvious implementation is to add these to `CHESTS[*].pools`. That list
+feeds lib/economy.js, whose cosmetics are priced, converted to gold as
+duplicates, and counted towards collection completion. A prize must be none of
+those things, so the roll happens separately in server.js after the ordinary
+chest result, and lib/economy.js still knows nothing about the prize catalog.
+That separation is the property that stops a prize ever appearing with a price
+on it — which is also why there is no prize tab in the shop.
+
+A duplicate is impossible by construction rather than by luck: the pool is
+filtered to what the profile does not already own, so once a player has them
+all the slot goes quiet instead of showing a prize they are already wearing.
+Drop rates run 2% (Bronze) to 20% (Ultra), and no chest can pay above its own
+rarity ceiling.
+
+## Tests
+
+`npm test` covers it end to end: the integration harness opens real chests
+through the real socket handler and asserts the prize is banked in the prize
+inventory, is never a shop item, and never repeats for a fully-collected
+player. Catalog tests pin that no chest prize is priced, in a shop chest pool,
+or in the shop catalog, and that the set of achievement prizes without an
+achievement has not changed — `fu_void` and `bo_eclipse` are pre-existing
+orphans, unreachable before this work and still unreachable after it.
+
+Full suite green: npm test (18 suites), mobile QA 163, shop QA 211.
+
+---
+
 # SpellBomb V10.2 — cache correctness, HTTPS/CSP hardening, SEO surface
 
 Two of the "what's left" items from the final-steps plan, done together

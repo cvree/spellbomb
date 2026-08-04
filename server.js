@@ -3070,6 +3070,56 @@ io.on("connection", socket => {
       prof.openLog.splice(0, prof.openLog.length - ECON.ANTI_FARM.openHistory);
   }
 
+  /* ---- the chest prize slot ----
+     Titles, nameplates and badges from the `chest` prize pool. This runs
+     ALONGSIDE the ordinary chest result rather than inside it, which is the
+     whole point: lib/economy.js never learns that prizes exist, so a prize
+     can never pick up a price, never pay out as duplicate gold, and never
+     count towards collection completion (ownedCosmeticIds covers the shop
+     buckets only — prizes live in their own).
+
+     A duplicate is impossible by construction rather than by luck: the pool
+     is filtered to what this profile does NOT already own, so once you have
+     them all the slot simply stops paying and no "you won a thing you own"
+     screen can ever appear. */
+  const PRIZE_DROP_CHANCE = { bronze: 0.02, silver: 0.05, golden: 0.10, daily: 0.08, ultra: 0.20 };
+  const CHEST_PRIZE_POOL = CATALOG.PRIZE_COSMETICS.filter(c => c.pool === "chest");
+
+  function rollChestPrize(prof, chestId, rng = Math.random) {
+    const chance = PRIZE_DROP_CHANCE[chestId] || 0;
+    if (rng() >= chance) return null;
+    const chest = ECON.CHESTS[chestId];
+    const owned = new Set(prizeOwnedIds(prof));
+    // A chest never pays above its own ceiling — an Ultra title out of a
+    // Bronze chest would make the tier ladder meaningless.
+    const ceiling = ECON.rarityOrder(chest.maxRarity);
+    const eligible = CHEST_PRIZE_POOL.filter(c =>
+      !owned.has(c.id) && ECON.rarityOrder(c.rarity) <= ceiling);
+    if (!eligible.length) return null;
+    // Weight by the chest's own rarity odds, restricted to bands that
+    // actually have something left in them, so the odds panel and the drop
+    // agree even when a player has cleaned out one rarity.
+    const bands = {};
+    for (const c of eligible) (bands[c.rarity] = bands[c.rarity] || []).push(c);
+    let total = 0;
+    for (const r of Object.keys(bands)) total += (chest.odds[r] || 0);
+    let pick = null;
+    if (total > 0) {
+      let roll = rng() * total;
+      for (const r of Object.keys(bands)) {
+        roll -= (chest.odds[r] || 0);
+        if (roll <= 0) { pick = bands[r][Math.floor(rng() * bands[r].length)]; break; }
+      }
+    }
+    // Every remaining band sits at 0% in this chest's odds (a Bronze holding
+    // only epics left): fall back to a flat pick rather than paying nothing,
+    // since the drop chance above already decided the player earned one.
+    if (!pick) pick = eligible[Math.floor(rng() * eligible.length)];
+    return grantPrize(prof, pick.id)
+      ? { kind: "prize", id: pick.id, name: pick.name, type: pick.type, rarity: pick.rarity, prize: true }
+      : null;
+  }
+
   /* Roll ONE chest and apply it to the profile. Returns the reward payload.
      The profile is mutated (gold, cosmetics, pity) but NOT saved — the caller
      saves once for the whole batch, then transmits. */
@@ -3084,6 +3134,10 @@ io.on("connection", socket => {
       const bucket = prof.owned[OWNED_KEY[r.type]];
       if (Array.isArray(bucket) && !bucket.includes(r.id)) bucket.push(r.id);
     }
+    // Appended last so it reads as the finale of the reveal rather than being
+    // buried between two gold slots.
+    const prize = rollChestPrize(prof, chestId);
+    if (prize) result.rewards.push(prize);
     return result;
   }
 

@@ -264,7 +264,6 @@
           </div>
           <div class="bomb-cap"></div>
           <div class="bomb-body"></div>
-          <div class="bomb-face" id="bombFace">😐</div>
         </div>
         <div class="timebar arena-timebar"><i id="timeFill"></i></div>
       </div>
@@ -560,10 +559,13 @@
   <div class="card">
     <div class="profile-hero" id="profileHero">
       <div class="sb-av profile-avatar" id="profileAvatar" aria-hidden="true"></div>
+      <!-- No Save button: the profile persists every change as it is made.
+           The hint is the receipt for that, so "it saved" is something you
+           see rather than something you have to trust. -->
       <div class="profile-name-row">
         <input id="profileNameInput" maxlength="12" placeholder="Your name" autocomplete="off">
-        <button class="btn ghosty" id="profileNameSave">Save</button>
       </div>
+      <p class="save-hint" id="profileSaveHint" role="status" aria-live="polite"></p>
       <!-- Earned prize cosmetics worn on your own profile: the badge beside
            your name and the title under it. Empty (and invisible) until you
            actually win something — see renderProfile(). -->

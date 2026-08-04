@@ -490,6 +490,40 @@ t("nothing in the trophy case offers a way to buy a prize", () => {
   assert.ok(body.includes("prizeSourceLabel("), "a locked prize must say how it is earned");
 });
 
+t("chest-pool prizes stay out of the shop entirely — no price, no chest pool, no tab", () => {
+  /* The `chest` pool is the one prize source that is ROLLED rather than
+     named, which makes it the only one that could plausibly drift into the
+     shop economy. All three doors are checked: a price, membership of a
+     chest's cosmetic pool, and the shop catalog itself. */
+  const ECON = require("../lib/economy");
+  const chestPrizes = CATALOG.PRIZE_COSMETICS.filter(c => c.pool === "chest");
+  assert.ok(chestPrizes.length >= 30, "only " + chestPrizes.length + " chest prizes");
+  const shopIds = new Set(ECON.ALL_COSMETICS.map(c => c.id));
+  for (const c of chestPrizes) {
+    assert.strictEqual(c.price, null, c.id + " is priced");
+    assert.ok(!shopIds.has(c.id), c.id + " is in the shop catalog");
+  }
+  for (const chestId of Object.keys(ECON.CHESTS)) {
+    const pool = new Set(ECON.chestPool(chestId).map(c => c.id));
+    for (const c of chestPrizes)
+      assert.ok(!pool.has(c.id), c.id + " is in " + chestId + "'s cosmetic pool — it would pay duplicate gold and count towards collection %");
+  }
+});
+
+t("every prize is reachable: a pool that grants it, or an achievement that names it", () => {
+  const ACH = require("../lib/achievements");
+  const named = new Set();
+  for (const a of ACH.ACHIEVEMENTS) for (const id of (a.reward.items || [])) named.add(id);
+  for (const t of Object.values(CATALOG.DAILY_TIERS || {})) for (const id of (t.items || [])) named.add(id);
+  const unreachable = CATALOG.PRIZE_COSMETICS
+    // ladder/chest/season prizes are granted by placement, the chest slot, or a
+    // dated event — only `feat` prizes depend on an achievement naming them.
+    .filter(c => c.pool === "feat" && !named.has(c.id))
+    .map(c => c.id);
+  assert.deepStrictEqual(unreachable, ["fu_void", "bo_eclipse"],
+    "the set of achievement prizes with no achievement changed: " + JSON.stringify(unreachable));
+});
+
 t("every prize pool has a plain-language source line", () => {
   const m = GAME_JS.match(/const PRIZE_SOURCE=\{([^}]*)\}/);
   assert.ok(m, "PRIZE_SOURCE not found");

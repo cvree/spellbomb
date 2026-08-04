@@ -1,0 +1,26 @@
+# Dependabot — free on GitHub, no service to sign up for.
+#
+# Two ecosystems, because a stale pinned action is as real an exposure as a
+# stale library: npm covers express/socket.io/pg/compression (and the test-only
+# devDeps), github-actions covers the checkout/setup-node pins in ci.yml.
+#
+# Weekly, not daily: this is a party game with four runtime dependencies. A
+# daily cadence would mostly generate noise to close.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for the routine patch/minor bumps — CI proves them together and
+      # they get reviewed together. Majors still arrive as their own PR, since
+      # those are the ones that need a human to read a changelog.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

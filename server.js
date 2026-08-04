@@ -63,24 +63,190 @@ const CORS_ORIGIN = ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : "*";
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CORS_ORIGIN } });
+// Render (and every PaaS this deploys to) terminates TLS at a reverse proxy
+// and forwards the real scheme in X-Forwarded-Proto. "1" trusts exactly that
+// one hop — enough for req.protocol/req.secure to be truthful, without
+// trusting a client-supplied X-Forwarded-For chain. Nothing security-critical
+// reads req.ip: the per-IP socket cap parses the socket handshake itself.
+app.set("trust proxy", 1);
 app.use(compression());
+
+/* =====================================================================
+   HTTPS + SECURITY HEADERS
+   ===================================================================== */
+/* HTTPS is OPT-IN (FORCE_HTTPS=1), not on-by-default, because the README's
+   headline setup is LAN play over plain http://<your-ip>:3000 — defaulting
+   this on would break the living-room case the game is built for. Turn it on
+   for a real public deploy; behind Render's proxy it costs one redirect. */
+const FORCE_HTTPS = process.env.FORCE_HTTPS === "1";
+// Host part of SITE_URL, when set — the only hostname this server will ever
+// redirect a player TO. Unset means "wherever they already were".
+const CANONICAL_HOST = (() => {
+  try { return process.env.SITE_URL ? new URL(process.env.SITE_URL).host : null; }
+  catch { return null; }   // a malformed SITE_URL must not take the server down
+})();
+// Who may put this page in an <iframe>. Discord Activities ARE the web client
+// running inside Discord's iframe, so the allowlist ships Discord-ready; a
+// deploy that wants to forbid embedding entirely can set FRAME_ANCESTORS='self'.
+const FRAME_ANCESTORS = process.env.FRAME_ANCESTORS ||
+  "'self' https://discord.com https://*.discord.com";
 app.use((req, res, next) => {
-  // Baseline security headers. No CSP: the app has no user-generated HTML
-  // rendering and no third-party scripts (fonts/vendor libs are all
-  // self-hosted), so the bigger risk is a hand-tuned CSP silently breaking
-  // something (the living background's WebGL libs, Socket.IO's transport)
-  // in a way these headers can't.
+  if (FORCE_HTTPS && req.protocol !== "https" && req.path !== "/healthz" && req.headers.host) {
+    // /healthz is exempt: a platform health check may hit the container over
+    // plain http internally, and a redirect there reads as an unhealthy service.
+    // The redirect target prefers SITE_URL's host over the request's own Host
+    // header, which is client-controllable — otherwise this is a redirector
+    // that will bounce a visitor to any hostname an attacker puts in Host.
+    return res.redirect(308, `https://${CANONICAL_HOST || req.headers.host}${req.originalUrl}`);
+  }
+  // HSTS only on connections that are already secure. Sending it over http is
+  // meaningless, and sending it from a LAN dev box would poison that hostname
+  // in the developer's browser for a year.
+  if (req.secure) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=()");
+  // frame-ancestors REPLACES the old X-Frame-Options: SAMEORIGIN. The two say
+  // contradictory things once Discord is allowed, and X-Frame-Options has no
+  // syntax for "this origin plus that one" — CSP is the only header that can
+  // express it. Deliberately a frame-ancestors-ONLY policy: a full CSP
+  // (script-src/style-src) would need an audit of the page's inline styles
+  // and the WebGL vendor libs first, and a wrong one fails silently in a
+  // player's browser. That audit is its own task; this is the embedding fix.
+  res.setHeader("Content-Security-Policy", `frame-ancestors ${FRAME_ANCESTORS}`);
   next();
 });
-// 1 hour is a middle ground: short enough that a deploy's new game.js/style.css
-// is never stuck stale in a returning player's cache for long, long enough to
-// skip a re-download on every reload within a session. ETags (on by default)
-// still let a client revalidate for free before that window is up.
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "1h" }));
+
+/* =====================================================================
+   ASSET VERSIONING + CACHE POLICY
+   ===================================================================== */
+/* The problem this solves: every asset used to be served with a flat
+   max-age=1h. For js/css that is a correctness bug, not just a slow load —
+   for up to an hour after a deploy a returning player runs the OLD client
+   against the NEW server, with no revalidation until the window expires.
+   For the ~10MB of audio/fonts/vendor libs (which never change between
+   deploys) it is pure waste: a revalidation round-trip per file per hour.
+
+   The fix is the standard two-bucket split, with no build step:
+     - index.html is never cached; it is cheap and it names everything else.
+     - Its /js and /css references get a ?v=<hash-of-those-files> stamp, so a
+       deploy changes the URL. A stamped URL is immutable for a year.
+     - Media keeps a plain max-age (see cachePolicy) — long enough to stop
+       the hourly round-trips, short enough that swapped art lands on its own. */
+const PUBLIC_DIR = path.join(__dirname, "public");
+const INDEX_HTML = path.join(PUBLIC_DIR, "index.html");
+const IS_PROD = process.env.NODE_ENV === "production";
+let assetCache = null;      // { version, html, builtAt }
+
+function hashOfClientCode() {
+  const h = crypto.createHash("sha1");
+  for (const dir of ["js", "css"]) {
+    const abs = path.join(PUBLIC_DIR, dir);
+    if (!fs.existsSync(abs)) continue;
+    // Sorted so the hash depends on the files' CONTENT, never on readdir order.
+    for (const name of fs.readdirSync(abs).sort()) {
+      h.update(name);
+      h.update(fs.readFileSync(path.join(abs, name)));
+    }
+  }
+  h.update(fs.readFileSync(INDEX_HTML));
+  return h.digest("hex").slice(0, 10);
+}
+
+function buildIndex() {
+  const version = hashOfClientCode();
+  // Only /js and /css are stamped: they are the deploy-coupled pair, and they
+  // are the ones index.html names. Media is handled by cachePolicy instead.
+  let html = fs.readFileSync(INDEX_HTML, "utf8")
+    .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${version}"`);
+  // og:image/twitter:image are relative in the source file, and most social
+  // scrapers (Discord's link unfurler included) will not resolve a relative
+  // image — the card renders blank. Absolute-ise them when the canonical host
+  // is known, and add the matching rel=canonical while we are in here. Left
+  // untouched when SITE_URL is unset: guessing a host from a request would
+  // bake whatever hostname the first visitor used into the cached page.
+  const site = (process.env.SITE_URL || "").replace(/\/$/, "");
+  if (site) {
+    html = html.replace(/(<meta (?:property|name)="(?:og:image|twitter:image)" content=")\//g, `$1${site}/`)
+               .replace("</head>", `<link rel="canonical" href="${site}/">\n</head>`);
+  }
+  return { version, html, builtAt: Date.now() };
+}
+
+function indexPage() {
+  // In production the client cannot change under a running process, so this is
+  // computed once. In dev it refreshes at most once a second, which keeps
+  // "edit game.js, hit reload" working without re-hashing on every request.
+  if (!assetCache || (!IS_PROD && Date.now() - assetCache.builtAt > 1000)) assetCache = buildIndex();
+  return assetCache;
+}
+
+const YEAR = 31536000, MONTH = 2592000, DAY = 86400;
+function cachePolicy(reqPath, versioned) {
+  // Dynamic: never store. /healthz and /api/stats are live gauges.
+  if (reqPath === "/healthz" || reqPath.startsWith("/api/")) return "no-store";
+  // The page itself: always revalidate. It is ~36KB gzipped and it is the
+  // thing that names every versioned URL, so a stale copy defeats the scheme.
+  if (reqPath === "/" || reqPath.endsWith(".html")) return "no-cache";
+  // Stamped by buildIndex() — the URL changes whenever the bytes change.
+  if (versioned) return `public, max-age=${YEAR}, immutable`;
+  // An unstamped hit on client code (a hand-typed URL, an old bookmark):
+  // short, because it is deploy-coupled and nothing guarantees it is current.
+  if (/^\/(js|css)\//.test(reqPath)) return "public, max-age=300";
+  // Content-stable between deploys: 9MB of music/sfx, the woff2 pair, the
+  // vendor libs. These are the round-trips actually worth removing.
+  if (/^\/(audio|fonts|vendor)\//.test(reqPath)) return `public, max-age=${MONTH}`;
+  // Art and icons: a day. Unstamped (avatars.js fetches the sprite by a URL
+  // the server never rewrites), so a swapped avatar has to be able to land.
+  if (/^\/(icons|img|assets)\//.test(reqPath)) return `public, max-age=${DAY}`;
+  return `public, max-age=${DAY}`;  // manifest.json, robots.txt, sitemap.xml
+}
+app.use((req, res, next) => {
+  // Set here rather than in express.static's setHeaders because the policy
+  // depends on the QUERY (?v=), which serve-static's hook never sees. static
+  // is mounted with cacheControl:false below so it cannot overwrite this.
+  res.setHeader("Cache-Control", cachePolicy(req.path, req.query.v !== undefined));
+  next();
+});
+
+// index.html is served from here, not from express.static (hence index:false),
+// so that the ?v= stamps are applied. ETag stays on: an unchanged page still
+// answers a revalidation with a 304 and no body.
+app.get(["/", "/index.html"], (req, res) => {
+  res.type("html").send(indexPage().html);
+});
+
+/* SEO surface. Generated rather than committed as files so the sitemap's
+   absolute URL is whatever host actually served it — this deploys to Render,
+   a custom domain, or localhost without a hardcoded hostname to forget to
+   update. SITE_URL overrides it when the canonical host differs from the one
+   a crawler happened to use. */
+function siteOrigin(req) {
+  return (process.env.SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+}
+app.get("/robots.txt", (req, res) => {
+  // The game itself is behind a socket handshake, so there is nothing to
+  // disallow except the operator-only endpoints, which are 404 by default anyway.
+  res.type("text/plain").send(
+    "User-agent: *\n" +
+    "Allow: /\n" +
+    "Disallow: /api/\n" +
+    "Disallow: /healthz\n\n" +
+    `Sitemap: ${siteOrigin(req)}/sitemap.xml\n`
+  );
+});
+app.get("/sitemap.xml", (req, res) => {
+  // One page: SpellBomb is a single-screen app. A sitemap listing one URL is
+  // still worth serving — it is what search consoles ask for on submission.
+  res.type("application/xml").send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    `  <url>\n    <loc>${siteOrigin(req)}/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n` +
+    `</urlset>\n`
+  );
+});
+
+app.use(express.static(PUBLIC_DIR, { cacheControl: false, index: false }));
 // Word-list browsing is DISABLED for now — no studying/tryharding the pools.
 // Flip this to true (and restore the Words nav button in index.html) to bring the page back.
 const WORDS_API_ENABLED = false;

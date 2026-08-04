@@ -1,3 +1,112 @@
+# SpellBomb V10.2 — cache correctness, HTTPS/CSP hardening, SEO surface
+
+Two of the "what's left" items from the final-steps plan, done together
+because they overlap: the caching fix and the security pass. The third
+(Discord) is unblocked by what's here but not attempted.
+
+## Caching: this was a correctness bug, not a performance tweak
+
+Every asset was served by one line — `express.static(public, { maxAge: "1h" })`
+— which meant `index.html` and `game.js` were both cached for an hour with no
+fingerprinting and no revalidation until that window expired. For up to an hour
+after a deploy, a returning player ran the **old client against the new
+server**. That is a protocol-mismatch window, not a stale-looking button.
+
+The fix is the standard two-bucket split, with **no build step**:
+
+- `index.html` is `no-cache`. It is small, and it is the file that names
+  everything else.
+- Its `/js` and `/css` references are stamped `?v=<10-char sha1 of every file
+  in those two directories>`, computed at boot. A stamped URL is
+  `max-age=31536000, immutable` — cached forever, and the URL changes exactly
+  when the bytes do.
+- The same file requested *without* a stamp gets `max-age=300`: it is
+  deploy-coupled, so nothing guarantees a hand-typed URL is current.
+- Media that does not change between deploys (`/audio` — 9.2 MB of it —
+  `/fonts`, `/vendor`) is cached for a month instead of costing a revalidation
+  round-trip per file per hour. Art that might change (`/icons`, `/img`,
+  `/assets`) gets a day, because it is unstamped: `avatars.js` fetches the
+  sprite by a URL the server never rewrites, so a swapped avatar has to be
+  able to land.
+- `/healthz` and `/api/*` are `no-store` — they are live gauges.
+
+`express.static` is now mounted with `cacheControl: false` so it cannot
+overwrite the policy, which is set in one middleware that can see the query
+string (serve-static's own `setHeaders` hook never sees it). Storage-layer
+caching needed nothing: profiles were already an in-memory `Map` with
+debounced, dirty-only writes.
+
+## Security: HTTPS, HSTS, and a CSP that Discord can actually live with
+
+- **`FORCE_HTTPS=1`** (opt-in) 308-redirects plain http and sends
+  `Strict-Transport-Security` on secure requests. Opt-in on purpose: the
+  README's headline setup is LAN play over plain `http://<your-ip>:3000`, and
+  defaulting this on would break the living-room case the game exists for.
+  `/healthz` is exempt from the redirect — a platform health check may arrive
+  over plain http internally, and a redirect there reads as an unhealthy
+  service. HSTS is only ever sent over an already-secure connection, so a LAN
+  dev box can never pin its hostname to https in a developer's browser. The
+  redirect target prefers `SITE_URL`'s host over the request's own `Host`
+  header: `Host` is client-controllable, so a naive https redirect is an open
+  redirector that will bounce a player to any hostname an attacker supplies.
+- **`app.set("trust proxy", 1)`** so `req.protocol`/`req.secure` honour
+  Render's `X-Forwarded-Proto` — exactly one hop, not a client-supplied chain.
+  Nothing security-critical reads `req.ip`; the per-IP socket cap parses the
+  socket handshake itself and is untouched.
+- **`X-Frame-Options: SAMEORIGIN` is replaced by CSP `frame-ancestors`.** This
+  is the change that unblocks a Discord Activity: an Activity *is* this client
+  inside Discord's iframe, and the old header blocked it outright. XFO has no
+  syntax for "this origin plus discord.com", and shipping both headers would
+  be contradictory. Overridable with `FRAME_ANCESTORS`. Deliberately a
+  `frame-ancestors`-only policy — a full `script-src`/`style-src` needs an
+  audit of the page's inline styles and the WebGL vendor libs first, and a
+  wrong CSP fails silently in a player's browser.
+- **Dependabot** (`.github/dependabot.yml`, npm + pinned Actions, weekly,
+  patch/minor grouped) and **`npm audit --audit-level=high`** in CI. Not
+  `--audit-level=low`: a low-severity advisory in a transitive devDependency
+  should not block a gameplay fix. GitHub secret scanning is a repo setting,
+  not a file — it is called out in the README as the one item that cannot live
+  in the tree.
+
+## SEO surface
+
+`robots.txt` and `sitemap.xml` are generated, not committed, so the sitemap's
+absolute URL is whatever host actually served it — Render, a custom domain or
+localhost, with no hardcoded hostname to forget. `SITE_URL` overrides it when
+the canonical host differs.
+
+Setting `SITE_URL` also absolute-ises `og:image`/`twitter:image` and adds
+`rel=canonical`. They were relative, and most link unfurlers — Discord's
+included — will not resolve a relative social image, so the card rendered
+blank. Left untouched when `SITE_URL` is unset: guessing the host from a
+request would bake whatever hostname the first visitor used into the page.
+
+## Tests
+
+`npm test` is **500 assertions** (was 474), all green, plus
+`npm run test:mobile` (98). The static-serving suite grew from 52 to 78 checks:
+the stamp is present on every `/js` and `/css` reference and stable across
+requests; a stamped URL is immutable for a year while the same file unstamped
+is not; `/` is never cached; media and art land in their intended buckets;
+`/healthz` is `no-store`; `robots.txt` and `sitemap.xml` point at the serving
+host; `frame-ancestors` allows self and Discord while `X-Frame-Options` is
+*absent*; no HSTS on plain http; and a new `FORCE_HTTPS` instance proves the
+308, the HSTS on a proxied-https request, and the `/healthz` exemption.
+
+The existing "/ serves EXACTLY public/index.html" assertion — the one guarding
+against the old stale-nested-copy deploy bug — now strips the stamps and still
+demands a byte-for-byte match, so it keeps catching what it was written to
+catch.
+
+## Not done here
+
+No service worker: it should come after fingerprinting exists, not before, or
+it is a cache that cannot be invalidated. No `schema.org` structured data, no
+landing page, no Discord app registration — the CSP is the server-side
+prerequisite for the Activity, not the Activity.
+
+---
+
 # SpellBomb V10.1 — the rest of the surfaces, and a QA suite that had stopped running
 
 V10 made the 67 prize cosmetics render. It did not make them render

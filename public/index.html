@@ -43,7 +43,14 @@
   <div class="header-spacer"></div>
   <div class="currency-pill round-timer" id="roundTimerPill" aria-label="Time in this round" style="display:none">⏱ <b id="roundTimerVal">0:00</b></div>
   <div class="currency-pill game-pill round" id="headerRound" aria-label="Current round">🔄 <b id="headerRoundVal">1</b></div>
-  <div class="currency-pill game-pill tier" id="headerTier" aria-label="Current difficulty">🎯 <b id="headerTierVal">Easy</b></div>
+  <!-- The difficulty pill. A readout for everyone; for the HOST of a room
+       that turned chaos events on it becomes a live control — see
+       initTierPicker in game.js. The popover is a horizontal row, always
+       rendered, revealed by .open, so it can animate in and out. -->
+  <div class="tier-pick-wrap" id="tierPickWrap">
+    <div class="currency-pill game-pill tier" id="headerTier" aria-label="Current difficulty">🎯 <b id="headerTierVal">Easy</b></div>
+    <div class="tier-pop" id="tierPop" role="listbox" aria-label="Set the word difficulty" hidden></div>
+  </div>
   <div class="currency-pill game-pill alive" id="headerAlive" aria-label="Players alive">❤️ <b id="headerAliveVal">0</b></div>
   <div class="currency-pill game-pill watch" id="headerWatch" aria-label="Spectators watching">👀 <b id="headerWatchVal">0</b></div>
   <button class="currency-pill rank" id="headerRank" aria-label="Your leaderboard rank — open leaderboard">🏆 <b id="headerRankVal">—</b></button>
@@ -52,13 +59,13 @@
 </header>
 <div class="nav-veil" id="navVeil"></div>
 <nav class="nav-sheet" id="navSheet" aria-label="Main menu">
-  <div class="nav-title">💣 SpellBomb</div>
+  <button type="button" class="nav-title" id="navHome" aria-label="SpellBomb — back to the main menu">💣 SpellBomb</button>
   <div class="nav-items" data-lenis-prevent>
     <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
     <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
     <button class="nav-item" data-nav="drops"><span class="ni-ico">🎁</span>Rewards<span class="nav-dot" id="navDropsDot"></span></button>
-    <button class="nav-item" data-nav="shop"><span class="ni-ico">🛍️</span>Shop</button>
+    <button class="nav-item" data-nav="shop"><span class="ni-ico">🛒</span>Shop</button>
     <button class="nav-item" data-nav="profile"><span class="ni-ico">👤</span>Profile</button>
     <!-- Words page hidden for now — no studying the pools. Re-add this button to bring it back.
     <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button> -->
@@ -193,7 +200,7 @@
       <div class="bot-bar" id="botBar" style="display:none">
         <span class="bot-bar-label">🎯 Practice against bots</span>
         <div class="bot-btns">
-          <button type="button" class="bot-add easy"   data-bot="easy">🤖 Add Derpy Bot<small>EASY</small></button>
+          <button type="button" class="bot-add easy"   data-bot="easy">🤖 Add Durpee Bot<small>EASY</small></button>
           <button type="button" class="bot-add medium" data-bot="medium">🦾 Add Nerd Bot<small>MEDIUM</small></button>
           <button type="button" class="bot-add hard"   data-bot="hard">👾 Add Chad Bot<small>HARD</small></button>
         </div>
@@ -234,18 +241,30 @@
   <button type="button" class="stop-watching-chip" id="stopWatchingBtn">👋 Stop watching</button>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
+      <!-- The pass arrow. RADIAL, not linear: every arrow in this layer starts
+           at the bomb and points outwards, so one gradient centred on the bomb
+           colours all of them correctly at once — which is what lets EVERYONE
+           SPELLS aim an arrow at every player simultaneously without a
+           gradient per arrow. Passed Bomb (one arrow) looks exactly as it
+           always did, because along a radial arrow "distance from the bomb"
+           and "distance along the arrow" are the same thing.
+           Extra arrows are appended here by updatePassArrow and pick up the
+           identical .pass-arrow-* classes, so every arrow skin styles them all
+           with no extra rules. -->
       <svg class="pass-arrow-svg" id="passArrowSvg" aria-hidden="true">
         <defs>
-          <linearGradient id="arrowGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0">
+          <radialGradient id="arrowGrad" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="100">
             <stop offset="0" stop-color="#ffb703" stop-opacity=".12"/>
             <stop offset=".45" stop-color="#ffd166"/>
             <stop offset=".78" stop-color="#ffb703"/>
             <stop offset="1" stop-color="#ff4d6d"/>
-          </linearGradient>
+          </radialGradient>
         </defs>
-        <path id="passArrowBody" class="pass-arrow-body" d=""></path>
-        <line id="passArrowFlow" class="pass-arrow-flow" x1="0" y1="0" x2="0" y2="0"></line>
-        <circle id="passArrowPulse" class="pass-arrow-pulse" cx="-99" cy="-99" r="6"></circle>
+        <g id="passArrowLayer">
+          <path id="passArrowBody" class="pass-arrow-body" d=""></path>
+          <line id="passArrowFlow" class="pass-arrow-flow" x1="0" y1="0" x2="0" y2="0"></line>
+          <circle id="passArrowPulse" class="pass-arrow-pulse" cx="-99" cy="-99" r="6"></circle>
+        </g>
       </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
       <div class="clip-card" id="clipCard" aria-live="polite"></div>
@@ -428,7 +447,7 @@
 
 <!-- SHOP -->
 <section class="screen page" id="screen-shop">
-  <div class="page-head"><h1>🛍️ Shop</h1><p class="page-sub">Everything in here is unlocked by playing.</p></div>
+  <div class="page-head"><h1>🛒 Shop</h1><p class="page-sub">Everything in here is unlocked by playing.</p></div>
   <div class="shop-balance">
     <div class="bal"><small>Your gold</small><span id="shopCoins">🪙 0</span></div>
     <button type="button" class="vault-pill" id="shopVaultPill" aria-label="Open your chest vault">
@@ -481,6 +500,7 @@
       <button type="button" data-source="chest">Chest exclusive</button>
       <button type="button" data-source="daily">Daily exclusive</button>
       <button type="button" data-source="ultra">Ultra exclusive</button>
+      <button type="button" data-source="feat">Milestone</button>
       <button type="button" data-source="shop">Gold only</button>
     </div></div>
     <button type="button" class="btn ghosty sf-reset" id="shopFilterReset">Reset filters</button>
@@ -533,8 +553,14 @@
   <div class="cs-inner" data-lenis-prevent>
     <div class="cs-head">
       <b class="cs-title" id="chestTitle">Golden Chest</b>
+      <!-- Batch multiplier. Only ever shown when more than one chest is in
+           this run, and it counts DOWN as they are opened, so "how many of
+           these am I still holding" is answered on the stage itself instead
+           of only in the sentence underneath. -->
+      <span class="cs-mult" id="chestMult" hidden>×<b id="chestMultN">1</b></span>
       <span class="cs-queue" id="chestQueue"></span>
     </div>
+    <div class="cs-batch" id="chestBatch" hidden><i id="chestBatchFill"></i></div>
     <div class="cs-arena" id="chestArena">
       <canvas class="cs-particles" id="chestParticles" aria-hidden="true"></canvas>
       <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest"></button>
@@ -653,7 +679,7 @@
     <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
     <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Finish 1st, 2nd or 3rd to earn a 🥇 Golden, 🥈 Silver or 🥉 Bronze Chest; beat the bots for a Bronze, beat the Chad Bot for an 🌀 Ultra Chest, and complete the Daily Challenge for a 📅 Daily Chest. Chests hold cosmetics and 🪙 gold, with published odds, duplicate protection and bad-luck protection — no timers, no chest slots, no paid currency, ever.</p>
     <p style="color:var(--dim);font-weight:700;line-height:1.5">Gold also comes from correct words, surviving rounds, placement and the Daily. Spend it on more chests, or save up for prestige flexes like the 50,000-gold Golden Bomb and the 100,000-gold Disco Bomb.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb and Everyone Spells — plus chaos events and spectator seats. Set hearts, difficulty, starting level, and word packs in the room lobby.</p>
+    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb and Everyone Spells — plus spectator seats, and optional chaos events (off by default; switching them on also lets the host change the difficulty mid-match). Set hearts, difficulty, starting level, and word packs in the room lobby.</p>
   </div>
 </section>
 

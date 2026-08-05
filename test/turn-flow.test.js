@@ -254,6 +254,77 @@ t("renderPlayers no longer rebuilds the roster with innerHTML", () => {
   assert.ok(!/playerCards["'\)\]]*\.innerHTML\s*=/.test(fn), "renderPlayers must not bulk-replace #playerCards.innerHTML");
 });
 
+section("arena card: the BOT badge has its own row");
+
+/* The badge used to ride inside .nm — one ellipsised, nowrap, ~100px row —
+   so any bot with a name longer than about seven characters had it sliced in
+   half ("BO") or lost entirely. Both halves of the fix are pinned: it is a
+   sibling of the name, and the name no longer carries it. */
+t("a bot's badge renders in .pc-bot, not inside the ellipsised name row", () => {
+  const dom = makeGameDom();
+  const { window: w, window: { document: doc } } = dom;
+  w.renderPlayers({ holder: "b1", players: [
+    { id: "b1", name: "BeepBoopBill", hearts: 3, alive: true, color: "#fff", bot: true, botLevel: "easy" }
+  ] });
+  const card = doc.getElementById("pc-b1");
+  const badge = card.querySelector('[data-role="bot"] .bot-tag');
+  assert.ok(badge, "the badge lives in its own .pc-bot row");
+  assert.strictEqual(badge.textContent, "EASY BOT", "and states the bot's level");
+  assert.ok(!card.querySelector('[data-role="name"] .bot-tag'), "the name row no longer carries a badge");
+  assert.strictEqual(card.querySelector('[data-role="name"]').textContent, "BeepBoopBill",
+    "and the name gets the whole row back");
+});
+t("a human's badge row is empty, so :empty can collapse it", () => {
+  const dom = makeGameDom();
+  const { window: w, window: { document: doc } } = dom;
+  w.renderPlayers({ holder: "h1", players: [
+    { id: "h1", name: "Alice", hearts: 3, alive: true, color: "#fff" }
+  ] });
+  assert.strictEqual(dom.window.document.getElementById("pc-h1").querySelector('[data-role="bot"]').innerHTML, "",
+    "no badge markup at all on a human card");
+});
+
+section("arena arrows: one holder, or the whole room");
+
+/* Passed Bomb points at one player. EVERYONE SPELLS has no holder — the word
+   goes to the whole room at once — and a single arrow left over from the last
+   pass was actively lying about whose turn it was. */
+t("arrowTargets: Passed Bomb aims at the holder alone", () => {
+  const dom = makeGameDom();
+  const w = dom.window;
+  w.eval(`
+    let isEveryoneTurn=false;
+    ROOM={ players:[{id:"p1",alive:true},{id:"p2",alive:true},{id:"p3",alive:true}] };
+    ${extractFunction(GAME_JS, "arrowTargets")}
+    window.__targets = holder => arrowTargets(holder);
+    window.__setEveryone = v => { isEveryoneTurn = v; };
+  `);
+  // joined, not deepStrictEqual: the array comes from jsdom's realm, so its
+  // prototype is not Node's Array.prototype and reference-equality fails.
+  assert.strictEqual([...w.__targets("p2")].join(","), "p2");
+});
+t("arrowTargets: Everyone Spells aims at every living player at once", () => {
+  const dom = makeGameDom();
+  const w = dom.window;
+  w.eval(`
+    let isEveryoneTurn=false;
+    ROOM={ players:[{id:"p1",alive:true},{id:"p2",alive:false},{id:"p3",alive:true},{id:"p4",alive:true,ghost:true}] };
+    ${extractFunction(GAME_JS, "arrowTargets")}
+    window.__targets = holder => arrowTargets(holder);
+    window.__setEveryone = v => { isEveryoneTurn = v; };
+  `);
+  w.__setEveryone(true);
+  assert.strictEqual([...w.__targets("p1")].join(","), "p1,p3", "the dead and the ghosts are not aimed at");
+});
+t("a short arrow keeps a readable width instead of scaling to a hairline", () => {
+  // The seat directly below the bomb produces the shortest arrow in the game;
+  // its head and shaft are floored so it reads as stubby-and-bold, not thin.
+  const fn = extractFunction(GAME_JS, "updatePassArrow");
+  assert.ok(/headW=\(small\?12:16\)\*Math\.max\(\.8[0-9]?,scale\)/.test(fn.replace(/\s+/g, "")),
+    "the arrowhead's half-width must keep a high floor");
+  assert.ok(/minLen/.test(fn), "updatePassArrow must enforce a minimum arrow length");
+});
+
 section("turn flow: major events are untouched");
 
 t("explosion still shows its own big announcement (BOOM!)", () => {

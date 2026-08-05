@@ -75,7 +75,8 @@ const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
 const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core","static","fuse","ink","glitch","nova"];
 const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
 const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad",
-  "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch"];
+  "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch",
+  "dupes"];
 const RARITY_ORDER=["common","uncommon","rare","epic","legendary"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 /* Shared cosmetic-background helper: paints an equipped card background (a
@@ -401,7 +402,32 @@ const AudioFX = (() => {
       const f=scale[Math.max(0,Math.min(scale.length-1,i|0))];
       tone(f,.09,{type:"triangle",vol:.085,wet:true});
       tone(f*1.5,.13,{type:"sine",vol:.05,when:.045,wet:true});
-      noise(.05,{vol:.05,hp:3500});
+      // The noise burst that used to sit on top of these two notes is gone.
+      // It landed at the same instant as the climb and read as a hiss over the
+      // top of it — two sounds arguing about the same event. The scale step is
+      // the whole idea; nothing else needs to be in the room with it.
+      // (The generic UI click is suppressed for these tabs too — see the
+      // document-level click handler.)
+    },
+    /* Opening the Leaderboard. This is the trophy room, and it used to open on
+       eight copies of the same little row blip firing 60ms apart — a rattle,
+       not an entrance. It gets a proper herald now: a rising three-note brass
+       call over a low swell, resolving on a wide major chord. Falls back to the
+       synth alone if the sample pack isn't loaded (it always is, in practice,
+       but the fanfare must never depend on it). */
+    leaderboardOpen(){
+      const G4=392;
+      // the call — three steps up, each a touch louder, like a trumpet winding up
+      [1, 1.25, 1.5].forEach((m,i)=>{
+        tone(G4*m,.17,{type:"triangle",vol:.075+i*.015,when:i*.1,wet:true});
+        tone(G4*m*2,.13,{type:"sine",vol:.03+i*.008,when:i*.1,wet:true});
+      });
+      // the landing — a full, wide chord with the octave on top
+      chord([G4,G4*1.25,G4*1.5,G4*2],{type:"triangle",vol:.07,dur:1.25,spread:.045,when:.32,wet:true});
+      chord([G4*2,G4*2.5,G4*3],{type:"sine",vol:.035,dur:1.4,spread:.075,when:.55,wet:true});
+      tone(G4*.5,1.2,{type:"sine",vol:.11,when:.32});          // the floor under it
+      noise(.55,{vol:.05,lp:1100,rise:true});                   // a swell INTO the chord
+      noise(.35,{vol:.045,hp:4200,when:.34});                   // a little shimmer off the top
     },
     explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
@@ -411,7 +437,16 @@ const AudioFX = (() => {
     duel(){ if(play("final_two",{vol:.45})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.13,when:i*.2})); },
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
-    key(m=1){ if(playV("type_tick",{vol:.2,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07}); },
+    /* Your own keystroke. `gain` scales the whole thing so the SAME sound can
+       be used for somebody else's keystrokes at a lower level — see keyRemote. */
+    key(m=1,gain=1){ if(playV("type_tick",{vol:.2*gain,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07*gain}); },
+    /* Somebody ELSE typing. Deliberately the same tick, deliberately quieter
+       and a little duller: you should be able to HEAR the person on the bomb
+       hammering the keyboard — that panic is half the game — without it
+       competing with your own typing or the fuse. */
+    keyRemote(){ if(play("type_tick_lo",{vol:.055,rate:.86+Math.random()*.14,lp:2600})) return;
+      if(play("type_tick",{vol:.05,rate:.84+Math.random()*.14,lp:2400})) return;
+      tone(300+(Math.random()*40-20),.035,{type:"triangle",vol:.022}); },
     setMuted(m){ muted=m; },
     /* Equip an announcer pack. `art` is the catalog's own token
        ({variant:"hi"|"lo", pitch:Number}) — anything else, including the
@@ -496,7 +531,15 @@ const TickEngine=(()=>{
   return { update, stop, setOn, isOn:()=>enabled, isTicking:()=>sched.active };
 })();
 window.TickEngine=TickEngine;
-document.addEventListener("click",e=>{ const b=e.target.closest("button"); if(b && b.id!=="menuBtn") AudioFX.pop(); },true);
+/* The generic UI click. Skipped for anything that already plays a sound OF ITS
+   OWN for the same press — the shop/leaderboard category tabs fire the
+   climbing tabSwitch flick, and stacking the flat click sample underneath it
+   just muddied the note. One press, one sound. */
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b || b.id==="menuBtn") return;
+  if(b.closest("#shopTabs,#lbTabs")) return;
+  AudioFX.pop();
+},true);
 document.addEventListener("keydown",e=>{
   const el=e.target;
   if(el.tagName==="INPUT"&&el.type==="text"){
@@ -783,45 +826,142 @@ function arrangeArena(state=ROOM){
   clearTimeout(arrangeArena._h2);
   arrangeArena._h2=setTimeout(()=>updatePassArrow(state.holder),460);
 }
+/* ---- the pass arrow(s) ----
+   Passed Bomb has exactly one holder, so exactly one arrow. EVERYONE SPELLS
+   has no holder at ALL — one word goes to the whole room and everybody races
+   it — and a single arrow left pointing at whoever last held the bomb was
+   actively lying about whose turn it was. In that mode the bomb now aims at
+   every living player at once, which is precisely what the mode does.
+
+   Arrows are POOLED: slot 0 is the markup already in index.html and extra
+   slots are created once and then reused/hidden, so a turn change never
+   allocates DOM. They all carry the same .pass-arrow-* classes, so every
+   arrow skin in the shop styles the whole fan with no extra CSS. */
+const ARROW_SLOTS=[];
+function arrowSlot(i){
+  if(ARROW_SLOTS[i]) return ARROW_SLOTS[i];
+  if(i===0){
+    ARROW_SLOTS[0]={ body:$("passArrowBody"), flow:$("passArrowFlow"), pulse:$("passArrowPulse") };
+    return ARROW_SLOTS[0];
+  }
+  const layer=$("passArrowLayer"); if(!layer) return null;
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(tag,cls)=>{ const el=document.createElementNS(NS,tag); el.setAttribute("class",cls); layer.appendChild(el); return el; };
+  const slot={ body:mk("path","pass-arrow-body"), flow:mk("line","pass-arrow-flow"), pulse:mk("circle","pass-arrow-pulse") };
+  slot.pulse.setAttribute("r","6");
+  ARROW_SLOTS[i]=slot;
+  return slot;
+}
+function hideArrowSlot(s){
+  if(!s) return;
+  s.body.setAttribute("d","");
+  s.flow.setAttribute("x1",-99); s.flow.setAttribute("y1",-99); s.flow.setAttribute("x2",-99); s.flow.setAttribute("y2",-99);
+  s.pulse.setAttribute("cx",-99); s.pulse.setAttribute("cy",-99);
+}
+/* Who the bomb is currently pointing at. One id in Passed Bomb; everyone
+   still standing in Everyone Spells. */
+function arrowTargets(holderId){
+  if(isEveryoneTurn && ROOM && Array.isArray(ROOM.players))
+    return ROOM.players.filter(p=>p.alive && !p.ghost).map(p=>p.id);
+  return holderId ? [holderId] : [];
+}
 function updatePassArrow(holderId=currentHolderId){
-  const svg=$("passArrowSvg"), body=$("passArrowBody"), flow=$("passArrowFlow"), pulse=$("passArrowPulse"),
-        grad=document.getElementById("arrowGrad"), arena=$("arena"), card=holderId && $("pc-"+holderId);
-  if(!svg || !body || !arena || !card || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
-  const ar=arena.getBoundingClientRect(), cr=card.getBoundingClientRect();
-  if(ar.width<20 || ar.height<20 || cr.width<10){ requestAnimationFrame(()=>updatePassArrow(holderId)); return; }
+  const svg=$("passArrowSvg"), arena=$("arena"), grad=document.getElementById("arrowGrad");
+  if(!svg || !arena || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
+  const ids=arrowTargets(holderId);
+  const cards=ids.map(id=>$("pc-"+id)).filter(Boolean);
+  if(!cards.length){ svg.classList.remove("show"); return; }
+  const ar=arena.getBoundingClientRect();
+  if(ar.width<20 || ar.height<20 || cards[0].getBoundingClientRect().width<10){
+    requestAnimationFrame(()=>updatePassArrow(holderId)); return;
+  }
   const sx=ar.width/2, sy=ar.height/2;
-  const tx=cr.left-ar.left+cr.width/2, ty=cr.top-ar.top+cr.height/2;
-  const dx=tx-sx, dy=ty-sy, dist=Math.max(1,Math.hypot(dx,dy));
-  const ux=dx/dist, uy=dy/dist, nx=-uy, ny=ux;          // unit direction + normal
+  /* A card that has not been placed yet still sits at the arena's exact
+     centre (its resting left/top is 50%/50% and arrangeArena slides it out
+     from there over .45s). Measuring in that instant produces a zero-length
+     direction vector and therefore a collapsed arrow, which is exactly what
+     used to be left on screen whenever the last update landed mid-slide.
+     Re-measure on the next frame instead of drawing a stub — and the
+     transitionend hook below covers the settle itself. */
+  if(cards.some(c=>{ const r=c.getBoundingClientRect();
+      return Math.hypot(r.left-ar.left+r.width/2-sx, r.top-ar.top+r.height/2-sy) < 2; })){
+    requestAnimationFrame(()=>updatePassArrow(holderId)); return;
+  }
   const small=ar.width<520;
-  const bombClear=small?66:96, cardClear=small?46:62;
-  // Tail sits just off the bomb, tip just off the player's card — always pointing AT them.
-  const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
-  const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
-  const len=Math.max(28,Math.hypot(x2-x1,y2-y1));
-  // Tapered arrow: slim rounded tail widening into the shaft, then a broad clean head.
-  const scale=Math.min(1,len/150);
-  const headLen=(small?20:28)*Math.max(.62,scale);
-  const headW=(small?12:16)*Math.max(.62,scale);       // half-width of the head barbs
-  const shaftW=(small?5.5:7)*Math.max(.7,scale);       // half-width where shaft meets head
-  const tailW=Math.max(1.6,shaftW*.38);                // half-width at the tail (taper)
-  const bx=x2-ux*headLen, by=y2-uy*headLen;            // where the head begins
   const P=(x,y)=>x.toFixed(1)+","+y.toFixed(1);
-  body.setAttribute("d",
-    `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
-    ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
-    ` L ${P(bx+nx*headW,  by+ny*headW)}`+
-    ` L ${P(x2,           y2)}`+
-    ` L ${P(bx-nx*headW,  by-ny*headW)}`+
-    ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
-    ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
-  // Run the gradient along the arrow so it always fades tail → hot tip.
-  if(grad){ grad.setAttribute("x1",x1); grad.setAttribute("y1",y1); grad.setAttribute("x2",x2); grad.setAttribute("y2",y2); }
-  // Energy dashes flowing toward the player.
-  flow.setAttribute("x1",(x1+ux*6).toFixed(1)); flow.setAttribute("y1",(y1+uy*6).toFixed(1));
-  flow.setAttribute("x2",bx.toFixed(1)); flow.setAttribute("y2",by.toFixed(1));
-  // Soft ping right where the arrow lands.
-  pulse.setAttribute("cx",x2.toFixed(1)); pulse.setAttribute("cy",y2.toFixed(1));
+  let tailMin=Infinity, tipMax=1;
+  cards.forEach((card,i)=>{
+    const slot=arrowSlot(i); if(!slot) return;
+    const cr=card.getBoundingClientRect();
+    const tx=cr.left-ar.left+cr.width/2, ty=cr.top-ar.top+cr.height/2;
+    const dx=tx-sx, dy=ty-sy, dist=Math.max(1,Math.hypot(dx,dy));
+    const ux=dx/dist, uy=dy/dist, nx=-uy, ny=ux;        // unit direction + normal
+    /* The tip clears the card's REAL EDGE along this direction — where the ray
+       actually exits the card's box — not a fixed radius from its centre. A
+       fixed radius is wrong at every angle except one: too small at the
+       corners, and far too small below the bomb, where 62px from the centre
+       of a 140px-tall card lands the arrowhead squarely on the avatar. */
+    const halfW=cr.width/2, halfH=cr.height/2;
+    const edge=Math.min(Math.abs(ux)>1e-4?halfW/Math.abs(ux):Infinity,
+                        Math.abs(uy)>1e-4?halfH/Math.abs(uy):Infinity);
+    const cardClear=Math.min(dist*.55, edge+(small?8:12));   // + a small gap off the border
+    // Nominal breathing room at the tail: just off the bomb art.
+    let bombClear=small?66:96;
+    /* MINIMUM READABLE ARROW. The seat directly below the bomb is barely
+       further away than the bomb and the card are wide, so once both are
+       cleared there is almost nothing left — the arrow used to collapse to a
+       stub in exactly the moment it matters most ("is it me?"). Buy the
+       length back by letting the TAIL sink toward the bomb: the arrow is
+       painted above the bomb art, so a tail inside it reads as the arrow
+       being fired out of the bomb, which is the story anyway. The tip never
+       moves — it is the end that has to stay legible. */
+    const minLen=small?58:86;
+    const over=bombClear+cardClear+minLen-dist;
+    if(over>0) bombClear=Math.max(bombClear*.4, bombClear-over);
+    const x1=sx+ux*bombClear, y1=sy+uy*bombClear;
+    const x2=tx-ux*cardClear, y2=ty-uy*cardClear;
+    const len=Math.max(28,Math.hypot(x2-x1,y2-y1));
+    tailMin=Math.min(tailMin,bombClear); tipMax=Math.max(tipMax,dist-cardClear);
+    /* Tapered arrow: slim rounded tail widening into the shaft, then a broad
+       clean head. The width floors are deliberately high — a short arrow
+       (the seat under the bomb) is the one that most needs to be READ, so it
+       gets stubby and bold rather than scaled down into a hairline. Only the
+       head's LENGTH shrinks much, so a short arrow stays mostly arrowhead. */
+    const scale=Math.min(1,len/150);
+    const headLen=(small?20:28)*Math.max(.7,scale);
+    const headW=(small?12:16)*Math.max(.86,scale);     // half-width of the head barbs
+    const shaftW=(small?5.5:7)*Math.max(.9,scale);     // half-width where shaft meets head
+    const tailW=Math.max(1.6,shaftW*.38);              // half-width at the tail (taper)
+    const bx=x2-ux*headLen, by=y2-uy*headLen;          // where the head begins
+    slot.body.setAttribute("d",
+      `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
+      ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
+      ` L ${P(bx+nx*headW,  by+ny*headW)}`+
+      ` L ${P(x2,           y2)}`+
+      ` L ${P(bx-nx*headW,  by-ny*headW)}`+
+      ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
+      ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
+    // Energy dashes flowing toward the player.
+    slot.flow.setAttribute("x1",(x1+ux*6).toFixed(1)); slot.flow.setAttribute("y1",(y1+uy*6).toFixed(1));
+    slot.flow.setAttribute("x2",bx.toFixed(1)); slot.flow.setAttribute("y2",by.toFixed(1));
+    // Soft ping right where the arrow lands.
+    slot.pulse.setAttribute("cx",x2.toFixed(1)); slot.pulse.setAttribute("cy",y2.toFixed(1));
+  });
+  // Retire any slot the current fan didn't need (a player died, or the mode
+  // went back to a single holder).
+  for(let i=cards.length;i<ARROW_SLOTS.length;i++) hideArrowSlot(ARROW_SLOTS[i]);
+  /* One radial gradient serves the whole fan: centred on the bomb, ending at
+     the furthest tip, with the first stop pushed out to where the nearest
+     tail begins so the fade still starts at the arrow rather than inside the
+     bomb. Along a radial arrow this is identical to the old tail→tip linear
+     ramp — it just happens to be right for every arrow at once. */
+  if(grad){
+    grad.setAttribute("cx",sx.toFixed(1)); grad.setAttribute("cy",sy.toFixed(1));
+    grad.setAttribute("r",Math.max(1,tipMax).toFixed(1));
+    const t0=Math.max(0,Math.min(.6,(tailMin===Infinity?0:tailMin)/Math.max(1,tipMax)));
+    const stops=grad.querySelectorAll("stop");
+    [0,.45,.78,1].forEach((base,i)=>{ if(stops[i]) stops[i].setAttribute("offset",(t0+(1-t0)*base).toFixed(3)); });
+  }
   svg.classList.add("show");
 }
 function animateBombPass(newHolderId,{isNewRound=false}={}){
@@ -881,6 +1021,16 @@ window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame
 window.addEventListener("orientationchange",()=>{ setTimeout(()=>{ arrangeArena(ROOM); updatePassArrow(currentHolderId); },280); });
 // Mobile keyboards resize the visual viewport without always firing window resize.
 if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
+/* Cards SLIDE to their seats (.45s on left/top), and an arrow measured while
+   one is still in flight points at where it was, not where it is. The fixed
+   120ms/460ms re-measures in arrangeArena are a guess at when that ends; this
+   is the actual answer. Delegated on the container — CSS transitions bubble —
+   so it costs one listener regardless of how many players are in the room. */
+$("playerCards")?.addEventListener("transitionend",e=>{
+  if(e.propertyName!=="left" && e.propertyName!=="top") return;
+  if(!e.target.classList || !e.target.classList.contains("pcard")) return;
+  updatePassArrow();
+});
 // The arena itself can reflow (feed expanding, banners toggling) without a window resize — observe it directly.
 if("ResizeObserver" in window){
   const arenaEl=document.getElementById("arena");
@@ -1215,9 +1365,11 @@ function renderSettings(settings){
    No new server support needed — sanitizeSettings already accepts (and
    clamps/validates) a multi-key patch; a preset is just a bigger patch. */
 const SETTING_PRESETS=[
-  {key:"classic", label:"⚖️ Classic", settings:{hearts:3,turnStyle:"passed",startTier:"easy",growth:"normal",chaos:"on",category:"normal"}},
+  // Classic matches the room's own defaults — chaos included — so "Classic"
+  // and "what a fresh room already is" never disagree.
+  {key:"classic", label:"⚖️ Classic", settings:{hearts:3,turnStyle:"passed",startTier:"easy",growth:"normal",chaos:"off",category:"normal"}},
   {key:"casual",  label:"🌤️ Casual",  settings:{hearts:5,turnStyle:"passed",startTier:"easy",growth:"slow",chaos:"off",category:"normal"}},
-  {key:"sweaty",  label:"🔥 Sweaty",  settings:{hearts:1,turnStyle:"passed",startTier:"hard",growth:"fast",chaos:"on",category:"mix"}},
+  {key:"sweat",   label:"🔥 Sweat",   settings:{hearts:1,turnStyle:"passed",startTier:"hard",growth:"fast",chaos:"on",category:"mix"}},
   {key:"party",   label:"🎉 Party",   settings:{hearts:3,turnStyle:"everyone",startTier:"easy",growth:"normal",chaos:"on",category:"mix"}},
 ];
 function renderPresetRow(){
@@ -1486,6 +1638,13 @@ function buildPlayerCard(p){
     `<div class="pc-bg" data-role="bg" aria-hidden="true"></div>`+
     `<div class="avatar" data-role="avatar"></div>`+
     `<div class="nm" data-role="name"></div>`+
+    // The BOT badge gets its OWN row, for the same reason the title does. It
+    // used to ride inside .nm — a single ellipsised, nowrap row about 100px
+    // wide — so on any bot whose name was longer than ~7 characters the badge
+    // was chopped in half ("BO") or lost entirely, and it ate the name's space
+    // on the way out. On its own line it is always fully legible and the name
+    // gets the whole row back.
+    `<div class="pc-bot" data-role="bot"></div>`+
     // The earned title sits between the name and the hearts, its own line, so
     // it never competes with the name for the card's one ellipsised row.
     `<div class="pc-title" data-role="title"></div>`+
@@ -1520,9 +1679,13 @@ function patchPlayerCard(card,p,holder){
     // are one diffed string — the card still only touches the DOM when the
     // rendered result actually changed, on a payload that arrives several
     // times a second.
-    const wantName=prizeNameHtml(p,{name:p.name,
-      suffix:p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""});
+    const wantName=prizeNameHtml(p,{name:p.name});
     if(nm.dataset.val!==wantName){ nm.innerHTML=wantName; nm.dataset.val=wantName; }
+  }
+  const botTag=card.querySelector('[data-role="bot"]');
+  if(botTag){
+    const wantBot=p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:"";
+    if(botTag.dataset.val!==wantBot){ botTag.innerHTML=wantBot; botTag.dataset.val=wantBot; }
   }
   const ttl=card.querySelector('[data-role="title"]');
   if(ttl){
@@ -1584,8 +1747,105 @@ function updateHUD(state){
   // Zero-value clutter suppression: no spectators → no "👀 watching" pill at all.
   const watchPill=$("headerWatch");
   if(watchPill) watchPill.style.display = (state.spectatorCount>0) ? "" : "none";
+  syncTierPicker(state);
   updateStreamBanner(state);
 }
+
+/* ================= LIVE DIFFICULTY PICKER =================
+   The host, mid-match, reaching up and changing what the bomb asks for.
+
+   GATED ON CHAOS EVENTS, deliberately. With chaos off the difficulty ladder
+   is a promise: it only ever climbs, and it climbs because of how the room
+   is playing. Turning chaos on is the room agreeing that the rules may move
+   under it — so that switch, and only that switch, is what turns this
+   readout into a control. Everyone else (and every host of a no-chaos room)
+   sees the same plain pill they always did.
+
+   The server re-checks every one of those conditions before it touches
+   anything (see the `set_tier` handler); this is presentation. */
+const TIER_CHOICES=[
+  {v:"easy",   label:"Easy"},
+  {v:"medium", label:"Medium"},
+  {v:"hard",   label:"Hard"},
+  {v:"evil",   label:"Evil"}
+];
+function canSetTier(state=ROOM){
+  return !!(state && state.running && IS_HOST && !IS_SPECTATOR && state.settings && state.settings.chaos==="on");
+}
+function tierPopOpen(open){
+  const pop=$("tierPop"), pill=$("headerTier");
+  if(!pop) return;
+  if(open){
+    pop.hidden=false;
+    // Next frame, so the transition has a "closed" state to animate away from.
+    requestAnimationFrame(()=>pop.classList.add("open"));
+    AudioFX.play("ui_dropdown_open",{vol:.2,lp:4200});
+    pop.querySelector("button.on,button")?.focus();
+  } else {
+    if(pop.classList.contains("open")) AudioFX.play("ui_dropdown_close",{vol:.16,lp:4200});
+    pop.classList.remove("open");
+    // Wait out the fade before pulling it from the a11y tree.
+    clearTimeout(tierPopOpen._t);
+    tierPopOpen._t=setTimeout(()=>{ if(!pop.classList.contains("open")) pop.hidden=true; },220);
+  }
+  if(pill) pill.setAttribute("aria-expanded", open?"true":"false");
+}
+function isTierPopOpen(){ return !!$("tierPop")?.classList.contains("open"); }
+function renderTierPop(current){
+  const pop=$("tierPop"); if(!pop) return;
+  const cur=String(current||"").toLowerCase();
+  const want=TIER_CHOICES.map(t=>`${t.v}:${cur===t.v}`).join("|");
+  if(pop.dataset.val===want) return;      // no needless rebuild while it's open
+  pop.dataset.val=want;
+  pop.innerHTML=TIER_CHOICES.map(t=>
+    `<button type="button" role="option" data-tier="${t.v}" aria-selected="${cur===t.v}" class="${cur===t.v?"on":""}">${t.label}</button>`).join("");
+  pop.querySelectorAll("[data-tier]").forEach(b=>b.addEventListener("click",()=>{
+    const v=b.dataset.tier;
+    tierPopOpen(false);
+    if(v===cur) return;                    // already there — the tap is just a close
+    AudioFX.ensure();
+    socket.emit("set_tier",{tier:v});
+  }));
+}
+function syncTierPicker(state=ROOM){
+  const wrap=$("tierPickWrap"), pill=$("headerTier");
+  if(!wrap||!pill) return;
+  const allowed=canSetTier(state);
+  wrap.classList.toggle("can-set",allowed);
+  if(allowed){
+    pill.setAttribute("role","button");
+    pill.setAttribute("tabindex","0");
+    pill.setAttribute("aria-haspopup","listbox");
+    pill.setAttribute("aria-label","Word difficulty — tap to change it for the room");
+    renderTierPop(state && state.tier);
+  } else {
+    pill.removeAttribute("role"); pill.removeAttribute("tabindex");
+    pill.removeAttribute("aria-haspopup"); pill.removeAttribute("aria-expanded");
+    pill.setAttribute("aria-label","Current difficulty");
+    if(isTierPopOpen()) tierPopOpen(false);
+  }
+}
+$("headerTier")?.addEventListener("click",()=>{
+  if(!canSetTier()) return;
+  AudioFX.ensure();
+  tierPopOpen(!isTierPopOpen());
+});
+$("headerTier")?.addEventListener("keydown",e=>{
+  if(!canSetTier()) return;
+  if(e.key==="Enter"||e.key===" "){ e.preventDefault(); AudioFX.ensure(); tierPopOpen(!isTierPopOpen()); }
+});
+// Click-away and Escape close it, like every other popover in the app.
+document.addEventListener("click",e=>{
+  if(!isTierPopOpen()) return;
+  if(e.target.closest("#tierPickWrap")) return;
+  tierPopOpen(false);
+});
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape" || !isTierPopOpen()) return;
+  e.preventDefault(); e.stopPropagation();
+  tierPopOpen(false);
+  $("headerTier")?.focus();
+},true);
 
 /* ---- turn / typing ----
    A "turn_start" fires for EVERY turn — a routine pass within the same
@@ -1626,7 +1886,6 @@ function updateWordInPlace({name,boss,wordLength,tier}){
   $("turnStatus").textContent = myTurn ? (boss ? "👑 boss word incoming — breathe, then spell it" : "listen, then type fast…") : `waiting on ${name}…`;
   renderWordHint({length:wordLength, tier, boss});
 }
-socket.on("fakeout", on=>{ if(on){ $("turnStatus").textContent="🎭 THE BOMB HAS CHOSEN… A SACRIFICE…"; } });
 socket.on("word_hint", ({length,part})=>{
   // The length hint is public; it was gated on !myTurn, so on word 2 of a
   // DOUBLE WORD the holder kept staring at word 1's letter count.
@@ -1641,7 +1900,9 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
   if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
     $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — you can change your answer until the bomb";
-    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble(); }
+    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble();
+    // The word just went to the WHOLE room — repoint the arrows at all of it.
+    updatePassArrow(); }
   else {
     $("turnStatus").textContent = myTurn ? "type the word and hit GO" : `waiting on ${currentTurnName || "them"}…`;
   }
@@ -1656,6 +1917,8 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   $("answerInput").value="";
   $("wordHint").textContent="";
   $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+  isEveryoneTurn=true;
+  updatePassArrow();
 });
 socket.on("es_reveal", ({word,results,meaning})=>{
   feed(meaning ? `📣 The word was "${word}" — ${meaning}` : `📣 The word was "${word}"`,"boom");
@@ -1664,8 +1927,25 @@ socket.on("es_reveal", ({word,results,meaning})=>{
   results.forEach(r=>{ if(r.id) flashCard(r.id, r.correct ? "es-correct" : "hit"); });
 });
 
+/* Somebody else's keystrokes, heard. The preview already showed you WHAT they
+   were typing; the sound is what makes it feel like a person on the other end
+   frantically hammering keys. It is deliberately much quieter than your own
+   tick (see AudioFX.keyRemote) so it sits under the fuse rather than on top of
+   it, and it only fires on an actual length change — a corrected typo or a
+   resent identical preview is not a keypress. */
+let lastPreviewLen=0, lastPreviewId=null;
 socket.on("typing_preview", ({playerId,name,text})=>{
-  if(!text){ clearTypingBubble(); if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`; return; }
+  if(!text){
+    clearTypingBubble();
+    lastPreviewLen=0; lastPreviewId=null;
+    if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`;
+    return;
+  }
+  if(playerId && playerId!==ME){
+    if(playerId!==lastPreviewId){ lastPreviewId=playerId; lastPreviewLen=0; }
+    if(text.length!==lastPreviewLen) AudioFX.keyRemote();
+    lastPreviewLen=text.length;
+  }
   showTypingPreview(name,text,playerId);
 });
 
@@ -2283,6 +2563,11 @@ function navOpen(open){
 $("menuBtn").addEventListener("click",()=>navOpen(!$("navSheet").classList.contains("open")));
 $("navVeil").addEventListener("click",()=>navOpen(false));
 $("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); });
+/* The wordmark inside the open menu goes HOME — the front door, not "back to
+   whatever room you were in". Your seat is NOT given up: the room is still
+   yours and the "Return to game" chip stays on screen (see updateReturnChip),
+   so this is a look around, not a walkout. */
+$("navHome")?.addEventListener("click",()=>{ AudioFX.ensure(); navOpen(false); showScreen("home"); });
 $("headerCoins").addEventListener("click",()=>goNav("shop"));
 $("headerLp").addEventListener("click",()=>goNav("profile"));
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
@@ -2323,7 +2608,9 @@ $("returnChip").addEventListener("click",()=>goNav("rooms"));
 function updateReturnChip(){
   const active=document.querySelector(".screen.active"); if(!active) return;
   const name=active.id.replace("screen-","");
-  const show = !!ROOM && NAV_SCREENS.includes(name);
+  // "home" counts: the menu's wordmark can drop you on the front door while
+  // you still hold a seat, and without this the way back would vanish.
+  const show = !!ROOM && (name==="home" || NAV_SCREENS.includes(name));
   $("returnChip").classList.toggle("show",show);
   if(show) $("returnChip").textContent = ROOM.running ? "💣 Return to game" : "🎮 Return to lobby";
 }
@@ -2336,6 +2623,9 @@ function onScreenShown(name){
   if(window._screenSeen){ // no sound on first paint
     if(name==="profile") AudioFX.play("profile_open",{vol:.3});
     else if(name==="daily") AudioFX.play("daily_open",{vol:.09,lp:3200});
+    // The trophy room announces itself. The page-open whoosh stays underneath
+    // as the "a screen moved" cue; the fanfare on top is the champion part.
+    else if(name==="leaderboard"){ AudioFX.play("ui_page_open",{vol:.12}); AudioFX.leaderboardOpen(); }
     else AudioFX.play("ui_page_open",{vol:.22});
   }
   window._screenSeen=true;
@@ -2986,7 +3276,7 @@ function itemCardHtml(it){
   // item is obtained" — it is generated from the server's acquisition table.
   const source = owned ? "In your collection"
     : deal ? dealSourceLine(e)
-    : (e ? shortSource(e) : ((it.unlock&&it.unlock.label)||""));
+    : (e ? shortSource(e,it.id) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
     data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
@@ -2999,8 +3289,23 @@ function itemCardHtml(it){
     <button class="si-info" data-detail="1" aria-label="Details for ${escapeHtml(it.name)}" tabindex="-1">i</button>
   </div>`;
 }
-function shortSource(e){
+/* How far along a milestone cosmetic actually is, when the server has shipped
+   a counter for it. A locked card that says "convert 50 duplicates" is a rule;
+   one that says "37 / 50" is a goal — and the number is the server's own, not
+   something the client adds up. Returns null for anything with no counter, so
+   every other milestone falls back to its plain unlock sentence. */
+function featProgress(id){
+  const m=ECONOMY && ECONOMY.duplicateMilestone;
+  if(!m || !PROFILE || id!==m.item) return null;
+  const have=Math.min(Number(PROFILE.dupesConverted)||0, m.count);
+  return `${have} / ${m.count} duplicates converted`;
+}
+function shortSource(e,id){
   if(e.pool==="secret") return "Secret unlock 🤫";
+  // A milestone item's label IS its unlock condition (the server writes it —
+  // see acquisitionLabel), so say that rather than a generic "earned" — with
+  // live progress in front of it when there is a counter to show.
+  if(e.pool==="feat") return featProgress(id) || e.label || "Earned by playing";
   if(e.pool==="shop") return "Bought outright, never dropped";
   const chests=(e.chests||[]).map(id=>{const c=chestInfoOf(id);return c?c.emoji:"";}).join(" ");
   if(e.pool==="core") return `${chests} or ${gold(e.price)}`;
@@ -3260,8 +3565,15 @@ const Vault=(()=>{
     $("vaultSub").textContent = total
       ? `${total} chest${total===1?"":"s"} waiting · everything inside is yours the moment it opens`
       : "Empty for now — place well, beat a bot, or finish the Daily.";
+    /* The label states the ACTUAL number every time. It used to read
+       "Open all N" off `total` while each ROW capped its own batch at
+       maxOpenBatch, so a vault holding more than the cap advertised a number
+       the run would never reach. `openable` is what "open everything" will
+       really get through in one go, so the button and the run agree. */
+    const openable = rs.reduce((sum,{n})=>sum+Math.min(n, ECONOMY.maxOpenBatch||10), 0);
     $("vaultOpenAll").hidden = rs.length===0;
-    $("vaultOpenAll").textContent = rs.length>1 ? `Open everything (${total})` : `Open all ${total}`;
+    $("vaultOpenAll").textContent = openable===1 ? "Open it"
+      : rs.length>1 ? `Open everything (${openable})` : `Open all ${openable}`;
     if(!rs.length){
       list.innerHTML=`<div class="vs-empty"><span aria-hidden="true">🕳️</span>
         <p>No chests yet. Placing 1st–3rd, beating a bot and finishing the Daily all pay one out.</p></div>`;
@@ -3277,7 +3589,7 @@ const Vault=(()=>{
         </div>
         <div class="vs-acts">
           <button type="button" class="btn good vs-open" data-vopen="${c.id}" data-n="1">Open one</button>
-          ${n>1?`<button type="button" class="btn ghosty vs-open-all" data-vopen="${c.id}" data-n="${batch}">Open ${batch}</button>`:""}
+          ${n>1?`<button type="button" class="btn ghosty vs-open-all" data-vopen="${c.id}" data-n="${batch}">Open all ${batch}</button>`:""}
         </div>
       </div>`;
     }).join("");
@@ -3392,7 +3704,10 @@ function railHtml(it){
   else if(deal)              action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act si-sale" data-rail-buy="${it.id}">🔥 Buy · ${gold(price)} <s class="si-was">${gold(deal.originalPrice)}</s></button>`;
   else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(price)}</button>`;
   else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">🔒 Unlock by playing</span>`;
-  const how = owned ? "In your collection" : deal ? dealSourceLine(e) : (e ? (e.label||shortSource(e)) : ((it.unlock&&it.unlock.label)||""));
+  // shortSource FIRST for a milestone: it is the only branch that can carry
+  // live progress, and e.label alone would flatten "37 / 50" back to the rule.
+  const how = owned ? "In your collection" : deal ? dealSourceLine(e)
+    : (e ? (e.pool==="feat" ? shortSource(e,it.id) : (e.label||shortSource(e,it.id))) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" style="--rar:${rarityColor(rar)}">
     <div class="sr-stage" data-type="${it.type}">${railStageHtml(it)}</div>
     <div class="sr-name">${escapeHtml(it.name)}</div>
@@ -3445,7 +3760,7 @@ function rarityAtmosphereFor(it){
   const e=econOf(it.id), rar=it.rarity||rarityOf(it.id);
   if(e && e.pool==="ultra") return "ultra";
   if(rar!=="legendary") return null;
-  if(e && (e.pool==="shop"||e.pool==="secret")) return "prestige";
+  if(e && (e.pool==="shop"||e.pool==="secret"||e.pool==="feat")) return "prestige";
   return "legendary";
 }
 function closeRail(){
@@ -3570,9 +3885,13 @@ function chestsTabHtml(){
     const highlight = gap>0 && have===0
       ? `💡 ${gap} exclusive cosmetic${gap===1?"":"s"} waiting inside`
       : `Up to <b style="color:${rarityColor(topRar)}">${rarityLabel(topRar)}</b> rewards`;
-    const openN=Math.min(have, ECONOMY.maxOpenBatch||10);
+    /* ONE chest at a time from the shelf. Opening is a ceremony — the charge,
+       the lid, the reveal — and firing five of them off a store card turned it
+       into a spreadsheet. Batch opening still exists, but it lives in the
+       vault behind the "chests waiting" pill, where "empty my whole vault" is
+       the thing you actually came to do. */
     const primary = have>0
-      ? `<button class="btn good cc-primary" data-open="${c.id}" data-n="${openN}">${have>1?`Open all ${openN}`:"Open"}</button>`
+      ? `<button class="btn good cc-primary" data-open="${c.id}" data-n="1">Open one${have>1?` <small class="cc-have">${have} in vault</small>`:""}</button>`
       : buyable
         ? `<button class="btn ${canAfford?"primary":""} cc-primary" data-buychest="${c.id}">Buy · ${gold(c.price)}</button>`
         : `<span class="btn ghosty cc-primary" aria-disabled="true">🔒 Win one to open it</span>`;
@@ -3791,6 +4110,7 @@ function openItemDetail(id){
     <p class="id-flavor">${escapeHtml(itemFlavor(it,rar))}</p>
     <div class="id-rows">
       <div class="id-row"><span>How to get it</span><b>${escapeHtml(e?e.label:((it.unlock&&it.unlock.label)||"Keep playing"))}</b></div>
+      ${!owned&&featProgress(it.id)?`<div class="id-row"><span>Your progress</span><b>${escapeHtml(featProgress(it.id))}</b></div>`:""}
       ${deal?`<div class="id-row"><span>🔥 Featured deal, today only</span><b><s style="opacity:.55;font-weight:600">${gold(deal.originalPrice)}</s> ${gold(deal.price)} <small>(-${deal.discountPct}%)</small></b></div>`
         : buyable?`<div class="id-row"><span>Direct price</span><b>${gold(e.price)}</b></div>`:""}
       ${owned?'<div class="id-row"><span>Status</span><b style="color:var(--good)">✔ In your collection</b></div>':""}
@@ -3841,7 +4161,8 @@ function itemFlavor(it,rar){
     emote:"A reaction, not a chat message."};
   const bySource={chest:"Only found in chests.",daily:"Only found in Daily Chests.",
     ultra:"Only in Ultra Chests, from the Chad Bot's own loot table.",
-    shop:"Bought outright. No chest will ever drop it.",secret:"You were not meant to find this one."};
+    shop:"Bought outright. No chest will ever drop it.",secret:"You were not meant to find this one.",
+    feat:"Earned, never sold — the receipt for a very long unlucky streak."};
   return [byType[it.type]||"", e&&bySource[e.pool]||"", rar==="legendary"?"People will notice.":""].filter(Boolean).join(" ");
 }
 function closeItemDetail(){
@@ -3851,6 +4172,18 @@ function closeItemDetail(){
   detailPrevFocus=null;
 }
 $("itemDetailVeil")?.addEventListener("click",closeItemDetail);
+/* Escape closes the details drawer. The document-level Escape handler
+   deliberately steps aside for this panel (it owns its own key, like the vault
+   and the chest stage do) — but nothing was ever listening on the other side,
+   so Escape simply did nothing and the ✕ was the only way out. This is that
+   other side. Registered in the capture phase and stopped here so the same
+   press cannot also fall through to the nav/settings shortcut underneath. */
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape" || $("itemDetail").hidden) return;
+  e.preventDefault(); e.stopPropagation();
+  AudioFX.play("ui_click_lo",{vol:.16});
+  closeItemDetail();
+},true);
 function openChestDetail(id){
   const c=chestInfoOf(id); if(!c) return;
   const buyable=(ECONOMY.buyableChests||[]).includes(id);
@@ -3884,7 +4217,7 @@ function openChestDetail(id){
     <div class="id-rows"><div class="id-row"><span>How to earn it</span><b>${c.sources.map(escapeHtml).join("<br>")}</b></div></div>
     ${exclusives?`<h3 class="id-subhead">Found only in this chest</h3><div class="id-set">${exclusives}</div>`:""}
     <div class="id-actions">
-      ${have>0?`<button class="btn good" id="idOpenChest">Open ${have>1?`all ${Math.min(have,ECONOMY.maxOpenBatch||10)}`:""}</button>`:""}
+      ${have>0?`<button class="btn good" id="idOpenChest">Open one${have>1?` <small class="cc-have">${have} in vault</small>`:""}</button>`:""}
       ${buyable?`<div class="id-buy-row">
         <div class="cc-qty" id="idQty"><button type="button" data-qty="-1" aria-label="Fewer">−</button><b data-qtyval="1">1</b><button type="button" data-qty="1" aria-label="More">+</button></div>
         <button class="btn primary" id="idBuyChest">Buy · <span data-cost>${gold(c.price)}</span></button>
@@ -3894,7 +4227,7 @@ function openChestDetail(id){
   $("itemDetailCard").focus();
   $("idClose").addEventListener("click",closeItemDetail);
   $("itemDetailCard").querySelectorAll("[data-jump]").forEach(b=>b.addEventListener("click",()=>openItemDetail(b.dataset.jump)));
-  $("idOpenChest")?.addEventListener("click",()=>{ closeItemDetail(); openChests(id, Math.min(have,ECONOMY.maxOpenBatch||10)); });
+  $("idOpenChest")?.addEventListener("click",()=>{ closeItemDetail(); openChests(id, 1); });
   if(buyable){
     let qty=1;
     const qtyEl=$("itemDetailCard").querySelector("[data-qtyval]"), costEl=$("itemDetailCard").querySelector("[data-cost]");
@@ -4066,6 +4399,7 @@ const ChestStage=(()=>{
   const reduceMotion=()=>window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:3100};
   let queue=[];            // openings still to be shown
+  let batchSize=0;         // how many chests this run started with (the ×N multiplier)
   let current=null;        // the opening being revealed
   let state="COMPLETE";
   // Mirrored onto #chestStage's [data-state] so devtools/QA can observe the
@@ -4164,6 +4498,7 @@ const ChestStage=(()=>{
 
   function show(openings, chestId){
     queue=openings.slice();
+    batchSize=queue.length;
     const stage=el("chestStage");
     stage.hidden=false;
     stage.dataset.chest=chestId;
@@ -4171,12 +4506,32 @@ const ChestStage=(()=>{
     next();
   }
 
+  /* The ×N multiplier + the progress bar under the title.
+     Opening a batch used to look EXACTLY like opening one chest — same art,
+     same charge, same reveal, with only a small "3 more to open" caption to
+     tell you a run was underway. Now the run itself is on stage: a live ×N
+     counting down, and a bar that fills a segment per chest. Hidden entirely
+     for a single chest, which is the default everywhere except the vault. */
+  function renderBatch(){
+    const mult=el("chestMult"), bar=el("chestBatch");
+    const multi=batchSize>1;
+    if(mult){ mult.hidden=!multi; if(multi) el("chestMultN").textContent=String(queue.length+1); }
+    if(bar){
+      bar.hidden=!multi;
+      if(multi){
+        const done=batchSize-queue.length;      // this one included
+        el("chestBatchFill").style.width=Math.round(done/batchSize*100)+"%";
+        bar.setAttribute("aria-label",`Chest ${done} of ${batchSize}`);
+      }
+    }
+  }
+
   /* Jump straight to SUMMARY for an opening that was already granted and
      banked server-side before a refresh/reconnect interrupted the cinematic
      (see chest_pending in socket.on("profile_data")). No re-roll, no replay
      of the buildup — the player just lands where they'd have ended up. */
   function showSummary(opening, chestId){
-    queue=[];
+    queue=[]; batchSize=0; renderBatch();
     current=opening;
     current.topRarity=rarityOfOpening(opening);
     const stage=el("chestStage");
@@ -4208,7 +4563,8 @@ const ChestStage=(()=>{
     const info=chestInfoOf(current.chestId);
     el("chestStage").dataset.chest=current.chestId;
     el("chestTitle").textContent=info?info.name:"Chest";
-    el("chestQueue").textContent=queue.length?`${queue.length} more to open`:"";
+    el("chestQueue").textContent = batchSize>1 ? `${batchSize-queue.length} of ${batchSize}` : "";
+    renderBatch();
     el("chestRewards").innerHTML=""; el("chestGold").hidden=true;
     el("chestNext").hidden=true; el("chestDone").hidden=true;
     el("chestArena").style.display=""; el("chestArena").classList.remove("opened");
@@ -4568,7 +4924,8 @@ const ChestStage=(()=>{
     document.body.classList.remove("chest-open");
     // Anything still queued was ALREADY awarded server-side; it just wasn't
     // animated. Nothing is lost by leaving.
-    queue=[]; current=null;
+    queue=[]; batchSize=0; current=null;
+    renderBatch();
     ackPending();
     if(CURRENT_SCREEN==="shop") renderShop();
     renderHeader();
@@ -4787,21 +5144,50 @@ function renderProfile(){
     // Equipped card into a list of things the player does not have.
     ...prizeEquipGroups()
   ];
-  $("profileEquip").innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}${g.hint?`<small>${escapeHtml(g.hint)}</small>`:""}</h3><div class="equip-row">${
-    g.items.map(i=>`<button class="equip-swatch ${i.cls||""} ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
-  }</div></div>`).join("");
-  $("profileEquip").querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
-    AudioFX.ensure(); equipSound(b.dataset.type);
-    socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
-    if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); renderAvatarPicker(); }
-    // Paint the new selection now rather than waiting for the server echo, so
-    // a tap reads as instant on a slow connection. profile_update re-renders
-    // from the authoritative profile a moment later and agrees with this.
-    b.parentElement.querySelectorAll(".equip-swatch").forEach(o=>{
-      o.classList.toggle("on", o===b); o.setAttribute("aria-pressed", o===b ? "true" : "false");
-    });
-    flashSaved();
-  }));
+  /* ---- paint the swatch grid, WITHOUT rebuilding it ----
+     Half of these swatches are live art: the animated card backgrounds
+     (Aurora, Neural Net, Talavera…) run CSS keyframe loops, and the bomb
+     skins and frames animate too. renderProfile runs on every profile_update
+     — which is to say on every single tap in here — and it used to reassign
+     innerHTML each time, destroying and recreating every node. That restarts
+     every animation from frame zero, so tapping ANY swatch made the whole
+     wall of backgrounds visibly jump back to the start together.
+
+     So: the structure is rebuilt only when the structure actually changed (a
+     new item was unlocked, a group appeared). A pure selection change — the
+     overwhelmingly common case — only moves the .on class, and every
+     animation on screen keeps running exactly where it was. */
+  const equipBox=$("profileEquip");
+  const sig=groups.map(g=>g.type+":"+g.items.map(i=>i.v).join(",")).join("|");
+  const rebuilt = equipBox.dataset.sig!==sig;
+  if(rebuilt){
+    equipBox.dataset.sig=sig;
+    equipBox.innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}${g.hint?`<small>${escapeHtml(g.hint)}</small>`:""}</h3><div class="equip-row">${
+      g.items.map(i=>`<button class="equip-swatch ${i.cls||""} ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
+    }</div></div>`).join("");
+    // Only a rebuild needs wiring: on the patch path these are the SAME nodes,
+    // and re-adding the listener would fire the equip twice per tap.
+    equipBox.querySelectorAll(".equip-swatch").forEach(b=>b.addEventListener("click",()=>{
+      AudioFX.ensure(); equipSound(b.dataset.type);
+      socket.emit("equip",{type:b.dataset.type, value:b.dataset.v});
+      if(b.dataset.type==="avatar"){ selectedAvatar=b.dataset.v; localStorage.setItem("spellbombAvatar",selectedAvatar); renderAvatarPicker(); }
+      // Paint the new selection now rather than waiting for the server echo, so
+      // a tap reads as instant on a slow connection. profile_update re-renders
+      // from the authoritative profile a moment later and agrees with this.
+      b.parentElement.querySelectorAll(".equip-swatch").forEach(o=>{
+        o.classList.toggle("on", o===b); o.setAttribute("aria-pressed", o===b ? "true" : "false");
+      });
+      flashSaved();
+    }));
+  } else {
+    for(const g of groups) for(const i of g.items){
+      const b=equipBox.querySelector(`.equip-swatch[data-type="${g.type}"][data-v="${CSS.escape(i.v)}"]`);
+      if(!b) continue;
+      b.classList.toggle("on",!!i.on);
+      b.setAttribute("aria-pressed", i.on ? "true" : "false");
+      if(i.label) b.setAttribute("aria-label", i.label);
+    }
+  }
   if($("transferCode")) $("transferCode").value=PID;
 }
 /* ---- the profile saves itself ----
@@ -4865,9 +5251,13 @@ function loadLeaderboard(){
   $("lbList").innerHTML='<div class="empty-note">Loading rankings…</div>';
   socket.emit(lbTab==="daily" ? "daily_leaderboard_get" : "leaderboard_get");
 }
+const lbTabOrder=[...$("lbTabs").querySelectorAll("button")].map(b=>b.dataset.lb);
 $("lbTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
   lbTab=b.dataset.lb;
   $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  // Same climbing flick the shop tabs use — these are tabs, so they sound like
+  // tabs, and the generic click is suppressed for them for the same reason.
+  AudioFX.ensure(); AudioFX.tabSwitch(Math.max(0,lbTabOrder.indexOf(lbTab)));
   loadLeaderboard();
 }));
 const LB_MEDAL=["🥇","🥈","🥉"];
@@ -4878,7 +5268,14 @@ const LB_MEDAL=["🥇","🥈","🥉"];
 function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
   const list=$("lbList");
   if(!rows||!rows.length){ list.innerHTML=`<div class="empty-note">${emptyMsg}</div>`; return; }
-  rows.slice(0,8).forEach((_,i)=>AudioFX.playV("leaderboard_row",{vol:.18,when:i*.06}));
+  /* Only the PODIUM gets a sound now. This used to fire the same row blip
+     eight times, 60ms apart, on top of the screen-open cue — a rattle that
+     buried the fanfare it was competing with. Three rows, spaced far enough
+     apart to read as three separate arrivals, is the whole point: the medals
+     land, everything below them is just a list. */
+  const podiumRows=rows.filter(r=>r.rank<=3).length;
+  for(let i=0;i<podiumRows;i++)
+    AudioFX.playV("leaderboard_row",{vol:.2-i*.03, when:.42+i*.14});
   const top3=rows.filter(r=>r.rank<=3), rest=rows.filter(r=>r.rank>3);
   // Podium order is visual (2nd–1st–3rd), not DOM/rank order.
   const podiumOrder=[2,1,3].map(n=>top3.find(r=>r.rank===n)).filter(Boolean);

@@ -186,7 +186,14 @@ and ladder position to actually survive a redeploy.
 Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Starting Level
 (Easy/Medium/Hard/Evil — where the tier ladder begins) · Difficulty
 Growth (Slow/Normal/Fast/Evil — how fast it climbs from there) · Chaos
-Events (Off/On) · Word Category (Normal/Meme/School/Medical/…and more).
+Events (Off/On, **off by default**) · Word Category
+(Normal/Meme/School/Medical/…and more).
+
+Turning Chaos Events on does one extra thing: it makes the 🎯 difficulty pill
+in the header a live control for the host, who can then move the room's word
+difficulty mid-match. With chaos off, the difficulty ladder only ever climbs,
+and it climbs only because of how the room is playing — that promise is exactly
+what the switch is agreeing to suspend.
 
 The bomb timer is fixed to its default ("mostly hidden"). Hot Seat, Ghost
 Mode, and Streamer Mode were removed to keep the lobby simple.

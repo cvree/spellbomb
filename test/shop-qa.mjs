@@ -890,7 +890,13 @@ section("16. Consecutive openings: the queue advances without re-rolling or losi
       milestones: [], profile });
   }, { rollA, rollB, profile: makeProfile() });
   await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 8000 });
-  ok("a queue of 2 shows the count of what's left", /1 more to open/i.test(await page.textContent("#chestQueue")));
+  /* A batch says how big it is, twice over: the ×N multiplier beside the
+     title and "1 of 2" under it. A single chest shows neither — the ceremony
+     for one chest must not look like a run. */
+  ok("a queue of 2 reads as chest 1 of 2", /1\s*of\s*2/i.test(await page.textContent("#chestQueue")));
+  ok("a batch shows the ×N multiplier", await page.evaluate(() =>
+    !document.getElementById("chestMult").hidden && document.getElementById("chestMultN").textContent === "2"));
+  ok("a batch shows its progress bar", await page.evaluate(() => !document.getElementById("chestBatch").hidden));
   // Accelerate through the first one.
   for (let i = 0; i < 8; i++) { await page.dispatchEvent("#chestArt", "pointerdown"); await sleep(25); }
   await page.waitForSelector("#chestNext:not([hidden])", { timeout: 8000 });

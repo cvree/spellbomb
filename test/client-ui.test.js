@@ -312,5 +312,52 @@ if (!escapeHandlerMatch) {
   });
 }
 
+/* =====================================================================
+   ONE PRESS, ONE SOUND — and the trophy room announces itself
+   Source-level pins for the audio cleanup. These are string checks against
+   the real game.js rather than a Web Audio harness: what broke was never the
+   synthesis, it was two cues firing for the same press.
+   ===================================================================== */
+{
+  const fs = require("fs");
+  const path = require("path");
+  const GAME_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  console.log("\n— audio: one press, one sound —");
+
+  t("the generic UI click stands aside for the category tabs", () => {
+    assert.ok(/b\.closest\("#shopTabs,#lbTabs"\)/.test(GAME_JS),
+      "the document click handler must skip tabs that play their own tabSwitch flick");
+  });
+  t("the tab flick is two clean notes — the noise burst on top of it is gone", () => {
+    const i = GAME_JS.indexOf("tabSwitch(i=0){");
+    const body = GAME_JS.slice(i, GAME_JS.indexOf("},", i));
+    assert.ok(!/noise\(/.test(body), "tabSwitch must not layer a noise burst over the climb: " + body);
+    assert.strictEqual((body.match(/tone\(/g) || []).length, 2, "still exactly the two-note climb");
+  });
+  t("the leaderboard tabs play the same climb as the shop tabs", () => {
+    assert.ok(/AudioFX\.tabSwitch\(Math\.max\(0,lbTabOrder\.indexOf\(lbTab\)\)\)/.test(GAME_JS),
+      "the leaderboard tabs must fire tabSwitch, or suppressing their click would leave them silent");
+  });
+  t("opening the leaderboard plays a fanfare, not a rattle of row blips", () => {
+    assert.ok(/leaderboardOpen\(\)\{/.test(GAME_JS), "AudioFX.leaderboardOpen must exist");
+    const onShown = GAME_JS.slice(GAME_JS.indexOf('name==="leaderboard"'), GAME_JS.indexOf('window._screenSeen=true'));
+    assert.ok(/AudioFX\.leaderboardOpen\(\)/.test(onShown), "and the leaderboard screen must fire it on open");
+    assert.ok(/podiumRows/.test(GAME_JS), "the row cue is limited to the podium, not the first eight rows");
+  });
+  t("other players' keystrokes are audible, and quieter than your own", () => {
+    const remote = GAME_JS.slice(GAME_JS.indexOf("keyRemote(){"), GAME_JS.indexOf("setMuted(m)"));
+    const mine = GAME_JS.slice(GAME_JS.indexOf("key(m=1,gain=1){"), GAME_JS.indexOf("keyRemote(){"));
+    // "vol:.055" is a leading-dot literal — parse it as one, or .055 reads as 55.
+    const vol = src => parseFloat("0" + (src.match(/vol:\s*(\.[0-9]+|[0-9]*\.?[0-9]+)/) || [])[1]);
+    assert.ok(vol(remote) < vol(mine), `remote tick (${vol(remote)}) must be quieter than your own (${vol(mine)})`);
+    assert.ok(/playerId!==ME/.test(GAME_JS) && /AudioFX\.keyRemote\(\)/.test(GAME_JS),
+      "typing_preview must play the remote tick for somebody else's keystrokes");
+  });
+  t("the item-detail drawer closes on Escape", () => {
+    assert.ok(/if\(e\.key!=="Escape" \|\| \$\("itemDetail"\)\.hidden\) return;/.test(GAME_JS),
+      "itemDetail must own an Escape handler — the global one deliberately steps aside for it");
+  });
+}
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

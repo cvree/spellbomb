@@ -96,6 +96,59 @@ t("every animation referenced by the new skins has a matching @keyframes", () =>
   }
 });
 
+section("card backgrounds: catalog ↔ client ↔ CSS all agree");
+
+/* The same three-way parity the bomb skins get. A background whose key is
+   missing from BG_KEYS equips to nothing (applyCardBackground drops any key it
+   does not recognise), and one with no .pcbg-* rule paints a blank card —
+   both fail silently, on a cosmetic the player may have worked for. */
+const BG_KEYS = JSON.parse(
+  (GAME_JS.match(/const BG_KEYS=(\[[\s\S]*?\]);/) || [])[1].replace(/'/g, '"')
+);
+const backgrounds = E.ALL_COSMETICS.filter(c => c.type === "background");
+
+t("every background in the catalog is in the client's BG_KEYS whitelist", () => {
+  const missing = backgrounds.filter(b => !BG_KEYS.includes(b.key)).map(b => b.key);
+  assert.deepStrictEqual(missing, [], "these would equip to nothing: " + missing.join(", "));
+});
+t("BG_KEYS has no phantom entries with no catalog item behind them", () => {
+  const known = new Set(backgrounds.map(b => b.key));
+  const phantom = BG_KEYS.filter(k => !known.has(k));
+  assert.deepStrictEqual(phantom, [], "unbacked keys: " + phantom.join(", "));
+});
+t("every background has a .pcbg-* CSS rule to paint with", () => {
+  for (const b of backgrounds)
+    assert.ok(new RegExp(`\\.pcbg-${b.key}[\\s{,:]`).test(CSS),
+      `${b.key}: no .pcbg-${b.key} rule — the card would render blank`);
+});
+t("every animated background is disabled under reduced motion", () => {
+  for (const b of backgrounds) {
+    const rules = CSS.match(new RegExp(`\\.pcbg-${b.key}(::(before|after))?[^{]*\\{[^}]*\\}`, "g")) || [];
+    if (!rules.some(r => /animation:/.test(r))) continue;   // a still background needs no opt-out
+    assert.ok(reducedBlocks.includes(`.pcbg-${b.key}`),
+      `${b.key} animates but is not in any prefers-reduced-motion block`);
+  }
+});
+t("every animation a background references has a matching @keyframes", () => {
+  for (const b of backgrounds) {
+    const rules = CSS.match(new RegExp(`\\.pcbg-${b.key}(::(before|after))?[^{]*\\{[^}]*\\}`, "g")) || [];
+    for (const rule of rules) {
+      const name = (rule.match(/animation:\s*([A-Za-z][\w-]*)/) || [])[1];
+      if (!name || name === "none") continue;   // "animation:none" is the reduced-motion opt-out, not a reference
+      assert.ok(CSS.includes(`@keyframes ${name}`), `${b.key}: @keyframes ${name} is missing`);
+    }
+  }
+});
+t("the duplicate-milestone background is earned only — no price, no chest", () => {
+  const it = E.COSMETIC_BY_ID.get(E.DUPLICATE_MILESTONE_ITEM);
+  assert.ok(it, E.DUPLICATE_MILESTONE_ITEM + " is not in the catalog");
+  assert.strictEqual(it.price, null, "a milestone reward must not have a price");
+  assert.deepStrictEqual(E.chestsContaining(it.id), [], "it must not be rollable out of any chest");
+  // Owning it must not move the completion percentage — it is a trophy, not
+  // a shelf item, so it can never make anyone's collection look unfinished.
+  assert.strictEqual(E.collectionStats([it.id]).owned, 0, "it must stay out of collection completion");
+});
+
 section("chest god rays");
 
 t("the rays layer is in the chest rig markup", () => {

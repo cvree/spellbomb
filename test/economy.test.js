@@ -30,7 +30,7 @@ console.log("\n— catalog integrity —");
 t("every cosmetic has a unique id, a known rarity and a known pool", () => {
   const ids = E.ALL_COSMETICS.map(c => c.id);
   assert.strictEqual(new Set(ids).size, ids.length, "no duplicate ids");
-  const pools = new Set(["starter", "core", "chest", "daily", "ultra", "shop", "secret"]);
+  const pools = new Set(["starter", "core", "chest", "daily", "ultra", "shop", "secret", "feat"]);
   for (const c of E.ALL_COSMETICS) {
     assert.ok(E.RARITIES.includes(c.rarity), c.id + " rarity");
     assert.ok(pools.has(c.pool), c.id + " pool");
@@ -350,8 +350,9 @@ t("chest reward pools are never empty and every exclusive is reachable", () => {
   // Every non-purchasable, non-secret cosmetic must come out of SOME chest.
   for (const c of E.ALL_COSMETICS) {
     // starter = free for everyone and deliberately in no chest; shop/core are
-    // buyable; secret is an easter egg.
-    if (c.pool === "secret" || c.pool === "shop" || c.pool === "core" || c.pool === "starter") continue;
+    // buyable; secret is an easter egg; feat is a play milestone the server
+    // grants by name (see awardDuplicateMilestone) and must never be rollable.
+    if (c.pool === "secret" || c.pool === "shop" || c.pool === "core" || c.pool === "starter" || c.pool === "feat") continue;
     assert.ok(E.chestsContaining(c.id).length > 0, c.id + " is unobtainable — no chest contains it");
   }
 });

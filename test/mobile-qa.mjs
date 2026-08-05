@@ -648,7 +648,7 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
     await sleep(60);
     const presetButtons = await page.evaluate(() => document.querySelectorAll("#presetRow [data-preset]").length);
     ok("host sees quick preset buttons in the lobby", presetButtons >= 4, "count=" + presetButtons);
-    await page.evaluate(() => document.querySelector('#presetRow [data-preset="sweaty"]').click());
+    await page.evaluate(() => document.querySelector('#presetRow [data-preset="sweat"]').click());
     await sleep(30);
     const presetEmit = (await emits(page)).filter((e) => e.ev === "update_settings").pop();
     ok("clicking a preset sends the full settings bundle in one emit", presetEmit && presetEmit.payload.hearts === 1 && presetEmit.payload.category === "mix" && presetEmit.payload.startTier === "hard", JSON.stringify(presetEmit && presetEmit.payload));

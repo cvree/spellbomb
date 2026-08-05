@@ -972,7 +972,13 @@ body.spectating .stream-banner.show{
 .nav-veil.show{opacity:1;pointer-events:auto}
 .nav-sheet{position:fixed;top:0;bottom:0;left:0;width:min(300px,84vw);z-index:120;background:linear-gradient(180deg,#1c1130,#120a22);border-right:1px solid rgba(180,130,255,.3);box-shadow:18px 0 60px rgba(0,0,0,.5);transform:translateX(-103%);transition:transform .22s cubic-bezier(.2,.9,.25,1);display:flex;flex-direction:column;padding:14px 12px calc(14px + env(safe-area-inset-bottom))}
 .nav-sheet.open{transform:none}
-.nav-title{display:flex;align-items:center;gap:8px;font-weight:1000;font-size:1.08rem;padding:6px 8px 14px}
+/* The wordmark at the top of the menu is the way HOME — tapping the game's
+   own name should always take you to its front door, so it is a real button
+   with real affordance, not a decorative heading. */
+.nav-title{display:flex;align-items:center;gap:8px;font-weight:1000;font-size:1.08rem;padding:8px 8px 12px;margin-bottom:4px;width:100%;text-align:left;color:inherit;background:none;border:1px solid transparent;border-radius:14px;cursor:pointer;transition:background .14s ease,border-color .14s ease,transform .1s ease}
+.nav-title:hover{background:rgba(180,130,255,.12);border-color:rgba(180,130,255,.3)}
+.nav-title:active{transform:scale(.985)}
+.nav-title:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .nav-items{display:flex;flex-direction:column;gap:6px;overflow:auto}
 .nav-item{display:flex;align-items:center;gap:12px;padding:13px 12px;border-radius:14px;font-weight:900;font-size:.96rem;color:#e9e1ff;border:1px solid transparent;position:relative;text-align:left;width:100%}
 .nav-item .ni-ico{font-size:1.2rem;width:28px;text-align:center;flex:none}
@@ -1509,6 +1515,43 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
 .currency-pill.game-pill.alive{display:none}
 .currency-pill.game-pill.watch{color:#9fe8ff;border-color:rgba(76,201,240,.45)}
 body:not(.scr-game) .currency-pill.game-pill{display:none} /* game stats only mean something mid-game */
+
+/* ============================================================
+   LIVE DIFFICULTY PICKER (host only, chaos events on)
+   The 🎯 pill is a readout for everybody. For the host of a chaos room it is
+   also the control: tap it and the four levels fan out sideways under the
+   header. Horizontal on purpose — the levels are one ordered ladder, and a
+   row reads as a ladder in a way a stacked menu does not.
+   ============================================================ */
+.tier-pick-wrap{position:relative;display:flex;align-items:center}
+body:not(.scr-game) .tier-pick-wrap{display:none}
+/* Only the host of a chaos room gets the affordance — everyone else keeps the
+   plain readout, with no hover state promising something that won't happen. */
+.tier-pick-wrap.can-set .currency-pill.game-pill.tier{cursor:pointer;border-color:rgba(255,183,3,.75);box-shadow:0 0 0 1px rgba(255,183,3,.18)}
+.tier-pick-wrap.can-set .currency-pill.game-pill.tier::after{content:"▾";margin-left:3px;font-size:.72em;opacity:.85}
+.tier-pick-wrap.can-set .currency-pill.game-pill.tier:hover{background:rgba(255,183,3,.14)}
+.tier-pick-wrap.can-set .currency-pill.game-pill.tier:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.tier-pop{position:absolute;top:calc(100% + 8px);left:50%;z-index:120;display:flex;flex-direction:row;gap:6px;
+  padding:7px;border-radius:16px;background:rgba(18,10,34,.98);border:1px solid rgba(255,183,3,.42);
+  box-shadow:0 16px 40px rgba(0,0,0,.55);white-space:nowrap;
+  transform:translateX(-50%) translateY(-6px) scale(.94);transform-origin:top center;
+  opacity:0;pointer-events:none;transition:opacity .16s ease,transform .2s cubic-bezier(.2,1.3,.3,1)}
+.tier-pop[hidden]{display:none}
+.tier-pop.open{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0) scale(1)}
+.tier-pop button{padding:8px 13px;border-radius:11px;font-weight:1000;font-size:.78rem;letter-spacing:.03em;
+  color:#e9e1ff;background:#1d1233;border:1px solid rgba(180,130,255,.32);cursor:pointer;
+  transition:transform .12s ease,background .12s ease,border-color .12s ease}
+.tier-pop button:hover{transform:translateY(-1px);background:#291a49}
+.tier-pop button:active{transform:translateY(0) scale(.96)}
+.tier-pop button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.tier-pop button.on{color:#120d1d;background:linear-gradient(90deg,#ffb703,#ffd166);border-color:transparent;
+  box-shadow:0 0 18px rgba(255,183,3,.5)}
+/* The pop can outgrow a narrow header; keep it pinned inside the viewport. */
+@media(max-width:520px){
+  .tier-pop{gap:4px;padding:6px}
+  .tier-pop button{padding:7px 9px;font-size:.7rem}
+}
+@media(prefers-reduced-motion:reduce){.tier-pop{transition:opacity .12s ease}.tier-pop button{transition:none}}
 .hud{display:none !important} /* replaced by the header pills — frees vertical room for the arena */
 @media(max-width:720px){
   /* mid-game on a phone, the game stats win the header space; coins/LP/rank
@@ -1703,7 +1746,14 @@ body.kb-open .turn-zone{padding:9px}
 .lobby-item.is-bot.hard{border-color:rgba(255,77,109,.5)}
 .lobby-item.is-bot .bot-tag{margin-left:auto}
 .lobby-item.is-bot .bot-tag + .pill{margin-left:6px}
-.pcard.is-bot .nm{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
+/* The arena card's BOT badge lives on its own row (see buildPlayerCard) so it
+   can never be clipped by the name's ellipsis or push the name out of the
+   card. Empty on humans, and :empty removes the row entirely so a human card
+   keeps exactly the height it always had. */
+.pc-bot{line-height:1;margin-top:3px}
+.pc-bot:empty{display:none}
+.pc-bot .bot-tag{margin-left:0;font-size:.5rem;padding:2px 6px;letter-spacing:.06em}
+@media(max-width:520px){.pc-bot .bot-tag{font-size:.45rem;padding:1px 5px}}
 
 
 /* ============================================================
@@ -2435,6 +2485,28 @@ body.kb-open .turn-zone{padding:9px}
 .cs-title{font-family:var(--font-display);font-size:1.5rem;font-weight:1000;color:var(--ct,var(--fuse));
   text-shadow:0 0 22px color-mix(in srgb,var(--ct,var(--fuse)) 45%,transparent)}
 .cs-queue{font-size:.68rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+/* ---- batch multiplier ----
+   Shown ONLY when a run holds more than one chest (see ChestStage.renderBatch).
+   The ×N is deliberately loud and tier-coloured: opening four chests should
+   not look identical to opening one, and the bar underneath turns "how far
+   through am I" into something you can see rather than count. */
+.cs-mult{align-self:center;display:inline-flex;align-items:baseline;gap:1px;margin-top:2px;padding:3px 12px;border-radius:999px;
+  font-family:var(--font-display);font-size:.9rem;font-weight:1000;letter-spacing:.04em;
+  color:var(--ct,var(--fuse));background:color-mix(in srgb,var(--ct,var(--fuse)) 14%,transparent);
+  border:1px solid color-mix(in srgb,var(--ct,var(--fuse)) 45%,transparent);
+  box-shadow:0 0 18px color-mix(in srgb,var(--ct,var(--fuse)) 28%,transparent);
+  animation:csMultPop .34s cubic-bezier(.2,1.6,.3,1)}
+.cs-mult b{font-size:1.25rem;line-height:1}
+.cs-mult[hidden]{display:none}
+@keyframes csMultPop{0%{transform:scale(.7);opacity:0}60%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
+.cs-batch{width:min(260px,72vw);height:5px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
+.cs-batch[hidden]{display:none}
+.cs-batch i{display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--ct,var(--fuse)) 55%,transparent),var(--ct,var(--fuse)));
+  transition:width .3s cubic-bezier(.22,1,.25,1)}
+@media(prefers-reduced-motion:reduce){.cs-mult{animation:none}.cs-batch i{transition:none}}
+/* "3 in vault" under an Open one button — context, not a second action. */
+.cc-have{display:block;font-size:.6rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase;opacity:.72;margin-top:1px}
 .chest-stage[data-chest="bronze"]{--ct:#cd7f32}
 .chest-stage[data-chest="silver"]{--ct:#c9d4e4}
 .chest-stage[data-chest="golden"]{--ct:#ffb703}
@@ -2819,7 +2891,63 @@ body.vault-open{overflow:hidden}
 .pcbg-swatch{background:linear-gradient(90deg,#ff4d6d 0 20%,#ffb703 20% 40%,#3ddc97 40% 60%,#4cc9f0 60% 80%,#7c5cff 80% 100%);
   background-size:200% 100%;animation:swatchRoll 8s linear infinite}
 @keyframes swatchRoll{to{background-position:-200% 0}}
+
+/* ---- DIMINISHING RETURNS (bg_dupes) ----
+   The 50-duplicate legendary. It has to look like what it is: an obscene
+   amount of gold falling out of a vault you have opened far, far too many
+   times. Three moving layers over a deep vault field —
+
+     · the base   a slow, wide gold sweep across near-black plum, so the
+                  whole card breathes even when nothing else is moving
+     · ::before   the RAIN: two offset columns of gold coin-light falling at
+                  different speeds, which is what sells "endless duplicates"
+                  rather than "gradient"
+     · ::after    a hard specular sheen that crosses the card every few
+                  seconds — the single beat that reads as "legendary" at a
+                  glance, and the only fast-moving thing in the piece
+
+   Everything is pure CSS, sized in percentages, so it holds up identically
+   on a 52px equip swatch and a full-width profile banner. All three layers
+   stop under reduced motion (see the block below) and the base gradient
+   alone still reads as gold. */
+.pcbg-dupes{
+  background:
+    /* the pile at the bottom — where all that duplicate gold ended up */
+    radial-gradient(130% 62% at 50% 118%,rgba(255,183,3,.5),rgba(180,90,10,.18) 45%,transparent 72%),
+    radial-gradient(110% 70% at 50% -14%,rgba(255,214,120,.26),transparent 60%),
+    linear-gradient(196deg,#2c1a3f 0%,#150a26 40%,#0a0413 72%,#2a1607 100%);
+  background-size:100% 100%,100% 100%,190% 190%;
+  animation:dupesField 15s ease-in-out infinite alternate;
+  position:relative;overflow:hidden}
+/* The gold itself: fixed vertical streaks, lit by a warm band that washes DOWN
+   them on a loop. Static streaks plus a moving light reads as falling far
+   better than moving streaks do — and, unlike a mask, it degrades to "gold
+   streaks" rather than to nothing if the animation never runs.
+
+   The three streak layers use deliberately non-multiple periods (13 / 21 / 9)
+   so they beat against each other instead of lining up: an evenly spaced comb
+   reads as a picket fence, and this has to read as falling coins. */
+.pcbg-dupes::before{content:"";position:absolute;inset:0;
+  background-image:
+    linear-gradient(180deg,transparent 0%,rgba(255,206,92,.95) 40%,rgba(255,150,30,.45) 66%,transparent 100%),
+    repeating-linear-gradient(90deg,transparent 0 5px,rgba(255,196,74,.62) 5px 7px,transparent 7px 13px),
+    repeating-linear-gradient(90deg,transparent 0 14px,rgba(255,232,160,.42) 14px 16px,transparent 16px 21px),
+    repeating-linear-gradient(90deg,transparent 0 8px,rgba(255,168,40,.3) 8px 9px,transparent 9px 9px);
+  background-size:100% 52%,100% 100%,100% 100%,100% 100%;
+  background-repeat:no-repeat,repeat,repeat,repeat;
+  opacity:.72;mix-blend-mode:screen;
+  animation:dupesRain 2.6s linear infinite}
+/* One hard specular pass — the single beat that reads "legendary" at a glance. */
+.pcbg-dupes::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(104deg,transparent 40%,rgba(255,250,235,.7) 49%,rgba(255,196,74,.5) 55%,transparent 66%);
+  background-size:260% 100%;
+  animation:dupesSheen 4.6s cubic-bezier(.5,0,.5,1) infinite}
+@keyframes dupesField{from{background-position:50% 100%,50% 0,0% 50%}to{background-position:50% 100%,50% 0,100% 50%}}
+@keyframes dupesRain{from{background-position:0 -60%,0 0,0 0,0 0}to{background-position:0 165%,0 0,0 0,0 0}}
+@keyframes dupesSheen{0%{background-position:180% 0}55%,100%{background-position:-80% 0}}
+
 @media(prefers-reduced-motion:reduce){
+  .pcbg-dupes,.pcbg-dupes::before,.pcbg-dupes::after,
   .pcbg-vitals::after,.pcbg-ribeye::after,.pcbg-gamejam,.pcbg-neural,.pcbg-neural::after,
   .pcbg-overtime::after,.pcbg-xp::after,.pcbg-lane::after,.pcbg-talavera,
   .pcbg-wireframe::after,.pcbg-swatch{animation:none !important}

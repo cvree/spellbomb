@@ -279,6 +279,94 @@ const CATALOG = require("../lib/reward-catalog");
     host.fire("leave_room"); // tears down (no humans left)
   });
 
+  /* ---- the host's live difficulty override ----
+     The tier ladder is monotonic and untouchable by design. `set_tier` is the
+     one sanctioned exception, and it is gated on the room having turned CHAOS
+     EVENTS ON — that switch is the room agreeing that the rules may move.
+     These pin every side of that gate, because the whole safety argument is
+     the gate. */
+  await t("set_tier is refused outright while chaos events are off", async () => {
+    const host = fakeSocket("sock-settier-1");
+    host.fire("profile_hello", { pid: "testpid_settier_01", name: "NoChaos", avatar: "🧙" });
+    await sleep(200);
+    host.fire("create_room", { name: "NoChaos", avatar: "🧙", pid: "testpid_settier_01" });
+    assert.strictEqual(lastBroadcast("room_update").settings.chaos, "off", "chaos defaults OFF for a fresh room");
+    host.fire("add_bot", { level: "easy" });
+    host.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy");
+    host.fire("set_tier", { tier: "evil" });
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy", "no chaos, no override");
+    host.fire("leave_room");
+  });
+
+  await t("with chaos on the host can move the tier in BOTH directions, mid-match", async () => {
+    const host = fakeSocket("sock-settier-2");
+    host.fire("profile_hello", { pid: "testpid_settier_02", name: "Chaos", avatar: "🧙" });
+    await sleep(200);
+    host.fire("create_room", { name: "Chaos", avatar: "🧙", pid: "testpid_settier_02" });
+    host.fire("update_settings", { chaos: "on" });
+    host.fire("add_bot", { level: "easy" });
+    host.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy");
+    host.fire("set_tier", { tier: "evil" });
+    assert.strictEqual(lastBroadcast("room_update").tier, "Evil", "the host raised it");
+    // Coming back DOWN is the part the ordinary ladder can never do — this is
+    // the whole reason setTier exists as an explicit override.
+    await sleep(450); // clear the set_tier rate limit
+    host.fire("set_tier", { tier: "easy" });
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy", "and lowered it again");
+    await sleep(450);
+    host.fire("set_tier", { tier: "not-a-tier" });
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy", "a bogus tier is a no-op");
+    host.fire("leave_room");
+  });
+
+  await t("a non-host cannot set the tier, even in a chaos room", async () => {
+    const host = fakeSocket("sock-settier-3");
+    host.fire("profile_hello", { pid: "testpid_settier_03", name: "ChaosHost", avatar: "🧙" });
+    await sleep(200);
+    host.fire("create_room", { name: "ChaosHost", avatar: "🧙", pid: "testpid_settier_03" });
+    const code = host.last("joined").code;
+    host.fire("update_settings", { chaos: "on" });
+    const guest = fakeSocket("sock-settier-3b");
+    guest.fire("join_room", { code, name: "Guest", avatar: "🦊", pid: "testpid_settier_03b", src: "link" });
+    host.fire("start_game");
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy");
+    guest.fire("set_tier", { tier: "evil" });
+    assert.strictEqual(lastBroadcast("room_update").tier, "Easy", "only the host may reach in");
+    host.fire("leave_room"); guest.fire("leave_room");
+  });
+
+  /* ---- the duplicate milestone ----
+     50 duplicates converted to gold earns one legendary background, once,
+     ever. Both idempotency layers matter: the ledger claim AND the ownership
+     check, because the checker re-runs on every single chest opening. */
+  await t("the duplicate milestone grants its background exactly once, at the threshold", async () => {
+    const ECON = require("../lib/economy");
+    const hook = global.__spellbombTest;
+    const host = fakeSocket("sock-dupes-1");
+    host.fire("profile_hello", { pid: "testpid_dupes_001", name: "Unlucky", avatar: "🧙" });
+    await sleep(200);
+    const prof = profiles().get("testpid_dupes_001");
+    assert.ok(prof, "profile exists");
+    assert.strictEqual(prof.dupesConverted, 0, "a fresh profile has converted nothing");
+
+    prof.dupesConverted = ECON.DUPLICATE_MILESTONE - 1;
+    assert.strictEqual(hook.awardDuplicateMilestone(prof), null, "one short of the threshold pays nothing");
+    assert.ok(!prof.owned.backgrounds.includes(ECON.DUPLICATE_MILESTONE_ITEM), "and grants nothing");
+
+    prof.dupesConverted = ECON.DUPLICATE_MILESTONE;
+    const won = hook.awardDuplicateMilestone(prof);
+    assert.ok(won && won.id === ECON.DUPLICATE_MILESTONE_ITEM, "the threshold pays out: " + JSON.stringify(won));
+    assert.strictEqual(won.rarity, "legendary", "it is a legendary");
+    assert.ok(prof.owned.backgrounds.includes(ECON.DUPLICATE_MILESTONE_ITEM), "and it lands in the inventory");
+
+    prof.dupesConverted += 500;
+    assert.strictEqual(hook.awardDuplicateMilestone(prof), null, "re-checking never pays twice");
+    assert.strictEqual(prof.owned.backgrounds.filter(id => id === ECON.DUPLICATE_MILESTONE_ITEM).length, 1,
+      "and never duplicates the entry");
+  });
+
   await t("blocklisted display names are filtered in the room", async () => {
     const host = fakeSocket("sock-host-2");
     host.fire("profile_hello", { pid: "testpid_host_002", name: "Clean", avatar: "🧙" });

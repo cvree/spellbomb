@@ -1,3 +1,153 @@
+# SpellBomb V10.5 — the final overhaul
+
+## The arrow tells the truth again
+
+**Everyone Spells aims at everybody.** That mode has no holder — one word goes
+to the whole room and everyone races it — but the arrow kept pointing at
+whoever happened to hold the bomb last, which is a lie about whose turn it is.
+The arena now fans an arrow to every living player at once. Arrows are pooled
+(`ARROW_SLOTS`) so a turn change never allocates DOM, they all carry the same
+`.pass-arrow-*` classes so every arrow skin in the shop styles the whole fan
+with no new CSS, and the gradient became RADIAL — centred on the bomb, ending
+at the furthest tip — which colours every arrow correctly from one definition.
+Along a radial arrow, "distance from the bomb" and "distance along the arrow"
+are the same thing, so the single-arrow case looks exactly as it always did.
+
+**The seat under the bomb gets a real arrow.** It used to collapse to a ~20px
+stub (or invert entirely) because the bomb's clearance plus the card's
+clearance was larger than the distance between them — worst in the moment that
+matters most, "is it me?". Two changes: the tip now clears the card's REAL EDGE
+along the ray rather than a fixed radius from its centre (a fixed radius lands
+the arrowhead on the avatar of a card below the bomb), and the TAIL sinks
+toward the bomb to buy the length back. The arrow is painted above the bomb
+art, so a tail inside it reads as the arrow being fired out of the bomb. The
+head and shaft keep high width floors, so a short arrow is stubby and bold
+rather than a hairline.
+
+**And it no longer freezes mid-slide.** Cards slide to their seats over .45s;
+an arrow measured during that points at where a card was. The fixed 120ms/460ms
+re-measures were a guess. There is now a delegated `transitionend` listener on
+the card container — one listener for any room size — and updatePassArrow
+refuses to draw against a card still sitting at the arena's centre.
+
+## The bomb only ever goes clockwise
+
+Passed Bomb was already strictly clockwise, with one exception: if the intended
+holder had disconnected, `startTurn` picked a random present player. That is
+indistinguishable from a bug to everyone watching. It now walks `nextAlive`
+from the absent seat, landing on exactly the person whose turn it would have
+been anyway.
+
+## FAKEOUT is gone
+
+It stalled the turn for 1.4s behind a fake "the bomb has chosen a sacrifice"
+line before the word was ever spoken — a dead fuse and a frozen screen. Every
+chaos event left is a rule change you can play against, not a pause.
+
+## Chaos events default OFF
+
+A first-time lobby meets the plain game — a word, a fuse, a pass — before the
+rules start changing under it. The Classic preset matches the room default now,
+so "Classic" and "what a fresh room already is" can't disagree.
+
+## The host can change the difficulty mid-match
+
+Tap the 🎯 pill in the header and the four levels fan out sideways under it.
+Horizontal on purpose: the levels are one ordered ladder, and a row reads as a
+ladder in a way a stacked menu does not.
+
+GATED ON CHAOS EVENTS BEING ON, deliberately. With chaos off the difficulty
+ladder is a promise — it only ever climbs, and it climbs because of how the
+room is playing. Turning chaos on is the room agreeing that the rules may move
+under it, so that switch (and only that switch) turns the readout into a
+control. `DIFF.setTier` is the one sanctioned override in a module built to be
+monotonic, and it rewrites the whole ladder state into something coherent for
+the chosen tier — progress resets, mastery is parked inside that tier's band so
+the automatic ladder doesn't instantly re-level past the host's choice, and the
+depth floor is recomputed, which is what actually changes the words. The
+match's high-water records are left alone: history does not get edited. The
+server re-checks host, running, and chaos before touching anything.
+
+## The BOT badge fits
+
+It rode inside the card's name row — one ellipsised, nowrap, ~100px row — so
+any bot named longer than about seven characters had its badge sliced in half
+("BO") or lost entirely, and it ate the name's space on the way out. It has its
+own row now, like the earned title does, and the name gets the whole row back.
+
+## Chests: one at a time, and the count is honest
+
+Opening is a ceremony — the charge, the lid, the reveal — and firing five off a
+store card turned it into a spreadsheet. Every chest surface except the vault
+now opens exactly ONE, with "N in vault" under the button as context rather
+than a second action. Batch opening still lives in the vault behind the "chests
+waiting" pill, where "empty my whole vault" is the thing you came to do.
+
+The vault's own label used to read a number off the total while each row capped
+its batch separately, so a vault past the cap advertised a number the run would
+never reach. It states what "open everything" will actually get through.
+
+**A batch now looks like a batch.** Opening four chests used to be visually
+identical to opening one. There is a tier-coloured ×N counting down beside the
+title and a bar that fills a segment per chest — both hidden entirely for a
+single chest.
+
+## A legendary you can only get by being unlucky
+
+**Diminishing Returns**, a legendary card background, unlocks at 50 duplicates
+converted to gold. It is the one thing a wall of duplicates never paid out: a
+reason to have seen them.
+
+It introduces a `feat` pool in the economy — earned by a play milestone, no
+price, in no chest, and (like `secret`) kept OUT of collection completion so a
+player who hasn't hit the milestone isn't shown a collection they can't buy
+their way out of. The counter starts at zero for existing profiles: there is no
+historical record to reconstruct, and inventing one would either hand the
+background out free or hide it behind a number nobody can see move. The grant
+is idempotent twice over (ledger claim + ownership check) because the checker
+re-runs on every single chest opening, and a client-supplied backup cannot
+assert it.
+
+The art is three moving layers of pure CSS: a vault field with the gold piled
+at the bottom, fixed vertical streaks on non-multiple periods lit by a warm
+band washing down them, and one hard specular pass. Static streaks plus moving
+light reads as falling far better than moving streaks do.
+
+## One press, one sound
+
+The shop tabs played the climbing `tabSwitch` flick AND the generic UI click
+sample AND a noise burst, all at the same instant. The click now stands aside
+for anything that plays its own cue, and the noise burst is gone: the two-note
+scale step is the whole idea. The leaderboard tabs fire the same climb.
+
+**Opening the Leaderboard is a fanfare now**, not eight copies of the same row
+blip 60ms apart. Three rising brass steps over a low swell, resolving on a wide
+major chord. Only the podium gets a row cue, spaced far enough apart to read as
+three arrivals.
+
+**You can hear other people typing.** The preview already showed you WHAT they
+were typing; the sound is what makes it feel like someone on the other end
+hammering keys. Much quieter and duller than your own tick, so it sits under
+the fuse rather than on top of it, and it only fires on a real length change.
+
+## Smaller things
+
+- The wordmark at the top of the menu is a button, and it goes home. Your seat
+  is not given up — the "Return to game" chip follows you onto the home screen.
+- **Escape closes the item/chest details drawer.** The document-level Escape
+  handler deliberately steps aside for that panel, but nothing was listening on
+  the other side, so Escape did nothing and ✕ was the only way out.
+- **The profile stops restarting its own animations.** Half the equip swatches
+  are live art — the animated backgrounds run keyframe loops — and renderProfile
+  reassigned `innerHTML` on every profile update, which is to say on every tap
+  in there. That destroyed and recreated every node, restarting every animation
+  from frame zero, so tapping ANY swatch made the whole wall jump back to the
+  start together. The structure is rebuilt only when the structure actually
+  changed; a selection change just moves the `.on` class.
+- "Add Derpy Bot" → **"Add Durpee Bot"** (and the bot's own label with it).
+- The **Sweaty** preset is now **Sweat**.
+- The shop's 🛍️ handbag is a 🛒 cart — legible at header size.
+
 # SpellBomb V10.4 — the fuse reconnects, nameplates go, goals arrive
 
 ## The fuse was not attached to the bomb

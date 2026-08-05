@@ -435,10 +435,14 @@ const ROASTS = ["The dictionary just filed a complaint.","That spelling was emot
 const PRAISE = ["CLEAN SPELL 🔥","Certified literate.","Dictionary approved ✅","The bomb respects you.","Effortless. Disgusting. Correct.","Spelled it AND ate.","The alphabet fears you.","Letter-perfect. Literally.","Zero hesitation. All correct.","Spelling bee scouts have been notified."];
 const TIMEOUT_LINES = ["froze like a Windows 98 PC.","stared into the void. The void won.","ran out of alphabet time.","was buffering… still buffering…","left the letters on read.","achieved peak deer-in-headlights."];
 const WARNINGS = ["FUSE UNSTABLE","PASS IT NOW","IT'S GONNA BLOW","WHY ARE YOU STILL HOLDING IT"];
+/* FAKEOUT used to live here: it stalled the turn for 1.4s behind a fake
+   "the bomb has chosen a sacrifice" line before the word was ever spoken.
+   It read as a bug rather than a joke — a dead fuse and a frozen screen —
+   so it is gone. Every chaos event left is a rule change you can play
+   against, not a pause. */
 const CHAOS_EVENTS = [
   { id: "robot", label: "🤖 ROBOT VOICE — beep boop" },
   { id: "double", label: "✌️ DOUBLE WORD — spell two in a row" },
-  { id: "fakeout", label: "🎭 FAKEOUT — don't trust the drama" },
   { id: "speed", label: "⚡ SPEED FUSE — it burns fast now" },
   { id: "norepeat", label: "🔇 NO REPEAT — one listen only" }
 ];
@@ -481,8 +485,12 @@ const OWNED_KEY = { avatar: "avatars", frame: "frames", bomb: "bombs", arrow: "a
 // restorable from a client-supplied backup — a forged backup listing them is
 // silently dropped; the legit owner re-earns them the instant they re-use the
 // magic name. Keyed by owned-list name → set of ids that must be earned.
+// Milestone ("feat") cosmetics ride along for the same reason: they are proof
+// of something the server counted, so a client-supplied backup must not be
+// able to assert one. The real owner re-earns it from their own counter the
+// next time a chest is opened (see awardDuplicateMilestone).
 const SECRET_OWNED_IDS = {
-  backgrounds: new Set(SHOP.backgrounds.filter(b => b.secret).map(b => b.id))
+  backgrounds: new Set(SHOP.backgrounds.filter(b => b.secret || b.pool === "feat").map(b => b.id))
 };
 /* Only these two pools may EVER be bought outright. Chest-, daily- and
    ultra-exclusive cosmetics have no price and no purchase path — the shop
@@ -748,6 +756,7 @@ function newProfile(pid, name, avatar) {
     openLog: [],                                   // recent chest openings — survives refresh/reconnect mid-cinematic
     pendingOpening: null,                          // last opening not yet acknowledged by the client (mid-cinematic refresh recovery)
     milestones: [],                                // collection milestones already paid out
+    dupesConverted: 0,                             // lifetime duplicates turned into gold — drives the duplicate milestone
     botChests: { date: null, bronze: 0, ultra: 0 },// visible, generous daily bot-farming guard
     botWins: { easy: 0, medium: 0, hard: 0 },
     /* ---- the reward system (see lib/ranking, lib/reward-ledger) ---- */
@@ -867,6 +876,24 @@ function awardCollectionMilestones(prof) {
   return earned;
 }
 
+/* The duplicate milestone. Every duplicate a chest converts to gold is
+   counted, and at ECON.DUPLICATE_MILESTONE the "Diminishing Returns"
+   background lands — the one cosmetic in the game you can only get by being
+   unlucky enough, long enough. Re-checked on every opening and idempotent
+   twice over (claimOnce, plus the ownership check), so a replayed opening or
+   a reconnect can never grant it twice, and a player who somehow lost the
+   item re-earns it the next time this runs. */
+function awardDuplicateMilestone(prof) {
+  if (!prof || (prof.dupesConverted || 0) < ECON.DUPLICATE_MILESTONE) return null;
+  const id = ECON.DUPLICATE_MILESTONE_ITEM;
+  const bucket = prof.owned && prof.owned.backgrounds;
+  if (!Array.isArray(bucket) || bucket.includes(id)) return null;
+  if (!claimOnce(prof, "dupes:" + ECON.DUPLICATE_MILESTONE)) return null;
+  bucket.push(id);
+  const it = ECON.COSMETIC_BY_ID.get(id);
+  return { id, name: it ? it.name : id, type: "background", rarity: it ? it.rarity : "legendary" };
+}
+
 /* ---------------- avatar migration (emoji → catalog id) ----------------
    Profiles written before the SVG avatar system stored `equipped.avatar` as
    a raw emoji ("🧙", "🐝"). They now store a catalog id ("av_bomb_bob",
@@ -932,6 +959,11 @@ function getProfile(pid, name, avatar) {
     if (p.owned && !Array.isArray(p.owned.emotes)) p.owned.emotes = [];
     if (p.owned && !Array.isArray(p.owned.backgrounds)) p.owned.backgrounds = [];
     if (!p.botWins || typeof p.botWins !== "object") p.botWins = { easy: 0, medium: 0, hard: 0 };
+    // Duplicates are only counted from here forward: there is no historical
+    // record to reconstruct one from, and inventing a number would either
+    // hand out the milestone background for free or hide it behind a count
+    // the player can never see move. Starting at 0 is the honest option.
+    if (typeof p.dupesConverted !== "number") p.dupesConverted = 0;
     if (p.equipped && !Array.isArray(p.equipped.emotes)) p.equipped.emotes = [...FREE_EMOTE_IDS];
     if (p.equipped && p.equipped.background === undefined) p.equipped.background = "none";
     if (migrateAvatar(p)) saveProfiles();
@@ -1433,6 +1465,9 @@ function economyPayload() {
     maxBuyQty: ECON.MAX_CHEST_PURCHASE_QTY,
     maxOpenBatch: ECON.MAX_CHEST_OPEN_BATCH,
     duplicateGold: ECON.DUPLICATE_GOLD,
+    // The one cosmetic duplicates themselves pay for — so the shop can show
+    // "37 / 50" against it instead of an opaque locked card.
+    duplicateMilestone: { count: ECON.DUPLICATE_MILESTONE, item: ECON.DUPLICATE_MILESTONE_ITEM },
     pity: { epicAfter: ECON.PITY.epicAfter, newItemAfter: ECON.PITY.newItemAfter, epicEligible: ECON.PITY.epicEligible },
     milestones: ECON.COLLECTION_MILESTONES,
     antiFarm: {
@@ -1750,8 +1785,12 @@ function newRoom(code) {
     // the displayed elapsed time once the round ends, until the next start_game resets it.
     roundStartedAt: null, roundEndedAt: null,
     players: [],           // {id,name,color,hearts,alive,ghost}
+    // chaos defaults OFF: a first-time lobby should meet the plain game — a
+    // word, a fuse, a pass — before the rules start changing under it. The
+    // host turns it on deliberately (and that switch is also what unlocks the
+    // live difficulty override, see set_tier).
     settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
-      growth: "normal", startTier: "easy", chaos: "on", category: "normal", ghosts: false, streamerMode: false },
+      growth: "normal", startTier: "easy", chaos: "off", category: "normal", ghosts: false, streamerMode: false },
     // Match identity + play-proof counters. matchId is stamped fresh by
     // start_game and is the idempotency key for every reward this match pays
     // out; turnsResolved is how the server knows a match was actually PLAYED
@@ -2042,16 +2081,22 @@ function startTurn(room, playerId, turnMsOverride) {
   if (!room.running) return;
   let p = playerById(room, playerId);
   if (!p || !p.alive || p.connected === false) {
-    // Intended holder is gone or mid-reconnect — hand the bomb to someone present.
-    const pool = connectedAlive(room);
-    if (!pool.length) {
+    // Intended holder is gone or mid-reconnect — hand the bomb to someone
+    // present. STRICTLY CLOCKWISE, never a random pick: the bomb's path is a
+    // promise the table can read off the seating, and "it jumped somewhere
+    // random because someone's phone locked" is indistinguishable from a bug
+    // to everyone watching. nextAlive already walks the seats in order and
+    // prefers a connected player, so skipping the absent seat lands on
+    // exactly the person whose turn it would have been next anyway.
+    if (!connectedAlive(room).length) {
       room.turn = null; room.resumePending = true;
       sys(room, "⏸️ Everyone lost connection — the bomb is waiting for someone to return…", "bad");
       broadcastRoom(room);
       return;
     }
-    p = pool.includes(p) ? p : rand(pool);
-    playerId = p.id;
+    playerId = nextAlive(room, playerId);
+    p = playerById(room, playerId);
+    if (!p) { room.turn = null; broadcastRoom(room); return; }
   }
   room.holder = playerId;
   // Boss Word check — a rare hype reward for a hot lobby, never a random ambush.
@@ -2086,11 +2131,7 @@ function startTurn(room, playerId, turnMsOverride) {
   if (boss) sys(room, `👑 BOSS WORD! ${p.name} faces a legend — spell it for +1 ❤️. Miss it? Just a normal boom, no extra pain.`, "boom");
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
 
-  const afterFakeout = () => speakToHolder(room);
-  if (chaos && chaos.id === "fakeout") {
-    io.to(room.code).emit("fakeout", true);
-    setTimeout(() => { if (room.turn && room.turn.playerId === playerId) { io.to(room.code).emit("fakeout", false); afterFakeout(); } }, 1400);
-  } else afterFakeout();
+  speakToHolder(room);
 }
 
 function speakToHolder(room) {
@@ -2833,6 +2874,30 @@ io.on("connection", socket => {
     broadcastRoom(room);
   });
 
+  /* LIVE DIFFICULTY OVERRIDE — the host, mid-match, changing what the bomb
+     asks for. Deliberately gated behind chaos events being ON: that switch is
+     the room's agreement that the rules may move under it. With chaos off the
+     ladder is untouchable, exactly as before, and this handler is a no-op.
+
+     Everything that makes it safe lives in DIFF.setTier — see its comment.
+     The tier lands on the NEXT word drawn; the turn already in flight keeps
+     the word and the fuse it was dealt. */
+  socket.on("set_tier", ({ tier } = {}) => {
+    const room = rooms.get(roomCodeRef);
+    if (!room || room.hostId !== socket.id || !room.running) return;
+    if (room.settings.chaos !== "on") return;
+    if (tooFast("set_tier", 400)) return;
+    const want = TIERS.findIndex(t => t.toLowerCase() === String(tier || "").toLowerCase());
+    if (want < 0 || want === room.tier) return;
+    const before = room.tier;
+    DIFF.setTier(room.diff, want);
+    syncTier(room);
+    sys(room, `🎯 The host set the difficulty to ${TIERS[room.tier]}${want > before ? " — good luck." : "."}`, "boom");
+    // No sfx emit: every client already plays difficulty_up/down off the tier
+    // change in the room_update below, and a second cue would double it.
+    broadcastRoom(room);
+  });
+
   socket.on("start_game", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
     clearTimeout(room.lobbyTimer);
@@ -3162,6 +3227,7 @@ io.on("connection", socket => {
     prof.pity = result.pity;
     prof.chestStats.opened[chestId] = (prof.chestStats.opened[chestId] || 0) + 1;
     for (const r of result.rewards) {
+      if (r.kind === "duplicate") { prof.dupesConverted = (prof.dupesConverted || 0) + 1; continue; }
       if (r.kind !== "cosmetic") continue;
       const bucket = prof.owned[OWNED_KEY[r.type]];
       if (Array.isArray(bucket) && !bucket.includes(r.id)) bucket.push(r.id);
@@ -3170,6 +3236,11 @@ io.on("connection", socket => {
     // buried between two gold slots.
     const prize = rollChestPrize(prof, chestId);
     if (prize) result.rewards.push(prize);
+    // …and after it, the duplicate milestone, on the one opening that tips the
+    // counter over. It rides the same reveal as a normal cosmetic so the
+    // payoff lands where the player is already looking.
+    const dupeMilestone = awardDuplicateMilestone(prof);
+    if (dupeMilestone) result.rewards.push({ kind: "cosmetic", ...dupeMilestone, duplicate: false, milestone: true });
     return result;
   }
 
@@ -3658,6 +3729,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
     rooms,
     profiles,
     grantGameRewards,
+    awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     // Pure helpers, exposed so their edge cases can be tested directly rather

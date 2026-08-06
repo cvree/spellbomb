@@ -92,6 +92,18 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
 .setting{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .setting:last-child{border-bottom:none}
 .setting label{font-weight:700;font-size:.92rem}
+/* The word-voice picker. max-width so a device with a 60-character voice name
+   ("Microsoft Hazel Desktop - English (Great Britain)") cannot push the row
+   off a phone screen. */
+.setting select{max-width:190px;padding:8px 10px;border-radius:10px;background:var(--bg);
+  border:1px solid var(--line);color:var(--text);font-weight:800;font-size:.78rem;
+  font-family:var(--font-body);cursor:pointer}
+.setting select:disabled{opacity:.5;cursor:not-allowed}
+/* The line under a setting that says what the current choice actually does
+   (which voice is speaking, why the background isn't running). Sits tight to
+   the row above it — it belongs to that setting, not to the next one. */
+.setting-note{color:var(--dim);font-size:.78rem;font-weight:700;line-height:1.4;
+  margin:-2px 0 8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;flex-wrap:wrap}
 .seg button{padding:8px 10px;font-size:.78rem;font-weight:800;color:var(--dim)}
 .seg button.on{background:var(--cool);color:#fff}
@@ -3665,7 +3677,6 @@ select:focus-visible,
   100%{opacity:0;transform:translateY(320px) rotate(var(--r,40deg))}}
 
 /* ---- equip swatches on the profile ---- */
-.equip-group h3 small{display:block;margin-top:2px;font-size:.66rem;font-weight:700;color:var(--dim);letter-spacing:0}
 .pz-sw{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;
   border-radius:8px;font-size:15px;line-height:1;overflow:hidden}
 /* A title swatch is a WORD, so its button is sized by the word rather than
@@ -3723,3 +3734,30 @@ select:focus-visible,
   .lobby-item.pz-enter-fade,.lobby-item.pz-enter-boot,.pz-victory i{animation:none !important}
   .pz-victory{display:none}
 }
+
+/* ---- About + Patch notes ----
+   Both pages are ordinary reading, so they get reading measure, real
+   paragraph rhythm and headings that break the wall of text up — rather
+   than four identical dim paragraphs stacked on top of each other. */
+.about p{line-height:1.55;font-weight:600;color:var(--dim);margin-bottom:10px}
+.about p:last-child{margin-bottom:0}
+.about h2{margin:18px 0 8px}
+.about-lead{font-family:var(--font-display);font-size:1.2rem;font-weight:1000;
+  color:var(--text);letter-spacing:.01em}
+.about-credit{margin-top:20px;padding-top:14px;border-top:1px solid var(--line);
+  font-size:.86rem;color:var(--dim)}
+.about-credit b{color:var(--fuse);font-weight:1000;letter-spacing:.03em}
+
+.patch-list{display:flex;flex-direction:column;gap:14px}
+.patch{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.patch.latest{border-color:rgba(255,183,3,.5);box-shadow:0 0 0 1px rgba(255,183,3,.12)}
+.patch-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.patch-head h2{margin:0;color:var(--text);font-size:1.02rem;text-transform:none;letter-spacing:0}
+.patch-tag{flex:none;font-size:.6rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;
+  color:#120d1d;background:var(--fuse);border-radius:999px;padding:3px 9px}
+.patch-when{display:block;font-size:.72rem;font-weight:800;color:var(--dim);margin-bottom:10px}
+.patch-intro{font-size:.9rem;font-weight:700;line-height:1.5;margin-bottom:10px}
+.patch-notes{display:flex;flex-direction:column;gap:9px}
+.patch-note{display:flex;gap:9px;align-items:flex-start;font-size:.87rem;line-height:1.5;color:var(--dim)}
+.patch-note .pn-ico{flex:none;font-size:1rem;line-height:1.4}
+.patch-note b{color:var(--text);font-weight:900}

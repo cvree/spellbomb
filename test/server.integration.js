@@ -466,6 +466,44 @@ const CATALOG = require("../lib/reward-catalog");
     assert.ok(fp.owned.backgrounds.includes("bg_sunset"), "a legit (buyable) background in the backup still restores");
   });
 
+  /* ================= turn loop: which seat gets the bomb next ================= */
+  await t("a boom passes the bomb one seat clockwise, not to a random survivor", async () => {
+    // The bomb's path is a promise the table reads off the seating. A correct
+    // spell always moved it one seat along; a MISS used to draw a random name
+    // out of the survivors, so the one moment everyone is watching — the reset
+    // right after an explosion — was the one moment the order stopped meaning
+    // anything. Three humans, because with two players "clockwise" and
+    // "anyone but the exploder" are the same seat and prove nothing.
+    const socks = ["cw-a", "cw-b", "cw-c"].map((n, i) => {
+      const s = fakeSocket("sock-" + n);
+      s.fire("profile_hello", { pid: "testpid_" + n, name: "Seat" + i, avatar: "🧙" });
+      return s;
+    });
+    await sleep(220);
+    socks[0].fire("create_room", { name: "Seat0", avatar: "🧙", pid: "testpid_cw-a" });
+    const code = socks[0].last("joined").code;
+    socks[1].fire("join_room", { code, name: "Seat1", avatar: "🦊", pid: "testpid_cw-b", src: "typed" });
+    socks[2].fire("join_room", { code, name: "Seat2", avatar: "🐸", pid: "testpid_cw-c", src: "typed" });
+    await sleep(220);
+    socks[0].fire("start_game");
+    await sleep(1500);
+
+    const room = global.__spellbombTest.rooms.get(code);
+    assert.ok(room && room.turn, "a turn is live");
+    const holderId = room.turn.playerId;
+    const seat = room.players.findIndex(p => p.id === holderId);
+    const expected = room.players[(seat + 1) % room.players.length].id;
+    assert.notStrictEqual(expected, holderId, "the next seat is somebody else");
+
+    room.turn.deadline = Date.now() - 1;   // the fuse is out — this is a real miss
+    await sleep(1900);                      // boom (150ms ticker) + the 1200ms round pause
+
+    assert.ok(room.turn, "the next turn started");
+    assert.strictEqual(room.turn.playerId, expected,
+      "after a boom the bomb must land on the very next seat, not a random one");
+    socks.forEach(s => s.fire("leave_room"));
+  });
+
   /* ================= turn loop: the holder can vanish ================= */
   await t("the fuse running out on a player who already left does not crash the server", async () => {
     // REGRESSION (critical): timeoutTurn/explodeBomb dereferenced the holder,

@@ -8,6 +8,30 @@ keeps everyone's bomb, hearts, and timers in sync.
 pass), the server guarantees at least **3 seconds** before it can explode —
 see `MIN_TURN_MS` in `server.js`. No more "I got the bomb and it just went off."
 
+## Patch notes
+
+Every update is written down for players on the in-game **Updates** page, in
+`public/js/patch-notes.js`. When you ship something, add an entry at the TOP of
+`NOTES`:
+
+```js
+{
+  version: "8.2",
+  title: "Short name for the update",
+  at: "2026-08-09T20:15:00Z",   // UTC, date AND time — shown in the reader's timezone
+  intro: "One or two sentences on what this update is about.",
+  notes: [
+    { ico: "💣", head: "The short version.", text: "The why, in plain language." }
+  ]
+}
+```
+
+Write it for the person playing, not the person reading the diff — "the bomb
+now moves in a circle", not "refactored `explodeBomb()`". `test/ui.test.js`
+checks that every entry has a parseable timestamp with a time on it and that
+the list stays newest-first. `CHANGES.md` is the separate, much longer
+engineering log; the Updates page is the human-sized version.
+
 ## Run it locally
 
 ```
@@ -139,6 +163,11 @@ Railway.app and Fly.io work the same way if you prefer those.
 
 - `server.js` is authoritative: it owns rounds, hearts, the fuse timer, and
   word selection, and pushes state to every client over Socket.IO.
+- In Passed Bomb the bomb always moves **one seat clockwise**, whether the
+  word was spelled or blown. Seats are the `room.players` order, which is the
+  order the arena draws them in, so the path on screen is the path the server
+  walks (`nextAlive` in `server.js`). Eliminated and disconnected seats are
+  skipped; only the very first holder of a match is drawn at random.
 - Clients (`public/index.html`) only send intents (join, start, type a
   guess, request repeat) and render whatever the server broadcasts — so
   everyone always sees the same bomb at the same time, even on different
@@ -200,6 +229,16 @@ Mode, and Streamer Mode were removed to keep the lobby simple.
 
 One player in the room = solo practice automatically (no elimination
 opponents needed — the "last player alive" is just you surviving rounds).
+
+### Per-player settings (the ⚙️ Settings page)
+
+Volumes, music, bomb ticks, dyslexia-friendly text, screen shake, the living
+background — and the **word voice**. That last one is a live list of the
+voices installed on the player's own device (`speechSynthesis.getVoices()`),
+grouped by language, stored as a `voiceURI` in `localStorage` and re-resolved
+on every spoken word. A stored voice the current device does not have falls
+back to Automatic without losing the preference, so the same profile can be
+opened on a phone and a laptop with different voice packs.
 
 ## Production hardening
 
@@ -309,6 +348,9 @@ tool/dependency and a maintained baseline-image set).
 - `public/js/audio-core.js` — the audio mix model (shared with the audio tests).
 - `public/js/settings-schema.js` — the single source of truth for host-editable
   setting values, shared by the client's `SETTING_DEFS` and the server validator.
+- `public/js/patch-notes.js` — the player-facing patch notes shown on the
+  Updates page. Add a new entry at the top of `NOTES` whenever something ships
+  (see "Patch notes" above).
 - `public/js/fx.js` — the living background (Vanta/GSAP) and juice effects.
 - `public/manifest.json`, `public/icons/`, `public/fonts/`, `public/css/fonts.css`
   — PWA manifest, favicon/app icons + social preview image, and the

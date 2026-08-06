@@ -92,7 +92,7 @@ function applyCardBackground(el, bg){
   if(has) el.classList.add(bgClass(bg));
   el.classList.toggle("has-bg", has);
 }
-const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now
+const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","updates","about"]; // "words" hidden for now
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 let CURRENT_SCREEN=null;
@@ -563,14 +563,37 @@ document.addEventListener("keydown",e=>{
   navOpen(!$("navSheet").classList.contains("open"));
 });
 let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
+function allVoices(){ try{ return speechSynthesis.getVoices()||[]; }catch(e){ return []; } }
+function isLang(v,prefix){ return !!v && new RegExp("^"+prefix+"([-_]|$)","i").test(v.lang||""); }
 function pickVoiceForLang(prefix){
-  try{
-    const re=new RegExp("^"+prefix+"[-_]","i");
-    const vs=speechSynthesis.getVoices()||[];
-    return vs.find(v=>re.test(v.lang)&&v.default) || vs.find(v=>re.test(v.lang)) || null;
-  }catch(e){ return null; }
+  const vs=allVoices();
+  return vs.find(v=>isLang(v,prefix)&&v.default) || vs.find(v=>isLang(v,prefix)) || null;
 }
 function pickEnglishVoice(){ return pickVoiceForLang("en"); }
+/* ---- the player's own choice of voice ----
+   Which voices exist is a property of the DEVICE, not of SpellBomb: a phone,
+   a laptop and a second browser on that same laptop all hand back different
+   lists, and a voice can appear (or vanish) when the OS installs a language
+   pack. So the pick is stored as the voiceURI string and resolved against the
+   live list every time we speak. A stored voice that isn't installed here
+   simply falls back to the automatic pick instead of going silent, so an
+   uninstalled language pack costs the player a preference, not the game. The
+   pick is per-device by nature: it lives in this browser's localStorage,
+   because a voice id means nothing on a device that doesn't have it. */
+window.VOICE_URI = localStorage.getItem("spellbomb_voice_uri") || "";
+function chosenVoice(){
+  if(!window.VOICE_URI) return null;
+  return allVoices().find(v=>v.voiceURI===window.VOICE_URI) || null;
+}
+/* The voice that will actually read the next word, given the room. A player's
+   explicit pick wins; "Automatic" means English, or a Spanish voice when the
+   room is on the Spanish pack (reading Spanish spelling with an English engine
+   is exactly the mispronunciation PRONOUNCE_OVERRIDES exists to avoid). */
+function voiceForWord({spanish=false}={}){
+  const mine=chosenVoice();
+  if(spanish) return (isLang(mine,"es") ? mine : pickVoiceForLang("es")) || mine || pickEnglishVoice();
+  return mine || pickEnglishVoice();
+}
 /* ---- pronunciation overrides ----
    Browser TTS reads plain spelling, so foreign loanwords and a handful of
    English words with silent/irregular letters (colonel, sergeant, chartreuse…)
@@ -614,7 +637,14 @@ const PRONOUNCE_OVERRIDES={
   "universidad":"oo-nee-vehr-see-dahd","vichyssoise":"vee-shee-swahz","worcestershire":"wooster-sher",
   "zeitgeist":"zite-gyst"
 };
-if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{ speechSynthesis.getVoices(); };
+/* Chrome returns an empty voice list on the first call and fires this once the
+   engine has loaded them; installing an OS voice pack fires it again. Both are
+   the same event as far as the Settings dropdown is concerned: re-read, and
+   re-paint the picker if it is already on screen. */
+if(window.speechSynthesis && "onvoiceschanged" in speechSynthesis) speechSynthesis.onvoiceschanged=()=>{
+  speechSynthesis.getVoices();
+  if(typeof renderVoiceOptions==="function") try{ renderVoiceOptions(); }catch(e){}
+};
 function showTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.add("show"); }
 function hideTtsWarn(){ const w=$("ttsWarn"); if(w) w.classList.remove("show"); }
 /* ---- speech ducking: music + ticks dip while a word is spoken, then recover ----
@@ -642,20 +672,17 @@ function speak(word,{volume=1,robot=false}={}){
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
   SpeechDuck.begin(); // duck music + ticks under the spoken word
-  // The Spanish word category gets an actual Spanish voice when the device has
-  // one installed — reading Spanish spelling with an English voice engine is
-  // exactly the mispronunciation risk PRONOUNCE_OVERRIDES exists to avoid, and
-  // a real Spanish voice is strictly more correct than any respelling. Falls
-  // back to the override table (below) only if no Spanish voice is available.
+  // Phones default to the DEVICE language voice — a Spanish-locale phone would
+  // read English words with Spanish pronunciation — so the voice is always
+  // pinned explicitly: the player's pick from Settings, or the automatic one.
   const wantsSpanish = !!(ROOM && ROOM.settings && ROOM.settings.category==="spanish");
-  const spanishVoice = wantsSpanish ? pickVoiceForLang("es") : null;
-  const spoken = spanishVoice ? word : (PRONOUNCE_OVERRIDES[word.toLowerCase()] || word);
+  const v=voiceForWord({spanish:wantsSpanish});
+  // A real Spanish voice is strictly more correct than any respelling, so the
+  // override table only steps in when the voice about to speak isn't Spanish.
+  const spoken = isLang(v,"es") ? word : (PRONOUNCE_OVERRIDES[word.toLowerCase()] || word);
   const u=new SpeechSynthesisUtterance(spoken);
-  // Phones default to the DEVICE language voice — a Spanish-locale phone would read
-  // English words with Spanish pronunciation. Pin an explicit voice (English,
-  // unless we deliberately picked a Spanish one above).
-  const v=spanishVoice || pickEnglishVoice(); if(v) u.voice=v;
-  u.lang=(v&&v.lang)||(spanishVoice?"es-ES":"en-US");
+  if(v) u.voice=v;
+  u.lang=(v&&v.lang)||(wantsSpanish?"es-ES":"en-US");
   u.rate = (robot?0.75:0.85) * (window.VOICE_RATE||1);
   // voice = word-voice volume only (× per-word emphasis from the server) — Master Volume never scales it
   u.volume = SBAudioCore.voiceVolume({voiceVol:window.VOICE_VOLUME??SBAudioCore.DEFAULT_VOICE_VOL, base:volume});
@@ -2638,6 +2665,7 @@ function onScreenShown(name){
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
+  if(name==="updates") renderPatchNotes();
   if(name==="settings" && window.FXE){
     renderLivingBgStatus();
     if(!unsubBgStatus) unsubBgStatus=FXE.onStatusChange(renderLivingBgStatus);
@@ -5039,16 +5067,21 @@ function resumePendingChestOpening(){
    Every slot gets the same treatment as a shop cosmetic: a swatch you can
    recognise at 34px, and a default option that means "wearing nothing". The
    swatch is built from the catalog's art token exactly like the in-game
-   render is, so what you pick here is what you see in the arena. */
+   render is, so what you pick here is what you see in the arena.
+
+   No blurb line under the heading. Each row already SHOWS what it does — the
+   fuse swatch is a lit fuse, the title swatch is the word itself — so a
+   sentence explaining that a title is a word under your name only told you
+   what you were already looking at. */
 const PRIZE_SLOT_META={
-  title:     { label:"🏷️ Title",      blurb:"A word under your name.",            def:"No title" },
-  badge:     { label:"🎖️ Badge",       blurb:"A small emblem beside your name.",   def:"No badge" },
-  fuse:      { label:"🧨 Fuse",        blurb:"The colour of the burning wick.",    def:"Classic" },
-  trail:     { label:"💫 Pass trail",  blurb:"The streak your pass leaves.",       def:"Classic" },
-  boom:      { label:"💥 Explosion",   blurb:"The palette of your detonation.",    def:"Classic" },
-  victory:   { label:"🏆 Victory",     blurb:"Your flourish on the results screen.", def:"Classic" },
-  entrance:  { label:"🚪 Entrance",    blurb:"How your card arrives in the lobby.", def:"Classic" },
-  announcer: { label:"📢 Announcer",   blurb:"Which voice calls the game — only you hear it.", def:"Classic" }
+  title:     { label:"🏷️ Title",      def:"No title" },
+  badge:     { label:"🎖️ Badge",       def:"No badge" },
+  fuse:      { label:"🧨 Fuse",        def:"Classic" },
+  trail:     { label:"💫 Pass trail",  def:"Classic" },
+  boom:      { label:"💥 Explosion",   def:"Classic" },
+  victory:   { label:"🏆 Victory",     def:"Classic" },
+  entrance:  { label:"🚪 Entrance",    def:"Classic" },
+  announcer: { label:"📢 Announcer",   def:"Classic" }
 };
 /* One swatch per slot, driven by the same `art` token the live render reads —
    which is what stops the preview and the real thing from ever drifting. */
@@ -5085,7 +5118,7 @@ function prizeEquipGroups(){
     const meta=PRIZE_SLOT_META[slot], def=prizeDefault(slot);
     const cur=myPrizeKey(slot);
     return {
-      label: meta.label, type: slot, hint: meta.blurb,
+      label: meta.label, type: slot,
       /* Titles are words, not colours, so their swatch has to be as wide as
          the word — a 52px square clips "CERTIFIED SPELLER" into nonsense.
          `cls` widens the button for exactly that slot and nothing else. */
@@ -5162,7 +5195,7 @@ function renderProfile(){
   const rebuilt = equipBox.dataset.sig!==sig;
   if(rebuilt){
     equipBox.dataset.sig=sig;
-    equipBox.innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}${g.hint?`<small>${escapeHtml(g.hint)}</small>`:""}</h3><div class="equip-row">${
+    equipBox.innerHTML=groups.map(g=>`<div class="equip-group"><h3>${g.label}</h3><div class="equip-row">${
       g.items.map(i=>`<button class="equip-swatch ${i.cls||""} ${i.on?"on":""}" data-type="${g.type}" data-v="${escapeHtml(i.v)}"${i.label?` aria-label="${escapeHtml(i.label)}"`:""}${i.on?' aria-pressed="true"':' aria-pressed="false"'}>${i.html}</button>`).join("")
     }</div></div>`).join("");
     // Only a rebuild needs wiring: on the patch path these are the SAME nodes,
@@ -5731,6 +5764,35 @@ socket.on("emote",({playerId,name,kind,text,emoji,effect})=>{
   setTimeout(()=>{ el.classList.add("fade"); setTimeout(()=>el.remove(),220); }, kind==="quick"?2000:1700);
 });
 
+/* ---- updates page (patch notes) ----
+   The notes themselves live in public/js/patch-notes.js — this only draws
+   them. Timestamps are stored in UTC and printed in the READER'S timezone,
+   because "17:45" means nothing without knowing whose 17:45 it was. */
+function patchWhen(iso){
+  const d=new Date(iso);
+  if(isNaN(d)) return String(iso||"");
+  try{ return d.toLocaleString(undefined,{dateStyle:"long",timeStyle:"short"}); }
+  catch(e){ return d.toUTCString(); }
+}
+function renderPatchNotes(){
+  const box=$("patchList"); if(!box) return;
+  const notes=(window.SBPatchNotes && SBPatchNotes.NOTES)||[];
+  if(!notes.length){ box.innerHTML='<div class="empty-note">No patch notes yet — check back after the next update.</div>'; return; }
+  box.innerHTML=notes.map((n,i)=>`
+    <article class="patch${i===0?" latest":""}">
+      <div class="patch-head">
+        <h2>${escapeHtml(n.title||"Update")}</h2>
+        ${i===0?'<span class="patch-tag">Latest</span>':""}
+      </div>
+      <time class="patch-when" datetime="${escapeHtml(n.at||"")}">${escapeHtml(n.version?"v"+n.version+" · ":"")}${escapeHtml(patchWhen(n.at))}</time>
+      ${n.intro?`<p class="patch-intro">${escapeHtml(n.intro)}</p>`:""}
+      <div class="patch-notes">${(n.notes||[]).map(item=>`
+        <div class="patch-note"><span class="pn-ico" aria-hidden="true">${escapeHtml(item.ico||"•")}</span>
+          <span>${item.head?`<b>${escapeHtml(item.head)}</b> `:""}${escapeHtml(item.text||"")}</span></div>`).join("")}
+      </div>
+    </article>`).join("");
+}
+
 /* ---- words page ---- */
 let wordsLoaded=false;
 function loadWords(){
@@ -5744,6 +5806,77 @@ function loadWords(){
           <div class="word-chips">${list.map(w=>`<span class="word-chip">${escapeHtml(w)}</span>`).join("")}</div></div>`).join("")
       }</div>`).join("");
   }).catch(()=>{ $("wordsList").innerHTML='<div class="empty-note">Couldn\'t load words — is the server running?</div>'; });
+}
+
+/* ---- settings: the word voice ----
+   The browser hands back whatever voices the device has installed, which is
+   why this list is built at runtime and rebuilt when it changes: Chrome
+   returns an EMPTY array on first call and fires voiceschanged a moment
+   later, and installing an OS language pack can add voices while the game is
+   open. Voices are grouped by language with the device's own language first,
+   because a list of sixty flat entries is not a choice, it is a wall. */
+function langLabel(code){
+  const base=String(code||"").replace("_","-");
+  if(!base) return "Other";
+  try{ return new Intl.DisplayNames([navigator.language||"en"],{type:"language"}).of(base)||base; }
+  catch(e){ return base; }
+}
+function renderVoiceHint(){
+  const el=$("voiceHint"); if(!el) return;
+  const voices=allVoices();
+  if(!voices.length){ el.textContent="No voices reported by this browser yet. Try the test button, or reload if the words stay silent."; return; }
+  if(window.VOICE_URI && !chosenVoice()){
+    el.textContent="The voice you picked isn't available right now, so SpellBomb is reading with the automatic one. Your pick is kept in case it comes back.";
+    return;
+  }
+  const v=voiceForWord();
+  el.textContent = window.VOICE_URI
+    ? "Words are read by "+(v?v.name:"your pick")+"."
+    : "Automatic picks the best English voice on this device"+(v?" — right now that's "+v.name:"")+".";
+}
+function renderVoiceOptions(){
+  const sel=$("setVoice"); if(!sel) return;
+  const voices=allVoices();
+  // Rebuilding an unchanged list would fight anyone mid-scroll in the dropdown.
+  const sig=voices.map(v=>v.voiceURI).join("|");
+  if(sel.dataset.sig===sig){ renderVoiceHint(); return; }
+  sel.dataset.sig=sig;
+  const groups=new Map();
+  for(const v of voices){
+    const key=(v.lang||"").split(/[-_]/)[0].toLowerCase()||"other";
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(v);
+  }
+  const mine=(navigator.language||"en").split("-")[0].toLowerCase();
+  const rank=k=>k===mine?0:k==="en"?1:2;
+  const order=[...groups.keys()].sort((a,b)=>rank(a)-rank(b)||langLabel(a).localeCompare(langLabel(b)));
+  sel.innerHTML='<option value="">Automatic (device default)</option>'+order.map(key=>
+    '<optgroup label="'+escapeHtml(langLabel(key))+'">'+groups.get(key)
+      .slice().sort((a,b)=>a.name.localeCompare(b.name))
+      .map(v=>'<option value="'+escapeHtml(v.voiceURI)+'">'+escapeHtml(v.name)+(v.lang?" ("+escapeHtml(v.lang)+")":"")+"</option>").join("")
+    +"</optgroup>").join("");
+  // A stored pick this device can't offer shows as Automatic — but it is NOT
+  // forgotten, so reinstalling the voice brings the player's choice back.
+  sel.value = chosenVoice() ? window.VOICE_URI : "";
+  renderVoiceHint();
+}
+function initVoicePicker(){
+  const sel=$("setVoice"); if(!sel) return;
+  if(!window.speechSynthesis){
+    sel.disabled=true;
+    if($("voiceHint")) $("voiceHint").textContent="This browser can't speak words, so there's no voice to choose. You'll see word lengths only.";
+    return;
+  }
+  renderVoiceOptions();
+  sel.addEventListener("change",()=>{
+    window.VOICE_URI=sel.value;
+    if(sel.value) localStorage.setItem("spellbomb_voice_uri",sel.value);
+    else localStorage.removeItem("spellbomb_voice_uri");
+    AudioFX.play("ui_click",{vol:.3});
+    unlockAudio();          // picking a voice IS a user gesture — arm speech on it
+    renderVoiceHint();
+    speak("spelling");      // hear the pick immediately, in the real speak() path
+  });
 }
 
 /* ---- settings ---- */
@@ -5766,6 +5899,7 @@ function loadWords(){
   }
   segInit("setMute", (typeof MUTED!=="undefined"&&MUTED)?"off":"on", v=>{ const want=(v==="off"); if(typeof MUTED!=="undefined" && MUTED!==want && $("muteBtn")) $("muteBtn").click(); });
   segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
+  initVoicePicker();
   segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
   mvSlider.addEventListener("input",()=>Music.setVol(mvSlider.value));

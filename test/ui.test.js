@@ -153,5 +153,73 @@ t("duplicate prevention: one wire per element, guarded by the element itself", (
   assert.ok(js.includes("el._sbGain && !el._sbWireFailed") || /if\(!el\._sbGain/.test(js), "wire-once guard present");
 });
 
+console.log("\n— the final pass: profile, About, word voice, patch notes —");
+
+t("the Equipped rows no longer explain themselves", () => {
+  // Every prize row used to carry a sentence under its heading restating what
+  // the swatch already shows. The swatches stayed; the sentences went.
+  for (const blurb of ["A word under your name", "A small emblem beside your name",
+                       "The colour of the burning wick", "The streak your pass leaves",
+                       "The palette of your detonation"])
+    assert.ok(!js.includes(blurb), `"${blurb}" removed from the profile`);
+  const meta = js.slice(js.indexOf("const PRIZE_SLOT_META="), js.indexOf("function prizeSwatchHtml"));
+  assert.ok(!meta.includes("blurb:"), "no slot blurbs left in PRIZE_SLOT_META");
+  assert.ok(!js.includes("g.hint"), "the equip renderer no longer has a hint line to draw");
+  assert.ok(!css.includes(".equip-group h3 small"), "and its stylesheet rule went with it");
+  // The rows themselves must still be labelled — this is a copy cut, not a feature cut.
+  assert.ok(/title:\s*\{\s*label:/.test(js) && /fuse:\s*\{\s*label:/.test(js), "slots keep their labels");
+});
+
+t("About says what the game is, in one line, and credits its author", () => {
+  assert.ok(html.includes("Spell the word. Pass the bomb."), "the one-line pitch leads the page");
+  assert.ok(/One player hosts a room, friends join from any device with a 4-letter code/.test(html),
+    "and the plain description of how a room works follows it");
+  assert.ok(/Made by:\s*<b>Cvree<\/b>/.test(html), "Cvree is credited on the page");
+  assert.ok(!/<p style="color:var\(--dim\);font-weight:700;line-height:1\.5"/.test(html),
+    "the copy-pasted inline paragraph styles are gone — About is styled by a class now");
+});
+
+t("Settings lets the player choose any voice their own device has", () => {
+  assert.ok(html.includes('id="setVoice"'), "the picker is on the Settings page");
+  assert.ok(js.includes("function renderVoiceOptions"), "the list is built from the live device voices");
+  assert.ok(js.includes("speechSynthesis.getVoices"), "read from the browser's speech engine, not a hardcoded list");
+  assert.ok(/onvoiceschanged\s*=/.test(js) && js.includes("renderVoiceOptions()"),
+    "a late-arriving voice list (Chrome's normal behaviour) repaints the picker");
+  assert.ok(js.includes("spellbomb_voice_uri"), "the pick persists across reloads");
+  assert.ok(js.includes("function chosenVoice") && js.includes("function voiceForWord"),
+    "and the real speak() path resolves it every time it speaks");
+  assert.ok(/sel\.value\s*=\s*chosenVoice\(\)/.test(js),
+    "a stored voice this device lacks falls back to Automatic instead of going silent");
+});
+
+t("the Updates page is wired end to end: nav, screen, data file, renderer", () => {
+  assert.ok(html.includes('data-nav="updates"'), "there is a way in from the menu");
+  assert.ok(html.includes('id="screen-updates"'), "the screen exists");
+  assert.ok(html.includes("/js/patch-notes.js"), "the notes file is loaded by the page");
+  assert.ok(js.includes('NAV_SCREENS=["daily"') && js.includes('"updates"'), "nav treats it as a real page");
+  assert.ok(js.includes("function renderPatchNotes"), "and something draws it");
+});
+
+t("every patch note carries a real date AND time, newest first", () => {
+  const NOTES = require("../public/js/patch-notes.js").NOTES;
+  assert.ok(NOTES.length >= 1, "there is at least one entry");
+  let prev = Infinity;
+  for (const n of NOTES) {
+    assert.ok(n.title && n.version, "an entry names itself: " + JSON.stringify(n.version));
+    const ms = Date.parse(n.at);
+    assert.ok(!isNaN(ms), n.version + " has a parseable timestamp");
+    assert.ok(/T\d{2}:\d{2}/.test(n.at), n.version + " records the TIME, not just the date");
+    assert.ok(ms <= prev, "entries run newest first — " + n.version + " is out of order");
+    prev = ms;
+    assert.ok(Array.isArray(n.notes) && n.notes.length, n.version + " actually lists what changed");
+    for (const item of n.notes) assert.ok(item.text, n.version + " has a note with no text");
+  }
+});
+
+t("the notes are printed in the reader's own timezone", () => {
+  assert.ok(js.includes("toLocaleString"), "rendered locally, not as a raw UTC string");
+  assert.ok(/datetime="\$\{escapeHtml\(n\.at/.test(js), "the machine-readable timestamp rides along");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -2349,16 +2349,22 @@ function explodeBomb(room, message) {
 
   room.round++;
   sys(room, "📉 Boom penalty: next words ease up and difficulty progression slows.", "bad");
-  const alive = alivePlayers(room);
-  let pool = connectedAlive(room);
-  if (!pool.length) pool = alive;
-  // Don't hand the bomb straight back to the player it just blew up in. With a
-  // uniform draw a 2-player room re-armed the same person 50% of the time,
-  // which reads as the game picking on you — the roast lines even joke about
-  // it. Only exclude them when somebody else is available.
-  const others = pool.filter(x => x.id !== holderId);
-  const nextP = rand(others.length ? others : pool);
-  sys(room, `💣 Round ${room.round}! The bomb lands on ${nextP.name}…`, "boom");
+  /* A boom passes the bomb the SAME way a correct spell does: one seat
+     clockwise. This used to be a random draw out of the surviving pool, which
+     meant the one moment the whole table is watching — the round reset right
+     after an explosion — was also the one moment the bomb's path stopped
+     making sense. Nobody could tell "the bomb goes left" from "the bomb goes
+     wherever", and in a 2-player room the loser sometimes got it straight
+     back, which reads as the game picking on you.
+
+     nextAlive walks the seating from the player who just exploded, skips the
+     eliminated and prefers a connected player, so it lands on exactly the
+     person whose turn it was going to be anyway. It only returns the exploder
+     when they are genuinely the last one left — and by then the match is
+     already over. */
+  const nextP = playerById(room, nextAlive(room, holderId)) || alivePlayers(room)[0];
+  if (!nextP) { room.turn = null; return; }   // nobody left to hand it to
+  sys(room, `💣 Round ${room.round}! The bomb passes to ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
   scheduleTurn(room, nextP.id, 1200);
 }

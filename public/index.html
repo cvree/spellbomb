@@ -70,6 +70,7 @@
     <!-- Words page hidden for now — no studying the pools. Re-add this button to bring it back.
     <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button> -->
     <button class="nav-item" data-nav="settings"><span class="ni-ico">⚙️</span>Settings</button>
+    <button class="nav-item" data-nav="updates"><span class="ni-ico">📝</span>Updates</button>
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
 </nav>
@@ -637,6 +638,12 @@
     <div class="setting"><label>Music volume</label><input id="setMusicVol" type="range" min="0" max="0.55" step="0.02" style="width:140px;accent-color:#7c5cff"></div>
     <div class="setting"><label>Bomb ticks</label><div class="seg" id="setTicks"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Word voice speed</label><div class="seg" id="setRate"><button data-v="0.8">Slow</button><button data-v="1">Normal</button><button data-v="1.2">Fast</button></div></div>
+    <!-- Every voice installed on THIS device, straight from the browser's own
+         speech engine. The list is device-specific (a phone, a laptop and a
+         different browser on the same laptop all offer different ones), so it
+         is filled in at runtime rather than written down here. -->
+    <div class="setting"><label for="setVoice">Word voice</label><select id="setVoice" aria-label="Which voice reads the words aloud"><option value="">Automatic</option></select></div>
+    <p class="setting-note" id="voiceHint" role="status" aria-live="polite"></p>
     <div class="setting"><label>Test voice</label><button class="btn ghosty" id="testVoiceBtn" type="button">🔊 Hear a sample word</button></div>
     <div class="setting"><label title="A heavier, wider-spaced typeface that many dyslexic readers find easier to decode">Dyslexia-friendly text</label><div class="seg" id="setDyslexic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
@@ -672,14 +679,30 @@
   </div>
 </section>
 
+<!-- UPDATES -->
+<section class="screen page" id="screen-updates">
+  <div class="page-head"><h1>📝 Updates</h1><p class="page-sub">Everything that's changed, newest first.</p></div>
+  <!-- Filled from public/js/patch-notes.js — that file is where a new entry
+       gets written, and it is the only place. -->
+  <div class="patch-list" id="patchList"><div class="empty-note">Loading patch notes…</div></div>
+</section>
+
 <!-- ABOUT -->
 <section class="screen page" id="screen-about">
-  <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">SpellBomb — the live multiplayer spelling party game.</p></div>
-  <div class="card stack">
-    <p style="font-weight:700;line-height:1.5">Spell the word. Pass the bomb. 💣 One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Win games and place well to earn ⭐ Leader Points for the leaderboard. Finish 1st, 2nd or 3rd to earn a 🥇 Golden, 🥈 Silver or 🥉 Bronze Chest; beat the bots for a Bronze, beat the Chad Bot for an 🌀 Ultra Chest, and complete the Daily Challenge for a 📅 Daily Chest. Chests hold cosmetics and 🪙 gold, with published odds, duplicate protection and bad-luck protection — no timers, no chest slots, no paid currency, ever.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Gold also comes from correct words, surviving rounds, placement and the Daily. Spend it on more chests, or save up for prestige flexes like the 50,000-gold Golden Bomb and the 100,000-gold Disco Bomb.</p>
-    <p style="color:var(--dim);font-weight:700;line-height:1.5">Modes: Passed Bomb and Everyone Spells — plus spectator seats, and optional chaos events (off by default; switching them on also lets the host change the difficulty mid-match). Set hearts, difficulty, starting level, and word packs in the room lobby.</p>
+  <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">What this is, and who made it.</p></div>
+  <div class="card about">
+    <p class="about-lead">Spell the word. Pass the bomb. 💣</p>
+    <p>One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
+
+    <h2>How a game goes</h2>
+    <p>The bomb reads a word out loud to whoever is holding it. Spell it and the bomb moves to the next seat. Miss it, or run the fuse out, and it goes off in your hands: one heart gone, and the bomb carries on around the table. Last speller standing wins.</p>
+    <p>There are two ways to play. <b>Passed Bomb</b> is the one above. <b>Everyone Spells</b> gives the whole room the same word at once, everyone answers in secret, and the reveal happens together. Hearts, difficulty, starting level and word packs are all set by the host in the lobby, and anyone who joins late can watch until the next game.</p>
+
+    <h2>What you earn</h2>
+    <p>Winning and placing well earns ⭐ Leader Points, which is what the leaderboard ranks. Finishing 1st, 2nd or 3rd earns a 🥇 Golden, 🥈 Silver or 🥉 Bronze Chest. Beating the bots earns a Bronze, beating the Chad Bot earns an 🌀 Ultra, and finishing the Daily Challenge earns a 📅 Daily Chest.</p>
+    <p>Chests hold cosmetics and 🪙 gold. The odds are published, duplicates are protected against, and a long unlucky run tilts the next chest in your favour. There are no timers, no chest slots and no paid currency. Gold comes from correct words, surviving rounds, where you place and the Daily — spend it on more chests, or save for the 50,000-gold Golden Bomb or the 100,000-gold Disco Bomb.</p>
+
+    <p class="about-credit">Made by: <b>Cvree</b></p>
   </div>
 </section>
 
@@ -692,6 +715,8 @@
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>
 <script src="/js/settings-schema.js"></script>
+<!-- Patch notes data. Must load before game.js, which renders it. -->
+<script src="/js/patch-notes.js"></script>
 <!-- Avatar registry + renderer. MUST load before game.js, which reads
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->

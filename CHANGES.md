@@ -1,3 +1,75 @@
+# SpellBomb V10.6 — the last mile
+
+_Shipped 2026-08-06 17:45 UTC. From this release on, every update is also
+written down for players on the in-game **Updates** page
+(`public/js/patch-notes.js`) — this file stays the long engineering version._
+
+## A boom passes the bomb clockwise too
+
+V10.5 claimed "the bomb only ever goes clockwise" and it was nearly true: a
+correct spell moved it one seat, and a disconnected holder was skipped in seat
+order. But an EXPLOSION — a miss or a burnt fuse — still drew the next holder
+at random out of the survivors (`rand(others)` in `explodeBomb`). So the one
+moment the whole table is watching, the round reset right after a boom, was the
+one moment the bomb's path meant nothing. It also occasionally handed the bomb
+straight back to the player it had just blown up, which the old code excluded
+by hand precisely because it reads as the game picking on you.
+
+It now walks `nextAlive` from the seat that exploded, exactly like every other
+pass: skip the eliminated, prefer a connected player, land on the person whose
+turn it was going to be. Excluding the exploder is no longer a special case —
+clockwise gives it for free, and only returns them when they are genuinely the
+last one standing, by which point the match is already over. Seats are the
+`room.players` order, which is the order the arena draws them in, so the path
+on screen is the path the server walks. The feed line changed with it: "the
+bomb passes to X" rather than "lands on X", because it is a pass now.
+
+Pinned by a new integration test with three human sockets (two players cannot
+tell "clockwise" from "anyone but the exploder").
+
+## Pick the voice that reads the words
+
+Settings has a **Word voice** list built from `speechSynthesis.getVoices()` —
+every voice the player's own device has installed, grouped by language with
+their own language first, because a flat list of sixty entries is not a choice.
+The pick is stored as a `voiceURI` and re-resolved against the live list on
+every `speak()`, which matters more than it sounds: Chrome returns an empty
+list on first call and fires `voiceschanged` later (the picker repaints on it),
+an OS language pack can add voices mid-session, and an uninstalled one can take
+a chosen voice away. That last case falls back to Automatic silently and keeps
+the stored pick, so reinstalling the voice restores the choice. The setting is
+per-device on purpose — it lives in `localStorage`, because a `voiceURI` means
+nothing on a device that does not have that voice. Automatic behaves exactly as before: an English voice, or a
+Spanish one in a Spanish-pack room. `PRONOUNCE_OVERRIDES` now keys off the
+voice actually about to speak rather than off "did we pick the Spanish voice",
+so a player who deliberately chooses a Spanish voice gets real pronunciation
+instead of respelled English.
+
+## The Profile stopped explaining itself
+
+Every prize row under Equipped carried a sentence under its heading restating
+what the swatch already showed — "a word under your name" beneath the title
+swatch, which IS the word; "the colour of the burning wick" beneath a drawn,
+lit fuse. Gone, along with `PRIZE_SLOT_META.blurb`, the `g.hint` branch in the
+equip renderer, and the `.equip-group h3 small` rule. The labels stay.
+
+## About reads like a person wrote it
+
+Four dense paragraphs of feature list, each with the same copy-pasted inline
+style attribute, became a page with a lead line, two headings, and sentences
+about what a game actually feels like. It opens on the pitch — "Spell the word.
+Pass the bomb. One player hosts a room, friends join from any device with a
+4-letter code, and the server keeps every bomb, heart, and fuse in sync" — and
+closes with the credit it should always have had: **Made by: Cvree**.
+
+## Updates: patch notes, in the game
+
+A new page in the menu. Entries live in `public/js/patch-notes.js`, newest
+first, each with a UTC timestamp carrying a real time that the page prints back
+in the reader's own timezone. `test/ui.test.js` fails the build if an entry has
+no parseable time or if the list falls out of order. V10.5 is recorded there
+too, timestamped from its commit, so the list does not begin mid-story.
+
 # SpellBomb V10.5 — the final overhaul
 
 ## The arrow tells the truth again

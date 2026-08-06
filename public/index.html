@@ -70,7 +70,9 @@
     <!-- Words page hidden for now — no studying the pools. Re-add this button to bring it back.
     <button class="nav-item" data-nav="words"><span class="ni-ico">📚</span>Words</button> -->
     <button class="nav-item" data-nav="settings"><span class="ni-ico">⚙️</span>Settings</button>
-    <button class="nav-item" data-nav="updates"><span class="ni-ico">📝</span>Updates</button>
+    <!-- Updates used to be its own menu entry and its own page. It is the same
+         kind of reading as About and was never visited on its own, so the two
+         are one destination now — one fewer thing in this list. -->
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
 </nav>
@@ -292,7 +294,17 @@
   <div class="turn-zone">
     <div class="turn-name">🎯 <span class="who" id="turnWho">—</span></div>
     <div class="turn-status" id="turnStatus">get ready…</div>
-    <div class="word-hint" id="wordHint"></div>
+    <!-- The turn zone's only visible line: .turn-name and .turn-status above
+         are hidden by design, so this carries the letter count AND (in Everyone
+         Spells) whether your answer is in. aria-live so it is spoken, not just
+         printed — it is the confirmation that pressing GO did something. -->
+    <div class="word-hint" id="wordHint" role="status" aria-live="polite"></div>
+    <!-- Your own answer, printed back big directly above the box you type it
+         in. On a phone the keyboard sits under the input and the text inside
+         it is the smallest thing on screen — this is where a speller actually
+         reads what they've written. One tile per letter of the word once the
+         length is known, so the letters left to type are visible too. -->
+    <div class="answer-echo" id="answerEcho" aria-hidden="true"></div>
     <div class="answer-row">
       <input id="answerInput" aria-label="Type the spelling word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" disabled>
       <button class="btn good action-btn" id="submitBtn" type="button" disabled>GO</button>
@@ -679,17 +691,9 @@
   </div>
 </section>
 
-<!-- UPDATES -->
-<section class="screen page" id="screen-updates">
-  <div class="page-head"><h1>📝 Updates</h1><p class="page-sub">Everything that's changed, newest first.</p></div>
-  <!-- Filled from public/js/patch-notes.js — that file is where a new entry
-       gets written, and it is the only place. -->
-  <div class="patch-list" id="patchList"><div class="empty-note">Loading patch notes…</div></div>
-</section>
-
-<!-- ABOUT -->
+<!-- ABOUT — also the home of the update log (see the Updates block below) -->
 <section class="screen page" id="screen-about">
-  <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">What this is, and who made it.</p></div>
+  <div class="page-head"><h1>ℹ️ About</h1><p class="page-sub">What this is, who made it, and everything that's changed.</p></div>
   <div class="card about">
     <p class="about-lead">Spell the word. Pass the bomb. 💣</p>
     <p>One player hosts a room, friends join from any device with a 4-letter code, and the server keeps every bomb, heart, and fuse in sync.</p>
@@ -704,6 +708,18 @@
 
     <p class="about-credit">Made by: <b>Cvree</b></p>
   </div>
+
+  <!-- Updates. The newest one is open; everything before it is a one-line row
+       you can open if you want it, so the page stays a page rather than an
+       endless scroll of every change ever made. Filled from
+       public/js/patch-notes.js (the words) and public/js/patch-art.js (the
+       drawings) — those two files are where a new entry gets written, and they
+       are the only place. -->
+  <div class="updates-block">
+    <h2 class="updates-head">📝 Updates</h2>
+    <p class="updates-sub">Newest first. Every drawing was done in MS Paint, which you will be able to tell.</p>
+    <div class="patch-list" id="patchList"><div class="empty-note">Loading patch notes…</div></div>
+  </div>
 </section>
 
 <script src="/socket.io/socket.io.js"></script>
@@ -715,8 +731,10 @@
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>
 <script src="/js/settings-schema.js"></script>
-<!-- Patch notes data. Must load before game.js, which renders it. -->
+<!-- Patch notes: the words, then the drawings. Both must load before game.js,
+     which renders them into the About page. -->
 <script src="/js/patch-notes.js"></script>
+<script src="/js/patch-art.js"></script>
 <!-- Avatar registry + renderer. MUST load before game.js, which reads
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->

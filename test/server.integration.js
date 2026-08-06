@@ -540,6 +540,83 @@ const CATALOG = require("../lib/reward-catalog");
     a.fire("leave_room"); b.fire("leave_room");
   });
 
+  /* ================= Everyone Spells: playable, and still secret ================= */
+  await t("Everyone Spells gives the room a letter count, a replay, and a lock-in — but never anyone's letters", async () => {
+    // The mode used to send ONE spoken word and nothing else: no length, no
+    // way to hear it again, and no sign that a submitted answer had landed.
+    // Everything added here has to stay on the right side of one line — the
+    // room may learn the SHAPE of an answer, never its spelling. Reading a
+    // better answer off another player's preview and retyping yours would end
+    // the mode outright, since answers stay editable until the deadline.
+    const a = fakeSocket("sock-es-a"), b = fakeSocket("sock-es-b");
+    a.fire("profile_hello", { pid: "testpid_es_a", name: "EsA", avatar: "🧙" });
+    b.fire("profile_hello", { pid: "testpid_es_b", name: "EsB", avatar: "🦊" });
+    await sleep(220);
+    a.fire("create_room", { name: "EsA", avatar: "🧙", pid: "testpid_es_a" });
+    const code = a.last("joined").code;
+    b.fire("join_room", { code, name: "EsB", avatar: "🦊", pid: "testpid_es_b", src: "typed" });
+    await sleep(220);
+    a.fire("update_settings", { turnStyle: "everyone", hearts: 3, startTier: "easy", growth: "normal", chaos: "off", category: "mix" });
+    await sleep(120);
+    a.fire("start_game");
+    await sleep(1400);
+
+    const room = global.__spellbombTest.rooms.get(code);
+    assert.ok(room && room.es, "an Everyone Spells round is live");
+    const word = room.es.word;
+
+    const hint = a.last("word_hint");
+    assert.ok(hint && hint.length === word.length,
+      "the room is told how many letters the word has — it used to be told nothing");
+
+    // Re-listen: private to the asker, and it really is the round's word.
+    const spokenBefore = a.sent.filter(m => m.ev === "speak_word").length;
+    const bSpokenBefore = b.sent.filter(m => m.ev === "speak_word").length;
+    a.fire("request_repeat");
+    await sleep(60);
+    assert.strictEqual(a.sent.filter(m => m.ev === "speak_word").length, spokenBefore + 1,
+      "asking for the word again gets it again in this mode");
+    assert.strictEqual(a.last("speak_word").word, word, "…and it is this round's word");
+    assert.strictEqual(b.sent.filter(m => m.ev === "speak_word").length, bSpokenBefore,
+      "the replay is private — the rest of the table hears nothing");
+
+    // A preview crossing the room carries a length and no letters.
+    a.fire("typing_preview", { text: word.slice(0, 3) });
+    await sleep(60);
+    const prev = b.last("typing_preview");
+    assert.ok(prev && prev.masked === true, "previews are masked in this mode");
+    assert.strictEqual(prev.text, "", "no letters cross the wire");
+    assert.strictEqual(prev.length, 3, "…only how many were typed");
+
+    // Submitting is announced as a fact, not as an answer.
+    a.fire("submit_answer", { text: word });
+    await sleep(60);
+    const lock = b.last("es_locked");
+    assert.ok(lock, "the room is told an answer went in");
+    assert.strictEqual(lock.playerId, a.id, "…and by whom");
+    assert.strictEqual(lock.answered, 1, "…and how many are in");
+    assert.ok(lock.of >= 2, "…out of how many are playing");
+    const folded = global.__spellbombTest.normalizeAnswer(word);
+    const wire = JSON.stringify(lock).toLowerCase();
+    assert.ok(!wire.includes(word.toLowerCase()) && !wire.includes(folded),
+      "the answer itself is NOT in the lock-in broadcast");
+    // The answer is still editable — that is exactly why letters must not leak.
+    assert.strictEqual(room.es.answers.get(a.id), folded, "the server stored it");
+
+    a.fire("leave_room"); b.fire("leave_room");
+  });
+
+  await t("the results screen stands for 21 seconds, and says so with the server's own number", async () => {
+    // The countdown on the client used to be its own hardcoded 15 kept in step
+    // with the server's by hand. Now the server sends the number it will
+    // actually fire on, so the two cannot disagree.
+    const { LOBBY_RETURN_MS } = global.__spellbombTest;
+    assert.strictEqual(LOBBY_RETURN_MS, 21000, "the results screen gets 21 seconds");
+    const js = require("fs").readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+    assert.ok(/game_over".*lobbyReturnMs/s.test(js.slice(js.indexOf('socket.on("game_over"'), js.indexOf('socket.on("game_over"') + 400)),
+      "the client reads the duration off game_over rather than hardcoding one");
+  });
+
   /* ================= answer normalisation ================= */
   await t("accented words are answerable without the accents (and still with them)", async () => {
     const { normalizeAnswer } = global.__spellbombTest;

@@ -1517,6 +1517,48 @@ input[id="transferCode"],input[id="linkCodeInput"]{font-family:var(--font-mono) 
    flapping) but visibly dimmed and not typeable */
 .answer-row input.waiting{opacity:.55;cursor:not-allowed;border-color:rgba(180,130,255,.18)}
 .answer-row input.waiting::placeholder{color:var(--dim)}
+
+/* ---- your answer, big, above the box you type it in ----
+   The input itself is one line of ~1rem text with a phone keyboard parked
+   under it. These tiles are where a speller actually reads their own word
+   back: one slot per letter, filled left to right, with the next slot lit so
+   you can see where you are. Hidden entirely when there is nothing to show,
+   so it costs no height between turns. */
+.answer-echo{display:none;margin:0 0 9px;min-height:0}
+.answer-echo.show{display:flex;justify-content:center;align-items:center;gap:5px;flex-wrap:wrap}
+.answer-echo .ae-cell{
+  display:flex;align-items:center;justify-content:center;
+  width:clamp(26px,7.2vw,38px);height:clamp(34px,9vw,46px);
+  border-radius:9px;border:2px solid rgba(180,130,255,.30);background:rgba(9,5,18,.55);
+  font-family:var(--font-display,inherit);font-size:clamp(1.05rem,4.4vw,1.5rem);font-weight:1000;
+  color:#fff;line-height:1;letter-spacing:0;transition:border-color .12s,background .12s,transform .12s}
+.answer-echo .ae-cell.filled{border-color:rgba(255,183,3,.85);background:rgba(255,183,3,.14);
+  color:var(--fuse,#ffb703);box-shadow:0 0 14px rgba(255,183,3,.16)}
+/* Where the next letter is going to land. */
+.answer-echo .ae-cell.at{border-color:rgba(255,255,255,.55);border-style:dashed;animation:aeCaret 1s ease-in-out infinite}
+/* Typed past the length the word actually has — not wrong yet, but worth seeing. */
+.answer-echo .ae-cell.over{border-color:rgba(255,77,109,.8);background:rgba(255,77,109,.14);color:#ff8fab}
+/* Long words: tiles would wrap into a wall, so the word is printed plainly. */
+.answer-echo.plain{display:block;text-align:center;font-family:var(--font-display,inherit);
+  font-size:clamp(1.1rem,5.6vw,1.7rem);font-weight:1000;letter-spacing:.14em;color:var(--fuse,#ffb703);
+  word-break:break-all}
+.answer-echo.plain.empty{color:var(--dim);letter-spacing:.04em;font-size:.82rem;font-weight:800}
+@keyframes aeCaret{0%,100%{opacity:.45}50%{opacity:1}}
+/* Your answer reaching the server, felt on the box you typed it in. */
+@keyframes lockedFlash{0%{box-shadow:0 0 0 0 rgba(61,220,151,.55)}100%{box-shadow:0 0 0 14px rgba(61,220,151,0)}}
+.answer-row input.locked-flash{border-color:var(--good,#3ddc97)!important;animation:lockedFlash .6s ease-out}
+
+/* ---- Everyone Spells: somebody else is typing, without their letters ----
+   A name and a run of dots — one per character they've entered. Enough to
+   feel the table racing you; not enough to copy anyone's spelling. */
+.typing-bubble.masked{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.typing-bubble .tb-who{font-size:.72rem;font-weight:900;color:var(--dim);letter-spacing:.04em;text-transform:uppercase}
+.typing-bubble .tb-dots{font-size:.62rem;letter-spacing:.16em;color:var(--fuse,#ffb703);line-height:1}
+/* An answer is in. Their letters stay sealed until the reveal. */
+.arena-players .pcard.locked-in{border-color:rgba(61,220,151,.7);box-shadow:0 0 0 2px rgba(61,220,151,.14),0 10px 26px rgba(0,0,0,.25)}
+.pc-lock{position:absolute;right:-4px;top:-7px;font-size:.82rem;line-height:1;opacity:0;transform:scale(.6);
+  transition:opacity .15s,transform .15s;pointer-events:none;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))}
+.pcard.locked-in .pc-lock{opacity:1;transform:scale(1)}
 .currency-pill.rank{color:var(--fuse);border-color:rgba(255,183,3,.45)}
 .currency-pill.round-timer{color:#9fe8ff;border-color:rgba(76,201,240,.4);font-variant-numeric:tabular-nums;cursor:default}
 .currency-pill.game-pill{color:#cbb7f5;border-color:rgba(124,92,255,.5)}
@@ -3748,11 +3790,20 @@ select:focus-visible,
   font-size:.86rem;color:var(--dim)}
 .about-credit b{color:var(--fuse);font-weight:1000;letter-spacing:.03em}
 
-.patch-list{display:flex;flex-direction:column;gap:14px}
+/* ---- the update log, living at the foot of About ----
+   Sits under the About card as its own block rather than as a second page.
+   The newest update is a full card with its drawing; everything older is one
+   collapsed row, so arriving here is reading one update, not forty. */
+.updates-block{margin-top:26px}
+.updates-head{margin:0 0 4px;font-size:1.05rem}
+.updates-sub{font-size:.8rem;font-weight:700;color:var(--dim);margin:0 0 14px}
+.patch-list{display:flex;flex-direction:column;gap:10px}
 .patch{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
 .patch.latest{border-color:rgba(255,183,3,.5);box-shadow:0 0 0 1px rgba(255,183,3,.12)}
-.patch-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
-.patch-head h2{margin:0;color:var(--text);font-size:1.02rem;text-transform:none;letter-spacing:0}
+.patch-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:4px}
+.patch-head h3{margin:0;color:var(--text);font-size:1.02rem;font-weight:1000;text-transform:none;letter-spacing:0}
+.patch-ver{flex:none;font-family:var(--font-display,inherit);font-size:.68rem;font-weight:1000;letter-spacing:.06em;
+  color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
 .patch-tag{flex:none;font-size:.6rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;
   color:#120d1d;background:var(--fuse);border-radius:999px;padding:3px 9px}
 .patch-when{display:block;font-size:.72rem;font-weight:800;color:var(--dim);margin-bottom:10px}
@@ -3761,3 +3812,33 @@ select:focus-visible,
 .patch-note{display:flex;gap:9px;align-items:flex-start;font-size:.87rem;line-height:1.5;color:var(--dim)}
 .patch-note .pn-ico{flex:none;font-size:1rem;line-height:1.4}
 .patch-note b{color:var(--text);font-weight:900}
+
+/* ---- the drawing ----
+   It is a picture made in MS Paint, so it is presented as one: a white canvas
+   with a hard dark edge, not a soft themed illustration. The white stays white
+   in dark mode — that is the joke, and it is also the only way the palette
+   reads correctly. */
+.patch-art{margin:-4px 0 12px;border:2px solid #1b1b1b;border-radius:6px;background:#fff;
+  overflow:hidden;line-height:0;box-shadow:0 2px 0 rgba(0,0,0,.35)}
+.patch-art .pa-svg{display:block;width:100%;height:auto;image-rendering:pixelated}
+
+/* ---- older updates: a row that opens ---- */
+details.patch.old{padding:0;background:transparent;border-color:var(--line)}
+details.patch.old>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:12px 14px;cursor:pointer;list-style:none;border-radius:15px;transition:background .15s}
+details.patch.old>summary::-webkit-details-marker{display:none}
+details.patch.old>summary:hover{background:rgba(255,255,255,.04)}
+details.patch.old>summary .ps-row{display:flex;align-items:center;gap:9px;min-width:0}
+details.patch.old>summary .ps-title{font-weight:900;color:var(--text);font-size:.88rem;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.patch.old>summary .patch-when{margin:0;flex:none;white-space:nowrap}
+details.patch.old>summary::after{content:"▾";flex:none;color:var(--dim);font-size:.7rem;transition:transform .15s}
+details.patch.old[open]>summary::after{transform:rotate(180deg)}
+details.patch.old[open]{background:var(--panel)}
+.patch-old-body{padding:2px 14px 14px}
+@media(max-width:560px){
+  /* On a phone the date is the first thing to go — the version and title are
+     what you're scanning for. */
+  details.patch.old>summary .patch-when{display:none}
+  .patch-art{margin-bottom:10px}
+}

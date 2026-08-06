@@ -27,6 +27,32 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.2",
+      title: "You can see what you're typing",
+      at: "2026-08-06T21:40:00Z",
+      intro: "Everyone Spells was a mode you played blind: one spoken word, no letter count, no way to hear it again, and other people's typing landing on top of the only line telling you what you'd written. All of that is fixed. Also: the update log moved in here, with drawings.",
+      notes: [
+        { ico: "🔠", head: "Your own answer, big, above the box.",
+          text: "One tile per letter of the word, filling in as you type, with the next slot lit so you can see where you are. The answer box is a single line of small text with a phone keyboard parked under it — this is where you actually read your own word back now. It's in both modes, and it shows you when you've typed past the word's length before the bomb does." },
+        { ico: "🙈", head: "Nobody's typing covers yours.",
+          text: "Somebody else's progress used to land on the same line that was telling you what you'd typed. Now it waits: while you have an unsent answer, other people's typing is held back, and it goes up the moment you hit GO. You never lose sight of your own word to watch someone else lose theirs." },
+        { ico: "🤫", head: "Everyone Spells shows the race, not the answers.",
+          text: "You can see how many letters each player has entered and who has locked an answer in — as dots and a ✅, never as letters. The room feels like a room again instead of four silent strangers, and you still can't read anyone's spelling off their bubble and copy it." },
+        { ico: "🔁", head: "Re-listen works in Everyone Spells.",
+          text: "The word used to be spoken once, to the whole room, with no replay — one cough and your round was over with nothing on screen to fall back on. The button works in this mode now, and the replay is private, so asking for it costs the rest of the table nothing." },
+        { ico: "🔢", head: "…and it tells you how many letters.",
+          text: "Everyone Spells sent no letter count at all. Passed Bomb has published one forever; this mode does now too." },
+        { ico: "✅", head: "GO tells you it worked.",
+          text: "Pressing GO in Everyone Spells now confirms out loud — the box flashes, the status line says your answer is locked in, and it shows how much of the room has answered. Editing after that drops you back to unsent until you press GO again, so a green tick never sits over a changed answer. Pressing GO on an empty box says so instead of doing nothing." },
+        { ico: "⏱️", head: "21 seconds on the results screen.",
+          text: "The standings, your placement, the chest that just dropped and the share button all had fifteen seconds before the room dragged everyone back to the lobby. It's 21 now, and the countdown on screen is reading the server's real clock rather than its own copy of it." },
+        { ico: "🗣️", head: "Google UK English Male is the default voice.",
+          text: "Left to itself the browser picks whatever English voice the machine hands back first, which is why the same word sounded clear on one device and like a fax machine on the next. On Chrome, Automatic now means Google UK English Male — it lands the consonant pairs a speller has to hear. Any other browser falls back to the best voice it actually has, and your own pick in Settings still wins over all of it." },
+        { ico: "🎨", head: "Updates moved into About — with MS Paint drawings.",
+          text: "One destination instead of two menu entries nobody visited separately. The newest update is open with its picture; everything older is a single row you can tap. Every drawing is done in MS Paint, which you will be able to tell." }
+      ]
+    },
+    {
       version: "8.1",
       title: "The bomb goes round the table",
       at: "2026-08-06T17:45:00Z",

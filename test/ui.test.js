@@ -192,12 +192,45 @@ t("Settings lets the player choose any voice their own device has", () => {
     "a stored voice this device lacks falls back to Automatic instead of going silent");
 });
 
-t("the Updates page is wired end to end: nav, screen, data file, renderer", () => {
-  assert.ok(html.includes('data-nav="updates"'), "there is a way in from the menu");
-  assert.ok(html.includes('id="screen-updates"'), "the screen exists");
+t("the update log lives inside About — one destination, not two", () => {
+  assert.ok(html.includes('data-nav="about"'), "there is a way in from the menu");
+  assert.ok(html.includes('id="screen-about"'), "the screen exists");
+  assert.ok(!html.includes('data-nav="updates"'), "Updates is no longer its own menu entry");
+  assert.ok(!html.includes('id="screen-updates"'), "…nor its own page");
+  // The list still has to be ON the About screen, not merely somewhere in the file.
+  const about = html.slice(html.indexOf('id="screen-about"'));
+  assert.ok(about.slice(0, about.indexOf("</section>")).includes('id="patchList"'),
+    "the patch list is rendered inside the About section");
   assert.ok(html.includes("/js/patch-notes.js"), "the notes file is loaded by the page");
-  assert.ok(js.includes('NAV_SCREENS=["daily"') && js.includes('"updates"'), "nav treats it as a real page");
+  assert.ok(html.includes("/js/patch-art.js"), "and so are the drawings");
+  assert.ok(js.includes('NAV_SCREENS=["daily"') && js.includes('"about"'), "nav treats About as a real page");
   assert.ok(js.includes("function renderPatchNotes"), "and something draws it");
+  assert.ok(/if\(name==="about"\) renderPatchNotes\(\)/.test(js), "opening About paints the notes");
+});
+
+t("every update has a drawing, and the drawings are real self-contained SVG", () => {
+  const ART = require("../public/js/patch-art.js");
+  const NOTES = require("../public/js/patch-notes.js").NOTES;
+  for (const n of NOTES) {
+    const svg = ART.artFor(n.version);
+    assert.ok(/^<svg[\s>]/.test(svg) && svg.trim().endsWith("</svg>"), n.version + " draws an svg");
+    assert.ok(/role="img"/.test(svg) && /aria-label="[^"]{10,}"/.test(svg),
+      n.version + "'s drawing describes itself for a screen reader");
+    // MS Paint could not load a font, fetch an image or animate. Neither can these.
+    assert.ok(!/<image|xlink:href|url\(|<animate|<script/i.test(svg),
+      n.version + "'s drawing pulls in nothing external");
+    assert.ok(/shape-rendering="crispEdges"/.test(svg), n.version + " keeps the aliased Paint edges");
+  }
+  // Every shipped version gets its own picture rather than falling through to
+  // the generic one — a new patch note without art is the thing this catches.
+  for (const n of NOTES) assert.ok(ART.versions.includes(String(n.version)),
+    "v" + n.version + " has no drawing of its own in patch-art.js");
+});
+
+t("the newest update reads open; older ones collapse to a row", () => {
+  assert.ok(/<article class="patch latest">/.test(js), "the latest is a full card");
+  assert.ok(/<details class="patch old">/.test(js), "older ones are collapsed");
+  assert.ok(js.includes("patchArtHtml(n.version)"), "both carry their drawing");
 });
 
 t("every patch note carries a real date AND time, newest first", () => {
@@ -219,6 +252,26 @@ t("every patch note carries a real date AND time, newest first", () => {
 t("the notes are printed in the reader's own timezone", () => {
   assert.ok(js.includes("toLocaleString"), "rendered locally, not as a raw UTC string");
   assert.ok(/datetime="\$\{escapeHtml\(n\.at/.test(js), "the machine-readable timestamp rides along");
+});
+
+t("Automatic means Google UK English Male wherever that voice exists", () => {
+  // Left to the browser, "the default English voice" is whatever the OS hands
+  // back first — which is how the same word ends up crisp on one machine and
+  // unintelligible on the next. This pins the named preference.
+  assert.ok(/HOUSE_VOICE_NAMES\s*=\s*\["Google UK English Male"/.test(js),
+    "the house voice is named, not left to chance");
+  assert.ok(js.includes("function voiceByName"),
+    "matched by name — the voiceURI for the same Google voice differs per platform");
+  assert.ok(/function pickEnglishVoice\(\)\{[\s\S]{0,320}houseEnglishVoice\(\)/.test(js),
+    "the automatic English pick asks for the house voice first");
+  assert.ok(/function pickEnglishVoice\(\)\{[\s\S]{0,400}pickVoiceForLang\("en"\)/.test(js),
+    "…and still falls back to whatever English voice the device has");
+  assert.ok(/function voiceForWord[\s\S]{0,320}mine \|\| pickEnglishVoice\(\)/.test(js),
+    "a player's own pick in Settings still wins over the house voice");
+  assert.ok(/function renderVoiceHint[\s\S]{0,900}houseEnglishVoice\(\)/.test(js),
+    "the Settings hint says which voice Automatic actually landed on");
+  assert.ok(/function renderVoiceOptions[\s\S]{0,900}Automatic \("\+escapeHtml\(house\.name\)/.test(js),
+    "…and so does the Automatic option itself");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

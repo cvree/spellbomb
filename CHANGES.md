@@ -1,3 +1,121 @@
+# SpellBomb V10.7 — Everyone Spells becomes playable
+
+_Shipped 2026-08-06 21:40 UTC. Player-facing notes live on the in-game
+**Updates** section (`public/js/patch-notes.js` + `public/js/patch-art.js`),
+which now sits at the foot of the About page rather than on a page of its own.
+This file stays the long engineering version._
+
+## The turn zone had no visible text at all
+
+The root cause behind most of "Everyone Spells is extremely bugged". The turn
+zone's `.turn-name` and `.turn-status` are `display:none !important` (style.css,
+the party-UI layer) — a deliberate decluttering, since the arena's own badges
+carry who-has-the-bomb. But every piece of feedback the mode wrote went into
+`.turn-status`: "type it and hit GO", "answer saved", "waiting on them". None of
+it had been reaching a player for as long as that rule has existed. Pressing GO
+in Everyone Spells changed nothing on screen anywhere, which is indistinguishable
+from a broken button.
+
+`#wordHint` is now the turn zone's single status line — it was already visible,
+already styled, already carrying the letter count — and it gained
+`role="status" aria-live="polite"`. `renderWordHint` remembers its last
+arguments so the Everyone Spells round state can be re-appended without the
+letter count being lost, and prints `7 letters · ✅ answer in · 2/3 answered`.
+`.turn-status` is still written for the day someone un-hides it.
+
+## Your own answer, on screen
+
+New `#answerEcho` above the answer row: one tile per letter of the word, filled
+left to right, with a dashed caret on the slot the next letter lands in and a
+red tile for anything typed past the word's length. Words longer than 13 letters
+fall back to plain large text instead of wrapping into a wall of boxes on a
+phone. It is a mirror of the player's own `#answerInput` and reveals nothing
+that was not already in that browser. Repainted from `updateAnswerUI` and the
+input handler, so it cannot drift from the box it mirrors.
+
+This is a mobile problem first: the input is one line of ~1rem centred text with
+the soft keyboard parked directly under it, and in Everyone Spells it was also
+what other players' previews landed on top of.
+
+## Remote previews wait their turn
+
+`showTypingPreview` now holds an incoming preview while `midAnswer()` is true —
+the local player has unsent text in a live, typeable box — and `flushHeldPreview`
+releases it on submit, on an emptied box, or on turn close. In Passed Bomb the
+box is readOnly unless it is your turn, so this only ever engages for the person
+actually spelling. Previews no longer overwrite `.turn-status` in Everyone
+Spells, where that line carries the local player's own round state.
+
+## Everyone Spells: masked previews, lock-in, letter count, re-listen
+
+- **`typing_preview` (server)** branches on `turnStyle`. Everyone Spells
+  broadcasts `{text:"", length, masked:true}` — a length and no letters. The
+  room can feel the race; nobody can read a spelling off a bubble, submit, and
+  retype, which would end the mode. Passed Bomb is unchanged (the holder's
+  letters are already public there).
+- **`es_locked`** is emitted from `esSubmit` with `{playerId, name, answered,
+  of}`. The room learns *that* an answer is in, never what it was. Drives the
+  ✅ on the player card (a real `.pc-lock` element — `.pcard::after` is blanked
+  globally) and the `answered/of` counter.
+- **`word_hint`** is emitted on `startEveryoneRound` and on spectator resync.
+  The mode had sent no letter count at all: one spoken word, eight seconds, and
+  nothing on screen. Passed Bomb has published the length since forever.
+- **`request_repeat`** works in Everyone Spells. The word was spoken once, to
+  the whole room, with no replay — one cough, one late-loading voice, one phone
+  still unlocking audio, and the round was unplayable. The replay is private to
+  the socket that asked, so it costs the rest of the table nothing and gives
+  nothing away: everyone was read the same word at the same moment.
+- **GO confirms.** `submitAnswer` sets the locked state optimistically (the
+  `es_locked` round trip confirms a moment later with the room's count),
+  flashes the input, and plays a cue. Editing after locking in drops back to
+  "not sent" so a tick never sits over a changed answer. GO on an empty box
+  toasts instead of silently doing nothing.
+- **Bots type too.** `scheduleBotEsAnswers` now streams `botTypingFrames`
+  through the same masked shape humans get. A room of bots used to sit
+  perfectly still until the reveal, which is exactly the "nobody else is here"
+  feeling the previews exist to fix — and since the frames are masked, a bot
+  still cannot hand a human the spelling.
+- Between rounds, the re-listen button, the letter count and the status line
+  are all cleared rather than left claiming a closed round is live.
+
+## Google UK English Male is what Automatic means
+
+`pickEnglishVoice` was `getVoices().find(default) || find(en)` — whatever the OS
+handed back first, which is why the same word was crisp on one machine and a fax
+machine on the next. It now resolves a named preference ladder, headed by
+**Google UK English Male** (present on Chrome), then a short fallback list, then
+the old behaviour. Matching is by `name`, not `voiceURI`: the URI for the same
+Google voice differs per platform while the name is stable. An explicit pick in
+Settings still wins over all of it; this only decides what Automatic means. The
+Settings hint and the "Automatic" option label both name the voice actually in
+use, so a device without it says so rather than silently sounding different.
+
+## 21 seconds on the results screen
+
+`LOBBY_RETURN_MS = 21000` (was a bare `15000` inside `gameOver`), sent to the
+client on `game_over` as `lobbyReturnMs`. The visible countdown reads the
+server's number instead of keeping its own copy in step by hand, so it cannot
+promise a different amount of time than the room is going to give you. Fifteen
+seconds was not enough to read the standings, the placement art, the chest that
+just dropped and the share button before the room pulled everyone away.
+
+## Updates moved into About, with MS Paint drawings
+
+`#screen-updates` and its nav entry are gone; the patch list renders at the foot
+of `#screen-about`. The newest update is a full card with its drawing; every
+older one is a `<details>` row — version, title, date — so arriving there is
+reading one update rather than forty.
+
+New `public/js/patch-art.js`: hand-authored SVG, one drawing per version, drawn
+the way things get drawn in MS Paint. `shape-rendering="crispEdges"` (no
+anti-aliasing — the staircase diagonal is the most Paint thing about Paint),
+square line caps and joins, flat bucket fills from the default 16-colour
+palette, and no external anything. A version with no entry falls back to a
+generic drawing, so a patch note can never break for want of art; a test asserts
+every shipped version has its own.
+
+---
+
 # SpellBomb V10.6 — the last mile
 
 _Shipped 2026-08-06 17:45 UTC. From this release on, every update is also

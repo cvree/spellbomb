@@ -1775,6 +1775,11 @@ const now = () => Date.now();
 function roomCode() { return Array.from({ length: 4 }, () => rand("ABCDEFGHJKMNPQRSTUVWXYZ".split(""))).join(""); }
 
 /* ---------------- room store ---------------- */
+/* How long the results screen is allowed to stand before the room walks
+   everybody back to the lobby together. This is the ONLY place the number is
+   written down — it is sent to the client on game_over (see gameOver) so the
+   visible countdown and the timer that actually fires are the same clock. */
+const LOBBY_RETURN_MS = 21000;
 const rooms = new Map(); // code -> room
 
 function newRoom(code) {
@@ -2393,7 +2398,15 @@ function gameOver(room) {
     .map(pl => ({ id: pl.id, name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null,
       correct: pl.correct || 0, best: pl.best || 0, ...(pl.prizes || defaultPrizeLook()) }));
   const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
-  io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round });
+  // The results screen is where a match is actually digested: the standings,
+  // the placement art, the chest that just dropped, the stats, and the share
+  // button. Fifteen seconds was not enough to read any of that before the room
+  // yanked everybody back to the lobby — people were being pulled off the
+  // screen mid-sentence. `lobbyReturnMs` rides along on game_over so the
+  // on-screen countdown is reading the SAME clock that will actually fire,
+  // rather than a second number written down on the client that has to be
+  // remembered to keep in step with this one.
+  io.to(room.code).emit("game_over", { winnerName: winner ? winner.name : "Nobody", standings, matchDurationMs, roundsPlayed: room.round, lobbyReturnMs: LOBBY_RETURN_MS });
   grantGameRewards(room);
   promoteSpectators(room); // late arrivals get a real seat for the next game
   broadcastRoom(room);
@@ -2403,7 +2416,7 @@ function gameOver(room) {
     const r = rooms.get(room.code);
     if (!r || r.running) return;
     io.to(r.code).emit("back_to_lobby");
-  }, 15000);
+  }, LOBBY_RETURN_MS);
 }
 
 /* =====================================================================
@@ -2428,6 +2441,12 @@ function startEveryoneRound(room) {
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
   // V3: one shared lobby prompt; everyone hears what is being spelled.
   io.to(room.code).emit("speak_word", { word, volume: 1, robot: chaos === "robot" });
+  // Everyone Spells used to send no word_hint at all, so the whole room typed
+  // blind: no letter count, nothing on screen, one spoken word and eight
+  // seconds. Passed Bomb has published the length since forever and the mode
+  // is no more secret than that one — the length is what turns "I think I
+  // misheard" into a playable turn.
+  io.to(room.code).emit("word_hint", { length: word.length, part: 0 });
   io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
   scheduleBotEsAnswers(room); // bots submit their own guesses before the reveal
   // Bind the timer to THIS round object. `resolveEveryoneRound` only checked
@@ -2444,6 +2463,11 @@ function esSubmit(room, socketId, guess) {
   // Answers can be OVERWRITTEN until the deadline — a typo submitted early is no
   // longer a locked-in death sentence. Last write before the bomb wins.
   room.es.answers.set(socketId, normalizeAnswer(guess).slice(0, 64));
+  // The room sees THAT you answered, never WHAT you answered — the letters stay
+  // sealed until the reveal, which is the entire mode. Without this the table
+  // was silent right up to the bang and you couldn't tell a room that was
+  // frantically typing from one that had disconnected.
+  io.to(room.code).emit("es_locked", { playerId: socketId, name: p.name, answered: room.es.answers.size, of: alivePlayers(room).filter(x => x.connected !== false).length });
 }
 function resolveEveryoneRound(room) {
   if (!room.es || !room.running) return;
@@ -2650,11 +2674,28 @@ function scheduleBotEsAnswers(room) {
   const es = room.es; if (!es) return;
   room.players.filter(p => p.alive && p.bot).forEach(bot => {
     clearTimeout(bot._esT); bot._esT = null;
+    clearBotTypingTimers(bot);
     const plan = botPlan(bot.botLevel, botRng);
-    if (!plan.answer) return;                       // no submission → a miss at reveal
     const window = es.totalMs || 8000;
     const thinkMs = Math.min(Math.round(window * plan.thinkFrac), Math.max(400, window - 400));
     const guess = plan.correct ? es.word : botWrongGuess(es.word, botRng);
+    /* Visible typing, exactly as bots do it in Passed Bomb — except this mode
+       broadcasts a LENGTH and no letters, so a bot cannot hand a human the
+       spelling. Without it a room full of bots sat perfectly still until the
+       reveal, which is precisely the "nobody else is even here" feeling the
+       masked previews exist to fix. */
+    const frames = botTypingFrames(guess, bot.botLevel, { answer: plan.answer }, botRng);
+    const frameWindow = plan.answer ? Math.max(180, thinkMs) : window;
+    frames.forEach(f => {
+      bot._typT.push(setTimeout(() => {
+        if (!room.running || room.es !== es || now() > es.deadline) return;
+        io.to(room.code).emit("typing_preview", {
+          playerId: bot.id, name: bot.name, text: "",
+          length: sanitizePreviewText(f.text).replace(/\s+/g, "").length, masked: true
+        });
+      }, Math.round(frameWindow * f.atFrac)));
+    });
+    if (!plan.answer) return;                       // no submission → a miss at reveal
     bot._esT = setTimeout(() => { if (room.running && room.es === es) esSubmit(room, bot.id, guess); }, Math.max(300, thinkMs));
   });
 }
@@ -2818,6 +2859,7 @@ io.on("connection", socket => {
     }
     if (room.running && room.es) {
       socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
+      socket.emit("word_hint", { length: room.es.word.length, part: 0 });
       socket.emit("typing_open", { deadline: room.es.deadline, everyone: true });
       socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
     }
@@ -2977,9 +3019,22 @@ io.on("connection", socket => {
     // One inbound frame becomes N outbound broadcasts — free amplification
     // against the other seats if left unthrottled. 80ms still looks live.
     if (tooFast("typing_preview", 80)) return;
-    const room = rooms.get(roomCodeRef); const t = room && room.turn;
-    if (!room || !room.running || !t || t.playerId !== socket.id || !t.started) return;
+    const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
     const p = playerById(room, socket.id); if (!p || !p.alive) return;
+    /* Everyone Spells is typing in the dark by design — but "in the dark"
+       had come to mean the room looked EMPTY while five people hammered at
+       their keyboards. So this mode broadcasts the SHAPE of an answer and
+       never its letters: a length, nothing else. You can feel the table
+       racing you without being handed anyone's spelling, which is the one
+       thing that would end the mode (submit, read a better answer off
+       someone else's bubble, retype — every round, forever). */
+    if (room.settings.turnStyle === "everyone") {
+      if (!room.es || now() > room.es.deadline) return;
+      const len = sanitizePreviewText(text).replace(/\s+/g, "").length;
+      return io.to(room.code).emit("typing_preview", { playerId: socket.id, name: p.name, text: "", length: len, masked: true });
+    }
+    const t = room.turn;
+    if (!t || t.playerId !== socket.id || !t.started) return;
     const clean = sanitizePreviewText(text);
     io.to(room.code).emit("typing_preview", { playerId: socket.id, name: p.name, text: clean });
   });
@@ -2988,7 +3043,20 @@ io.on("connection", socket => {
     // Re-listens are unlimited — if a player needs to hear it again, they hear it
     // again. tooFast only stops button-mashing from spamming the lobby's audio.
     if (tooFast("request_repeat", 700)) return;
-    const room = rooms.get(roomCodeRef); const t = room && room.turn;
+    const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
+    const p = playerById(room, socket.id); if (!p || !p.alive) return;
+    /* Everyone Spells spoke the word ONCE, to the whole room, with no way to
+       hear it again — one cough, one late-loading voice, one phone that hadn't
+       finished unlocking audio and your round was already over with nothing on
+       screen to fall back on. The replay is private (only the socket that asked
+       hears it), so asking for it costs the rest of the table nothing and gives
+       nothing away — everyone was read the same word at the same moment. */
+    if (room.settings.turnStyle === "everyone") {
+      const es = room.es;
+      if (!es || now() > es.deadline || es.chaos === "norepeat") return;
+      return socket.emit("speak_word", { word: es.word, volume: 1, robot: es.chaos === "robot" });
+    }
+    const t = room.turn;
     if (!t || t.playerId !== socket.id || !t.started || t.chaos === "norepeat") return;
     // Replays only for the player who asked — the room hears the word once by default.
     socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
@@ -3734,6 +3802,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
   global.__spellbombTest = {
     rooms,
     profiles,
+    LOBBY_RETURN_MS,   // the results-screen dwell, so a test reads it rather than restating it
     grantGameRewards,
     awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked

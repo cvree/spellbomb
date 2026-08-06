@@ -10,9 +10,10 @@ see `MIN_TURN_MS` in `server.js`. No more "I got the bomb and it just went off."
 
 ## Patch notes
 
-Every update is written down for players on the in-game **Updates** page, in
-`public/js/patch-notes.js`. When you ship something, add an entry at the TOP of
-`NOTES`:
+Every update is written down for players in the **Updates** section at the foot
+of the in-game **About** page. Two files: `public/js/patch-notes.js` (the words)
+and `public/js/patch-art.js` (the drawing). When you ship something, add an
+entry at the TOP of `NOTES`:
 
 ```js
 {
@@ -30,7 +31,17 @@ Write it for the person playing, not the person reading the diff — "the bomb
 now moves in a circle", not "refactored `explodeBomb()`". `test/ui.test.js`
 checks that every entry has a parseable timestamp with a time on it and that
 the list stays newest-first. `CHANGES.md` is the separate, much longer
-engineering log; the Updates page is the human-sized version.
+engineering log; the Updates section is the human-sized version.
+
+Then give it a drawing. `public/js/patch-art.js` keys one hand-authored SVG per
+`version`; a version with no entry falls back to a generic one, but
+`test/ui.test.js` requires every shipped version to have its own. They are
+drawn the way things get drawn in MS Paint — `shape-rendering="crispEdges"`
+(no anti-aliasing), square caps and joins, flat fills from the default
+16-colour palette, nothing external — and that constraint is the point, so keep
+to it. Draw the update: the thing that changed, as a picture a player would
+recognise. On the page, the newest entry is open with its drawing and every
+older one collapses to a single row.
 
 ## Run it locally
 
@@ -348,9 +359,11 @@ tool/dependency and a maintained baseline-image set).
 - `public/js/audio-core.js` — the audio mix model (shared with the audio tests).
 - `public/js/settings-schema.js` — the single source of truth for host-editable
   setting values, shared by the client's `SETTING_DEFS` and the server validator.
-- `public/js/patch-notes.js` — the player-facing patch notes shown on the
-  Updates page. Add a new entry at the top of `NOTES` whenever something ships
-  (see "Patch notes" above).
+- `public/js/patch-notes.js` — the player-facing patch notes shown in the
+  Updates section of the About page. Add a new entry at the top of `NOTES`
+  whenever something ships (see "Patch notes" above).
+- `public/js/patch-art.js` — one MS Paint-style SVG drawing per update, keyed
+  by `version`. Add one alongside every new patch note.
 - `public/js/fx.js` — the living background (Vanta/GSAP) and juice effects.
 - `public/manifest.json`, `public/icons/`, `public/fonts/`, `public/css/fonts.css`
   — PWA manifest, favicon/app icons + social preview image, and the

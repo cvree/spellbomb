@@ -92,7 +92,7 @@ function applyCardBackground(el, bg){
   if(has) el.classList.add(bgClass(bg));
   el.classList.toggle("has-bg", has);
 }
-const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","updates","about"]; // "words" hidden for now
+const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 let CURRENT_SCREEN=null;
@@ -569,7 +569,38 @@ function pickVoiceForLang(prefix){
   const vs=allVoices();
   return vs.find(v=>isLang(v,prefix)&&v.default) || vs.find(v=>isLang(v,prefix)) || null;
 }
-function pickEnglishVoice(){ return pickVoiceForLang("en"); }
+/* ---- the house voice ----
+   Left entirely to the browser, "the default English voice" is whatever the
+   OS happens to hand back first, which is how the same word ends up read by
+   a flat robot on one machine and a clear speaker on the next. Chrome ships
+   its own network voices, and Google UK English Male is the one SpellBomb is
+   tuned around: it lands the consonants a speller has to hear (the p/b, t/d,
+   s/z pairs that decide a word) far more reliably than the generic system
+   voice. So on any device that has it — Chrome, essentially — that is the
+   voice Automatic picks.
+
+   Names are matched, not voiceURIs: the URI for the same Google voice differs
+   between platforms, while the name is stable. Everything below it is a
+   fallback ladder, so a browser without the Google voices (Safari, Firefox,
+   an offline Chrome) still gets the best English voice it actually owns
+   rather than nothing. And a player's explicit pick in Settings always wins
+   over all of it — this only decides what "Automatic" means. */
+const HOUSE_VOICE_NAMES=["Google UK English Male"];
+const FALLBACK_EN_VOICE_NAMES=["Google US English","Microsoft George - English (United Kingdom)","Daniel"];
+function voiceByName(name){
+  const want=String(name||"").toLowerCase();
+  return allVoices().find(v=>String(v.name||"").toLowerCase()===want) || null;
+}
+/* The voice "Automatic" resolves to on this device, in preference order. */
+function houseEnglishVoice(){
+  for(const n of HOUSE_VOICE_NAMES){ const v=voiceByName(n); if(v) return v; }
+  return null;
+}
+function pickEnglishVoice(){
+  const house=houseEnglishVoice(); if(house) return house;
+  for(const n of FALLBACK_EN_VOICE_NAMES){ const v=voiceByName(n); if(v) return v; }
+  return pickVoiceForLang("en");
+}
 /* ---- the player's own choice of voice ----
    Which voices exist is a property of the DEVICE, not of SpellBomb: a phone,
    a laptop and a second browser on that same laptop all hand back different
@@ -771,7 +802,7 @@ function showArenaLabel(text,kind="pass",ms=1450){
   el.textContent=text; el.className="arena-label show "+kind;
   clearTimeout(showArenaLabel._h); showArenaLabel._h=setTimeout(()=>{ el.className="arena-label"; el.textContent=""; },ms);
 }
-function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show"); } }
+function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show","masked"); } }
 function clearTurnVisuals({keepTimer=false}={}){
   turnTimerActive=false;
   clearTypingBubble();
@@ -1018,14 +1049,72 @@ function animateBombPass(newHolderId,{isNewRound=false}={}){
     lastHolderId=newHolderId;
   });
 }
-function showTypingPreview(name,text,playerId){
+/* ---- somebody else's typing, shown at the right moment ----------------------
+   The bubble over the bomb is a genuinely good thing to watch — right up until
+   it is competing with your own answer for your eyes. In Everyone Spells the
+   whole room types at once, so what used to happen was: you start spelling,
+   four other people's progress lands on top of the one line of text that was
+   telling you what YOU had typed, and the round ends with nothing entered.
+
+   So a remote preview is HELD while you are mid-answer, and released the
+   moment you're done with yours (submitted, or the box is empty again). You
+   never lose sight of your own word to watch somebody else lose theirs.
+
+   `masked` is the Everyone Spells shape: the server sends a LENGTH and no
+   letters (see the typing_preview handler in server.js), so the table's race
+   is visible without anyone's spelling being readable — reading an answer off
+   a bubble and retyping yours would end the mode. */
+let heldPreview=null;
+/* True while this player has an answer in progress they haven't sent yet. In
+   Passed Bomb the box is readOnly unless it's your turn, so this is only ever
+   true for the person actually spelling — exactly when interruptions hurt. */
+function midAnswer(){
+  if(IS_SPECTATOR || !typingOpen) return false;
+  if(!(myTurn||isEveryoneTurn)) return false;
+  if(isEveryoneTurn && esLockedIn) return false;   // locked in — the table is yours to watch now
+  const inp=$("answerInput");
+  return !!(inp && !inp.readOnly && !inp.disabled && inp.value.trim());
+}
+function paintTypingPreview(p){
   const bubble=$("typingBubble"); if(!bubble) return;
-  const clean=String(text||"").slice(0,24);
-  if(!clean || (currentHolderId && playerId && playerId!==currentHolderId)){ clearTypingBubble(); return; }
-  const shown=`${clean}${clean.length>=24?"…":""}`;
-  bubble.textContent=shown;                         // just the live text — no "x is typing:" prefix
+  if(!p){ clearTypingBubble(); return; }
+  if(p.masked){
+    // Length only. Dots, not letters — and the name, because with the whole
+    // room typing at once an anonymous bubble says nothing.
+    const n=Math.max(0,Math.min(24,Number(p.length)||0));
+    if(!n){ clearTypingBubble(); return; }
+    bubble.innerHTML=`<span class="tb-who">${escapeHtml(p.name||"someone")}</span><span class="tb-dots">${"●".repeat(n)}</span>`;
+    bubble.classList.add("show","masked");
+    return;
+  }
+  const clean=String(p.text||"").slice(0,24);
+  if(!clean){ clearTypingBubble(); return; }
+  bubble.classList.remove("masked");
+  bubble.textContent=`${clean}${clean.length>=24?"…":""}`;  // just the live text — no "x is typing:" prefix
   bubble.classList.add("show");
-  if(playerId!==ME) $("turnStatus").textContent=shown;
+  // Mirroring into the status line is a Passed Bomb affordance: there, exactly
+  // one person is typing and you are watching them. In Everyone Spells the
+  // status line is carrying YOUR round state ("locked in", "3 of 5 answered")
+  // and must not be overwritten by somebody else's keystrokes.
+  if(p.playerId!==ME && !isEveryoneTurn) $("turnStatus").textContent=bubble.textContent;
+}
+/* Anything held while you were typing goes up the moment you're free. */
+function flushHeldPreview(){
+  if(!heldPreview || midAnswer()) return;
+  const p=heldPreview; heldPreview=null; paintTypingPreview(p);
+}
+function showTypingPreview(name,text,playerId,extra){
+  const p={name,text,playerId,masked:!!(extra&&extra.masked),length:extra&&extra.length};
+  const empty = p.masked ? !p.length : !String(text||"").trim();
+  // In Passed Bomb the bubble belongs to whoever holds the bomb; a stale frame
+  // from the previous holder is dropped. Everyone Spells has no holder at all,
+  // so that check is skipped rather than silently swallowing every preview.
+  if(empty || (!isEveryoneTurn && currentHolderId && playerId && playerId!==currentHolderId)){
+    heldPreview=null; clearTypingBubble(); return;
+  }
+  if(midAnswer()){ heldPreview=p; return; }   // your answer first — this waits its turn
+  heldPreview=null;
+  paintTypingPreview(p);
 }
 function successPassFx(){
   // Fires on EVERY correct answer — and a correct answer never starts a new
@@ -1676,6 +1765,11 @@ function buildPlayerCard(p){
     // it never competes with the name for the card's one ellipsised row.
     `<div class="pc-title" data-role="title"></div>`+
     `<div class="hearts" data-role="hearts"></div>`+
+    // Everyone Spells only: "this player's answer is in". A real element rather
+    // than a ::after, because .pcard's pseudo-elements are deliberately blanked
+    // out globally (see .pcard::before,.pcard::after in style.css). Empty and
+    // invisible until the .locked-in class turns it on.
+    `<div class="pc-lock" aria-hidden="true">✅</div>`+
     // Static "YOU" marker under the local player's own card — replaces the
     // removed Current Holder panel as the only who-am-I anchor in the arena.
     (p.id===ME ? `<div class="pc-you" aria-hidden="true">YOU</div>` : "");
@@ -1925,9 +2019,16 @@ socket.on("speak_word", ({word,volume,robot,audioOnly})=>{
 socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
-  if(everyone){ myTurn = !IS_SPECTATOR && ROOM && ROOM.players.some(p=>p.id===ME&&p.alive);
-    $("turnWho").textContent="EVERYONE SPELLS"; $("turnStatus").textContent="type it — you can change your answer until the bomb";
-    $("repeatBtn").disabled=true; $("repeatBtn").textContent="🔇 Re-listen off in this mode"; clearTypingBubble();
+  if(everyone){ myTurn = !IS_SPECTATOR && !!(ROOM && ROOM.players.some(p=>p.id===ME&&p.alive));
+    $("turnWho").textContent="EVERYONE SPELLS";
+    clearTypingBubble();
+    // Re-listen used to be switched OFF here, which meant the room heard the
+    // word exactly once and a single mistimed cough ended your round with
+    // nothing on screen to fall back on. The server replays it privately now
+    // (see request_repeat), so the button works in this mode like any other.
+    const noRepeat = !!(esChaosLabel && esChaosLabel.includes("NO REPEAT"));
+    $("repeatBtn").disabled = noRepeat || !myTurn;
+    $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this round" : "🔁 Re-listen";
     // The word just went to the WHOLE room — repoint the arrows at all of it.
     updatePassArrow(); }
   else {
@@ -1935,23 +2036,87 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   }
   setTurnZoneActive(myTurn);
   typingOpen=true; updateAnswerUI();
+  // After typingOpen, not before: the round state this paints ("not sent yet")
+  // is only true of an OPEN round, and the hint line reads that flag.
+  if(everyone) renderEsStatus();
   if(myTurn||isEveryoneTurn) focusAnswer();
 });
-socket.on("typing_close", ()=>{ typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; TickEngine.stop(); clearTypingBubble(); setTurnZoneActive(false); });
+socket.on("typing_close", ()=>{
+  typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; TickEngine.stop();
+  clearTypingBubble(); heldPreview=null; setTurnZoneActive(false);
+  // Between rounds nothing is live, so nothing should still be claiming to be:
+  // no "type it and hit GO" over a closed round, no letter count for a word
+  // that's already been revealed, and no re-listen for a word nobody can answer.
+  $("repeatBtn").disabled=true;
+  if(isEveryoneTurn){ $("turnStatus").textContent="pens down — here comes the reveal…"; lastHintArgs={}; $("wordHint").textContent=""; wordSlots=0; renderAnswerEcho(); }
+});
+
+/* ---- Everyone Spells: the round everybody plays at once --------------------
+   Tracked here because in this mode the interesting state isn't "whose turn is
+   it" (nobody's — it's everyone's) but "have I got an answer in, and how much
+   of the room has". Both drive the status line, so the player is never left
+   staring at a silent screen wondering whether their GO registered. */
+let esLockedIn=false;        // I have an answer stored on the server this round
+let esAnswered=0, esOf=0;    // how much of the table has locked one in
+let esChaosLabel="";
+function renderEsStatus(){
+  if(!isEveryoneTurn) return;
+  const el=$("turnStatus");
+  if(el){
+    el.textContent = !myTurn
+      ? (IS_SPECTATOR ? "the whole room is spelling this one…" : "watching this round out…")
+      : esLockedIn ? "✅ answer locked in — retype and GO to change it before the bomb"
+                   : "type it and hit GO — you can change it right up to the bomb";
+  }
+  // The line above is hidden by the turn-zone's own styling; the hint line is
+  // where it actually reaches the player. See renderWordHint.
+  renderWordHint();
+}
+function setEsLocked(v){
+  if(esLockedIn===v) return;
+  esLockedIn=v;
+  // Going from "typing" to "locked in" is exactly the moment held previews are
+  // allowed up: your answer is safe, so watching the rest of the table race is
+  // fun again instead of a distraction.
+  if(v) flushHeldPreview();
+}
 socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // Submitting no longer clears the box (answers are editable until the bomb),
   // so each new round starts with a clean input instead of last round's word.
   $("answerInput").value="";
   $("wordHint").textContent="";
+  wordSlots=0; heldPreview=null; lastHintArgs={};
+  esLockedIn=false; esAnswered=0; esOf=0; esChaosLabel=chaos?String(chaos):"";
+  document.querySelectorAll(".pcard.locked-in").forEach(c=>c.classList.remove("locked-in"));
   $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
   isEveryoneTurn=true;
+  renderAnswerEcho();
   updatePassArrow();
+});
+/* Somebody's answer reached the server. The room learns THAT, never what it
+   was — the letters stay sealed until the reveal. */
+socket.on("es_locked", ({playerId,name,answered,of})=>{
+  esAnswered=Number(answered)||0; esOf=Number(of)||0;
+  if(playerId===ME) setEsLocked(true);
+  const card=$("pc-"+playerId); if(card) card.classList.add("locked-in");
+  if(playerId!==ME) AudioFX.play("ui_toggle_on",{vol:.12});
+  renderEsStatus();
 });
 socket.on("es_reveal", ({word,results,meaning})=>{
   feed(meaning ? `📣 The word was "${word}" — ${meaning}` : `📣 The word was "${word}"`,"boom");
   // Per-player correct/wrong flash on their own card — previously this loop was
   // a no-op (`flashCard && null`) so the reveal never showed who got it right.
   results.forEach(r=>{ if(r.id) flashCard(r.id, r.correct ? "es-correct" : "hit"); });
+  // Everyone's spelling lands in the feed from the server already. What was
+  // missing was YOUR verdict, big, where you were looking — the reveal used to
+  // be a wall of identical grey feed lines you had to hunt your own name in.
+  const mine=results.find(r=>r.id===ME);
+  if(mine) showArenaLabel(mine.correct?"YOU GOT IT!":"MISSED IT", mine.correct?"good":"boom", 1500);
+  // The ✅ markers said "answer is in", which stops being the interesting fact
+  // the instant the answers are public — the correct/wrong flash takes over.
+  document.querySelectorAll(".pcard.locked-in").forEach(c=>c.classList.remove("locked-in"));
+  esLockedIn=false;
+  wordSlots=0; renderAnswerEcho();
 });
 
 /* Somebody else's keystrokes, heard. The preview already showed you WHAT they
@@ -1961,35 +2126,54 @@ socket.on("es_reveal", ({word,results,meaning})=>{
    it, and it only fires on an actual length change — a corrected typo or a
    resent identical preview is not a keypress. */
 let lastPreviewLen=0, lastPreviewId=null;
-socket.on("typing_preview", ({playerId,name,text})=>{
-  if(!text){
+socket.on("typing_preview", ({playerId,name,text,masked,length})=>{
+  // Everyone Spells sends a length and no letters (see server.js), so "how much
+  // has been typed" is read from whichever field this mode carries.
+  const len = masked ? (Number(length)||0) : String(text||"").length;
+  if(!len){
+    heldPreview=null;
     clearTypingBubble();
     lastPreviewLen=0; lastPreviewId=null;
-    if(currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`;
+    if(!isEveryoneTurn && currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`;
     return;
   }
   if(playerId && playerId!==ME){
     if(playerId!==lastPreviewId){ lastPreviewId=playerId; lastPreviewLen=0; }
-    if(text.length!==lastPreviewLen) AudioFX.keyRemote();
-    lastPreviewLen=text.length;
+    if(len!==lastPreviewLen) AudioFX.keyRemote();
+    lastPreviewLen=len;
   }
-  showTypingPreview(name,text,playerId);
+  showTypingPreview(name,text,playerId,{masked,length});
 });
 
 function submitAnswer(){
   if(!typingOpen || (!myTurn && !isEveryoneTurn) || IS_SPECTATOR) return;
-  const v=$("answerInput").value.trim(); if(!v) return;
+  const inp=$("answerInput");
+  const v=inp.value.trim();
+  if(!v){
+    // An empty GO used to do nothing at all — no sound, no message, nothing.
+    // From the player's side that is indistinguishable from a broken button,
+    // which is exactly what "unable to send my answer" feels like.
+    toast(isEveryoneTurn ? "Type the word first — then GO." : "Nothing to send yet — type the word.");
+    AudioFX.play("ui_error",{vol:.3}) || AudioFX.play("letter_wrong",{vol:.2});
+    focusAnswer();
+    return;
+  }
   socket.emit("typing_preview",{text:""});
   clearTypingBubble();
   socket.emit("submit_answer",{text:v});
   if(isEveryoneTurn){
-    // Everyone Spells: the server now takes the LAST answer before the deadline,
-    // so a typo isn't a locked-in death sentence. Keep the input live and say so.
-    $("turnStatus").textContent="✅ answer saved — retype & GO to change it before the bomb";
+    // Everyone Spells: the server takes the LAST answer before the deadline,
+    // so a typo isn't a locked-in death sentence. The box stays live and keeps
+    // your text for quick edits. setEsLocked is optimistic — es_locked confirms
+    // it a moment later with the room's count — because a GO that shows nothing
+    // until the round trip completes is a GO the player presses again.
+    setEsLocked(true); renderEsStatus();
+    AudioFX.play("ui_success",{vol:.32}) || AudioFX.play("ui_click",{vol:.3});
+    pulseClass(inp,"locked-flash",620);
     return; // typingOpen stays true; the value stays in the box for quick edits
   }
   turnTimerActive=false;
-  typingOpen=false; $("answerInput").value=""; updateAnswerUI();
+  typingOpen=false; inp.value=""; updateAnswerUI();
   // deliberately NOT blurring — the keyboard stays open for the next turn
 }
 $("submitBtn").addEventListener("click",submitAnswer);
@@ -1999,13 +2183,16 @@ $("submitBtn").addEventListener("click",submitAnswer);
   const el=$(id); if(el) el.addEventListener("pointerdown",e=>e.preventDefault());
 });
 function requestRelisten(){
-  if(!myTurn || IS_SPECTATOR || isEveryoneTurn || $("repeatBtn").disabled) return;
+  // Everyone Spells hears the word once, together. The replay the server sends
+  // back is private to whoever asked, so this works in both modes now — what
+  // it must never do is let a player who ISN'T in the round trigger audio.
+  if(!myTurn || IS_SPECTATOR || !typingOpen || $("repeatBtn").disabled) return;
   socket.emit("request_repeat");
   // Re-listens are unlimited — this brief disable is only a debounce so a
   // double-tap can't stack two utterances on top of each other.
   const b=$("repeatBtn"); b.disabled=true;
   clearTimeout(requestRelisten._h);
-  requestRelisten._h=setTimeout(()=>{ if(myTurn && !isEveryoneTurn) b.disabled=false; },800);
+  requestRelisten._h=setTimeout(()=>{ if(myTurn && typingOpen) b.disabled=false; },800);
 }
 /* Keep only letters. Answers are always plain words, so anything else typed
    (numbers, brackets, slashes, quotes, punctuation) is an accidental keypress
@@ -2023,22 +2210,83 @@ function stripToLetters(s){ return String(s).replace(/[^\p{L}]/gu,""); }
    turning it on does not weaken anyone else's game. */
 window.DYSLEXIC_FONT = localStorage.getItem("spellbomb_dyslexic")==="on";
 if(window.DYSLEXIC_FONT) document.body.classList.add("dyslexic");
-/* Repaint the hint line from whatever the player is entitled to see. */
-function renderWordHint({length,part,tier,boss}={}){
+/* Repaint the hint line from whatever the player is entitled to see.
+   This line is the turn zone's ONLY visible text: .turn-name and .turn-status
+   are display:none there by design (the arena's own badges and labels carry
+   who-has-the-bomb), so anything a player actually needs to READ has to come
+   through here. That is why the Everyone Spells round state rides along on the
+   end of it rather than living in the status line, where nobody would see it.
+   The last call's values are remembered so the state can be re-appended
+   without the letter count being lost. */
+let lastHintArgs={};
+function renderWordHint(args){
   const el=$("wordHint"); if(!el) return;
+  if(args) lastHintArgs=args;
+  const {length,part,tier,boss}=lastHintArgs||{};
   const bits=[];
   if(boss) bits.push("👑 BOSS WORD");
   else if(tier) bits.push(`${tier} word`);
   if(length!=null) bits.push(`${length} letters`);
   if(part) bits.push(`word ${part} of 2`);
+  // Everyone Spells: whether YOUR answer is in, and how much of the room's is.
+  // Without this, pressing GO produced no visible change anywhere on screen.
+  if(isEveryoneTurn && typingOpen && myTurn && !IS_SPECTATOR){
+    bits.push(esLockedIn ? "✅ answer in" : "✏️ not sent");
+    if(esOf>1) bits.push(`${esAnswered}/${esOf} answered`);
+  }
   el.textContent=bits.join(" · ");
+  // The letter count also shapes the answer tiles below (one empty slot per
+  // letter), so the two stay in step from the one place it arrives.
+  wordSlots = Number.isFinite(length) && length>0 ? Math.min(24,length) : 0;
+  renderAnswerEcho();
+}
+/* ---- your own answer, on screen ------------------------------------------
+   The answer box is one line of small centred text at the bottom of the game,
+   and on a phone the soft keyboard sits directly beneath it — so the single
+   thing a speller most needs to check ("did that letter actually land?") was
+   the hardest thing on screen to read, and in Everyone Spells it was also the
+   thing other players' previews landed on top of.
+
+   This prints what you have typed, big, in letter tiles, immediately above the
+   box: one tile per letter of the word once the length is known, so the
+   letters still to come are visible as empty slots. Very long words fall back
+   to plain big text rather than wrapping into a wall of boxes on a narrow
+   phone. It is a mirror of your own input and nothing else — it reveals
+   nothing that wasn't already in your hands. */
+let wordSlots=0;                 // letters in the word, 0 when unknown
+const ECHO_TILE_LIMIT=13;        // beyond this, tiles stop helping and start crowding
+function renderAnswerEcho(){
+  const box=$("answerEcho"); if(!box) return;
+  const inp=$("answerInput");
+  const live = !!inp && typingOpen && (myTurn||isEveryoneTurn) && !IS_SPECTATOR && !inp.disabled && !inp.readOnly;
+  const typed=(inp ? inp.value : "").toUpperCase();
+  if(!live || (!typed && !wordSlots)){ box.className="answer-echo"; box.textContent=""; return; }
+  const slots=Math.max(wordSlots,typed.length);
+  if(slots>ECHO_TILE_LIMIT){
+    box.className="answer-echo show plain"+(typed?"":" empty");
+    box.textContent = typed || `${wordSlots} letters`;
+    return;
+  }
+  let html="";
+  for(let i=0;i<slots;i++){
+    const ch=typed[i]||"";
+    const cls=["ae-cell"];
+    if(ch) cls.push("filled");
+    if(wordSlots && i>=wordSlots) cls.push("over");   // typed past the word's length
+    if(!ch && i===typed.length) cls.push("at");       // where the next letter lands
+    html+=`<span class="${cls.join(" ")}">${escapeHtml(ch)}</span>`;
+  }
+  box.className="answer-echo show tiles"+(wordSlots && typed.length>wordSlots?" over":"");
+  box.innerHTML=html;
 }
 /* Mirrors normalizeAnswer() in server.js — keep the two in step. */
 function foldAnswer(s){ return String(s==null?"":s).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
 $("answerInput").addEventListener("keydown",e=>{
   if(e.key!=="Enter") return;
   // Enter with an empty box = "say it again"; Enter with text = submit.
-  if(!$("answerInput").value.trim() && myTurn && !isEveryoneTurn && typingOpen){ e.preventDefault(); requestRelisten(); return; }
+  // Now that Everyone Spells has a working re-listen, that shortcut is the
+  // same in both modes rather than doing nothing in one of them.
+  if(!$("answerInput").value.trim() && myTurn && typingOpen){ e.preventDefault(); requestRelisten(); return; }
   submitAnswer();
 });
 $("answerInput").addEventListener("input",()=>{
@@ -2049,8 +2297,16 @@ $("answerInput").addEventListener("input",()=>{
   // silently instead of guaranteeing a wrong answer.
   const cleaned=stripToLetters(inp.value);
   if(cleaned!==inp.value){ const at=inp.selectionStart; inp.value=cleaned; try{inp.setSelectionRange(at-1,at-1);}catch(e){} }
-  if(!(myTurn||isEveryoneTurn) || !typingOpen || IS_SPECTATOR){ inp.value=""; return; }
-  if(myTurn && !isEveryoneTurn) socket.emit("typing_preview",{text:inp.value.slice(0,24)});
+  if(!(myTurn||isEveryoneTurn) || !typingOpen || IS_SPECTATOR){ inp.value=""; renderAnswerEcho(); return; }
+  renderAnswerEcho();
+  // Both modes report progress; only Passed Bomb reports letters. Everyone
+  // Spells is masked down to a length server-side (see the typing_preview
+  // handler in server.js) so the room can feel the race without anyone's
+  // spelling being readable off someone else's bubble.
+  if(myTurn) socket.emit("typing_preview",{text:inp.value.slice(0,24)});
+  // Editing after locking in means the stored answer is stale until the next
+  // GO — say so rather than leaving a green "locked in" over a changed box.
+  if(isEveryoneTurn && esLockedIn){ setEsLocked(false); renderEsStatus(); }
 });
 $("repeatBtn").addEventListener("click",requestRelisten);
 
@@ -2197,7 +2453,7 @@ function formatMatchDuration(ms){
   const s=Math.max(0,Math.round((ms||0)/1000));
   return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
 }
-socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
+socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobbyReturnMs})=>{
   // If we've left this room (e.g. opened Daily), a game_over broadcast can still
   // be in flight from the moment we were the last to leave — ignore it, exactly
   // like back_to_lobby does. No stale standings modal over another screen.
@@ -2250,7 +2506,11 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed})=>{
   $("againBtn").style.display = IS_HOST ? "" : "none";
   $("lobbyBtn").textContent = IS_HOST ? "⚙️ Back to lobby" : "⚙️ Back to lobby (just me)";
   stopLobbyCountdown();
-  let left=15;
+  /* The number counted down here is the server's own (LOBBY_RETURN_MS, sent on
+     game_over), not a copy kept in step by hand — the countdown can't promise
+     a different amount of time than the room is actually going to give you.
+     The 21 is only a fallback for a server too old to send it. */
+  let left=Math.max(1,Math.round((Number(lobbyReturnMs)||21000)/1000));
   const tick=()=>{ if(!ROOM){ stopLobbyCountdown(); return; }
     $("lobbyCountdown").textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
     if(left--<=0) stopLobbyCountdown(); };
@@ -2665,7 +2925,7 @@ function onScreenShown(name){
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
-  if(name==="updates") renderPatchNotes();
+  if(name==="about") renderPatchNotes();   // the update log lives at the bottom of About
   if(name==="settings" && window.FXE){
     renderLivingBgStatus();
     if(!unsubBgStatus) unsubBgStatus=FXE.onStatusChange(renderLivingBgStatus);
@@ -5764,33 +6024,59 @@ socket.on("emote",({playerId,name,kind,text,emoji,effect})=>{
   setTimeout(()=>{ el.classList.add("fade"); setTimeout(()=>el.remove(),220); }, kind==="quick"?2000:1700);
 });
 
-/* ---- updates page (patch notes) ----
-   The notes themselves live in public/js/patch-notes.js — this only draws
-   them. Timestamps are stored in UTC and printed in the READER'S timezone,
-   because "17:45" means nothing without knowing whose 17:45 it was. */
+/* ---- the update log, at the bottom of About -------------------------------
+   The words live in public/js/patch-notes.js and the drawings in
+   public/js/patch-art.js — this only arranges them. Timestamps are stored in
+   UTC and printed in the READER'S timezone, because "17:45" means nothing
+   without knowing whose 17:45 it was.
+
+   The shape matters as much as the content here: a page that opens with every
+   update ever made, each with a picture, is a page nobody scrolls. So the
+   newest one is open and illustrated, and everything older is a single row —
+   version, title, date — that opens on a tap. One update's worth of reading
+   on arrival, and the whole history one tap away. */
 function patchWhen(iso){
   const d=new Date(iso);
   if(isNaN(d)) return String(iso||"");
   try{ return d.toLocaleString(undefined,{dateStyle:"long",timeStyle:"short"}); }
   catch(e){ return d.toUTCString(); }
 }
+/* The drawing is inserted as trusted SVG from our own bundle — never from a
+   note's own fields, which stay escaped like every other string here. */
+function patchArtHtml(version){
+  try{ return window.SBPatchArt ? `<div class="patch-art">${SBPatchArt.artFor(version)}</div>` : ""; }
+  catch(e){ return ""; }
+}
+function patchBodyHtml(n){
+  return (n.intro?`<p class="patch-intro">${escapeHtml(n.intro)}</p>`:"")+
+    `<div class="patch-notes">${(n.notes||[]).map(item=>`
+      <div class="patch-note"><span class="pn-ico" aria-hidden="true">${escapeHtml(item.ico||"•")}</span>
+        <span>${item.head?`<b>${escapeHtml(item.head)}</b> `:""}${escapeHtml(item.text||"")}</span></div>`).join("")}
+    </div>`;
+}
 function renderPatchNotes(){
   const box=$("patchList"); if(!box) return;
   const notes=(window.SBPatchNotes && SBPatchNotes.NOTES)||[];
   if(!notes.length){ box.innerHTML='<div class="empty-note">No patch notes yet — check back after the next update.</div>'; return; }
-  box.innerHTML=notes.map((n,i)=>`
-    <article class="patch${i===0?" latest":""}">
-      <div class="patch-head">
-        <h2>${escapeHtml(n.title||"Update")}</h2>
-        ${i===0?'<span class="patch-tag">Latest</span>':""}
-      </div>
-      <time class="patch-when" datetime="${escapeHtml(n.at||"")}">${escapeHtml(n.version?"v"+n.version+" · ":"")}${escapeHtml(patchWhen(n.at))}</time>
-      ${n.intro?`<p class="patch-intro">${escapeHtml(n.intro)}</p>`:""}
-      <div class="patch-notes">${(n.notes||[]).map(item=>`
-        <div class="patch-note"><span class="pn-ico" aria-hidden="true">${escapeHtml(item.ico||"•")}</span>
-          <span>${item.head?`<b>${escapeHtml(item.head)}</b> `:""}${escapeHtml(item.text||"")}</span></div>`).join("")}
-      </div>
-    </article>`).join("");
+  box.innerHTML=notes.map((n,i)=>{
+    const when=`<time class="patch-when" datetime="${escapeHtml(n.at||"")}">${escapeHtml(patchWhen(n.at))}</time>`;
+    const ver=n.version?`<span class="patch-ver">v${escapeHtml(n.version)}</span>`:"";
+    if(i===0) return `
+      <article class="patch latest">
+        ${patchArtHtml(n.version)}
+        <div class="patch-head">${ver}<h3>${escapeHtml(n.title||"Update")}</h3><span class="patch-tag">Latest</span></div>
+        ${when}
+        ${patchBodyHtml(n)}
+      </article>`;
+    // Older updates: a row until you want more than a row. The drawing is in
+    // the markup but costs nothing until <details> opens — it's inline SVG,
+    // not a request.
+    return `
+      <details class="patch old">
+        <summary><span class="ps-row">${ver}<span class="ps-title">${escapeHtml(n.title||"Update")}</span></span>${when}</summary>
+        <div class="patch-old-body">${patchArtHtml(n.version)}${patchBodyHtml(n)}</div>
+      </details>`;
+  }).join("");
 }
 
 /* ---- words page ---- */
@@ -5830,9 +6116,13 @@ function renderVoiceHint(){
     return;
   }
   const v=voiceForWord();
-  el.textContent = window.VOICE_URI
-    ? "Words are read by "+(v?v.name:"your pick")+"."
-    : "Automatic picks the best English voice on this device"+(v?" — right now that's "+v.name:"")+".";
+  if(window.VOICE_URI){ el.textContent="Words are read by "+(v?v.name:"your pick")+"."; return; }
+  // Automatic is not a shrug — it aims at one specific voice (see pickEnglishVoice).
+  // Say which one it landed on, so a player who hears something odd knows whether
+  // the house voice is missing on this device rather than guessing.
+  el.textContent = houseEnglishVoice()
+    ? "Automatic is using "+v.name+", the voice SpellBomb is tuned for."
+    : "Automatic wants "+HOUSE_VOICE_NAMES[0]+" (Chrome has it) — this browser doesn't, so it's reading with "+(v?v.name:"the device default")+".";
 }
 function renderVoiceOptions(){
   const sel=$("setVoice"); if(!sel) return;
@@ -5850,7 +6140,8 @@ function renderVoiceOptions(){
   const mine=(navigator.language||"en").split("-")[0].toLowerCase();
   const rank=k=>k===mine?0:k==="en"?1:2;
   const order=[...groups.keys()].sort((a,b)=>rank(a)-rank(b)||langLabel(a).localeCompare(langLabel(b)));
-  sel.innerHTML='<option value="">Automatic (device default)</option>'+order.map(key=>
+  const house=houseEnglishVoice();
+  sel.innerHTML='<option value="">'+(house?"Automatic ("+escapeHtml(house.name)+")":"Automatic (device default)")+"</option>"+order.map(key=>
     '<optgroup label="'+escapeHtml(langLabel(key))+'">'+groups.get(key)
       .slice().sort((a,b)=>a.name.localeCompare(b.name))
       .map(v=>'<option value="'+escapeHtml(v.voiceURI)+'">'+escapeHtml(v.name)+(v.lang?" ("+escapeHtml(v.lang)+")":"")+"</option>").join("")
@@ -5986,6 +6277,12 @@ function updateAnswerUI(){
   inp.readOnly = !lock && !can;      // not my turn → visible + focused, but not typeable
   if(!can && !lock && inp.value){ inp.value=""; }   // clear any stray text the moment the turn ends
   inp.classList.toggle("waiting", !can && !lock);
+  // The big letter tiles above the box are a mirror of this input's state, so
+  // they are repainted from the one place that state changes.
+  renderAnswerEcho();
+  // A held remote preview outlives whatever was holding it back — an emptied
+  // box, a closed turn — so release it here rather than stranding it forever.
+  flushHeldPreview();
 }
 function focusAnswer(){
   const inp=$("answerInput"); if(!inp||inp.disabled) return;

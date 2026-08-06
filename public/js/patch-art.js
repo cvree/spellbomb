@@ -1,0 +1,172 @@
+"use strict";
+/* =====================================================================
+   SpellBomb patch art — one drawing per update, done in MS Paint.
+
+   Not "MS Paint themed". Actually drawn the way a thing gets drawn in MS
+   Paint at 2am: a white canvas, a 3px black pencil outline that wobbles
+   because it was drawn with a mouse, and flat bucket fills straight out of
+   the default 16-colour palette. No gradients, no shadows, no anti-aliased
+   curves, nothing a 1995 paint program could not produce.
+
+   WHY IT LOOKS LIKE THIS
+     · shape-rendering="crispEdges" kills anti-aliasing, which is what makes
+       a diagonal line look like a staircase — the single most Paint thing
+       about Paint.
+     · Every outline is stroke #000 with square caps and joins. Paint's
+       pencil has no round joins.
+     · Fills come from PAL below and nowhere else. Sixteen colours is the
+       whole box of crayons.
+     · Lines are drawn slightly off-true on purpose (a 4px drift here and
+       there). A perfectly straight mouse line is the one thing nobody has
+       ever managed.
+
+   HOW TO ADD ONE
+     Add a key to ART matching the patch's `version` in patch-notes.js, whose
+     value returns an SVG string. Draw the UPDATE — the thing that changed, as
+     a picture a player would recognise. Keep it to the palette, keep the
+     viewBox at 0 0 320 180, and keep it readable at 300px wide on a phone.
+     A version with no entry here falls back to DEFAULT_ART, so a patch note
+     never breaks for want of a drawing.
+
+   Loaded into the page as window.SBPatchArt and require()-able from Node so
+   a test can check every patch note has art that is real SVG.
+   ===================================================================== */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SBPatchArt = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+
+  /* The default MS Paint palette, top row and the useful half of the bottom. */
+  const PAL = {
+    black: "#000000", grey: "#808080", silver: "#c0c0c0", white: "#ffffff",
+    maroon: "#800000", red: "#ff0000", olive: "#808000", yellow: "#ffff00",
+    green: "#008000", lime: "#00ff00", teal: "#008080", cyan: "#00ffff",
+    navy: "#000080", blue: "#0000ff", purple: "#800080", magenta: "#ff00ff",
+    skin: "#ffc8a0", brown: "#a05000"
+  };
+
+  /* Every drawing shares this: the canvas, the pencil, and the refusal to
+     anti-alias anything. `body` is the drawing; `alt` is what a screen reader
+     is told, because a picture that only sighted players get is half a note. */
+  function canvas(alt, body) {
+    return '<svg class="pa-svg" viewBox="0 0 320 180" role="img" aria-label="' +
+      String(alt).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])) +
+      '" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect width="320" height="180" fill="' + PAL.white + '"/>' +
+      body +
+      "</svg>";
+  }
+  /* The pencil. Square everything — Paint has no round joins. */
+  const INK = 'fill="none" stroke="' + PAL.black + '" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"';
+  const INK2 = 'fill="none" stroke="' + PAL.black + '" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"';
+  /* Filled shape with the pencil outline still on it — the bucket-fill look. */
+  function fill(c) { return 'fill="' + c + '" stroke="' + PAL.black + '" stroke-width="3" stroke-linejoin="miter"'; }
+  /* The Paint text tool: one bitmap font, no kerning, always slightly too big. */
+  function label(x, y, text, size, color) {
+    return '<text x="' + x + '" y="' + y + '" font-family="Courier New,monospace" font-size="' + (size || 13) +
+      '" font-weight="bold" fill="' + (color || PAL.black) + '" text-anchor="middle">' + text + "</text>";
+  }
+
+  /* A bomb, drawn badly, on purpose. Used by most of these. */
+  function bomb(cx, cy, r, lit) {
+    return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" ' + fill(PAL.black) + "/>" +
+      // the highlight everyone puts on a sphere and nobody puts in the right place
+      '<path d="M' + (cx - r * 0.45) + " " + (cy - r * 0.4) + "l" + (r * 0.3) + " " + (-r * 0.16) + '" ' +
+      'stroke="' + PAL.white + '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      '<rect x="' + (cx - 6) + '" y="' + (cy - r - 9) + '" width="12" height="10" ' + fill(PAL.grey) + "/>" +
+      '<path d="M' + cx + " " + (cy - r - 9) + "q10 -14 20 -4" + '" ' + INK + "/>" +
+      (lit ? '<path d="M' + (cx + 20) + " " + (cy - r - 13) + "l6 -8 l3 7 l7 -4 l-4 9 z" + '" ' + fill(PAL.yellow) + "/>" : "");
+  }
+
+  /* A player, drawn as the stick figure everyone draws first. */
+  function guy(x, y, shirt, opts) {
+    const o = opts || {};
+    return '<circle cx="' + x + '" cy="' + y + '" r="13" ' + fill(o.head || PAL.skin) + "/>" +
+      // eyes: two dots, always a bit too far apart
+      '<rect x="' + (x - 6) + '" y="' + (y - 4) + '" width="3" height="3" fill="' + PAL.black + '"/>' +
+      '<rect x="' + (x + 3) + '" y="' + (y - 4) + '" width="3" height="3" fill="' + PAL.black + '"/>' +
+      (o.sad
+        ? '<path d="M' + (x - 6) + " " + (y + 8) + "q6 -6 12 0" + '" ' + INK2 + "/>"
+        : '<path d="M' + (x - 6) + " " + (y + 4) + "q6 7 12 0" + '" ' + INK2 + "/>") +
+      '<rect x="' + (x - 12) + '" y="' + (y + 15) + '" width="24" height="26" ' + fill(shirt) + "/>" +
+      '<path d="M' + (x - 12) + " " + (y + 22) + "l-11 9 M" + (x + 12) + " " + (y + 22) + "l11 9" + '" ' + INK + "/>";
+  }
+
+  const ART = {
+    /* ---- 8.2 : you can see your own answer, and Everyone Spells works ----
+       Split down the middle: your side, where the word is spelled out in
+       letter boxes you can actually read; their side, where all you get is a
+       count of dots. That IS the update, in one picture. */
+    "8.2": () => canvas(
+      "A hand-drawn picture split in two. On the left, a player at a keyboard with their answer spelled out in big letter boxes above them. On the right, another player whose answer is hidden behind four dots.",
+      // YOUR answer, in boxes, big enough to read across a room
+      [0, 1, 2, 3, 4].map(i => {
+        const x = 21 + i * 31, done = i < 3;
+        return '<rect x="' + x + '" y="14" width="26" height="32" ' + fill(done ? PAL.yellow : PAL.white) + "/>" +
+          (done ? label(x + 13, 39, ["B", "O", "M"][i], 20) : "");
+      }).join("") +
+      // the caret, sitting in the next empty box where your next letter lands
+      '<path d="M127 21 l0 18" stroke="' + PAL.black + '" stroke-width="3" stroke-dasharray="4 3"/>' +
+      // you, and the keyboard you're hammering
+      guy(56, 92, PAL.blue) +
+      '<rect x="90" y="118" width="76" height="24" ' + fill(PAL.silver) + "/>" +
+      [0, 1, 2, 3, 4].map(i => '<rect x="' + (97 + i * 14) + '" y="125" width="9" height="6" fill="' + PAL.grey + '"/>').join("") +
+      label(96, 166, "YOU SEE YOURS", 11, PAL.navy) +
+      // the wall between what you can see and what you can't
+      '<path d="M186 8 l1 164" stroke="' + PAL.silver + '" stroke-width="3" stroke-dasharray="6 5"/>' +
+      // them: an answer is in there, and that is all you get
+      guy(253, 66, PAL.red) +
+      '<rect x="215" y="118" width="76" height="26" ' + fill(PAL.white) + "/>" +
+      label(253, 137, "● ● ● ●", 14, PAL.grey) +
+      label(253, 166, "THEIRS: HIDDEN", 11, PAL.grey)
+    ),
+
+    /* ---- 8.1 : the bomb goes round the table, clockwise ----
+       Drawn as a row rather than a ring, because "one seat along" is what
+       actually changed and a row is the only way to see three hops at once. */
+    "8.1": () => canvas(
+      "A hand-drawn picture: four players stood in a row with a lit bomb over the first one, and three curved arrows hopping the bomb from each player to the next.",
+      // the hops first, so the players stand in front of them
+      [0, 1, 2].map(i => {
+        const x = i * 72;
+        return '<path d="M' + (52 + x) + " 78 Q" + (80 + x) + " 50 " + (108 + x) + ' 78" fill="none" stroke="' + PAL.red +
+          '" stroke-width="6" stroke-linecap="square"/>' +
+          '<path d="M' + (108 + x) + " 78 L" + (92 + x) + " 73 L" + (102 + x) + ' 58 Z" fill="' + PAL.red +
+          '" stroke="' + PAL.black + '" stroke-width="2"/>';
+      }).join("") +
+      guy(44, 100, PAL.blue) + guy(116, 100, PAL.magenta) + guy(188, 100, PAL.green) + guy(260, 100, PAL.yellow) +
+      bomb(44, 46, 17, true) +
+      label(160, 172, "ONE SEAT ALONG, EVERY TIME", 11, PAL.maroon)
+    ),
+
+    /* ---- 8.0 : honest arrows, one press one sound, a host who steers ---- */
+    "8.0": () => canvas(
+      "A hand-drawn picture: an arrow pointing straight at a lit bomb, a speaker making a single sound, and a chart climbing from easy to evil.",
+      guy(48, 60, PAL.blue) +
+      '<path d="M72 84 l60 22" stroke="' + PAL.black + '" stroke-width="7" stroke-linecap="square" fill="none"/>' +
+      '<path d="M152 110 l-24 8 l2 -22 z" fill="' + PAL.red + '" stroke="' + PAL.black + '" stroke-width="2"/>' +
+      bomb(180, 114, 22, true) +
+      // one speaker, one arc — the "one press, one sound" joke
+      '<path d="M240 44 l0 26 l14 0 l16 14 l0 -54 l-16 14 z" ' + fill(PAL.silver) + "/>" +
+      '<path d="M280 44 q12 13 0 26" ' + INK + "/>" +
+      // the difficulty the host can now steer, mid-match
+      '<rect x="222" y="106" width="80" height="46" ' + fill(PAL.white) + "/>" +
+      '<path d="M232 142 l24 -22 l22 12 l16 -22" fill="none" stroke="' + PAL.green + '" stroke-width="4" stroke-linecap="square"/>' +
+      label(262, 168, "EASY → EVIL", 11, PAL.olive)
+    )
+  };
+
+  /* A patch with no drawing yet still gets one — the canvas is never empty. */
+  const DEFAULT_ART = () => canvas(
+    "A hand-drawn picture of a bomb with a lit fuse next to the word UPDATE.",
+    bomb(96, 104, 34, true) + label(216, 112, "UPDATE", 26, PAL.navy) +
+    '<path d="M150 126 l134 0" stroke="' + PAL.black + '" stroke-width="3"/>'
+  );
+
+  /* The drawing for a version string, always something. */
+  function artFor(version) {
+    const draw = ART[String(version)] || DEFAULT_ART;
+    return draw();
+  }
+  return { artFor, PAL, versions: Object.keys(ART) };
+});

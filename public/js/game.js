@@ -72,11 +72,18 @@ let PROFILE=null, CATALOG=null, FREE_AVIS=null, DAILY=null, LAST_REWARDS=null, Q
    which is the same table the server rolls against. */
 let ECONOMY=null;
 const FRAME_KEYS=["gold","neon","fire","ice","rainbow","void","solar","chad"];
-const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core","static","fuse","ink","glitch","nova"];
-const ARROW_KEYS=["electric","toxic","candy","royal","void","sun"];
+/* The cosmetic registry (public/js/cosmetics*.js) — the shop expansion's
+   bombs, arrows and backgrounds, their art, and the arrow path builder. The
+   original keys stay written out here; the expansion's are appended from the
+   registry so a new asset can never ship as an invisible cosmetic that
+   equips to nothing. */
+const COS = window.SBCosmetics;
+const BOMB_KEYS=["gold","pumpkin","beach","disco","melon","bubble","plasma","core","static","fuse","ink","glitch","nova",
+  ...COS.bombKeys()];
+const ARROW_KEYS=["electric","toxic","candy","royal","void","sun", ...COS.arrowKeys()];
 const BG_KEYS=["sunset","galaxy","grid","aurora","dev","mexico","lava","dawn","chad",
   "vitals","ribeye","gamejam","neural","overtime","contour","xp","lane","trail","talavera","wireframe","swatch",
-  "dupes"];
+  "dupes", ...COS.backgroundKeys()];
 const RARITY_ORDER=["common","uncommon","rare","epic","legendary"];
 function bgClass(k){ return BG_KEYS.includes(k) ? "pcbg-"+k : ""; }
 /* Shared cosmetic-background helper: paints an equipped card background (a
@@ -896,6 +903,11 @@ function arrangeArena(state=ROOM){
    allocates DOM. They all carry the same .pass-arrow-* classes, so every
    arrow skin in the shop styles the whole fan with no extra CSS. */
 const ARROW_SLOTS=[];
+/* One-time: drop a <radialGradient> into the arena arrow's <defs> for every
+   registry skin whose fill is a gradient. Cheap, idempotent, and done here
+   rather than in index.html so the markup does not have to restate the
+   catalog. */
+COS.ensureArrowDefs($("passArrowSvg"));
 function arrowSlot(i){
   if(ARROW_SLOTS[i]) return ARROW_SLOTS[i];
   if(i===0){
@@ -909,6 +921,15 @@ function arrowSlot(i){
   slot.pulse.setAttribute("r","6");
   ARROW_SLOTS[i]=slot;
   return slot;
+}
+/* The arrow skin currently painted on the arena arrow, read back off its own
+   class. applyHolderCosmetics is the only thing that ever writes that class;
+   this only reads it, so the silhouette follows whatever the existing
+   equip logic already decided to show. */
+function currentArrowSkinKey(svg){
+  if(!svg) return null;
+  for(const c of svg.classList) if(c.startsWith("arrowskin-")) return c.slice(10);
+  return null;
 }
 function hideArrowSlot(s){
   if(!s) return;
@@ -947,6 +968,10 @@ function updatePassArrow(holderId=currentHolderId){
   }
   const small=ar.width<520;
   const P=(x,y)=>x.toFixed(1)+","+y.toFixed(1);
+  /* Which silhouette the whole fan is drawn with. Read once from the class
+     the arrow is already wearing, so this stays a pure RENDERING detail —
+     it does not decide, and cannot change, whose arrow is shown. */
+  const arrowGeom=COS.geomFor(currentArrowSkinKey(svg));
   let tailMin=Infinity, tipMax=1;
   cards.forEach((card,i)=>{
     const slot=arrowSlot(i); if(!slot) return;
@@ -991,14 +1016,22 @@ function updatePassArrow(holderId=currentHolderId){
     const shaftW=(small?5.5:7)*Math.max(.9,scale);     // half-width where shaft meets head
     const tailW=Math.max(1.6,shaftW*.38);              // half-width at the tail (taper)
     const bx=x2-ux*headLen, by=y2-uy*headLen;          // where the head begins
-    slot.body.setAttribute("d",
-      `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
-      ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
-      ` L ${P(bx+nx*headW,  by+ny*headW)}`+
-      ` L ${P(x2,           y2)}`+
-      ` L ${P(bx-nx*headW,  by-ny*headW)}`+
-      ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
-      ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
+    /* SILHOUETTE. The endpoints above — and every clearance rule that
+       produced them — are the tuned part and are used verbatim either way.
+       All a registry skin changes is the OUTLINE drawn between them: a
+       chevron, a lightning bolt, a crystal, a winged arrow. Skins with no
+       registry geometry (the classic arrow and the six original ones) take
+       the branch below, unchanged, so nothing that worked before moves. */
+    const geom=arrowGeom;
+    slot.body.setAttribute("d", geom
+      ? COS.buildArrowPaths(x1,y1,x2,y2,{geom,small}).body
+      : `M ${P(x1+nx*tailW,  y1+ny*tailW)}`+
+        ` L ${P(bx+nx*shaftW, by+ny*shaftW)}`+
+        ` L ${P(bx+nx*headW,  by+ny*headW)}`+
+        ` L ${P(x2,           y2)}`+
+        ` L ${P(bx-nx*headW,  by-ny*headW)}`+
+        ` L ${P(bx-nx*shaftW, by-ny*shaftW)}`+
+        ` L ${P(x1-nx*tailW,  y1-ny*tailW)} Z`);
     // Energy dashes flowing toward the player.
     slot.flow.setAttribute("x1",(x1+ux*6).toFixed(1)); slot.flow.setAttribute("y1",(y1+uy*6).toFixed(1));
     slot.flow.setAttribute("x2",bx.toFixed(1)); slot.flow.setAttribute("y2",by.toFixed(1));
@@ -1019,6 +1052,10 @@ function updatePassArrow(holderId=currentHolderId){
     const t0=Math.max(0,Math.min(.6,(tailMin===Infinity?0:tailMin)/Math.max(1,tipMax)));
     const stops=grad.querySelectorAll("stop");
     [0,.45,.78,1].forEach((base,i)=>{ if(stops[i]) stops[i].setAttribute("offset",(t0+(1-t0)*base).toFixed(3)); });
+    /* The registry's gradient skins ship their own <radialGradient> with
+       their own stops. They cannot know where the fan is, so they are given
+       the same centre, radius and pushed-out first stop this one just got. */
+    COS.syncArrowGradients(svg, sx.toFixed(1), sy.toFixed(1), Math.max(1,tipMax).toFixed(1), {t0});
   }
   svg.classList.add("show");
 }
@@ -3505,9 +3542,23 @@ function shopPreview(it){
   if(it.type==="frame") return `<div class="si-preview">${AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch", frameClass:frameClass(it.key), style:"pointer-events:none", decorative:true})}</div>`;
   if(it.type==="bomb") return `<div class="si-preview"><span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span></div>`;
   if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
-  return `<div class="si-preview"><span class="arrow-track"><span class="arrow-swatch as-${it.key}">➤</span></span></div>`;
+  return `<div class="si-preview"><span class="arrow-track">${arrowSwatchHtml(it.key,{w:110,h:36})}</span></div>`;
 }
 
+/* An arrow swatch. The six original arrows are a coloured ➤ glyph styled by
+   .arrow-swatch.as-*; the expansion's are real SVG built by the SAME path
+   builder the arena uses, because half of what makes them different is the
+   silhouette and a glyph cannot show that. One helper so every surface — the
+   shop card, the rail, the detail hero, the matching-set row and the equip
+   picker — makes the same choice. */
+function arrowNameFor(key){
+  const a=COS.arrowByKey(key);
+  return a ? a.name+" arrow" : key+" arrow";
+}
+function arrowSwatchHtml(key, {w=120, h=40, pad, fontSize}={}){
+  if(COS.isArrowKey(key)) return COS.arrowPreviewMarkup(key,{w,h,pad});
+  return `<span class="arrow-swatch as-${escapeHtml(key)}"${fontSize?` style="font-size:${fontSize}"`:""}>➤</span>`;
+}
 function isEquipped(it){
   if(!PROFILE) return false;
   const eq=PROFILE.equipped;
@@ -4004,7 +4055,7 @@ function railStageHtml(it){
     return `<span class="bg-swatch sr-bg ${bgClass(it.key)}"><b class="sr-bg-name">${escapeHtml((PROFILE&&PROFILE.name)||"You")}</b></span>`;
   if(it.type==="emote")
     return `<span class="sr-emote ${ownsItem(it)?"":"em-locked"}">${it.emoji}</span>`;
-  return `<span class="arrow-track sr-arrow"><span class="arrow-swatch as-${it.key}">➤</span></span>`;
+  return `<span class="arrow-track sr-arrow">${arrowSwatchHtml(it.key,{w:210,h:56})}</span>`;
 }
 
 function railHtml(it){
@@ -4466,7 +4517,7 @@ function detailPreviewHtml(it){
   if(it.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"lg", frameClass:frameClass(it.key), decorative:true});
   if(it.type==="bomb") return `<span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}" style="width:76px;height:76px"></span></span>`;
   if(it.type==="background") return `<span class="bg-swatch ${bgClass(it.key)}" style="width:180px;height:84px;border-radius:14px"></span>`;
-  return `<span class="arrow-track" style="width:120px;height:44px"><span class="arrow-swatch as-${it.key}" style="font-size:2.4rem">➤</span></span>`;
+  return `<span class="arrow-track" style="width:180px;height:56px">${arrowSwatchHtml(it.key,{w:180,h:56,fontSize:"2.4rem"})}</span>`;
 }
 function setIcon(x){
   if(x.type==="emote") return x.emoji;
@@ -4474,10 +4525,14 @@ function setIcon(x){
   if(x.type==="bomb") return `<span class="mini-bomb bs-${x.key}" style="width:28px;height:28px"></span>`;
   if(x.type==="background") return `<span class="bg-swatch ${bgClass(x.key)}" style="width:28px;height:28px;border-radius:7px"></span>`;
   if(x.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"xs", frameClass:frameClass(x.key), decorative:true});
-  return `<span class="arrow-swatch as-${x.key}" style="font-size:1rem">➤</span>`;
+  return arrowSwatchHtml(x.key,{w:42,h:20,pad:4,fontSize:"1rem"});
 }
 function itemFlavor(it,rar){
   const e=econOf(it.id);
+  /* The expansion's cosmetics each ship a written line of their own, so use
+     it. The generic per-type sentence below stays as the fallback for
+     everything that predates them and has nothing to say for itself. */
+  if(it.flavor) return [it.flavor, it.collectionName?`Part of the ${it.collectionName} set.`:""].filter(Boolean).join(" ");
   const byType={avatar:"Your face in every lobby.",frame:"The ring around your card.",
     bomb:"The bomb you watch all match. Yours alone — nobody else sees it.",
     arrow:"The trail your pass leaves across the arena.",background:"The art behind your name and avatar.",
@@ -5465,7 +5520,7 @@ function renderProfile(){
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(id=>({v:id, html:AV.avatarMarkup({avatarId:id, decorative:true}), label:AV.labelFor(id, eq.avatar===id?"equipped":null), on:eq.avatar===id}))},
     {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:AV.avatarMarkup({avatarId:equippedAvatarId(), className:"eq-frame-preview", frameClass:frameClass(k), decorative:true}), on:eq.frame===k}))]},
     {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
-    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="arrow-swatch as-${k}">➤</span>`, on:eq.arrow===k}))]},
+    {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:arrowSwatchHtml(k,{w:48,h:26,pad:4}), label:arrowNameFor(k), on:eq.arrow===k}))]},
     {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]},
     // Prize slots. A slot with nothing won in it is omitted entirely rather
     // than shown as a lone "none" button: nine empty rows would turn the

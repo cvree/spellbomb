@@ -2196,9 +2196,18 @@ body.kb-open .turn-zone{padding:9px}
 .si-preview .arrow-track{position:relative;width:60px;height:22px;overflow:hidden}
 .si-preview .arrow-track .arrow-swatch{position:absolute;left:0;top:0;font-size:1.35rem;animation:arrowFly 1.9s ease-in-out infinite}
 @keyframes arrowFly{0%{left:-18%;opacity:0}18%{opacity:1}82%{opacity:1}100%{left:82%;opacity:0}}
+/* The expansion's arrows are real SVG rather than a ➤ glyph — half of what
+   makes one different from another is its silhouette, and a glyph cannot
+   show that. They need the whole card width to read, and they travel with a
+   transform instead of `left` so the track does not have to clip them. */
+.si-preview:has(.arrow-preview) .arrow-track{width:100%;max-width:132px;height:40px;overflow:visible;
+  display:flex;align-items:center;justify-content:center}
+.si-preview .arrow-track .arrow-preview{width:100%;height:100%;animation:arrowGlide 2.4s ease-in-out infinite}
+@keyframes arrowGlide{0%{transform:translateX(-13%);opacity:.3}22%{opacity:1}78%{opacity:1}100%{transform:translateX(13%);opacity:.3}}
 @media(prefers-reduced-motion:reduce){
   .si-preview .live-fuse::after,.si-preview .arrow-track .arrow-swatch{animation:none}
   .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
+  .si-preview .arrow-track .arrow-preview{animation:none;transform:none;opacity:1}
 }
 
 /* ---- sticky category rail ----
@@ -2391,6 +2400,11 @@ body.kb-open .turn-zone{padding:9px}
 .sr-stage .sr-bomb{transform:scale(2.6);transform-origin:center}
 .sr-stage .sr-arrow{width:82%;height:46px}
 .sr-stage .sr-arrow .arrow-swatch{font-size:2.6rem}
+.sr-stage .sr-arrow .arrow-preview{width:100%;height:100%}
+/* An equip row now offers up to 78 arrows. It scrolls rather than pushing
+   the rest of the profile off the bottom of the screen. */
+.equip-row{max-height:236px;overflow-y:auto;padding-right:2px}
+.equip-swatch .arrow-preview{width:100%;height:100%}
 .sr-stage .sr-bg{width:88%;height:150px;border-radius:18px;display:flex;align-items:flex-end;padding:12px}
 .sr-bg-name{font-family:var(--font-display);font-size:1.1rem;font-weight:1000;
   text-shadow:0 2px 10px rgba(0,0,0,.75);color:#fff}

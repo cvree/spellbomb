@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.4",
+      title: "The shop restock",
+      at: "2026-08-07T18:15:00Z",
+      intro: "176 new bombs, arrows and card backgrounds — and most of them are cheap on purpose. The shop used to be a short list where nearly everything worth wearing was thousands of gold away; now there is a whole wall of clean, plain colours you can buy after one good match, and the fancy stuff still sits at the top for the people chasing it.",
+      notes: [
+        { ico: "🎨", head: "60 new bombs, 72 new arrows, 44 new backgrounds.",
+          text: "Weighted hard toward the bottom of the ladder: 23 of the bombs, 28 of the arrows and 20 of the backgrounds are Common. Crimson, True Blue, Lemon Drop, Deep Plum — plain, clean colours, each one properly lit and shaded rather than a hue slider dragged sideways." },
+        { ico: "🪙", head: "Plain colours cost 900 gold.",
+          text: "Under a third of what a Common used to cost, which is about one good match. They also turn up more often in Bronze and Silver Chests than the fancier Commons do, so an early chest tends to hand you something you would actually wear instead of something you tolerate." },
+        { ico: "➤", head: "Arrows are a real collection now.",
+          text: "Not just colours: chevrons, a lightning bolt, a magic wand, a shortsword, a rocket, a crystal lance, winged ones, crowned ones and a dragon. Every one of them is a different shape, not the same arrow in a different paint — and the shop card shows you the actual arrow, drawn the same way the game draws it." },
+        { ico: "🧩", head: "Fourteen themed sets to finish.",
+          text: "Classic Colors, Candy Shop, Arctic, Molten, Arcade, Classroom, Forest, Ocean, Royal, Cosmic, Haunted, Storm, Workshop and Ultra Champion. Each one runs across bombs, arrows AND backgrounds, so finishing a set is a real goal rather than buying every bomb in the game." },
+        { ico: "🌗", head: "Nothing new moves if you have asked it not to.",
+          text: "Every one of the new cosmetics that animates has a still version, and pale backgrounds are dimmed just enough that a white player name still reads over them. Nothing you already own has changed — same items, same prices, same look." }
+      ]
+    },
+    {
       version: "8.3",
       title: "The page scrolls again",
       at: "2026-08-07T10:30:00Z",

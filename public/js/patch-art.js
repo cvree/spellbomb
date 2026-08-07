@@ -93,6 +93,34 @@
   }
 
   const ART = {
+    /* ---- 8.4 : the shop restock ----
+       A shelf. It used to hold four things; now it is full, and most of what
+       is on it costs pocket change. */
+    "8.4": () => canvas(
+      "A hand-drawn picture: a shop shelf. The top row is nearly empty with four items and a big price tag; the shelves below it are packed with coloured bombs, arrows and framed backgrounds, with a small price tag.",
+      // the shelf unit
+      '<rect x="16" y="12" width="230" height="156" ' + fill(PAL.brown) + "/>" +
+      '<rect x="24" y="20" width="214" height="42" ' + fill(PAL.white) + "/>" +
+      '<rect x="24" y="70" width="214" height="42" ' + fill(PAL.white) + "/>" +
+      '<rect x="24" y="120" width="214" height="40" ' + fill(PAL.white) + "/>" +
+      // top shelf: the old stock — four lonely bombs
+      [0, 1, 2, 3].map(i => bomb(44 + i * 22, 46, 9, false)).join("") +
+      label(196, 48, "WAS 4", 12, PAL.maroon) +
+      // middle shelf: colours, wall to wall
+      [PAL.red, PAL.olive, PAL.yellow, PAL.lime, PAL.teal, PAL.cyan, PAL.blue, PAL.purple, PAL.magenta]
+        .map((c, i) => '<circle cx="' + (40 + i * 23) + '" cy="96" r="10" ' + fill(c) + "/>").join("") +
+      // bottom shelf: arrows pointing the way they always point, and two frames
+      [PAL.red, PAL.green, PAL.blue, PAL.magenta].map((c, i) =>
+        '<path d="M' + (36 + i * 30) + ' 140 l16 0 l0 -5 l8 8 l-8 8 l0 -5 l-16 0 z" ' + fill(c) + "/>").join("") +
+      '<rect x="164" y="126" width="30" height="26" ' + fill(PAL.navy) + "/>" +
+      '<rect x="200" y="126" width="30" height="26" ' + fill(PAL.teal) + "/>" +
+      // the price tag that is the actual point
+      '<path d="M258 96 l40 0 l14 16 l-14 16 l-40 0 z" ' + fill(PAL.yellow) + "/>" +
+      label(283, 106, "900", 15, PAL.black) +
+      label(283, 122, "GOLD", 10, PAL.maroon) +
+      label(283, 152, "NOW 254", 11, PAL.green)
+    ),
+
     /* ---- 8.3 : the page scrolls again ----
        A long page with a bar that used to stop just past the top and now runs
        the whole way, and the wheel that was being ignored. */

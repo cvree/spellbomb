@@ -1,3 +1,114 @@
+# SpellBomb V10.9 — the shop restock
+
+_Shipped 2026-08-07. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The shop held 78 cosmetics, of which the cheapest thing worth wearing cost
+2,500 gold. This adds 176 more — 60 bombs, 72 arrows, 44 card backgrounds —
+weighted hard toward the tiers a two-day-old account can actually reach.
+
+## The registry is ADDITIVE
+
+This is the load-bearing constraint of the whole change. Every cosmetic that
+already shipped keeps its hand-written row in `lib/economy.js` and its
+hand-written art in `public/css/style.css`, and none of it is touched. The new
+assets live in three data tables under `public/js/`:
+
+    cosmetics-bombs.js        60 rows
+    cosmetics-arrows.js       72 rows
+    cosmetics-backgrounds.js  44 rows
+    cosmetics.js              the engine that reads them
+
+`lib/economy.js` spreads `registryOf(type)` onto the end of each catalog; the
+client spreads `COS.bombKeys()` onto the end of each whitelist. A test pins
+all 42 pre-existing ids and asserts the registry claims none of their ids or
+keys, because a row that reused one would silently shadow it.
+
+They live under `public/js/` for the same reason `avatars.js` does: the server
+needs rarity/pool/weight, the browser needs the art, and the client has no
+bundler, so the only way to have one copy is a file that is both a CommonJS
+module and a classic `<script>`.
+
+## The stylesheet is generated, and so is the reduced-motion block
+
+Every `.bombskin-*`, `.mini-bomb.bs-*`, `.pcbg-*` and `.arrowskin-*` rule the
+new assets need is built from their art specs by `buildStylesheet()` and
+injected once — using exactly the selectors and the element contract the
+hand-written rules already use, so the two halves cannot collide.
+
+The point is not brevity. **The reduced-motion opt-out is generated from the
+same list that generated the animations**, so "every animated cosmetic has a
+still fallback" is structural rather than a review checklist. The same trick
+covers readability: the generator measures each background's own base
+luminance and lays a scrim over anything pale enough to swallow a white player
+name, so a future light background cannot forget one.
+
+Bomb art is four fields — a base colour, a cap, a fuse, an optional pattern —
+and the engine derives the highlight, the bounce light, the rim shade and the
+edge. Every stop is a **percentage**, so one rule paints a 44px shop swatch and
+a 146px arena bomb with no second breakpoint and no stretched pixel.
+
+## Arrows got silhouettes without touching the fan
+
+The arena draws one `<path>`, one `<line>` and one `<circle>` per target,
+cloned across the Everyone-Spells fan, with tuned tip/tail clearances and one
+shared radial gradient. All of that is untouched.
+
+A registry skin changes exactly one thing: the outline drawn between the
+endpoints `updatePassArrow` already computed. `geomFor()` returns `null` for
+the classic arrow and the six original skins, and that null is what routes them
+down the original code path, byte for byte.
+
+Silhouettes are authored in **local space** (`t` along the arrow, `s` across)
+and mapped into the arena at the end, which is how twenty shapes — chevron,
+double chevron, curve, pixel staircase, wand, rocket, sword, bolt, feather,
+dragon, crystal — exist without twenty copies of the vector maths. Accents
+(wings, crowns, fins, a crossguard, horns, fletching) are folded into the body
+path rather than shipped as extra elements, because extra elements would have
+meant rewriting the fan's slot management.
+
+Gradient skins ship their own `<radialGradient>` into the same `<defs>`;
+`syncArrowGradients()` copies the live centre, radius and pushed-out first stop
+onto them each frame, so a gradient arrow fades tail→tip correctly for every
+arrow in the fan without knowing where any of them are.
+
+Shop previews call the same `buildArrowPaths()`, so a preview cannot flatter
+the real thing. They carry their own gradient def with an **inline** fill —
+a presentation attribute loses to the generated stylesheet rule, which points
+at the arena's copy and would leave a preview unpainted. There is now a test
+that walks every preview and fails on a fill that does not resolve inside its
+own SVG.
+
+## Lower tiers worth claiming
+
+Plain colours are flagged `basic` and priced at 900 gold, under the 2,500
+common tier — roughly one match. They also carry double loot weight, and
+`pickCosmetic` is weighted rather than uniform, so basics hold >40% of Bronze's
+common weight and an early chest tends to hand out something wearable.
+
+Fourteen themed sets run *across* bombs, arrows and backgrounds; a test
+enforces that every set spans at least two categories. `collectionSets()`
+reports per-set progress and excludes the untracked pools, so `feat` and
+`secret` items still cannot make anyone's collection look unfinished.
+
+## Tests
+
+* `test/cosmetic-registry.test.js` (new) — registry integrity, the additive
+  promise, generated-CSS completeness, reduced-motion coverage, the readability
+  scrim, loot weights, and the arrow path builder including "an accent must
+  arrive inside the body path".
+* `test/cosmetic-art.test.js` — its three-way parity checks now read the
+  generated stylesheet alongside `style.css`, and assert the client's key lists
+  still spread the registry.
+* `test/cosmetic-visual.mjs` (new, `npm run test:cosmetics`) — renders all 176
+  at desktop and phone widths, asserts every swatch paints, that no cosmetic
+  fetches a bitmap, that reduced motion stills everything, that every arrow
+  fill resolves inside its own SVG, and that a pre-existing arrow is never
+  reshaped.
+
+---
+
 # SpellBomb V10.8 — the page scrolls again, and stops doing invisible work
 
 _Shipped 2026-08-07. Player-facing notes live in the Updates section of the

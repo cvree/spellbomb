@@ -29,13 +29,29 @@ function t(name, fn) {
 function section(title) { console.log("\n— " + title + " —"); }
 
 const E = require("../lib/economy");
+const COS = require("../public/js/cosmetics.js");
 const GAME_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
-const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.css"), "utf8");
+const STYLE_CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.css"), "utf8");
+/* Cosmetic art now comes from two places, and every check below has to see
+   both: the hand-written rules in style.css, and the rules the registry
+   GENERATES for the shop expansion (public/js/cosmetics.js, injected once at
+   boot). Concatenating them is what keeps "every bomb has a CSS rule" a real
+   assertion no matter which half an item belongs to. */
+const GEN_CSS = COS.buildStylesheet();
+const CSS = STYLE_CSS + "\n" + GEN_CSS;
 
-// The client's whitelist, read out of the real source so the test can't drift.
-const BOMB_KEYS = JSON.parse(
-  (GAME_JS.match(/const BOMB_KEYS=(\[[^\]]*\])/) || [])[1].replace(/'/g, '"')
-);
+/* The client's whitelist, read out of the real source so the test can't
+   drift. It is a literal list plus a spread of the registry's keys, so the
+   literals are read here and the registry half is added the same way the
+   client adds it — and the spread itself is asserted, because losing it
+   would silently un-equip every expansion cosmetic. */
+function clientKeys(name, registryKeys) {
+  const decl = (GAME_JS.match(new RegExp(`const ${name}=\\[([\\s\\S]*?)\\];`)) || [])[1];
+  assert.ok(decl, name + " is no longer declared as an array literal in game.js");
+  assert.ok(/\.\.\.COS\./.test(decl), name + " no longer spreads the registry — expansion cosmetics would equip to nothing");
+  return [...[...decl.matchAll(/"([^"]+)"/g)].map(m => m[1]), ...registryKeys];
+}
+const BOMB_KEYS = clientKeys("BOMB_KEYS", COS.bombKeys());
 const bombs = E.ALL_COSMETICS.filter(c => c.type === "bomb");
 
 section("bomb skins: catalog ↔ client ↔ CSS all agree");
@@ -65,7 +81,8 @@ t("no duplicate bomb keys", () => {
 section("animated skins honor prefers-reduced-motion");
 
 // The reduced-motion blocks, concatenated — a skin may be covered by any of them.
-const reducedBlocks = (CSS.match(/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*?\n\}/g) || []).join("\n");
+const reducedBlocks = (STYLE_CSS.match(/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*?\n\}/g) || []).join("\n") +
+  "\n" + (GEN_CSS.match(/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*?\}\}/g) || []).join("\n");
 
 t("at least one reduced-motion block exists to check against", () => {
   assert.ok(reducedBlocks.length > 0, "found no prefers-reduced-motion blocks at all");
@@ -102,9 +119,7 @@ section("card backgrounds: catalog ↔ client ↔ CSS all agree");
    missing from BG_KEYS equips to nothing (applyCardBackground drops any key it
    does not recognise), and one with no .pcbg-* rule paints a blank card —
    both fail silently, on a cosmetic the player may have worked for. */
-const BG_KEYS = JSON.parse(
-  (GAME_JS.match(/const BG_KEYS=(\[[\s\S]*?\]);/) || [])[1].replace(/'/g, '"')
-);
+const BG_KEYS = clientKeys("BG_KEYS", COS.backgroundKeys());
 const backgrounds = E.ALL_COSMETICS.filter(c => c.type === "background");
 
 t("every background in the catalog is in the client's BG_KEYS whitelist", () => {

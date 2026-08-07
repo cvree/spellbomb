@@ -739,6 +739,16 @@
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->
 <script src="/js/avatars.js"></script>
+<!-- The shop expansion's cosmetic registry: three data tables and the engine
+     that turns their art specs into CSS and their arrow specs into paths.
+     The tables MUST load before cosmetics.js (it reads window.SBCosmeticData
+     at module scope) and cosmetics.js MUST load before game.js. Also
+     require()d by lib/economy.js, so each of these assets is written down in
+     exactly one place for both halves of the app. -->
+<script src="/js/cosmetics-bombs.js"></script>
+<script src="/js/cosmetics-arrows.js"></script>
+<script src="/js/cosmetics-backgrounds.js"></script>
+<script src="/js/cosmetics.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

@@ -27,6 +27,32 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.5",
+      title: "Every word, reconsidered",
+      at: "2026-08-07T21:30:00Z",
+      intro: "The game had been picking words by how RARE they are, which turns out to be a completely different thing from how hard they are to spell. That is why Easy kept handing you \"cat\" and \"age\", and why the hardest shelf in the game was full of words like \"judo\" — obscure, sure, but you spell them exactly as they sound. Every word in the game has been re-judged on the only thing that actually matters: how far the spelling is from what you hear.",
+      notes: [
+        { ico: "🎧", head: "Difficulty is now about the sound, not the word count.",
+          text: "\"Entertainment\" is thirteen letters and a fifth-grader spells it. \"Yacht\" is five and adults miss it. The game finally knows the difference — it looks for silent letters, doubled consonants you can't hear, unstressed vowels, and the French, Greek and Italian spellings that never learned English rules. A long word is no longer a hard word." },
+        { ico: "📖", head: "Easy is a spelling word now, not a typing test.",
+          text: "\"Cat\", \"all\", \"age\", \"car\", \"red\" and about 270 others are gone from the game entirely. Easy now looks like photograph, souvenir, croissant, tournament — the sort of thing a good fifth-grader gets asked. It should be manageable and still actually be about spelling." },
+        { ico: "📈", head: "Normal, Hard and Evil each moved up a real step.",
+          text: "Normal will catch a competent adult (occurrence, embarrass, acquaintance). Hard is where good spellers start dying (connoisseur, silhouette, pneumonia). Evil takes championship words as its BASELINE rather than its ceiling. Every category is graded the same way, so switching from Normal to Pokémon changes the subject and nothing else — no more finding an easy pack to hide in." },
+        { ico: "🔥", head: "Spell a few in a row and the game notices.",
+          text: "Three correct and it leans toward the nastier end of what it's allowed to ask. Five and you'll feel it. Twelve and it is openly hunting for something to end you with. It never picks from a harder shelf than you've earned — it just stops giving you the kind ones." },
+        { ico: "⏳", head: "A long lobby earns worse words.",
+          text: "Minute 25 no longer feels like minute 2. The longer a room survives, the more the easy shelves drop out of consideration on their own — and deep into a long Evil game, the championship words start turning up on ordinary turns. Not by taking your time away; by getting meaner." },
+        { ico: "👑", head: "Boss Words are genuinely frightening now.",
+          text: "A Boss Word used to be whatever long thing came up. It now goes looking for words that are hard in several ways at once — chiaroscuro, prestidigitation, sphygmomanometer, triskaidekaphobia. When you hear one, the whole table will know." },
+        { ico: "⚖️", head: "No more losing a heart to the wrong country.",
+          text: "If a word has two correct spellings on different sides of the Atlantic — anaesthesia and anesthesia, jewellery and jewelry — both are accepted, because the spoken word can't possibly tell you which one we meant. Actual misspellings still count as misspellings; \"miniscule\" is not a variant of \"minuscule\" and never will be." },
+        { ico: "🗣️", head: "Nothing gets in that the voice can't say.",
+          text: "A word the browser mangles isn't a hard word, it's an unwinnable one. Eighty new pronunciations were written for the borrowings this update added — wienerschnitzel, orecchiette, ouagadougou, weimaraner — and anything that couldn't be said convincingly was left out of the game instead." },
+        { ico: "📚", head: "6,196 words, and a lot more of them are good.",
+          text: "The bank got smaller and much sharper: thousands of rare-but-boring entries removed, hundreds of genuinely difficult ones added across all sixteen packs. Food leans on its French and Italian traps, Medical gets properly brutal late, Animals discovered that dog breeds are a nightmare, and Spanish is judged on Spanish spelling rather than a translated English rulebook." }
+      ]
+    },
+    {
       version: "8.4",
       title: "The shop restock",
       at: "2026-08-07T18:15:00Z",

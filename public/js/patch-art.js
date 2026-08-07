@@ -93,6 +93,32 @@
   }
 
   const ART = {
+    /* ---- 8.5 : every word, reconsidered ----
+       A pair of scales. On the losing side, a very long word that turns out to
+       weigh nothing. On the winning side, five letters that slam it into the
+       air. The whole update in one picture: length is not difficulty. */
+    "8.5": () => canvas(
+      "A hand-drawn picture: a weighing scale. The left pan holds the long word ENTERTAINMENT and floats uselessly in the air; the right pan holds the short word YACHT and has crashed to the ground under its weight. A lit bomb watches from the corner.",
+      // the stand
+      '<rect x="150" y="64" width="20" height="92" ' + fill(PAL.silver) + "/>" +
+      '<rect x="118" y="156" width="84" height="14" ' + fill(PAL.grey) + "/>" +
+      // the beam, tilted hard to the right — the SHORT word is winning
+      '<path d="M36 54 l248 52" stroke="' + PAL.black + '" stroke-width="6" stroke-linecap="square"/>' +
+      '<circle cx="160" cy="80" r="7" ' + fill(PAL.maroon) + "/>" +
+      // LEFT pan: high in the air. Thirteen letters, weighs nothing.
+      '<path d="M36 54 l0 -20" ' + INK + "/>" +
+      '<path d="M8 34 l56 0 l-8 16 l-40 0 z" ' + fill(PAL.cyan) + "/>" +
+      label(36, 28, "ENTERTAINMENT", 8, PAL.navy) +
+      // RIGHT pan: crashed to the base. Five letters.
+      '<path d="M284 106 l0 20" ' + INK + "/>" +
+      '<path d="M250 126 l68 0 l-10 20 l-48 0 z" ' + fill(PAL.yellow) + "/>" +
+      label(284, 143, "YACHT", 15, PAL.black) +
+      // the impact lines under the heavy pan
+      '<path d="M252 154 l-8 8 M314 154 l-6 8 M284 156 l0 10" ' + INK2 + "/>" +
+      // a lit bomb watching from the corner, because it always is
+      bomb(48, 128, 15, true)
+    ),
+
     /* ---- 8.4 : the shop restock ----
        A shelf. It used to hold four things; now it is full, and most of what
        is on it costs pocket change. */

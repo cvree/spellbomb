@@ -673,7 +673,81 @@ const PRONOUNCE_OVERRIDES={
   "takahe":"tah-kah-heh","tartare":"tar-tar","tecnología":"tek-noh-loh-hee-ah",
   "televisión":"teh-leh-vee-see-ohn","teléfono":"teh-leh-foh-noh","tzatziki":"tsah-tsee-kee",
   "universidad":"oo-nee-vehr-see-dahd","vichyssoise":"vee-shee-swahz","worcestershire":"wooster-sher",
-  "zeitgeist":"zite-gyst"
+  "zeitgeist":"zite-gyst",
+
+  /* ---- the word-bank overhaul's borrowings ----
+     Every entry below is a word the rebuilt bank added whose ENGLISH TTS
+     reading would mislead a listening player about which word they are being
+     asked to spell — a French silent final consonant, an Italian `cch`/`gli`,
+     a German `sch`/`pf`, a Greek transliteration. A word the voice mangles is
+     not a hard word, it is an unwinnable one, so anything here that could not
+     be respelled convincingly was left out of words.js instead.
+     test/word-bank.test.js asserts this table keeps up with the bank. */
+
+  // French
+  "andouille":"an-doo-ee","andouillette":"an-doo-yet","bearnaise":"bair-nayz",
+  "bechamel":"bay-shuh-mel","cassoulet":"kas-oo-lay","chateaubriand":"shah-toh-bree-ahn",
+  "chaussons":"shoh-sohn","choucroute":"shoo-kroot","clafoutis":"kla-foo-tee",
+  "consomme":"kon-suh-may","coquilles":"koh-kee","gougeres":"goo-zhair",
+  "madeleine":"mad-uh-len","mirepoix":"meer-pwah","paupiette":"poh-pyet",
+  "piperade":"pee-peh-rahd","quenelles":"kuh-nel","remoulade":"ray-moo-lahd",
+  "rillettes":"ree-yet","roquefort":"rohk-for","tournedos":"toor-nuh-doh",
+  "brandade":"brahn-dahd","galette":"gah-let","financier":"fee-nahn-syay",
+  "papillon":"pap-ee-yon","gruyere":"groo-yair","camembert":"kam-em-bair",
+
+  // Italian
+  "amatriciana":"ah-mah-tree-chah-nah","bocconcini":"bok-kon-chee-nee",
+  "bresaola":"breh-zah-oh-lah","cacciatore":"kah-chuh-tor-ay",
+  "caciocavallo":"kah-choh-kah-vah-loh","culatello":"koo-lah-tel-loh",
+  "finocchiona":"fee-noh-kee-oh-nah","guanciale":"gwahn-chah-lay",
+  "limoncello":"lee-mon-chel-loh","macchiato":"mah-kee-ah-toh",
+  "orecchiette":"oh-reh-kee-et-ay","pancetta":"pan-chet-tah",
+  "panettone":"pan-eh-toh-nay","provolone":"proh-vuh-loh-nee",
+  "saltimbocca":"sahl-tim-boh-kah","scamorza":"skah-mor-tsah",
+  "sfogliatella":"sfohl-yah-tel-lah","soppressata":"soh-preh-sah-tah",
+  "stracchino":"strah-kee-noh","stracciatella":"strah-chah-tel-lah",
+  "taleggio":"tah-lej-oh","zabaglione":"zah-bahl-yoh-nay",
+  "biscotti":"bis-kot-tee","vermicelli":"ver-mih-chel-ee",
+
+  // German / Central European
+  "bienenstich":"bee-nen-shtikh","gugelhupf":"goo-gel-hoopf",
+  "kaiserschmarrn":"ky-zer-shmarn","knackebrod":"knek-uh-brud",
+  "lebkuchen":"layb-koo-khen","pfeffernusse":"pfef-er-noo-suh",
+  "sachertorte":"zah-kher-tor-tuh","streuselkuchen":"shtroy-zel-koo-khen",
+  "wienerschnitzel":"vee-ner-shnit-sel","golabki":"go-womp-kee",
+  "kielbasa":"keel-bah-sah","pierogi":"pee-roh-gee",
+  "weimaraner":"vy-mah-rah-ner","schnauzer":"shnow-zer",
+  "affenpinscher":"af-en-pin-sher","schipperke":"skip-er-kee",
+  "leonberger":"lay-on-ber-ger","keeshond":"kayz-hond",
+
+  // Greek / Spanish / other
+  "avgolemono":"av-go-lem-oh-no","galaktoboureko":"gah-lahk-toh-boo-reh-koh",
+  "loukoumades":"loo-koo-mah-thes","moussaka":"moo-sah-kah",
+  "spanakopita":"span-uh-koh-pit-uh","chicharron":"chee-chah-rohn",
+  "chilaquiles":"chee-lah-kee-lays","cochinita":"koh-chee-nee-tah",
+  "escabeche":"es-kah-beh-cheh","horchata":"or-chah-tah",
+  "picadillo":"pee-kah-dee-yoh","chimichurri":"chee-mee-choo-ree",
+  "espagnole":"es-pah-nyol","sachet":"shah-shay","croquet":"kroh-kay",
+  "cocciaretto":"koh-chah-ret-toh","weltschmerz":"velt-shmairts",
+  "doppelganger":"dop-el-gang-er","gesundheit":"guh-zoont-hite",
+
+  // zoology and place names the voice would otherwise invent
+  "gyrfalcon":"jer-fal-kon","capercaillie":"kap-er-kay-lee",
+  "guillemot":"gil-uh-mot","ichneumon":"ik-new-mon","psittacine":"sit-uh-seen",
+  "nudibranch":"noo-dih-brank","archaeopteryx":"ar-kee-op-ter-ix",
+  "pekingese":"pee-kin-eez","dachshund":"daks-hoond","borzoi":"bor-zoy",
+  "saluki":"sah-loo-kee","tuatara":"too-ah-tah-rah","gharial":"gar-ee-al",
+  "vatnajokull":"vat-nah-yuh-kutl","yekaterinburg":"yeh-kat-er-in-burg",
+  "tegucigalpa":"teh-goo-see-gal-pah","peloponnese":"pel-uh-puh-neez",
+  "peloponnesian":"pel-uh-puh-nee-zhun","dardanelles":"dar-duh-nelz",
+  "bosphorus":"bos-fuh-rus","aconcagua":"ah-kon-kah-gwah",
+  "mississauga":"mis-ih-saw-gah","chisinau":"kee-shee-now",
+  "podgorica":"pod-gor-eet-sah","ashgabat":"ash-gah-bat",
+  "dushanbe":"doo-shan-beh","bishkek":"bish-kek","tbilisi":"tuh-bil-ee-see",
+  "pyongyang":"pyong-yang","ljubljana":"loo-blee-ah-nah",
+  "thessaloniki":"thes-uh-lon-ee-kee","kamchatka":"kam-chat-kah",
+  "novosibirsk":"noh-voh-sih-beersk","vladivostok":"vlad-ih-vos-tok",
+  "altiplano":"al-tee-plah-noh","cordillera":"kor-dee-yair-uh"
 };
 /* Chrome returns an empty voice list on the first call and fires this once the
    engine has loaded them; installing an OS voice pack fires it again. Both are

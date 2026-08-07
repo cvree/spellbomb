@@ -430,7 +430,11 @@ function statsFor(prof) {
 const TIERS = ["Easy", "Medium", "Hard", "Evil"];
 const OBSCURITY_LABELS = ["Common", "Tricky", "Obscure", "Rare (boss-worthy)", "Evil — special only"];
 const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
-const { WORDS } = require("./words");
+const { WORDS, optsFor, acceptedAnswers } = require("./words");
+/* The spelling-difficulty engine. Used here for two things the shelf number
+   alone cannot express: ranking WITHIN a shelf when a player is on a run, and
+   finding a Boss Word that is genuinely frightening rather than merely long. */
+const WD = require("./lib/word-difficulty");
 const ROASTS = ["The dictionary just filed a complaint.","That spelling was emotionally close.","Invented a new language.","Bro got cooked by the alphabet.","Negative spelling aura.","The bomb did not respect that answer.","Close enough for vibes, not for survival.","Autocorrect could not save you here.","The letters looked at that and left.","Spellcheck just rage quit.","That word is now in witness protection.","Vowels were harmed in that attempt.","A bold reimagining of the English language.","The alphabet would like a word. A correct one."];
 const PRAISE = ["CLEAN SPELL 🔥","Certified literate.","Dictionary approved ✅","The bomb respects you.","Effortless. Disgusting. Correct.","Spelled it AND ate.","The alphabet fears you.","Letter-perfect. Literally.","Zero hesitation. All correct.","Spelling bee scouts have been notified."];
 const TIMEOUT_LINES = ["froze like a Windows 98 PC.","stared into the void. The void won.","ran out of alphabet time.","was buffering… still buffering…","left the letters on read.","achieved peak deer-in-headlights."];
@@ -1892,23 +1896,22 @@ function computeTurnMs(room, words = [], opts = {}) {
 
 
 /* ---------------- word pool: obscurity engine ----------------
-   room.tier paces the CLOCK; obscurity paces the WORDS. The mix below is the
-   heart of "the game is adapting to us": a lobby that spells fast and clean
-   pushes mastery up, which visibly shifts picks toward obscure/rare shelves —
-   while a struggling lobby drifts back to common words. Obscurity 5 never
-   appears here. */
-/* Rebalanced so the tier NAME matches what the tier actually asks of you.
-   Medium used to draw 30% of its words from shelf 1 — the same trivially
-   spelled pool as Easy — so "Medium" mostly felt like Easy with a shorter
-   clock. Hard capped shelf 4 at 10%, so the genuinely nasty words almost
-   never showed up until Evil.
+   room.tier paces the CLOCK; obscurity paces the WORDS. Picking a word is
+   three decisions, and they live in three places on purpose:
 
-     Easy    unchanged: a warm-up should be a warm-up.
-     Medium  shelf 1 drops 30 -> 8; the weight moves onto 2 and 3. You now
-             meet real spelling traps here (rhythm, separate, privilege).
-     Hard    shelf 1 gone entirely, shelf 4 tripled 10 -> 32. This is where
-             the tricky stuff lives (onomatopoeia, surreptitious, phlegm).
-     Evil    leans hardest of all onto shelf 4. */
+     WHICH SHELF   lib/difficulty.js — the tier's mix, the mastery curve, the
+                   monotonic depth floor, and the lobby-age escalation that
+                   makes a marathon room stop being offered filler.
+     WHICH WORD    trickyPool below, using lib/word-difficulty.js to rank
+                   within the chosen shelf. A player on a run meets the top of
+                   the shelf rather than a uniform sample of it.
+     IS IT FRESH   the anti-repeat memory in pickWords.
+
+   The tier NAME has to match what the tier actually asks of you, so Hard
+   never serves the trivial shelf at all and Evil never serves shelves 1-2
+   once the lobby has any age on it. Shelf 5 — the championship half of the
+   bank — is reachable, but only through a Boss Word or a long-running Evil
+   room that has earned it. */
 /* The obscurity engine is lib/difficulty.js. These thin wrappers keep the
    call sites in this file readable while the rules stay in one place. */
 function obscurityWeights(room, holderStreak) {
@@ -1928,12 +1931,14 @@ const MAX_SHELF = 5;
 function shelfLadder(obscurity) {
   /* Requested shelf first, then nearest neighbours (easier before harder).
 
-     Shelf 5 — the deepest words in the bank — used to be structurally
+     Shelf 5 — the championship half of the bank — used to be structurally
      UNREACHABLE: pickObscurity never returned 5 and this ladder capped at 4,
-     so 45 hand-picked monsters sat in words.js that no player could ever be
-     asked. They are now exactly what a Boss Word draws from, which is the one
-     moment the game explicitly promises a legend and hands out a heart for
-     beating it. Nothing else reaches shelf 5, so it stays a genuine event. */
+     so a shelf of hand-picked monsters sat in words.js that no player could
+     ever be asked. It is now reachable two ways, both earned: a Boss Word
+     draws from it directly (see pickBossWord), and a long-running Evil lobby
+     with real mastery starts meeting it on ordinary turns as the endgame
+     arrives (see obscurityWeights in lib/difficulty.js). It is still never
+     handed to a fresh room. */
   const order = [obscurity];
   for (let d = 1; d <= 4; d++) {
     if (obscurity - d >= 1) order.push(obscurity - d);
@@ -1956,6 +1961,25 @@ function normalizeAnswer(s) {
   return String(s == null ? "" : s)
     .trim().toLowerCase()
     .normalize("NFD").replace(/[̀-ͯ]/g, "");   // strip combining marks
+}
+
+/* Is this typed answer correct for this prompt?
+
+   Diacritics are folded by normalizeAnswer above. This adds the other half of
+   answer fairness: REGIONAL VARIANTS. `anesthesia` and `anaesthesia` are both
+   simply correct, and the spoken prompt cannot possibly tell you which one
+   the bank happens to hold — requiring a coin flip is the least fair thing a
+   spelling game can do. words.js keeps the alias table (ANSWER_ALIASES) next
+   to the data it describes; this is the single place every mode consults it,
+   so the four call sites cannot drift apart.
+
+   Note this accepts variants, not misspellings: `miniscule` and `guage` are
+   deliberately absent from that table, because they are the errors those
+   words are famous for and accepting them would delete the reason the words
+   are in the bank at all. */
+function answerMatches(guess, word) {
+  const g = normalizeAnswer(guess);
+  return acceptedAnswers(word).some(a => g === normalizeAnswer(a));
 }
 
 /* How many words the room's ACTIVE category can actually offer. Cached per
@@ -1991,6 +2015,27 @@ function rememberWord(room, w) {
   const cap = recentCapFor(room);
   while (room.recentWords.length > cap) room.recentWords.shift();
 }
+/* ---------------- within-shelf selection: "spell THIS" ----------------
+
+   Picking a shelf is only half of picking a word. Every shelf spans a real
+   range — `giraffe` and `squirrel` are both shelf 1 — and a player who has
+   just spelled eight in a row should meet the top of that range rather than a
+   uniform sample of it.
+
+   lib/difficulty.js decides HOW MUCH of the shelf stays eligible (see
+   trickinessFrac); lib/word-difficulty.js decides WHICH part that is, ranking
+   by how far each word's spelling sits from its sound. A minimum slice size
+   keeps a small themed shelf from collapsing onto the same three words every
+   time somebody gets hot. */
+function trickyPool(catKey, candidates, room) {
+  if (!candidates.length) return candidates;
+  const frac = DIFF.trickinessFrac(room.diff, { holderStreak: room.holderStreak });
+  if (frac >= 1) return candidates;
+  const ranked = candidates.slice().sort((a, b) =>
+    WD.scoreWord(b, optsFor(catKey, b)) - WD.scoreWord(a, optsFor(catKey, a)));
+  return ranked.slice(0, Math.max(8, Math.ceil(ranked.length * frac)));
+}
+
 function pickWords(room, n, forceObscurity = null) {
   room.usedWords = room.usedWords || new Set();
   const recent = new Set(room.recentWords || []);
@@ -2006,12 +2051,12 @@ function pickWords(room, n, forceObscurity = null) {
     // shelf is dry, walk neighboring shelves before ever repeating anything.
     for (const o of shelfLadder(obscurity)) {
       const fresh = (category[o] || []).filter(w => !room.usedWords.has(w) && !recent.has(w) && !out.includes(w));
-      if (fresh.length) { chosen = rand(fresh); break; }
+      if (fresh.length) { chosen = rand(trickyPool(catKey, fresh, room)); break; }
     }
     // Pass 2 — relax the cross-rematch memory (pool too small to honor it), still no repeats this game.
     if (!chosen) for (const o of shelfLadder(obscurity)) {
       const fresh = (category[o] || []).filter(w => !room.usedWords.has(w) && !out.includes(w));
-      if (fresh.length) { chosen = rand(fresh); break; }
+      if (fresh.length) { chosen = rand(trickyPool(catKey, fresh, room)); break; }
     }
     // Pass 3 — the entire category is spent this game: recycle the requested shelf.
     if (!chosen) {
@@ -2037,6 +2082,54 @@ function pickWords(room, n, forceObscurity = null) {
 /** The obscurity shelf a word was drawn from this match, or 0 if unknown. */
 function shelfOf(room, word) {
   return (room.wordShelf && room.wordShelf.get(word)) || 0;
+}
+
+/* ---------------- Boss Words ----------------
+
+   A Boss Word is announced, hyped, given 30% more clock and worth a heart.
+   The word had better deserve all that. Drawing a random shelf-5 entry does
+   not guarantee it does — the deepest shelf still contains words that merely
+   look imposing.
+
+   So bosses are chosen for TRAP DENSITY as well as raw difficulty: a word
+   that is hard in several independent ways at once (silent letters AND a
+   doubling decision AND a French ending) is the one that makes a lobby laugh
+   when they hear it. `chiaroscuro` and `prestidigitation` win here;
+   `characterization`, which is long and regular, does not.
+
+   Falls back down the shelves if the category has nothing deep enough, and
+   respects the same anti-repeat memory as any other pick — the one thing
+   worse than a weak boss is the same boss twice. */
+const BOSS_SHELF_ORDER = [5, 4, 3];
+function pickBossWord(room) {
+  const catKey = room.settings.category === "mix" ? rand(Object.keys(WORDS)) : room.settings.category;
+  const category = WORDS[catKey] || WORDS.normal;
+  const recent = new Set(room.recentWords || []);
+  room.usedWords = room.usedWords || new Set();
+
+  for (const relaxRecent of [false, true]) {
+    for (const shelf of BOSS_SHELF_ORDER) {
+      const pool = (category[shelf] || []).filter(w =>
+        !room.usedWords.has(w) && (relaxRecent || !recent.has(w)));
+      if (!pool.length) continue;
+      /* Rank by difficulty first, then let trap density break ties upward —
+         two equally hard words, the one that is hard in more ways wins. */
+      const ranked = pool
+        .map(w => {
+          const o = optsFor(catKey, w);
+          return { w, score: WD.scoreWord(w, o) + WD.trapDensity(w, o) * 2 };
+        })
+        .sort((a, b) => b.score - a.score);
+      const top = ranked.slice(0, Math.max(5, Math.ceil(ranked.length * 0.25)));
+      const chosen = rand(top).w;
+      room.usedWords.add(chosen);
+      rememberWord(room, chosen);
+      room.wordShelf = room.wordShelf || new Map();
+      room.wordShelf.set(chosen, shelf);
+      return [chosen];
+    }
+  }
+  return pickWords(room, 1, MAX_SHELF);   // category is spent — fall back to the normal path
 }
 
 /* ---------------- hidden mastery pressure ---------------- */
@@ -2115,7 +2208,7 @@ function startTurn(room, playerId, turnMsOverride) {
   // their own run counted, not just the lobby's.
   room.holderStreak = p.streak || 0;
   const chaos = boss ? null : maybeChaos(room);   // bosses stand alone — no chaos stacking on top
-  const words = boss ? pickWords(room, 1, 5)      // shelf 5: the deepest words in the bank — boss-only
+  const words = boss ? pickBossWord(room)         // the nastiest word the category can offer
                      : pickWords(room, chaos && chaos.id === "double" ? 2 : 1);
   let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room, words);
   if (chaos && chaos.id === "speed") totalMs = Math.max(computeTurnMs(room, words) * 0.65, Math.round(totalMs * 0.6));
@@ -2184,7 +2277,7 @@ function submitAnswer(room, socketId, guess) {
   const word = t.words[t.wordIdx];
   guess = normalizeAnswer(guess).slice(0, 64);   // length-capped: an unbounded guess is free work for the server
 
-  if (guess === normalizeAnswer(word)) {
+  if (answerMatches(guess, word)) {
     if (t.wordIdx < t.words.length - 1) {          // double-word chaos: same timer window, next word
       p.correct = (p.correct || 0) + 1;
       // Half a word solved on a DOUBLE WORD: credit it as a resolved turn so
@@ -2481,7 +2574,7 @@ function resolveEveryoneRound(room) {
     // -counting lifetime stats and bot wins.
     if (!room.running) return;
     const guess = room.es.answers.get(p.id);
-    const correct = guess === normalizeAnswer(word);
+    const correct = answerMatches(guess, word);
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play
     const brokenStreak = p.streak || 0, missStreakBefore = p.missStreak || 0;
@@ -3704,7 +3797,7 @@ io.on("connection", socket => {
     if (prog && prog.date === today && Array.isArray(prog.answers) && !Array.isArray(prog.results)) {
       prog.results = prog.answers.slice(0, words.length).map((g, i) => {
         const guess = normalizeAnswer(g).slice(0, 64);
-        return { guess, correct: guess === normalizeAnswer(words[i]) };
+        return { guess, correct: answerMatches(guess, words[i]) };
       });
       delete prog.answers;
       prog.activeMs = Math.max(0, Math.min(Number(prog.activeMs) || 0, 36e5));
@@ -3736,7 +3829,7 @@ io.on("connection", socket => {
     prog.activeMs = (prog.activeMs || 0) + perWordMs(Date.now(), prog.wordAt);
     prog.wordAt = 0;
     const g = normalizeAnswer(guess).slice(0, 64);
-    prog.results.push({ guess: g, correct: g === normalizeAnswer(words[idx]) });
+    prog.results.push({ guess: g, correct: answerMatches(g, words[idx]) });
     if (prog.results.length >= words.length) return finishDaily(prof, words);
     issueDailyWord(prof, words, { fresh: false });
   });
@@ -3810,10 +3903,14 @@ if (process.env.SPELLBOMB_TEST === "1") {
     // Pure helpers, exposed so their edge cases can be tested directly rather
     // than inferred from a whole staged match.
     normalizeAnswer,
+    answerMatches,
     recentCapFor,
     categoryPoolSize,
     streakBand,
     obscurityWeights,
+    pickWords,
+    pickBossWord,
+    trickyPool,
     resetBotRng() { botRng = Math.random; },
     // Real persistence proof, not a mock: flush the debounced write NOW, then
     // read the actual profiles.json back off disk into a fresh Map — this is

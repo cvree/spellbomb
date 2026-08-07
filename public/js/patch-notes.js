@@ -27,6 +27,20 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.3",
+      title: "The page scrolls again",
+      at: "2026-08-07T10:30:00Z",
+      intro: "Opening an older update left you stuck — the page grew but wouldn't scroll. That turned out not to be an About problem at all: every long page in the game had been stopping about seventy pixels past the fold. Fixed, along with a pile of work the game was doing where nobody could see it.",
+      notes: [
+        { ico: "📜", head: "Long pages scroll all the way down.",
+          text: "The smooth scroller measures how far a page can go once, when it loads, and was being told the page never changes size — so it kept using the very first screen's answer forever. Open an older update, or a full shop, and the wheel just stopped. It measures properly now, so the page keeps up with whatever you open." },
+        { ico: "🧹", head: "The game stopped rebuilding the lobby during matches.",
+          text: "Every update from the server — several a second, all match long — was redrawing the lobby player list and the whole host settings panel behind the scenes, into a screen you weren't even looking at. It's drawn when you're actually in the lobby now. Nothing looks different; there's just a lot less happening on your phone while you play." },
+        { ico: "🔋", head: "…and stopped running a clock it wasn't using.",
+          text: "A timer was ticking sixty times a second from the moment the game loaded — on the menu, in the shop, while reading this page — to check for something that only happens during an Everyone Spells round. It now runs during those rounds and sleeps the rest of the time." }
+      ]
+    },
+    {
       version: "8.2",
       title: "You can see what you're typing",
       at: "2026-08-06T21:40:00Z",

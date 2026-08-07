@@ -1569,6 +1569,35 @@ socket.on("room_update", state=>{
     if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen("game");
   }
   soundDiff(prev,state);
+  paintLobby(state);
+  applyHolderCosmetics(state);
+  syncRoundTimer(state.roundElapsedMs, state.roundRunning);
+  updateReturnChip();
+  updateMusic();
+  lastPlayersForCards=state.players;
+  renderPlayers(state);
+  updateHUD(state);
+});
+
+/* ---- the lobby panels ------------------------------------------------------
+   Everything in here lives inside #screen-lobby, and room_update arrives
+   several times a second for the whole length of a match. Painting it
+   unconditionally meant that during every live game the client was rebuilding
+   the player list (a full innerHTML parse, with an inline avatar SVG per
+   player), the host settings panel (innerHTML plus a fresh click listener on
+   every button), the preset row and the spectator row — many times a second,
+   into a screen that is display:none.
+
+   So it paints when the lobby is the screen you're looking at, and otherwise
+   marks itself dirty and paints once on the way in. The state it draws from is
+   ROOM, which is always current, so a deferred paint can never show stale
+   values. Nothing here is read while hidden: the kick handler is delegated on
+   #lobbyList itself and survives any number of re-renders. */
+let lobbyDirty=false;
+function paintLobby(state=ROOM){
+  if(!state) return;
+  if(CURRENT_SCREEN!=="lobby"){ lobbyDirty=true; return; }
+  lobbyDirty=false;
   $("roomCode").textContent=state.code;
   { const lc=$("lobbyCodeText"); if(lc) lc.textContent=state.code; }
   const hostView = IS_HOST && !IS_SPECTATOR;
@@ -1585,29 +1614,23 @@ socket.on("room_update", state=>{
       ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
       ${IS_HOST && p.id!==ME ? `<button type="button" class="kick-x" data-kick="${p.id}" title="Remove ${escapeHtml(p.name)} from the room" aria-label="Remove ${escapeHtml(p.name)} from the room">✕</button>`:""}</div>`).join("");
   // pop the list only when someone actually joined/left — not on every state tick
-  if(window.FXE && window._lobbyN!==state.players.length && CURRENT_SCREEN==="lobby") FXE.gridReveal("#lobbyList .lobby-item", 8);
+  if(window.FXE && window._lobbyN!==state.players.length) FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
-  applyHolderCosmetics(state);
-  syncRoundTimer(state.roundElapsedMs, state.roundRunning);
-  updateReturnChip();
-  updateMusic();
   renderSettings(state.settings);
   renderPresetRow();
   updateSpectatorUI(state);
-  lastPlayersForCards=state.players;
-  renderPlayers(state);
-  updateHUD(state);
-  if(!state.running && document.querySelector(".screen.active").id==="screen-game" && !state.gameOverShown) { /* handled by game_over */ }
-});
+}
 
 
-/* The lobby list is rebuilt with innerHTML on EVERY room_update — several
-   times a second once a game is running — so an entrance class written into
-   that markup unconditionally would re-play the animation on every tick for
-   everybody in the room. It is gated on a set of ids we have already drawn:
-   an entrance plays exactly once, when the player genuinely arrives, which is
-   the only thing an entrance means. The set is cleared when the room is left
-   (see resetLobbyEntrances) so re-joining plays it again. */
+/* The lobby list is rebuilt with innerHTML on every paint (see paintLobby), so
+   an entrance class written into that markup unconditionally would re-play the
+   animation for everybody in the room every time the list is redrawn. It is
+   gated on a set of ids we have already drawn: an entrance plays exactly once,
+   when the player genuinely arrives, which is the only thing an entrance
+   means. The set is cleared when the room is left (see resetLobbyEntrances) so
+   re-joining plays it again — and a player who joined while you were in-game
+   gets theirs on the paint that first draws them, which is the first time you
+   could have seen it anyway. */
 const lobbySeen=new Set();
 function resetLobbyEntrances(){ lobbySeen.clear(); }
 function lobbyEntranceClass(p){
@@ -2038,7 +2061,7 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   typingOpen=true; updateAnswerUI();
   // After typingOpen, not before: the round state this paints ("not sent yet")
   // is only true of an OPEN round, and the hint line reads that flag.
-  if(everyone) renderEsStatus();
+  if(everyone){ renderEsStatus(); startEsTimer(); }   // this mode gets no fuse ticks — it draws its own
   if(myTurn||isEveryoneTurn) focusAnswer();
 });
 socket.on("typing_close", ()=>{
@@ -2427,21 +2450,27 @@ socket.on("heart_gain", ({playerId,hearts,name})=>{
    Passed Bomb timer visuals are driven by the server's fuse.frac, not local
    Date.now() guesses. Everyone Spells has no fuse broadcasts, so it still
    uses the local deadline only for that separate mode. */
-function loop(){
-  // Normal Passed Bomb timer visuals are updated ONLY by server fuse
-  // events. This avoids the bar drifting from the actual authoritative
-  // explosion deadline. Everyone Spells is separate and still uses its
-  // local deadline because it does not receive fuse ticks.
-  if(deadline && isEveryoneTurn && document.querySelector(".screen.active").id==="screen-game"){
-    const left = deadline - Date.now();
-    const total = window._turnTimeMs || 8000;
-    setTimerFill(Math.max(0,Math.min(1,left/total)));
-  }
-  requestAnimationFrame(loop);
+/* This used to be an unconditional rAF started at page load and never stopped:
+   it woke sixty times a second for the whole session — on the home screen, in
+   the shop, while reading About — to check whether an Everyone Spells round
+   happened to be live, and it made a full-document `.screen.active` query each
+   time to do it. It now parks itself the moment its one condition stops
+   holding and is re-armed by the round that needs it, the same way the arena's
+   own motion loop does. (The screen test reads CURRENT_SCREEN rather than
+   querying the DOM — same answer, and it can't throw when no screen is
+   active, which the old querySelector().id would have.) */
+let esTimerRaf=null;
+function esTimerTick(){
+  esTimerRaf=null;
+  if(!(deadline && isEveryoneTurn && CURRENT_SCREEN==="game")) return;   // nothing to draw — stay parked
+  const left = deadline - Date.now();
+  const total = window._turnTimeMs || 8000;
+  setTimerFill(Math.max(0,Math.min(1,left/total)));
+  esTimerRaf=requestAnimationFrame(esTimerTick);
 }
+function startEsTimer(){ if(esTimerRaf==null) esTimerRaf=requestAnimationFrame(esTimerTick); }
 socket.on("turn_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
 socket.on("es_round_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
-requestAnimationFrame(loop);
 
 /* ---- ghost powers ---- */
 $("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
@@ -2903,6 +2932,12 @@ function updateReturnChip(){
 }
 function onScreenShown(name){
   navOpen(false);
+  // Coming back to the arena mid-round re-arms the Everyone Spells clock, which
+  // parked itself when the game screen went away.
+  if(name==="game" && isEveryoneTurn && deadline) startEsTimer();
+  // The lobby panels skip painting while they're hidden (see paintLobby) —
+  // this is the one paint that matters, on the way in.
+  if(name==="lobby" && lobbyDirty) paintLobby();
   document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
   updateReturnChip();
   renderRoundTimer();

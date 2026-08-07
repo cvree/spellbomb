@@ -380,7 +380,7 @@ window.FXE = (() => {
       G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
       return;
     }
-    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-balance, :scope > .shop-grid, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .share-box, :scope > .lobby-rules, :scope > .lobby-grid > .card, :scope > .start-bar, :scope > .patch-list > .patch");
+    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-balance, :scope > .shop-grid, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .share-box, :scope > .lobby-rules, :scope > .lobby-grid > .card, :scope > .start-bar, :scope > .updates-block");
     const targets = kids.length ? kids : [sec];
     G.killTweensOf(targets);
     G.fromTo(targets,

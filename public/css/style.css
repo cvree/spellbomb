@@ -31,7 +31,19 @@
   --glow-hot:0 0 22px rgba(255,77,109,.55);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%}
+/* html is deliberately NOT height:100%.
+   It used to be, and that one declaration broke scrolling on every long page
+   in the game: pinning the root element's box to the viewport means its
+   measured height never changes when the page's CONTENT grows, so the smooth
+   scroller's ResizeObserver (Lenis watches document.documentElement) never
+   fires after boot. Its scroll limit stayed frozen at whatever the first
+   screen needed — about 70px past the fold — and the wheel simply stopped
+   there, on About, the Shop, the leaderboard, everywhere. Opening an older
+   update made it obvious because the page grew under a scroller that had
+   stopped listening.
+   Nothing needs it: full-height layout comes from the `min-height:100dvh` on
+   body just below and on .screen, and the keyboard frame is position:fixed
+   with its own height. Leave the root free to grow. */
 body{font-family:var(--font-body);line-height:1.4;
   background:radial-gradient(1200px 600px at 50% -10%, rgba(124,92,255,.18), transparent 60%),
     radial-gradient(900px 500px at 50% 115%, rgba(255,77,109,calc(.10 + var(--danger)*.35)), transparent 60%),

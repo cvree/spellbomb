@@ -1141,6 +1141,128 @@ if (section("22. Worn prize cosmetics fit on a phone")) {
   ok("no fatal JS errors across the prize surfaces", errors.length === 0, errors.slice(0, 3).join(" | "));
   await page.context().close();
 }
+if (section("23. Long pages scroll all the way down — including a freshly-opened update")) {
+  // REGRESSION (whole-app): `html{height:100%}` pinned the root element's box
+  // to the viewport, so its measured height never changed when the page's
+  // CONTENT grew. Lenis watches document.documentElement with a ResizeObserver,
+  // so it never re-measured after boot and its scroll limit stayed frozen at
+  // whatever the first screen needed — about 70px. Every long page in the game
+  // stopped dead there under a smooth-scrolling wheel. It surfaced on About,
+  // where opening an older update grows the page under a scroller that had
+  // stopped listening, but the Shop and the leaderboard were just as stuck.
+  //
+  // Driven with a real wheel on a desktop-sized viewport because that is the
+  // only place Lenis takes the scroll over (syncTouch is off, so touch scrolls
+  // natively and never showed the bug).
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 800 }, reducedMotion: "no-preference" });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(400);
+  await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b) b.click(); });
+
+  const wheelToBottom = async () => {
+    await page.mouse.move(500, 400);
+    for (let i = 0; i < 26; i++) { await page.mouse.wheel(0, 400); await sleep(45); }
+    await sleep(1200);
+    return page.evaluate(() => ({
+      y: Math.round(Math.max(window.scrollY, document.scrollingElement.scrollTop)),
+      max: Math.round(document.documentElement.scrollHeight - window.innerHeight),
+    }));
+  };
+
+  ok("the root element is free to grow with its content", await page.evaluate(() =>
+    getComputedStyle(document.documentElement).height !== window.innerHeight + "px" ||
+    document.documentElement.scrollHeight <= window.innerHeight + 1));
+
+  await page.evaluate(() => document.querySelector('[data-nav="about"]').click());
+  await sleep(600);
+  let r = await wheelToBottom();
+  ok("About scrolls to its end with every update collapsed", r.y >= r.max - 8, `${r.y}/${r.max}`);
+
+  await page.evaluate(() => { window.scrollTo(0, 0); document.querySelectorAll("details.patch.old").forEach((d) => { d.open = true; }); });
+  await sleep(700);
+  r = await wheelToBottom();
+  ok("…and still scrolls to its end once older updates are opened", r.y >= r.max - 8, `${r.y}/${r.max}`);
+
+  await page.evaluate(() => { window.scrollTo(0, 0); document.querySelector('[data-nav="shop"]').click(); });
+  await sleep(700);
+  r = await wheelToBottom();
+  // A second long page, because the fix is a root-level CSS change and should
+  // be checked somewhere other than where the bug was reported. (This one does
+  // not reproduce the frozen limit on its own — About, which grows while you
+  // are standing on it, is what pins it — so treat it as breadth, not proof.)
+  ok("the Shop scrolls to its end too", r.y >= r.max - 8, `${r.y}/${r.max}`);
+
+  ok("no fatal JS errors while scrolling", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
+}
+
+if (section("24. Hidden lobby panels are not rebuilt on every tick of a live game")) {
+  // room_update arrives several times a second for a whole match. The lobby
+  // player list (a full innerHTML parse with an inline avatar SVG per player)
+  // and the host settings panel (innerHTML plus a fresh listener on every
+  // button) were repainted on all of them, into a screen that is display:none.
+  const ctx = await browser.newContext({ ...iPhone });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(150);
+  await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b) b.click(); });
+  await page.evaluate(() => {
+    window.__paints = { lobbyList: 0, settingsPanel: 0 };
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+    for (const id of ["lobbyList", "settingsPanel"]) {
+      const el = document.getElementById(id);
+      Object.defineProperty(el, "innerHTML", {
+        get() { return d.get.call(this); },
+        set(v) { window.__paints[id]++; d.set.call(this, v); },
+      });
+    }
+  });
+  const roomState = (running) => ({
+    code: "ABCD", hostId: "me1", running, round: running ? 2 : 0, tier: "Easy", holder: running ? "me1" : null,
+    settings: { hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "off", category: "mix" },
+    spectatorCount: 0, spectators: [],
+    players: [
+      { id: "me1", name: "Me", avatar: "🧙", color: "#ffb703", hearts: 3, alive: true, connected: true },
+      { id: "p2", name: "Bea", avatar: "🦊", color: "#3ddc97", hearts: 3, alive: true, connected: true },
+    ],
+  });
+  await server(page, "joined", { code: "ABCD", you: "me1", host: true });
+  await server(page, "room_update", roomState(false));
+  await page.evaluate(() => showScreen("lobby"));
+  await sleep(250);
+  const lobbyPainted = await page.evaluate(() => ({ ...window.__paints, rows: document.querySelectorAll("#lobbyList .lobby-item").length }));
+  ok("the lobby paints when you are looking at it", lobbyPainted.lobbyList >= 1 && lobbyPainted.rows === 2, JSON.stringify(lobbyPainted));
+
+  await page.evaluate(() => { window.__paints.lobbyList = 0; window.__paints.settingsPanel = 0; });
+  await server(page, "room_update", roomState(true));
+  await sleep(120);
+  for (let i = 0; i < 25; i++) { await server(page, "room_update", roomState(true)); await sleep(15); }
+  await sleep(200);
+  const during = await page.evaluate(() => ({ ...window.__paints, screen: document.querySelector(".screen.active").id }));
+  ok("…and is not rebuilt once during 25 in-game updates", during.lobbyList === 0 && during.settingsPanel === 0, JSON.stringify(during));
+  ok("(the game screen was showing, so the lobby really was hidden)", during.screen === "screen-game", during.screen);
+
+  await server(page, "room_update", roomState(false));
+  await page.evaluate(() => showScreen("lobby"));
+  await sleep(350);
+  const after = await page.evaluate(() => ({
+    rows: document.querySelectorAll("#lobbyList .lobby-item").length,
+    names: [...document.querySelectorAll("#lobbyList .lobby-name")].map((n) => n.textContent.trim()),
+    settings: document.querySelectorAll("#settingsPanel .setting").length,
+    presets: document.querySelectorAll("#presetRow [data-preset]").length,
+    code: document.getElementById("roomCode").textContent,
+  }));
+  ok("coming back to the lobby repaints it in full", after.rows === 2 && after.settings >= 5 && after.presets >= 1 && after.code === "ABCD", JSON.stringify(after));
+  ok("…with the right players on it", after.names.join(",") === "Me,Bea", after.names.join(","));
+  ok("no fatal JS errors across the lobby/game round trip", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
+}
+
 // ============================================================
 await browser.close();
 srv.kill();

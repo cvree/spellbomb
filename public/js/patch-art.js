@@ -93,6 +93,33 @@
   }
 
   const ART = {
+    /* ---- 8.3 : the page scrolls again ----
+       A long page with a bar that used to stop just past the top and now runs
+       the whole way, and the wheel that was being ignored. */
+    "8.3": () => canvas(
+      "A hand-drawn picture: a tall page with a scrollbar. The old one is a stub stuck at the top with a red cross; the new one runs the full height of the page with a green tick, and a mouse wheel points down it.",
+      // the page
+      '<rect x="26" y="14" width="120" height="152" ' + fill(PAL.white) + "/>" +
+      [0, 1, 2, 3, 4, 5, 6].map(i =>
+        '<rect x="38" y="' + (30 + i * 19) + '" width="' + (i % 3 === 2 ? 58 : 92) + '" height="7" fill="' + PAL.silver + '"/>').join("") +
+      // the old scroll bar: a stub, stuck at the top
+      '<rect x="152" y="14" width="16" height="152" ' + fill(PAL.silver) + "/>" +
+      '<rect x="152" y="14" width="16" height="26" ' + fill(PAL.red) + "/>" +
+      '<path d="M154 48 l12 12 M166 48 l-12 12" stroke="' + PAL.red + '" stroke-width="3"/>' +
+      label(160, 178, "WAS", 10, PAL.maroon) +
+      // the new one: the whole way down
+      '<rect x="196" y="14" width="16" height="152" ' + fill(PAL.silver) + "/>" +
+      '<rect x="196" y="14" width="16" height="152" ' + fill(PAL.lime) + "/>" +
+      '<path d="M198 40 l5 7 l9 -13" stroke="' + PAL.black + '" stroke-width="3" fill="none"/>' +
+      label(204, 178, "NOW", 10, PAL.green) +
+      // a mouse, wheeling down the new bar
+      '<rect x="242" y="52" width="44" height="62" rx="0" ' + fill(PAL.white) + "/>" +
+      '<path d="M264 52 l0 62" ' + INK2 + "/>" +
+      '<rect x="258" y="60" width="12" height="18" ' + fill(PAL.black) + "/>" +
+      '<path d="M264 124 l0 26" ' + 'fill="none" stroke="' + PAL.black + '" stroke-width="4"/>' +
+      '<path d="M264 158 l-9 -14 l18 0 z" fill="' + PAL.black + '"/>'
+    ),
+
     /* ---- 8.2 : you can see your own answer, and Everyone Spells works ----
        Split down the middle: your side, where the word is spelled out in
        letter boxes you can actually read; their side, where all you get is a

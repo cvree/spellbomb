@@ -1,3 +1,73 @@
+# SpellBomb V10.8 — the page scrolls again, and stops doing invisible work
+
+_Shipped 2026-08-07. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+## `html{height:100%}` had frozen the scroll limit of the whole app
+
+Reported as "opening old update patches, you are unable to scroll down". The
+About page is where it bites hardest, but it was never an About bug.
+
+`html,body{height:100%}` pins the ROOT element's box to the viewport. Lenis —
+the smooth scroller that owns the wheel on desktop — watches
+`document.documentElement` with a `ResizeObserver` to know how far the page can
+scroll. A pinned box never resizes, so that observer never fired after boot and
+Lenis's scroll limit stayed frozen at whatever the FIRST screen needed: the
+home screen, about 70px past the fold. Every long page in the game — About, the
+Shop, the leaderboard — stopped dead at 71px under a wheel. Opening an older
+update made it unmissable, because that is the case where the page grows while
+you are standing on it, under a scroller that had stopped listening.
+
+The declaration is gone. Nothing needed it: `min-height:100dvh` on body and
+`.screen` already provide the full-height layout, and the keyboard frame is
+`position:fixed` with its own explicit height. Verified across every screen at
+phone and desktop width, plus the keyboard-open game frame, which is the layout
+most exposed to a body-height change.
+
+Pinned by `test/mobile-qa.mjs` §23, which drives a REAL wheel on a desktop
+viewport — the only place Lenis takes the scroll over, since `syncTouch` is off
+and touch scrolling never reproduced it. Reverting the CSS fails it at exactly
+`71/1587` and `71/3162`.
+
+## Hidden lobby panels were being rebuilt several times a second
+
+`room_update` arrives continuously for the whole length of a match. Every one
+of them rebuilt the lobby player list (a full `innerHTML` parse with an inline
+avatar SVG per player), the host settings panel (`innerHTML` plus a fresh click
+listener on every button), the preset row and the spectator row — into
+`#screen-lobby`, which is `display:none` for the entire game.
+
+Extracted to `paintLobby(state)`, which paints when the lobby is the visible
+screen and otherwise marks itself dirty and paints once on the way in. It draws
+from `ROOM`, which is always current, so a deferred paint cannot show stale
+values, and the kick handler is delegated on `#lobbyList` itself so it survives
+any number of re-renders. Measured: 25 in-game updates now produce 0 lobby
+paints, down from 25 list rebuilds and 25 settings rebuilds. Pinned by
+`test/mobile-qa.mjs` §24, including the round trip back into a fully correct
+lobby.
+
+## The Everyone Spells clock stopped waking up for nothing
+
+It was an unconditional `requestAnimationFrame` started at page load and never
+stopped: sixty wakeups a second for the whole session — on the home screen, in
+the Shop, while reading About — each one running a full-document
+`.screen.active` query to check whether an Everyone Spells round happened to be
+live. It now parks itself the moment its condition stops holding and is
+re-armed by `typing_open` and by returning to the game screen, the same way the
+arena's own motion loop already worked. The screen test reads `CURRENT_SCREEN`
+instead of querying the DOM — same answer, and it can no longer throw when no
+screen is active, which `querySelector(...).id` would have.
+
+## Also
+
+- `FXE.screenChange` still animated `:scope > .patch-list > .patch`, a selector
+  that stopped matching when the update log moved inside About's
+  `.updates-block`. The entrance had been silently doing nothing there; it now
+  targets the block.
+
+---
+
 # SpellBomb V10.7 — Everyone Spells becomes playable
 
 _Shipped 2026-08-06 21:40 UTC. Player-facing notes live on the in-game

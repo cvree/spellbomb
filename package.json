@@ -1,6 +1,6 @@
 {
   "name": "spellbomb-online",
-  "version": "8.2.0",
+  "version": "8.3.0",
   "description": "SpellBomb - live multiplayer spelling party game",
   "main": "server.js",
   "scripts": {

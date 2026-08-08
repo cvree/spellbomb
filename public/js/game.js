@@ -2776,6 +2776,32 @@ function linkProfile(code){
   socket.emit("profile_hello",{pid:PID}); // no name/avatar override — load the linked profile exactly as it is
   toast("Linking profile…");
 }
+/* ---- erasure: Settings → "Delete my data" ----
+   The other half of the /privacy promise. The server drops the profile and
+   anonymises the player out of any frozen leaderboard; this side removes every
+   trace the BROWSER was keeping — including spellbomb_profile_backup, which
+   exists precisely to resurrect a profile after a server wipe and would
+   therefore undo the deletion on the very next load if it survived.
+
+   Two confirms, because it is irreversible and there is no undo, no export and
+   no support inbox that can put it back. The reload is what gives them a clean
+   new profile instead of a half-erased session. */
+function deleteMyData(){
+  if(!window.confirm("Delete everything?\n\nThis erases your profile from the server — your name, gold, chests, cosmetics, daily streak, Leader Points and leaderboard history — and clears this browser.\n\nIt cannot be undone.")) return;
+  if(!window.confirm("Last check: there is no way to get any of it back.\n\nDelete permanently?")) return;
+  socket.emit("delete_my_data");
+  toast("Deleting…");
+}
+socket.on("data_deleted",({ok,error})=>{
+  if(!ok){ AudioFX.deny(); toast(error||"Could not delete your data."); return; }
+  // Wipe every key this game has ever written, then hard-reload into a fresh
+  // profile. Done AFTER the server confirms, so a failed delete never orphans
+  // a profile by throwing away the only id that could reach it.
+  try{
+    for(const k of Object.keys(localStorage)) if(k.toLowerCase().startsWith("spellbomb")) localStorage.removeItem(k);
+  }catch(e){}
+  window.location.reload();
+});
 function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
 function findShopItem(id){
   if(!CATALOG) return null;
@@ -6501,6 +6527,8 @@ $("testVoiceBtn")?.addEventListener("click",()=>{
     try{ if(!speechSynthesis.speaking && TTS_OK!==true) toast("Didn't hear it? Check your silent switch, device volume, and that Sound is On above."); }catch(e){}
   },1900);
 });
+
+$("deleteDataBtn")?.addEventListener("click",deleteMyData);
 
 /* =====================================================================
    REWARD DROPS — the trophy room.

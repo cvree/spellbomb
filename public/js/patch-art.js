@@ -93,6 +93,39 @@
   }
 
   const ART = {
+    /* ---- 8.6 : your data, and the button that deletes it ----
+       The whole update as one picture: a filing sheet headed WHAT WE KEEP
+       with three short lines on it and a great deal of nothing underneath,
+       and next to it the one red button in the game, with a cursor already
+       on its way. The empty half of the page is the actual point. */
+    "8.6": () => canvas(
+      "A hand-drawn picture: a sheet of paper headed WHAT WE KEEP listing only three short items — a random ID, your name, your gold — with the rest of the page blank and the words THAT'S IT at the bottom. Beside it a big red DELETE button with a mouse cursor moving towards it, and a lit bomb watching from the corner.",
+      // the sheet of paper, with the dog-eared corner everyone draws
+      '<path d="M18 22 l112 0 l16 16 l0 124 l-128 0 z" ' + fill(PAL.white) + "/>" +
+      '<path d="M130 22 l0 16 l16 0" ' + INK + "/>" +
+      label(80, 40, "WHAT WE KEEP", 11, PAL.black) +
+      '<path d="M26 48 l104 0" ' + INK2 + "/>" +
+      // the entire list. Three lines, each with the little square bullet that
+      // happens when you try to draw a bullet point with a 3px pencil.
+      [["A RANDOM ID", 68], ["THE NAME YOU TYPE", 88], ["WHAT YOU WON", 108]].map(([txt, y]) =>
+        '<rect x="28" y="' + (y - 7) + '" width="6" height="6" fill="' + PAL.black + '"/>' +
+        label(86, y, txt, 9, PAL.navy)
+      ).join("") +
+      // ...and then nothing, which is the joke and also the policy
+      label(80, 140, "THAT'S IT", 14, PAL.maroon) +
+      // the button, with the chunky bevel a 1995 dialog box always had
+      '<rect x="184" y="70" width="118" height="48" ' + fill(PAL.red) + "/>" +
+      '<path d="M184 70 l118 0" stroke="' + PAL.white + '" stroke-width="3" fill="none"/>' +
+      '<path d="M184 118 l118 0" stroke="' + PAL.maroon + '" stroke-width="3" fill="none"/>' +
+      label(243, 100, "DELETE", 17, PAL.white) +
+      // the cursor, mid-journey, drawn the way a mouse pointer actually is
+      '<path d="M232 122 l0 20 l5 -5 l4 8 l4 -2 l-4 -8 l7 0 z" ' + fill(PAL.white) + "/>" +
+      // a lit bomb watching from the corner, because it always is. Sat low
+      // enough that its fuse clears the button's bottom edge — they touched at
+      // y=148 and read as one smudged shape at phone size.
+      bomb(288, 156, 13, true)
+    ),
+
     /* ---- 8.5 : every word, reconsidered ----
        A pair of scales. On the losing side, a very long word that turns out to
        weigh nothing. On the winning side, five letters that slam it into the

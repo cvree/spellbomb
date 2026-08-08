@@ -221,6 +221,37 @@ lifetime stats are never taken from it, because an unsigned client blob is
 indistinguishable from a forged one. Set `DATABASE_URL` if you want currency
 and ladder position to actually survive a redeploy.
 
+## Player data, and deleting it
+
+Two published documents, both plain files in `public/` and both served on clean
+URLs by `server.js`: [`/privacy`](public/privacy.html) and
+[`/terms`](public/terms.html). They are linked from About and from Settings,
+listed in `sitemap.xml`, and deliberately self-contained — no stylesheet, no
+script, no font, no network request of any kind, so a policy page renders for a
+portal reviewer on a dead connection and can never break when the game's CSS
+changes.
+
+What the game actually holds is short: a random ID the browser generated, the
+display name the player typed, and their progress. No email, no password, no
+age, no location, no cookies (not one — check `test/privacy.test.js`), no
+third-party analytics and no ad network. The player's IP is counted in memory
+for the connection cap and is never written to storage or to a log.
+
+**Settings → Your data → Delete everything** is real and it is the thing the
+policy promises. It removes the profile from memory *and* from whichever
+backend is live, and clears every `spellbomb_*` key in the browser — including
+`spellbomb_profile_backup`, which exists to resurrect a profile after a server
+wipe and would otherwise undo the deletion on the next page load. Frozen
+leaderboard rows are **anonymised, not removed**: the id and name go, the rank
+and score stay, because other players were paid from that board and renumbering
+a closed period would change what they earned.
+
+`test/privacy.test.js` holds the documents to the code — it asserts the pages
+make no outbound request, that the specific claims (no cookies, no trackers, no
+free-text chat, no IAP) are true of the source as it stands, and it drives the
+real server to prove erasure erases. If a change makes the policy untrue, the
+suite fails and both get fixed in the same commit.
+
 ## Settings (host-only, in the lobby)
 
 Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Starting Level
@@ -265,6 +296,7 @@ dynamic origins) working exactly as before.
 | `ADMIN_TOKEN` | unset (`/api/stats` disabled) | Shared-secret token gating the `/api/stats` operational endpoint (live room/connection counts, join-source counters, storage backend — no third-party analytics SaaS, nothing shipped to a vendor). Query it with `?token=...`. |
 | `ALLOW_TEST_CHEATS` | unset (off) | Dev-only coin top-up shortcut — never set this in production. |
 | `PORT` | `3000` | HTTP port. Render/most PaaS set this for you. |
+| `TRUST_PROXY` | unset (off) | **Set this to `1` on any host that terminates TLS in front of the process** (Render, Fly, Railway, a reverse proxy). The per-IP socket cap reads the raw socket address by default, which behind a load balancer is *the balancer* for every player — turning a 40-sockets-per-player cap into a 40-sockets-per-server ceiling that silently disconnects everyone after the fortieth. With it on, `clientIp()` takes the **last** hop of `X-Forwarded-For`, which a client can prepend to but cannot truncate. Leave it unset for LAN/local play, where the socket address is the honest one. |
 | `FORCE_HTTPS` | unset (off) | `1` redirects plain http to https (308) and sends HSTS on secure requests. **Off by default on purpose:** the LAN setup above is plain `http://<your-ip>:3000`, and defaulting this on would break it. Turn it on for a real public deploy. |
 | `SITE_URL` | unset | Canonical origin, e.g. `https://spellbomb.onrender.com`. Makes `og:image`/`twitter:image` absolute (relative ones don't render in most link unfurlers, Discord's included) and adds `rel=canonical`. `robots.txt`/`sitemap.xml` fall back to the requesting host when it's unset. |
 | `FRAME_ANCESTORS` | `'self' https://discord.com https://*.discord.com` | Who may embed the game in an `<iframe>`, via CSP. The Discord entries are what let a future Discord Activity load the client; set to `'self'` to forbid outside embedding entirely. |

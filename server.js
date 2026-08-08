@@ -188,7 +188,11 @@ function cachePolicy(reqPath, versioned) {
   if (reqPath === "/healthz" || reqPath.startsWith("/api/")) return "no-store";
   // The page itself: always revalidate. It is ~36KB gzipped and it is the
   // thing that names every versioned URL, so a stale copy defeats the scheme.
-  if (reqPath === "/" || reqPath.endsWith(".html")) return "no-cache";
+  // The policy pages are in here too — they are served on EXTENSIONLESS canonical
+  // URLs (/privacy, /terms), which would otherwise fall through to the catch-all
+  // day-long cache and leave a corrected policy stale for 24 hours on the very
+  // URL printed on every portal listing.
+  if (reqPath === "/" || reqPath.endsWith(".html") || reqPath === "/privacy" || reqPath === "/terms") return "no-cache";
   // Stamped by buildIndex() — the URL changes whenever the bytes change.
   if (versioned) return `public, max-age=${YEAR}, immutable`;
   // An unstamped hit on client code (a hand-typed URL, an old bookmark):
@@ -217,6 +221,21 @@ app.get(["/", "/index.html"], (req, res) => {
   res.type("html").send(indexPage().html);
 });
 
+/* The policy pages, on clean URLs. They are plain files in public/ (so
+   express.static would serve them at /privacy.html regardless), but Discord's
+   App Directory, every game portal's submission form and every link a player
+   is ever given want a tidy /privacy and /terms — and a URL printed on a
+   portal listing must not 404 because of a missing extension. Both spellings
+   reach the same file. cachePolicy already gives .html "no-cache", so an
+   updated policy is live on the next page load rather than whenever a cache
+   feels like expiring — which is what you want from a document that carries a
+   "last updated" date. */
+for (const page of ["privacy", "terms"]) {
+  app.get([`/${page}`, `/${page}.html`], (req, res) => {
+    res.type("html").sendFile(path.join(PUBLIC_DIR, `${page}.html`));
+  });
+}
+
 /* SEO surface. Generated rather than committed as files so the sitemap's
    absolute URL is whatever host actually served it — this deploys to Render,
    a custom domain, or localhost without a hardcoded hostname to forget to
@@ -237,12 +256,22 @@ app.get("/robots.txt", (req, res) => {
   );
 });
 app.get("/sitemap.xml", (req, res) => {
-  // One page: SpellBomb is a single-screen app. A sitemap listing one URL is
-  // still worth serving — it is what search consoles ask for on submission.
+  // The game is a single-screen app, so this is a short list: the app itself,
+  // plus the two policy pages. The policies are listed because portal and
+  // platform reviewers look for them, and a crawlable policy URL is one of the
+  // things an app-directory submission is checked against.
+  const origin = siteOrigin(req);
+  const pages = [
+    { loc: "/", freq: "weekly", pri: "1.0" },
+    { loc: "/privacy", freq: "yearly", pri: "0.3" },
+    { loc: "/terms", freq: "yearly", pri: "0.3" }
+  ];
   res.type("application/xml").send(
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    `  <url>\n    <loc>${siteOrigin(req)}/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n` +
+    pages.map(p =>
+      `  <url>\n    <loc>${origin}${p.loc}</loc>\n    <changefreq>${p.freq}</changefreq>\n    <priority>${p.pri}</priority>\n  </url>\n`
+    ).join("") +
     `</urlset>\n`
   );
 });
@@ -592,6 +621,68 @@ function flushProfiles() {
   } catch (e) { console.error("Could not save profiles:", e.message); }
 }
 const validPid = pid => typeof pid === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(pid);
+
+/* ---------------- the right to be forgotten ----------------
+   Self-service erasure, because a privacy policy that promises deletion and
+   has no mechanism behind it is a lie with extra steps. Reachable from
+   Settings → "Delete my data"; the client clears its own localStorage and
+   reloads afterwards, so the browser keeps nothing either.
+
+   Two stores hold a player's data and BOTH have to be dealt with:
+
+     profiles          the whole record — name, stats, gold, cosmetics. Deleted
+                       outright, from memory AND from whichever backend is live.
+                       flushProfiles() only ever writes the profiles still in
+                       the Map, so dropping the key alone would leave the
+                       Postgres row sitting there forever. Hence the explicit
+                       DELETE.
+
+     reward_snapshots  frozen leaderboard boards. These are immutable on
+                       purpose — a reward paid for last Sunday must not change
+                       because of anything that happens later, which is why the
+                       normal write path is ON CONFLICT DO NOTHING. So the row
+                       is ANONYMISED rather than removed: the personal data
+                       (profileId, name, avatar) goes, the rank and score stay.
+                       Deleting the row outright would renumber a closed board
+                       and change what OTHER players were already paid.
+
+   Returns false for a pid that was never here, so a double-click or a replayed
+   socket message is a clean no-op rather than an error. */
+function forgetProfile(pid) {
+  if (!validPid(pid) || !profiles.has(pid)) return false;
+  profiles.delete(pid);
+  lastSaved.delete(pid);
+  socketsByProfile.delete(pid);
+  if (pgPool) {
+    pgPool.query("DELETE FROM profiles WHERE id = $1", [pid])
+      .catch(e => console.error("Profile delete failed:", e.message));
+  } else {
+    flushProfiles();   // rewrite the JSON file without them, now rather than in 400ms
+  }
+  // Anonymise every frozen board they appear on, and persist only if one changed.
+  let touched = false;
+  for (const [key, snap] of snapshots) {
+    if (!snap || !Array.isArray(snap.rows)) continue;
+    let hit = false;
+    for (const row of snap.rows) {
+      if (row.profileId !== pid) continue;
+      row.profileId = null; row.name = "(deleted player)"; row.avatar = null;
+      hit = true;
+    }
+    if (hit) { touched = true; if (pgPool) scrubSnapshotRow(key, snap); }
+  }
+  if (touched) { snapshotsDirty = true; saveSnapshots(); }
+  invalidateLpBoard();
+  console.log(`[erasure] pid=${pid} deleted — profile removed, ${touched ? "frozen boards anonymised" : "no frozen boards held them"}`);
+  return true;
+}
+/* The snapshot write path is DO NOTHING, so an anonymised board needs its own
+   UPDATE — otherwise the scrub lives in memory and the old name comes straight
+   back on the next boot. */
+function scrubSnapshotRow(key, snap) {
+  pgPool.query("UPDATE reward_snapshots SET data = $2::jsonb WHERE period_key = $1", [key, JSON.stringify(snap)])
+    .catch(e => console.error("Snapshot scrub failed:", e.message));
+}
 
 /* ---------------- snapshot store: the same two backends as profiles ----------------
    A closed period's frozen board is the ONLY thing a historical reward is ever
@@ -3529,6 +3620,36 @@ io.on("connection", socket => {
     socket.emit("profile_update", { profile: publicProfile(prof) });
   });
 
+  /* ERASURE — Settings → "Delete my data". The privacy policy at /privacy
+     promises this, so it has to actually work.
+
+     Authorisation is the same rule as everything else on this socket: it can
+     only ever delete the profile THIS socket announced as its own via
+     profile_hello. There is no pid parameter, deliberately — a handler that
+     took one would let any client erase any account whose id it could guess.
+
+     The client clears its own localStorage and reloads on `data_deleted`, so
+     the next thing that happens is a brand-new profile with a brand-new id.
+     Leaving the room first means the other players see a normal departure
+     rather than a seat belonging to a profile that no longer exists. */
+  socket.on("delete_my_data", () => {
+    if (tooFast("delete_my_data", 3000)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("data_deleted", { ok: false, error: "No profile loaded." });
+    const pid = prof.id;
+    const room = rooms.get(roomCodeRef);
+    if (room) {
+      const seat = room.players.find(pl => pl.id === socket.id);
+      if (seat) removePlayerNow(room, seat);
+      socket.leave(room.code);
+      roomCodeRef = null;
+    }
+    untrackSocket(socket);
+    forgetProfile(pid);
+    myPid = null;
+    socket.emit("data_deleted", { ok: true });
+  });
+
   /* The header rank pill. Full ranking (not just the top 50), from the SAME
      board the Leaderboard page and Reward Drops read, so the badge can never
      say #3 while another screen says something else. Ships the daily and
@@ -3899,6 +4020,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
     grantGameRewards,
     awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
+    forgetProfile,     // erasure, so test/privacy.test.js can prove the delete button really deletes
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     // Pure helpers, exposed so their edge cases can be tested directly rather
     // than inferred from a whole staged match.

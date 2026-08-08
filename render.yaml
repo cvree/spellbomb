@@ -21,6 +21,19 @@ services:
         value: "20"
       - key: NODE_ENV
         value: "production"
+      # REQUIRED on Render, and on any host that terminates TLS in front of
+      # this process. server.js counts concurrent sockets per client IP
+      # (MAX_SOCKETS_PER_IP) to stop one machine opening thousands of them.
+      # Without this flag it reads the raw socket address — which behind a load
+      # balancer is the BALANCER for every player alive. The per-player cap then
+      # silently becomes a server-wide ceiling of 40 sockets and player 41 is
+      # disconnected with no message. With it on, clientIp() takes the LAST hop
+      # of X-Forwarded-For: a client can prepend fake entries to that header but
+      # cannot stop the trusted proxy appending the address it really saw.
+      # Leave it UNSET when running with no proxy in front (LAN play, local
+      # dev) — there the raw socket address is the truthful one.
+      - key: TRUST_PROXY
+        value: "1"
       # DATABASE_URL is optional but STRONGLY recommended for a real deploy:
       # set it in the Render dashboard to persist profiles/coins/leaderboard
       # in Postgres (a free Neon project works — see README). Without it,

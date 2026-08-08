@@ -3816,6 +3816,20 @@ select:focus-visible,
   font-size:.86rem;color:var(--dim)}
 .about-credit b{color:var(--fuse);font-weight:1000;letter-spacing:.03em}
 
+/* ---- the data card, at the foot of Settings ----
+   Deliberately plain. The one destructive button in the game gets the only
+   red button in the game, and it sits under text explaining exactly what it
+   destroys — a player should never be able to reach it by accident, and
+   should never be surprised by what happened when they meant to. */
+.privacy-card{margin-top:18px}
+.privacy-head{margin:0 0 8px;font-size:1.05rem}
+.privacy-body{line-height:1.55;font-weight:600;color:var(--dim);font-size:.9rem;margin-bottom:10px}
+.privacy-link{color:var(--sky);font-weight:800;text-decoration:underline}
+.privacy-link:hover{color:var(--text)}
+.btn.danger{background:linear-gradient(180deg,#e03a5c 0%,#b3243f 100%);
+  border-color:#ff6b85;color:#fff;font-weight:900}
+.btn.danger:hover{filter:brightness(1.1)}
+
 /* ---- the update log, living at the foot of About ----
    Sits under the About card as its own block rather than as a second page.
    The newest update is a full card with its drawing; everything older is one

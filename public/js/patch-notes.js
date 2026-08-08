@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.6",
+      title: "Your data, and the button that deletes it",
+      at: "2026-08-08T19:00:00Z",
+      intro: "SpellBomb has never asked you for an email, a password, or your real name, and it has never had a page saying so out loud. Now it does — a plain-English Privacy Policy and Terms of Use, both linked from About and Settings. The more useful half of this update is the button underneath them: you can now erase everything the game knows about you, yourself, in about five seconds, without asking anyone's permission.",
+      notes: [
+        { ico: "🗑️", head: "Settings → Your data → Delete everything.",
+          text: "It wipes your profile off the server — name, gold, chests, cosmetics, daily streak, Leader Points, the lot — and clears this browser on the way out. It asks twice, because there is no undo, no backup and no way to get any of it back afterwards. If you are a parent who wants your kid's data gone, that button is the whole process; you don't have to email anybody." },
+        { ico: "📜", head: "A privacy policy that fits on one page.",
+          text: "No accounts. No cookies — not one, not even for analytics. No trackers, no ad networks, nothing sold to anyone. What's actually kept is a random number your browser made up, the name you typed, and what you've won. That's the entire list, and it's written down now at /privacy instead of living in my head." },
+        { ico: "🏆", head: "Deleting yourself doesn't rewrite anyone else's history.",
+          text: "If you'd already placed on a finished leaderboard, your name there becomes \"(deleted player)\" and your ID goes — but the ranking itself stays exactly as it was. Other people were paid rewards based on where they finished against you, and quietly renumbering a closed board would change what they earned." },
+        { ico: "🔌", head: "The server was quietly capping itself at 40 players.",
+          text: "Behind a host's load balancer every player looked like they were arriving from the same address, so the anti-abuse limit meant to stop one person opening a thousand connections was counting the whole world as one person. Player 41 just got hung up on. It now reads the real address it was given." },
+        { ico: "🔒", head: "Nothing about how the game plays has changed.",
+          text: "No words moved, no prices moved, no odds moved. This is the paperwork update — the kind you only notice when you go looking for it, and the kind that has to exist before the game can be put anywhere new." }
+      ]
+    },
+    {
       version: "8.5",
       title: "Every word, reconsidered",
       at: "2026-08-07T21:30:00Z",

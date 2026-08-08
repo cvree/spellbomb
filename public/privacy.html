@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<!--
+  The privacy policy, as a real page at /privacy (server.js routes both
+  /privacy and /privacy.html here).
+
+  Self-contained on purpose: no /css/style.css, no /js, no fonts, no network
+  requests at all. A policy page has to render for a regulator, a portal
+  reviewer, or a parent on a bad connection, none of whom should have to load
+  600KB of game to read three screens of text. It also means this page cannot
+  break when the game's stylesheet changes.
+
+  KEEP IT TRUE. Every claim below was checked against the code, and the
+  matching behaviour is enforced by test/privacy.test.js. If you change what
+  the server stores, change this page in the same commit.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy — SpellBomb</title>
+<meta name="description" content="What SpellBomb collects, why, and how to delete it. No accounts, no cookies, no trackers.">
+<meta name="robots" content="index, follow">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<style>
+  :root{--bg:#120d1d;--panel:#221739;--line:#3d2b63;--text:#f6efff;--dim:#a291c9;--fuse:#ffb703;--sky:#4cc9f0;--good:#3ddc97}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-weight:600;line-height:1.6;padding:24px 16px 64px}
+  .wrap{max-width:760px;margin:0 auto}
+  a{color:var(--sky)}
+  a:hover{color:var(--text)}
+  h1{font-size:1.9rem;font-weight:1000;margin:0 0 6px;letter-spacing:.01em}
+  h2{font-size:1.15rem;font-weight:900;margin:32px 0 10px;color:var(--fuse)}
+  h3{font-size:1rem;font-weight:900;margin:22px 0 8px}
+  p,li{color:var(--dim)}
+  li{margin-bottom:8px}
+  .updated{font-size:.85rem;color:var(--dim);margin:0 0 26px}
+  .lead{color:var(--text);font-size:1.05rem;font-weight:700;
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:18px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:.92rem}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--text);font-weight:900}
+  td{color:var(--dim)}
+  .back{display:inline-block;margin-bottom:22px;font-weight:900;text-decoration:none}
+  .yes{color:var(--good);font-weight:900}
+  .no{color:var(--fuse);font-weight:900}
+  footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);font-size:.85rem;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<a class="back" href="/">← Back to SpellBomb</a>
+
+<h1>Privacy Policy</h1>
+<p class="updated">Last updated: 8 August 2026</p>
+
+<p class="lead">SpellBomb has no accounts. It never asks for your email, your password, your real name, your age or your location — because it does not want them and has nowhere to put them. This page explains the small amount it does keep, and how to delete all of it yourself in about five seconds.</p>
+
+<h2>The short version</h2>
+<ul>
+  <li><b>No sign-up.</b> There is no account to create and no password to forget.</li>
+  <li><b>No cookies.</b> SpellBomb sets none at all — not for analytics, not for advertising, not for sessions.</li>
+  <li><b>No trackers and no ad networks.</b> There is no Google Analytics, no Facebook pixel, no third-party analytics service of any kind on this site.</li>
+  <li><b>Nothing is sold or shared.</b> Not to advertisers, not to data brokers, not to anyone.</li>
+  <li><b>No free-text chat.</b> Players can send eight fixed phrases ("Good spell!", "Nice try!") and emoji reactions. Nobody can type a message to anybody.</li>
+  <li><b>You can delete everything yourself</b>, at any time, from Settings — no email required.</li>
+</ul>
+
+<h2>What SpellBomb actually stores</h2>
+
+<table>
+  <tr><th>What</th><th>Why</th><th>Where</th></tr>
+  <tr>
+    <td><b>A random ID</b> your browser generates the first time you play (for example <code>a3f1c8e2-…</code>)</td>
+    <td>It is the only thing connecting you to your gold, chests and cosmetics between visits. It is not derived from you, your device or your network — it is a random number.</td>
+    <td>Your browser's local storage, and the game server</td>
+  </tr>
+  <tr>
+    <td><b>The display name you type</b> (up to 12 characters)</td>
+    <td>So other players know whose turn it is, and so leaderboards have something to show. You choose it; it does not have to be your real name, and we would rather it wasn't.</td>
+    <td>Your browser, and the game server</td>
+  </tr>
+  <tr>
+    <td><b>Your game progress</b> — Leader Points, gold, wins, games played, chests, cosmetics owned and equipped, daily streak, personal bests</td>
+    <td>It is the game. Without it, every visit starts from nothing.</td>
+    <td>The game server, keyed to the random ID</td>
+  </tr>
+  <tr>
+    <td><b>Your settings</b> — volume, chosen voice, screen shake, dyslexia-friendly text</td>
+    <td>So the game remembers how you like it.</td>
+    <td>Your browser only. These never reach the server.</td>
+  </tr>
+</table>
+
+<p>That is the complete list. There is no hidden profile, no behavioural scoring, no device fingerprinting and no advertising identifier.</p>
+
+<h2>Your IP address</h2>
+<p>Like every website, SpellBomb's server necessarily sees your IP address when your browser connects — that is how the internet delivers the page back to you. SpellBomb uses it for exactly one thing: counting how many simultaneous connections are coming from the same address, so that one person cannot open thousands of connections and take the game down for everyone else.</p>
+<p><b>It is held in the server's memory only, it is never written to a database, and it is never written to a log file.</b> When your connection closes, the count drops and the address is gone. It is never linked to your profile, your name or your game history.</p>
+
+<h2>Reading the words aloud</h2>
+<p>SpellBomb speaks each word using <code>speechSynthesis</code>, the text-to-speech engine already built into your browser. <b>Your microphone is never used, and no audio ever leaves your device.</b> The list of voices shown in Settings is read from your own device and your choice is stored in your browser.</p>
+
+<h2>What other players can see</h2>
+<p>When you join a room, the other players in that room see your display name, your avatar, your equipped cosmetics, your hearts and how you are doing. That is the game being multiplayer.</p>
+<p>They do <b>not</b> see your random ID, your gold, your IP address, or anything else. If you place on a leaderboard, your display name and score appear on it.</p>
+
+<h2>Deleting everything</h2>
+<div class="card">
+<p style="color:var(--text);font-weight:800;margin-top:0">Open <b>Settings → Your data → Delete everything</b>.</p>
+<p style="margin-bottom:0">That erases your profile from the server — name, gold, chests, cosmetics, streak, Leader Points and history — and clears this browser. Where your name appears on a finished leaderboard, it is replaced with "(deleted player)"; the historical ranking itself stays intact, because other players' past rewards were calculated from it and changing it would rewrite what they earned.</p>
+</div>
+<p>It is immediate and it cannot be undone. There is no backup, no grace period and no way to recover it afterwards — please be certain before you confirm.</p>
+<p>You can also just clear your browser's storage for this site. That orphans the profile on the server rather than deleting it, so the Settings button is the better option if you actually want it gone.</p>
+
+<h2>How long it is kept</h2>
+<p>Your profile is kept while you keep playing, so that your progress is there when you come back. Delete it whenever you like using the button above. If the game is ever shut down for good, all stored profiles are deleted with it.</p>
+
+<h2>Children</h2>
+<p>SpellBomb is a spelling game and children are very welcome to play it. It is built so that a child can play without handing over anything about themselves:</p>
+<ul>
+  <li>There is <span class="no">no</span> sign-up, <span class="no">no</span> email address and <span class="no">no</span> password.</li>
+  <li>There is <span class="no">no</span> free-text chat — only eight fixed phrases and emoji, so nobody can send a child a message.</li>
+  <li>There is <span class="no">no</span> advertising, <span class="no">no</span> ad profiling and <span class="no">no</span> in-app purchase. Cosmetics are earned by playing and cannot be bought with real money.</li>
+  <li>Display names are filtered for profanity.</li>
+</ul>
+<p>The random ID described above is a persistent identifier, and under the United States' Children's Online Privacy Protection Act (COPPA) a persistent identifier counts as personal information. SpellBomb uses it solely to remember a player's own game progress on their own device — what COPPA calls support for internal operations — and never to build an advertising profile, never to track anyone across other websites, and never to share with a third party.</p>
+<p>If you are a parent or guardian and you want your child's data removed, you do not need to contact anyone: open Settings on the device they play on and press <b>Delete everything</b>. If you would prefer we do it, or you have any question at all, write to us at the address below and we will action it promptly.</p>
+
+<h2>Where you are playing matters</h2>
+<p>This policy covers SpellBomb as served from its own website. SpellBomb may also appear embedded on third-party game portals or inside other platforms. When you play it there, <b>that platform's own privacy policy also applies to you</b>, and those platforms generally do run their own analytics and advertising, which this policy has no control over. If that matters to you, play on SpellBomb's own site.</p>
+
+<h2>Your rights</h2>
+<p>Depending on where you live, you may have rights to access, correct, export or delete your personal data, and to object to its processing. Because SpellBomb holds so little and gives you a delete button, most of these you can exercise yourself instantly. For anything else — including a copy of what is stored about you — write to us and we will respond.</p>
+
+<h2>Security</h2>
+<p>Traffic to SpellBomb is encrypted over HTTPS. Profiles are stored on the hosting provider's managed database. Because there are no passwords, no email addresses and no payment details anywhere in the system, there is very little here worth stealing — which is the strongest security measure available.</p>
+<p>Anyone who obtains the random ID stored in your browser could load your profile with it, in the same way that anyone holding your house key could open your door. Do not share it, and do not hand someone a device with your profile on it if you would mind them having your gold.</p>
+
+<h2>Changes to this policy</h2>
+<p>If this policy changes, the date at the top changes with it, and any significant change will be called out in the game's own Updates section under About. Continuing to play after a change means the updated policy applies.</p>
+
+<h2>Contact</h2>
+<p>Questions, data requests, or anything else about privacy: <a href="mailto:privacy@spellbomb.app">privacy@spellbomb.app</a></p>
+
+<footer>
+SpellBomb — made by Cvree. · <a href="/terms">Terms of Use</a> · <a href="/">Play</a>
+</footer>
+</div>
+</body>
+</html>

@@ -1,3 +1,119 @@
+# SpellBomb V11.0 — a published privacy position, and a delete button behind it
+
+_Shipped 2026-08-08. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The game already had an unusually clean data position — no accounts, no
+passwords, no cookies, no analytics vendor, no ad network — and nowhere that
+said so. This publishes it, and adds the one thing that turns a privacy claim
+into a privacy right: a working delete button.
+
+It also fixes a connection-cap bug that would have capped the whole server at
+40 concurrent players on the first real deploy.
+
+## The two documents
+
+`public/privacy.html` and `public/terms.html`, served on clean URLs by
+`server.js` (`/privacy` and `/terms`, with the `.html` spellings mapping to the
+same files) and listed in `sitemap.xml`.
+
+They are **entirely self-contained**: no stylesheet, no script, no web font, no
+remote image, no iframe. A policy page has to render for a portal reviewer or a
+regulator on a dead connection, it must never be the thing that leaks a request
+to a third party, and it must not break when the game's CSS is refactored. A
+test asserts every `href`/`src` on both pages is same-origin or `mailto:`.
+
+Both are linked from About and from the new data card in Settings.
+
+### Cache policy needed a special case
+
+`cachePolicy()` gave `no-cache` to `/` and anything ending `.html`, and a
+day-long `max-age` to everything else. The canonical policy URLs are
+extensionless, so they landed in the catch-all — meaning a corrected policy
+would stay stale for 24 hours on the exact URL printed on every portal listing.
+Both paths are now named explicitly in the `no-cache` branch.
+
+## Erasure
+
+`forgetProfile(pid)` in `server.js`, reached by the `delete_my_data` socket
+event, reached by Settings → Your data → Delete everything.
+
+**The handler takes no arguments.** That is the whole security design: it can
+only ever delete the profile the socket already announced as its own via
+`profile_hello`. A handler with a `pid` parameter would let any client erase
+any account whose id it could guess, and the id space is the only thing
+standing between a player and their inventory.
+
+Three stores had to be dealt with, and they do not behave alike:
+
+    profiles           deleted outright, memory AND backend. flushProfiles()
+                       only writes profiles still in the Map, so dropping the
+                       key alone would leave the Postgres row behind forever —
+                       hence an explicit DELETE.
+
+    reward_snapshots   ANONYMISED, not deleted. Frozen boards are written
+                       ON CONFLICT DO NOTHING because a reward paid for last
+                       Sunday must not change afterwards. So the row keeps its
+                       rank and score and loses its profileId, name and avatar.
+                       Deleting the row would renumber a closed board and
+                       change what OTHER players were already paid. The scrub
+                       needs its own UPDATE precisely because the normal write
+                       path refuses to overwrite.
+
+    localStorage       every `spellbomb_*` key, client-side, AFTER the server
+                       confirms. Includes `spellbomb_profile_backup`, which
+                       exists to resurrect a profile after a server wipe and
+                       would otherwise undo the whole deletion on the next page
+                       load. Clearing it before the confirmation would orphan
+                       the profile by throwing away the only id that reaches it.
+
+Two `window.confirm`s, because it is irreversible and there is no export, no
+grace period and no support inbox that can put it back.
+
+## The 40-player ceiling
+
+`clientIp()` reads `socket.handshake.address` unless `TRUST_PROXY` is set, and
+`render.yaml` never set it. Behind a load balancer that address is the
+*balancer* for every player alive, so `MAX_SOCKETS_PER_IP = 40` stopped being a
+per-player cap and became a server-wide ceiling — player 41 got
+`socket.disconnect(true)` with no message and no log line.
+
+`app.set("trust proxy", 1)` at the top of the file does **not** cover this; it
+fixes Express's `req.ip`, and the socket path deliberately has its own flag
+because only the operator knows whether something is actually in front of the
+process. The fix is one line of `render.yaml` plus the README row explaining
+when to set it and when not to (LAN play wants it off — there the raw socket
+address is the honest one).
+
+## test/privacy.test.js
+
+17 checks in three groups, and the second group is the point of the file:
+
+  1. The pages exist, are reachable, agree on their last-updated date, publish
+     a contact address, and make no outbound request.
+
+  2. **The claims are true of the code.** No `res.cookie`, no socket.io cookie
+     config, no `document.cookie`. None of a list of thirteen analytics and ad
+     vendors anywhere in the client. No script from another origin. Quick
+     responses are a fixed server-side list and no socket handler accepts
+     free-text player messages. No payment integration. No log line or SQL
+     statement writes an IP.
+
+  3. Erasure erases — driven against the real `server.js` through the same stub
+     harness the integration suite uses, proving the profile leaves memory and
+     disk, that reusing the id afterwards yields a zeroed profile, and that a
+     frozen board keeps its ranks while losing the deleted player's identity.
+
+A policy is a promise, and an untested promise is a press release. If a future
+change makes one of these claims false, this file fails and the document gets
+corrected in the same commit as the behaviour.
+
+One thing the test caught while being written: the first draft named its test
+player "Rich", which is a `NAME_EASTER_EGGS` key worth 25,000 gold on sight —
+so a correctly-deleted profile came back holding 25,000 gold and looked like a
+deletion failure. The test now says so in a comment.
+
 # SpellBomb V10.9 — the shop restock
 
 _Shipped 2026-08-07. Player-facing notes live in the Updates section of the

@@ -102,16 +102,28 @@ async function playRound({ skewMinutes = 0 } = {}) {
     slots: document.querySelectorAll("#answerEcho .ae-cell").length,
   }));
 
-  // The bar, sampled across the round.
+  // The bar, sampled across ONE round. Deliberately not a fixed number of
+  // ticks: a round is as long as its word is hard, so a fixed window either
+  // stops halfway down a long round or runs on into the next one — and the
+  // next one legitimately resets the bar to full, which would look like the
+  // countdown jumping backwards.
+  //
+  // Two stop conditions, both meaning "this round is over": the bar went UP
+  // (es_round_start reset it for the round after this one), or it stopped
+  // changing (typing_close froze the last frame at the bottom). The cap is
+  // there so a genuinely frozen bar fails the assertions rather than hanging.
   const samples = await page.evaluate(async () => {
     const bar = document.getElementById("timeFill");
     const ring = document.getElementById("fuseRingArc");
+    const read = () => parseFloat(bar.style.width) || 0;
     const out = [];
-    for (let i = 0; i < 26; i++) {
-      out.push({
-        w: parseFloat(bar.style.width) || 0,
-        r: parseFloat(ring && ring.style.strokeDashoffset) || 0,
-      });
+    let flat = 0;
+    for (let i = 0; i < 150; i++) {                       // 30s cap
+      const w = read();
+      if (out.length && w > out[out.length - 1].w + 0.5) break;   // the next round began
+      flat = out.length && w === out[out.length - 1].w ? flat + 1 : 0;
+      out.push({ w, r: parseFloat(ring && ring.style.strokeDashoffset) || 0 });
+      if (flat >= 4) break;                                        // frozen at the bottom
       await new Promise(r => setTimeout(r, 200));
     }
     return out;
@@ -133,8 +145,12 @@ for (const skew of [0, -5, 5]) {
   console.log("    " + w.map(x => x.toFixed(0)).join(" "));
   ok("the bar moves at all", distinct > 1, `${distinct} distinct widths across the round`);
   ok("…and moves the whole way, not a twitch", travel > 50, `travelled ${travel.toFixed(1)}%`);
-  ok("…reaching the bottom by the end of the round", Math.min(...w) < 20, `lowest ${Math.min(...w)}%`);
+  // It settles a whisker above zero rather than on it: the round resolves at
+  // the deadline and typing_close freezes the last frame that was painted.
+  ok("…reaching the bottom by the end of the round", Math.min(...w) < 10, `lowest ${Math.min(...w)}%`);
   ok("…in small steps rather than jumps", distinct >= 10, `${distinct} distinct widths`);
+  ok("…monotonically, never jumping back up", w.every((x, i) => i === 0 || x <= w[i - 1] + 0.5),
+    "a bar that goes back up is a bar being repainted by something else");
   ok("the mobile ring winds down with it", ringTravel > 200, `wound ${ringTravel.toFixed(0)} of 515`);
   ok("nothing threw while it ran", errors.length === 0, errors.slice(0, 2).join(" | "));
 

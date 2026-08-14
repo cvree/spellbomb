@@ -709,6 +709,11 @@ t("a player who reconnects mid-round is caught up on it, deadline included", () 
     "…with the round's ORIGINAL deadline, so their bar resumes where the round is");
   assert.ok(/turnTime:\s*room\.es\.totalMs \/ 1000/.test(body),
     "…and the full round length, so the remaining fraction can be worked out");
+  // es_round_start resets the client to "not sent". For a player whose answer
+  // the server is still holding, that is a lie that would have them retype one
+  // they already have.
+  assert.ok(/room\.es\.answers\.has\(socket\.id\)[\s\S]{0,220}?emit\("es_locked"/.test(body),
+    "…and an answer that survived the drop is announced back as still in");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

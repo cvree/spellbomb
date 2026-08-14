@@ -3110,6 +3110,18 @@ io.on("connection", socket => {
       socket.emit("word_hint", { length: room.es.word.length, part: 0 });
       socket.emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
       socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
+      // Their answer survived the drop — it was re-keyed to the new socket id
+      // above. es_round_start has just reset the client to "not sent", which
+      // would be a lie about an answer the server is holding and would push
+      // them to retype one they already have. Same event the room gets when
+      // anyone locks in, so the client needs no special case for it.
+      if (room.es.answers.has(socket.id)) {
+        socket.emit("es_locked", {
+          playerId: socket.id, name: p.name,
+          answered: room.es.answers.size,
+          of: alivePlayers(room).filter(x => x.connected !== false).length
+        });
+      }
     }
     // If the whole lobby had dropped and the game paused, this player restarts it.
     if (room.running && room.resumePending) {

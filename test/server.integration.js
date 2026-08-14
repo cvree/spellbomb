@@ -606,6 +606,74 @@ const CATALOG = require("../lib/reward-catalog");
     a.fire("leave_room"); b.fire("leave_room");
   });
 
+  await t("dropping out of an Everyone Spells round and coming back puts you back INTO it", async () => {
+    // resumeSeat only ever resynced room.turn. In Everyone Spells there is no
+    // room.turn — the round lives on room.es — so a player whose connection
+    // blipped came back to an arena with no word, no countdown and no way to
+    // answer, and lost the round for nothing. A spectator walking in got the
+    // full catch-up; the person actually holding the seat got none of it.
+    const a = fakeSocket("sock-esrc-a"), b = fakeSocket("sock-esrc-b");
+    a.fire("profile_hello", { pid: "testpid_esrc_a", name: "EsrcA", avatar: "🧙" });
+    b.fire("profile_hello", { pid: "testpid_esrc_b", name: "EsrcB", avatar: "🦊" });
+    await sleep(220);
+    a.fire("create_room", { name: "EsrcA", avatar: "🧙", pid: "testpid_esrc_a" });
+    const code = a.last("joined").code;
+    b.fire("join_room", { code, name: "EsrcB", avatar: "🦊", pid: "testpid_esrc_b", src: "typed" });
+    await sleep(220);
+    a.fire("update_settings", { turnStyle: "everyone", hearts: 3, startTier: "easy", growth: "normal", chaos: "off", category: "mix" });
+    await sleep(120);
+    a.fire("start_game");
+    await sleep(1400);
+
+    const room = global.__spellbombTest.rooms.get(code);
+    assert.ok(room && room.es, "an Everyone Spells round is live");
+    const word = room.es.word, deadline = room.es.deadline;
+
+    // B answers, then drops mid-round.
+    b.fire("submit_answer", { text: word });
+    await sleep(60);
+    b.disconnect();
+    await sleep(80);
+    assert.strictEqual(room.players.find(p => p.profileId === "testpid_esrc_b").connected, false,
+      "the seat is held, not freed");
+
+    // …and reconnects while the same round is still running.
+    const b2 = fakeSocket("sock-esrc-b2");
+    b2.fire("rejoin_room", { code, pid: "testpid_esrc_b" });
+    await sleep(120);
+    assert.ok(b2.last("joined") && b2.last("joined").rejoined, "the seat came back");
+
+    const open = b2.last("typing_open");
+    assert.ok(open, "the round is reopened for them — this used to arrive never");
+    assert.strictEqual(open.everyone, true, "…as an Everyone Spells round");
+    assert.strictEqual(open.deadline, deadline,
+      "…on the round's ORIGINAL deadline, so their bar resumes rather than restarting");
+    assert.ok(open.deadline - open.now < room.es.totalMs,
+      "…which is by now less than a full round away");
+    assert.ok(Number.isFinite(open.now), "the server's clock rides along, as it must for any deadline");
+
+    const start = b2.last("es_round_start");
+    assert.ok(start && start.turnTime === room.es.totalMs / 1000,
+      "the full round length comes too — both numbers are needed to draw a part-spent bar");
+    assert.ok(b2.last("word_hint") && b2.last("word_hint").length === word.length,
+      "the length is resent (what the client does with it is the player's setting)");
+    assert.ok(b2.last("speak_word") && b2.last("speak_word").word === word,
+      "and they hear the word they missed");
+
+    // Their answer survived, and they are told so — es_round_start has just
+    // reset their client to "not sent", which would otherwise have them
+    // retyping an answer the server is already holding.
+    const folded = global.__spellbombTest.normalizeAnswer(word);
+    assert.strictEqual(room.es.answers.get(b2.id), folded, "the stored answer moved to the new socket");
+    const lock = b2.last("es_locked");
+    assert.ok(lock && lock.playerId === b2.id, "…and they are told it is still in");
+    const wire = JSON.stringify(lock).toLowerCase();
+    assert.ok(!wire.includes(word.toLowerCase()) && !wire.includes(folded),
+      "still without the answer itself crossing the wire");
+
+    a.fire("leave_room"); b2.fire("leave_room");
+  });
+
   await t("the results screen stands for 21 seconds, and says so with the server's own number", async () => {
     // The countdown on the client used to be its own hardcoded 15 kept in step
     // with the server's by hand. Now the server sends the number it will

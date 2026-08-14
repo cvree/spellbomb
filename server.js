@@ -2351,7 +2351,15 @@ function speakToHolder(room) {
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
-  io.to(room.code).emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+  // `now` travels with every deadline. The deadline is a timestamp on THIS
+  // machine's clock, and a browser's clock can be minutes away from it — so a
+  // client with only the deadline cannot work out how long is left. Sending
+  // the server's own clock alongside it makes the pair self-describing: the
+  // client subtracts one from the other and gets a duration, on any device.
+  // (Passed Bomb paints from fuse broadcasts and doesn't need it; Everyone
+  // Spells has no fuse broadcasts and needs it badly. Same payload for both,
+  // so the two modes can't drift apart.)
+  io.to(room.code).emit("typing_open", { deadline: t.deadline, playerId: t.playerId, now: now() });
   // Authoritative "fuse lit" zero-tick: every client starts the turn with a
   // full bar driven by the server, not by a local guess. Mirrors the ticker's
   // payload shape. `seconds` is always null on the wire: the removed
@@ -2631,7 +2639,7 @@ function startEveryoneRound(room) {
   // is no more secret than that one — the length is what turns "I think I
   // misheard" into a playable turn.
   io.to(room.code).emit("word_hint", { length: word.length, part: 0 });
-  io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true });
+  io.to(room.code).emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
   scheduleBotEsAnswers(room); // bots submit their own guesses before the reveal
   // Bind the timer to THIS round object. `resolveEveryoneRound` only checked
   // that *some* round was live, so a timer left over from round N could resolve
@@ -3037,14 +3045,18 @@ io.on("connection", socket => {
         tier: TIERS[room.tier], round: room.round,
         chaos: null, turnTime: t.totalMs / 1000, boss: !!t.boss, resync: true
       });
-      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId, now: now() });
       // Let them hear the word that's currently in play (audio only — no letters stored).
       if (t.started) socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true });
     }
     if (room.running && room.es) {
       socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
       socket.emit("word_hint", { length: room.es.word.length, part: 0 });
-      socket.emit("typing_open", { deadline: room.es.deadline, everyone: true });
+      // The round's ORIGINAL deadline, not a fresh one: a spectator arriving
+      // with two seconds left sees two seconds left. `turnTime` above is still
+      // the full round length, so the client has both numbers it needs to draw
+      // a part-spent bar instead of restarting the countdown at full.
+      socket.emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
       socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
     }
   }
@@ -3085,7 +3097,19 @@ io.on("connection", socket => {
         tier: TIERS[room.tier], round: room.round,
         chaos: null, turnTime: t.totalMs / 1000, boss: !!t.boss, resync: true
       });
-      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId });
+      if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId, now: now() });
+    }
+    // …and on a live Everyone Spells round, which had NO resync at all: a
+    // player who dropped and came back mid-round landed on an arena with no
+    // word, no countdown and no way to answer, and simply lost the round. A
+    // spectator joining got all of this already (see joinSpectator); the
+    // person who actually holds the seat now gets the same catch-up, deadline
+    // included, so their bar resumes where the round really is.
+    if (room.running && room.es) {
+      socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
+      socket.emit("word_hint", { length: room.es.word.length, part: 0 });
+      socket.emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
+      socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
     }
     // If the whole lobby had dropped and the game paused, this player restarts it.
     if (room.running && room.resumePending) {

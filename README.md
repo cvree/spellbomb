@@ -134,10 +134,20 @@ and the whole economy re-derives.
 ### Tests
 
 ```
-npm test          # unit + integration, including test/economy.test.js
-npm run test:shop # Playwright: the real shop UI + chest cinematic in a browser
+npm test           # unit + integration, including test/economy.test.js
+npm run test:shop  # Playwright: the real shop UI + chest cinematic in a browser
 npm run test:mobile
+npm run test:arena # Playwright: the top-center exclusion corridor, every player count
+npm run test:timer # Playwright: the Everyone Spells countdown, against the real server
 ```
+
+`test:timer` is the odd one out: it boots `server.js` for real rather than
+stubbing the socket, plays an actual Everyone Spells round in a browser, and
+samples the shipped timer bar across it — three times, with the *browser's*
+clock left alone, put five minutes behind the server and five minutes ahead.
+The mode's countdown is drawn from a server timestamp, so a disagreement
+between the two clocks used to freeze the bar at a flat 100% (or 0%) for the
+whole round, and a stubbed single-clock harness cannot see that at all.
 
 ## Moving your profile to a new device
 
@@ -275,12 +285,29 @@ opponents needed — the "last player alive" is just you surviving rounds).
 ### Per-player settings (the ⚙️ Settings page)
 
 Volumes, music, bomb ticks, dyslexia-friendly text, screen shake, the living
-background — and the **word voice**. That last one is a live list of the
+background, the **Word Length Helper** — and the **word voice**. The last one is a live list of the
 voices installed on the player's own device (`speechSynthesis.getVoices()`),
 grouped by language, stored as a `voiceURI` in `localStorage` and re-resolved
 on every spoken word. A stored voice the current device does not have falls
 back to Automatic without losing the preference, so the same profile can be
 opened on a phone and a laptop with different voice packs.
+
+**Word Length Helper** (`spellbomb_word_length_helper`, **off by default**) is
+the one that changes how the game plays for the person who sets it. On, the
+hint line prints `7 letters` and the strip above the answer box draws one empty
+tile per letter, filling in as you type — what every player used to get with no
+say in it. Off, neither exists: the word's length is not published to the
+active answer UI at all, in Passed Bomb, Everyone Spells or the Daily. Anything
+that isn't the exact string `"on"` reads as off, so a browser that has never
+seen the toggle gets the unassisted game.
+
+It is deliberately **not** a room setting. It lives entirely in the client, the
+server knows nothing about it, and it is absent from `settings-schema.js` — one
+player turning it on cannot make the round easier or harder for anyone else at
+the table, which is the same rule the "see the word" accessibility mode follows.
+Round *state* is not part of it: `answer in`, `not sent` and `2/3 answered`
+still reach the player with the helper off, because those describe what the game
+is doing rather than what the answer is.
 
 ## Production hardening
 

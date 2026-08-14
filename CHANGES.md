@@ -1,3 +1,199 @@
+# SpellBomb V11.1 — the Everyone Spells countdown, and the letter count becomes a choice
+
+_Shipped 2026-08-14. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Two changes that happen to touch the same three metres of screen: the timer bar
+under the bomb, which in Everyone Spells did not move, and the letter count
+above the answer box, which nobody had asked for and nobody could switch off.
+
+## The timer that didn't count
+
+Passed Bomb paints its bar from `fuse` broadcasts — the server sends a `frac`
+several times a second and the client renders it. Everyone Spells has no fuse
+broadcasts at all: one shared word, one shared deadline, one resolve. So it
+draws its own bar, and it drew a bar that sat at 100% for the whole round.
+
+Four separate faults, any one of which was enough on its own.
+
+### 1. Two clocks, never reconciled (the actual freeze)
+
+    const left = deadline - Date.now();
+    const total = window._turnTimeMs || 8000;
+    setTimerFill(Math.max(0, Math.min(1, left/total)));
+
+`deadline` is `now() + totalMs` computed **on the server**. `Date.now()` is the
+**browser's** clock. Those are different clocks, and consumer devices are
+routinely minutes away from NTP — a laptop resumed from sleep, a phone that
+crossed a timezone, a VM whose clock drifted while suspended.
+
+If the browser is slow by more than the round is long, `left` exceeds `total`
+for every frame of the round, `Math.min(1, …)` returns `1` every time, and the
+bar renders full until the bomb lands. That is the reported bug exactly: *a bar
+that never visibly decreases*. Fast by the same margin gives `left < 0` and a
+bar pinned empty from the first frame.
+
+Nothing local can fix this, because the client has no way to know the offset.
+The server now sends what time it thinks it is, alongside the deadline it just
+computed:
+
+    io.to(room.code).emit("typing_open", { deadline, everyone: true, now: now() });
+
+and the client turns that into a standing offset:
+
+    function noteServerNow(t){
+      const n = Number(t);
+      if (Number.isFinite(n) && n > 0) SERVER_CLOCK_SKEW = n - Date.now();
+    }
+    function serverNow(){ return Date.now() + SERVER_CLOCK_SKEW; }
+
+One subtraction, at the only moment both timestamps are in the same message.
+Network latency folds into the skew as a fraction of a second, which does not
+matter to a bar that is 400px wide and an 8-second round.
+
+`now` is added to **every** `typing_open`, including the Passed Bomb ones that
+don't currently need it. A payload that differs by mode is a payload that grows
+a mode-specific bug later.
+
+### 2. No initial render
+
+The old `startEsTimer()` scheduled a frame and painted nothing. Between
+`typing_open` and the first `requestAnimationFrame` callback, the bar showed
+whatever the previous round had left in it — and for the specific case of a
+round opening while the game screen was still being switched to, that first
+frame did nothing either (see below), so "whatever was there before" was the
+entire round's rendering.
+
+`startEsTimer()` now calls `setTimerFill(esRemainingRatio())` synchronously
+before it schedules anything.
+
+### 3. Parking on `CURRENT_SCREEN`, re-armed from one place only
+
+    if(!(deadline && isEveryoneTurn && CURRENT_SCREEN==="game")) return;   // parked
+
+The loop treated "not on the game screen" as "this round is over" and stopped.
+Its only re-arm was `onScreenShown("game")`. So the countdown depended on the
+ordering between `es_round_start`, `typing_open`, `deadline` being assigned and
+`showScreen("game")` having already run — and any ordering that put a frame
+between the round opening and the arena becoming active stranded it for the
+rest of the round, with no path back.
+
+The loop now stays alive for the round and skips only the **paint** while the
+arena is off screen:
+
+    function esTimerTick(){
+      esTimerRaf = null;
+      if(!(esDeadlineAt > 0 && isEveryoneTurn)) return;   // the round is over
+      if(CURRENT_SCREEN === "game") setTimerFill(esRemainingRatio());
+      esTimerRaf = requestAnimationFrame(esTimerTick);
+    }
+
+The condition it parks on is now the round's own liveness and nothing else, so
+no ordering between the four events can strand it. This does **not** reintroduce
+the always-on rAF that V10.8 removed: it is bounded by the round, and the round
+ends within seconds.
+
+### 4. Nothing ever cancelled the frame
+
+`typing_close` cleared `deadline` and let the loop notice on its next tick. That
+works only as long as every guard is reset in the right order by every path, and
+the frame stayed queued in the meantime. `stopEsTimer()` now calls
+`cancelAnimationFrame` outright, and is called from `typing_close`, from
+`es_round_start` (a new round is a new clock), and from both room-teardown paths
+(`kicked`, `leaveRoomForDaily`).
+
+### Reset and resync
+
+`es_round_start` now does two things it didn't: `stopEsTimer(); setTimerFill(1)`
+so the gap before `typing_open` shows a fresh round rather than the burnt-out
+end of the previous one, and it sets `window._turnTimeMs` **itself**.
+
+That last one closed a real ordering hazard. `_turnTimeMs` was assigned by a
+*second* `es_round_start` listener registered ~380 lines further down the file.
+Both fired, in registration order, so it happened to work — but the value is
+read by the `typing_open` that follows, and "the handler that sets it is the
+second of two listeners for the same event" is one reorder away from sizing a
+bar against the previous round's duration. There is now exactly one
+`es_round_start` handler, and a test asserts there is exactly one.
+
+`startEsTimer(opts)` takes the deadline and duration explicitly, and derives the
+fraction from them rather than assuming a round starts at 100%:
+
+    esTotalMs = total > 0 ? total : Math.max(1000, esDeadlineAt - serverNow());
+
+A resync mid-round (deadline close, `turnTime` still the full round length) draws
+a part-spent bar. Called with no arguments — which is what `onScreenShown` does
+— it repaints from state it already holds and cannot restart the clock.
+
+The `|| 8000` fallback is gone. A round whose duration never arrived is now
+measured from what is left of it, which is at worst a bar that starts part-full;
+the old constant drew the wrong *slope* for every round that wasn't 8 seconds.
+
+### The reconnect had no Everyone Spells resync at all
+
+`joinSpectator` caught a spectator up on a live `room.es` — word, hint, deadline.
+`resumeSeat`, the path an actual player takes when their connection drops and
+recovers, only ever resynced `room.turn`. A player who dropped mid-round came
+back to an arena with no word, no countdown and no way to answer, and lost the
+round. `resumeSeat` now sends the same four events, with the round's **original**
+deadline.
+
+## Word Length Helper
+
+`7 letters` on the hint line, and the strip of empty letter tiles above the
+answer box, are the same assist wearing two hats — you can count the boxes. Both
+were unconditional.
+
+    window.WORD_LENGTH_HELPER = localStorage.getItem("spellbomb_word_length_helper") === "on";
+
+Off unless the string is exactly `"on"`, so every existing player gets the
+unassisted game and opts back in from Settings → Word Length Helper.
+
+Three read sites, one flag:
+
+    renderWordHint()    the `${length} letters` chip, and `wordSlots`, which is
+                        what the tile strip is drawn from — so gating the count
+                        gates the tiles through the value they share.
+    renderAnswerEcho()  returns empty immediately. Hiding the text and keeping
+                        the boxes would have hidden nothing.
+    startDailyWord()    the Daily's `· 7 letters ·` segment.
+
+**The round state is not part of the helper.** `✏️ not sent`, `✅ answer in`,
+`2/3 answered` describe what the game is doing, not what the answer is, and they
+are the only feedback Everyone Spells has — `.turn-status` is `display:none` in
+the turn zone, so `#wordHint` is the one line a player actually reads. Dropping
+the count out of `bits` and letting `join(" · ")` close up leaves
+`✅ answer in · 2/3 answered` rather than a line with a hole in it.
+
+It is **client-side and personal**. The server has no knowledge of it, it is not
+in `settings-schema.js`, and a host cannot set it for the room — same rule the
+"see the word" accessibility mode follows. A test asserts the server source
+never mentions the key.
+
+## Tests
+
+`test/everyone-spells.test.js` went from 12 to 48 assertions. It previously
+asserted the slot/letter-count helper *existed*; those tests now run with the
+helper explicitly on, and a new section asserts its absence with it off.
+
+The default is not restated in the test — it is regex'd out of `game.js` and
+evaluated against a real `localStorage`, so "OFF by default" can only pass if the
+shipped line really says so. `"on"` → on; `"off"`, `""`, `"true"` and a missing
+key → off.
+
+The countdown gets a harness with a clock the test owns (`Date.now` replaced)
+and a hand-pumped `requestAnimationFrame` queue, so "a frame happened" is an
+instruction rather than a race. It drives the **real** extracted `setTimerFill`,
+`esTimerTick`, `startEsTimer`, `stopEsTimer`, `serverNow` and `esRemainingRatio`
+against real DOM nodes under their shipped ids. It covers: a bar that moves on
+every 16ms frame; a full round ending empty; ±5 minutes of clock skew in both
+directions; a server that sends no `now` at all; the arena off screen; a
+reconnect at 25%; `stopEsTimer` cancelling rather than expiring; the mobile ring
+winding with the bar; and a fuse value surviving untouched after the mode flips,
+which is the one way this loop could damage Passed Bomb.
+
+
 # SpellBomb V11.0 — a published privacy position, and a delete button behind it
 
 _Shipped 2026-08-08. Player-facing notes live in the Updates section of the

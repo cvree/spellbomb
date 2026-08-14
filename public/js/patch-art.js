@@ -93,6 +93,53 @@
   }
 
   const ART = {
+    /* ---- 8.7 : the clock moves, and the word keeps its length to itself ----
+       Split down the middle, WAS on the left and NOW on the right, because
+       both halves of this update are the same shape: something that was on
+       screen doing nothing useful, and what replaced it. Top row is the timer
+       — a full green bar with a stopped clock on the end of it, next to one
+       that is visibly half gone and still moving. Bottom row is the letter
+       slots, crossed out, next to the box you type the word into yourself. */
+    "8.7": () => canvas(
+      "A hand-drawn picture in two halves, labelled WAS and NOW. Along the top, two timer bars: the old one is completely full with a stopped clock on it and a red cross through it; the new one is half burned away with speed lines showing it moving. Below them, a row of empty letter boxes with a big red cross through them and the crossed-out words 7 LETTERS, beside a plain answer box with the word BOMB typed into it and the caption JUST SPELL IT.",
+      // the wall between what the game used to do and what it does now
+      '<path d="M160 8 l0 168" stroke="' + PAL.silver + '" stroke-width="3" stroke-dasharray="6 5"/>' +
+      label(80, 18, "WAS", 11, PAL.maroon) +
+      label(238, 18, "NOW", 11, PAL.green) +
+
+      // --- the frozen bar: full, green, and going nowhere ---
+      '<rect x="16" y="24" width="128" height="22" ' + fill(PAL.silver) + "/>" +
+      '<rect x="16" y="24" width="128" height="22" ' + fill(PAL.lime) + "/>" +
+      '<path d="M18 26 l124 18 M142 26 l-124 18" stroke="' + PAL.red + '" stroke-width="3" fill="none"/>' +
+      // a clock with both hands stopped, drawn OVER the cross so it still reads
+      '<circle cx="124" cy="35" r="11" ' + fill(PAL.white) + "/>" +
+      '<path d="M124 35 l0 -7 M124 35 l6 4" ' + INK2 + "/>" +
+
+      // --- the working one: part burned, and plainly on the move ---
+      '<rect x="176" y="24" width="128" height="22" ' + fill(PAL.silver) + "/>" +
+      '<rect x="176" y="24" width="58" height="22" ' + fill(PAL.red) + "/>" +
+      '<path d="M240 56 l-26 0 l7 -6 M214 56 l7 6" ' + INK + "/>" +
+
+      // --- the letter slots, gone ---
+      [0, 1, 2, 3].map(i => '<rect x="' + (22 + i * 32) + '" y="84" width="26" height="30" ' + fill(PAL.white) + "/>").join("") +
+      '<path d="M20 82 l128 34 M148 82 l-128 34" stroke="' + PAL.red + '" stroke-width="4" fill="none"/>' +
+      label(84, 139, "7 LETTERS", 13, PAL.black) +
+      // the strike stops at the words rather than running the width of the box,
+      // or it stops reading as a strike and starts reading as another red bar
+      '<path d="M45 134 l78 0" stroke="' + PAL.red + '" stroke-width="3"/>' +
+
+      // --- the box you were always typing into anyway ---
+      '<rect x="176" y="84" width="128" height="30" ' + fill(PAL.white) + "/>" +
+      label(234, 107, "BOMB", 19, PAL.navy) +
+      '<path d="M276 90 l0 19" stroke="' + PAL.black + '" stroke-width="3"/>' +
+      label(228, 137, "JUST SPELL IT", 11, PAL.navy) +
+
+      // a lit bomb watching from the corner, because it always is. Kept low and
+      // left of the flame's own reach — it runs 36px past the fuse cap, which
+      // is exactly how a drawing like this ends up hanging off the canvas.
+      bomb(282, 161, 12, true)
+    ),
+
     /* ---- 8.6 : your data, and the button that deletes it ----
        The whole update as one picture: a filing sheet headed WHAT WE KEEP
        with three short lines on it and a great deal of nothing underneath,

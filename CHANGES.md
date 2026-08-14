@@ -139,6 +139,22 @@ back to an arena with no word, no countdown and no way to answer, and lost the
 round. `resumeSeat` now sends the same four events, with the round's **original**
 deadline.
 
+It sends a fifth that the spectator path does not need. `es_round_start` resets
+the client to "not sent", and a reconnecting player's answer is still on the
+server — `room.es.answers` is re-keyed to the new socket id a few lines above.
+Leaving it at that would tell them to retype an answer the server is already
+holding, and an Everyone Spells answer is overwritable right up to the
+deadline, so a retype under time pressure is a real way to lose a round you had
+already won. If they have one stored, it is re-announced with the same
+`es_locked` the room gets when anyone locks in — no new event, no client
+special case, and the answer still never crosses the wire.
+
+`test/server.integration.js` drives the whole thing through the real server:
+answer, disconnect, rejoin, and assert the seat is held, the round reopens on
+its original deadline, `open.deadline - open.now` is by then less than a full
+round, the word is resent, and the stored answer both survives the re-key and
+is announced back.
+
 ## Word Length Helper
 
 `7 letters` on the hint line, and the strip of empty letter tiles above the
@@ -192,6 +208,22 @@ directions; a server that sends no `now` at all; the arena off screen; a
 reconnect at 25%; `stopEsTimer` cancelling rather than expiring; the mobile ring
 winding with the bar; and a fuse value surviving untouched after the mode flips,
 which is the one way this loop could damage Passed Bomb.
+
+`test/es-timer-qa.mjs` (`npm run test:timer`) is the outside view: it boots
+`server.js` for real, plays an actual round in a browser, and samples the
+shipped bar at three clock offsets. It samples **one round**, bounded by the
+bar going back up (the next round resetting it) or ceasing to change
+(`typing_close` freezing the last frame), rather than a fixed number of ticks —
+a round is as long as its word is hard, so a fixed window either stops
+three-quarters of the way down a long one or runs into the next one and reads
+its reset as the countdown jumping backwards.
+
+`test/mobile-qa.mjs` section 17 ("the answer is never printed on screen")
+asserted the length hint was still shown, as a check that the section had not
+gone so far as to blank the hint line. That assertion is inverted rather than
+dropped: a default player is now told no length at all — strictly less leakage
+than the section guards against — and turning the helper on brings back the
+length and only the length.
 
 
 # SpellBomb V11.0 — a published privacy position, and a delete button behind it

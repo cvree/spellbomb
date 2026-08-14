@@ -840,8 +840,24 @@ if (section("17. The answer is never printed on screen in a live match")) {
   ok("no reveal element exists at all", !leak.hasBox);
   ok("the spoken word is not rendered anywhere on the game screen",
     !/onomatopoeia/i.test(leak.text), leak.text.slice(0, 120));
-  ok("the length hint is still shown (the only public information)",
-    /12/.test(leak.hint), leak.hint);
+  // The length used to be the one thing this screen always published. It is the
+  // Word Length Helper now (Settings → Word Length Helper, off by default), so
+  // a player who has changed nothing is told nothing about the word at all —
+  // strictly LESS than this section is guarding against, not more.
+  ok("a default player is not even told the word's length",
+    !/12/.test(leak.hint), leak.hint);
+  const withHelper = await page.evaluate(() => {
+    window.WORD_LENGTH_HELPER = true;
+    window.renderWordHint({ length: 12 });
+    return {
+      hint: document.getElementById("wordHint").textContent,
+      screen: document.getElementById("screen-game").innerText,
+    };
+  });
+  ok("turning the helper on brings back the length…", /12/.test(withHelper.hint), withHelper.hint);
+  ok("…and ONLY the length — never the word itself",
+    !/onomatopoeia/i.test(withHelper.screen), withHelper.screen.slice(0, 120));
+  await page.evaluate(() => { window.WORD_LENGTH_HELPER = false; window.renderWordHint(); });
   ok("no 'show the word' setting is offered",
     await page.evaluate(() => !document.getElementById("setSeeWord")));
 

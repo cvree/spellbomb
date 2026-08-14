@@ -658,6 +658,12 @@
     <p class="setting-note" id="voiceHint" role="status" aria-live="polite"></p>
     <div class="setting"><label>Test voice</label><button class="btn ghosty" id="testVoiceBtn" type="button">🔊 Hear a sample word</button></div>
     <div class="setting"><label title="A heavier, wider-spaced typeface that many dyslexic readers find easier to decode">Dyslexia-friendly text</label><div class="seg" id="setDyslexic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <!-- Personal, not a room setting: this changes what YOU are shown while
+         spelling and nothing about anyone else's game, so it lives here rather
+         than in the host's lobby panel. Off by default — see WORD_LENGTH_HELPER
+         in game.js. -->
+    <div class="setting"><label title="Shows the word length and letter slots while spelling">Word Length Helper</label><div class="seg" id="setWordHelper"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
+    <p class="setting-note">Shows the word length and letter slots while spelling. With it off you hear the word and spell it — the game never tells you how long it is. Just for you; it doesn't change anyone else's game.</p>
     <div class="setting"><label>Screen shake</label><div class="seg" id="setShake"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="setting"><label>Living background</label><div class="seg" id="setFancyBg"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
     <div class="bg-status" id="bgStatus">

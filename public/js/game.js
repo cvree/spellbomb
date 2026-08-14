@@ -102,6 +102,21 @@ function applyCardBackground(el, bg){
 const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
+/* ---- Word Length Helper (personal, default OFF) ---------------------------
+   The letter count on the hint line ("7 letters") and the row of empty letter
+   slots above the answer box are the same piece of help wearing two hats: both
+   tell you how long the word is before you have spelled any of it. That is a
+   real assist — knowing a word is seven letters rules out most of the ways you
+   could be wrong — and it was on for everybody with no way to turn it off, so
+   the default game was quietly the assisted one.
+
+   It is now a preference, and it is OFF unless this browser has explicitly
+   said otherwise: anything that isn't the string "on" (including a player who
+   has never seen the toggle) reads as off, so existing players get the plain
+   game and opt back in if they want it. Client-side and personal — a host
+   cannot set it for the room, and turning it on does not change anyone else's
+   game. Both modes and the Daily read this one flag. */
+window.WORD_LENGTH_HELPER = localStorage.getItem("spellbomb_word_length_helper")==="on";
 let CURRENT_SCREEN=null;
 /* Coarse pointer OR a mobile UA — used to pick a quieter default music level. */
 const IS_MOBILE = (window.matchMedia && matchMedia("(pointer:coarse)").matches)
@@ -1763,6 +1778,7 @@ socket.on("kicked",()=>{
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   resetLobbyEntrances();   // a fresh room is a fresh arrival for everybody in it
   TickEngine.stop();
+  stopEsTimer();           // no room, no round, no countdown still drawing
   clearRoundTimer();
   document.body.classList.remove("spectating");
   sessionStorage.removeItem("spellbomb_room");
@@ -2150,7 +2166,11 @@ socket.on("speak_word", ({word,volume,robot,audioOnly})=>{
   if(!audioOnly) window.CURRENT_WORD=word;
   speak(word,{volume,robot});
 });
-socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
+socket.on("typing_open", ({deadline:dl,playerId,everyone,now:srvNow})=>{
+  // Before anything reads the deadline: line the two clocks up. The deadline is
+  // a server timestamp and this browser's Date.now() may be minutes away from
+  // it (see noteServerNow) — every remaining-time sum below depends on this.
+  noteServerNow(srvNow);
   deadline=dl; isEveryoneTurn=!!everyone;
   if(!everyone){ turnTimerActive=true; lastFuseFrac=0; setTimerFill(1); }
   if(everyone){ myTurn = !IS_SPECTATOR && !!(ROOM && ROOM.players.some(p=>p.id===ME&&p.alive));
@@ -2172,11 +2192,20 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone})=>{
   typingOpen=true; updateAnswerUI();
   // After typingOpen, not before: the round state this paints ("not sent yet")
   // is only true of an OPEN round, and the hint line reads that flag.
-  if(everyone){ renderEsStatus(); startEsTimer(); }   // this mode gets no fuse ticks — it draws its own
+  // This mode gets no fuse ticks — it draws its own countdown, from the
+  // authoritative deadline this event just delivered and the round length
+  // es_round_start announced. Passing both explicitly is what makes a resync
+  // (a deadline already part-spent) resume rather than restart.
+  if(everyone){ renderEsStatus(); startEsTimer({deadline:dl, totalMs:window._turnTimeMs}); }
   if(myTurn||isEveryoneTurn) focusAnswer();
 });
 socket.on("typing_close", ()=>{
   typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; TickEngine.stop();
+  // The Everyone Spells countdown is cancelled here rather than left to notice
+  // on its next frame that the round has gone: the loop is the one thing in
+  // this mode that keeps running on its own, so the round's end has to be the
+  // thing that ends it.
+  stopEsTimer();
   clearTypingBubble(); heldPreview=null; setTurnZoneActive(false);
   // Between rounds nothing is live, so nothing should still be claiming to be:
   // no "type it and hit GO" over a closed round, no letter count for a word
@@ -2219,6 +2248,17 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   // so each new round starts with a clean input instead of last round's word.
   $("answerInput").value="";
   $("wordHint").textContent="";
+  // The round length lands HERE, in the handler that runs first, because the
+  // typing_open that arrives moments later reads it to size the countdown.
+  // It used to be set from a second es_round_start listener registered several
+  // hundred lines further down — same event, later in the callback order, and
+  // one reordering away from typing_open sizing a bar off the PREVIOUS round.
+  window._turnTimeMs = (turnTime||8)*1000;
+  // A new round is a new clock: drop the old one and put the bar back to full
+  // now, so the gap between this event and its typing_open shows a fresh round
+  // rather than the burnt-out end of the last one. typing_open re-arms it a
+  // moment later with the real deadline.
+  stopEsTimer(); setTimerFill(1);
   wordSlots=0; heldPreview=null; lastHintArgs={};
   esLockedIn=false; esAnswered=0; esOf=0; esChaosLabel=chaos?String(chaos):"";
   document.querySelectorAll(".pcard.locked-in").forEach(c=>c.classList.remove("locked-in"));
@@ -2360,7 +2400,12 @@ function renderWordHint(args){
   const bits=[];
   if(boss) bits.push("👑 BOSS WORD");
   else if(tier) bits.push(`${tier} word`);
-  if(length!=null) bits.push(`${length} letters`);
+  // The letter count is the Word Length Helper, and it is off by default. The
+  // round state below it is NOT part of the helper — "answer not sent" and
+  // "2/3 answered" are feedback about what the game is doing, and they still
+  // have to reach the player. So the count drops out of `bits` and everything
+  // else closes up around it: "7 letters · ✏️ not sent" becomes "✏️ not sent".
+  if(length!=null && window.WORD_LENGTH_HELPER) bits.push(`${length} letters`);
   if(part) bits.push(`word ${part} of 2`);
   // Everyone Spells: whether YOUR answer is in, and how much of the room's is.
   // Without this, pressing GO produced no visible change anywhere on screen.
@@ -2370,8 +2415,10 @@ function renderWordHint(args){
   }
   el.textContent=bits.join(" · ");
   // The letter count also shapes the answer tiles below (one empty slot per
-  // letter), so the two stay in step from the one place it arrives.
-  wordSlots = Number.isFinite(length) && length>0 ? Math.min(24,length) : 0;
+  // letter), so the two stay in step from the one place it arrives — including
+  // when the helper is off, where the count the tiles would have drawn is
+  // exactly the thing being withheld and wordSlots stays at 0.
+  wordSlots = (window.WORD_LENGTH_HELPER && Number.isFinite(length) && length>0) ? Math.min(24,length) : 0;
   renderAnswerEcho();
 }
 /* ---- your own answer, on screen ------------------------------------------
@@ -2386,11 +2433,19 @@ function renderWordHint(args){
    letters still to come are visible as empty slots. Very long words fall back
    to plain big text rather than wrapping into a wall of boxes on a narrow
    phone. It is a mirror of your own input and nothing else — it reveals
-   nothing that wasn't already in your hands. */
+   nothing that wasn't already in your hands.
+
+   This whole strip IS the Word Length Helper, so it only exists when the
+   helper is on. A row of empty tiles states the word's length just as plainly
+   as the words "7 letters" do — you can count the boxes — so hiding the text
+   and keeping the boxes would have hidden nothing at all. With the helper off
+   the player reads their own word back out of the input, which is where they
+   typed it, and the strip is not in the page. */
 let wordSlots=0;                 // letters in the word, 0 when unknown
 const ECHO_TILE_LIMIT=13;        // beyond this, tiles stop helping and start crowding
 function renderAnswerEcho(){
   const box=$("answerEcho"); if(!box) return;
+  if(!window.WORD_LENGTH_HELPER){ box.className="answer-echo"; box.textContent=""; return; }
   const inp=$("answerInput");
   const live = !!inp && typingOpen && (myTurn||isEveryoneTurn) && !IS_SPECTATOR && !inp.disabled && !inp.readOnly;
   const typed=(inp ? inp.value : "").toUpperCase();
@@ -2559,29 +2614,83 @@ socket.on("heart_gain", ({playerId,hearts,name})=>{
 
 /* ---- timer rendering ----
    Passed Bomb timer visuals are driven by the server's fuse.frac, not local
-   Date.now() guesses. Everyone Spells has no fuse broadcasts, so it still
-   uses the local deadline only for that separate mode. */
-/* This used to be an unconditional rAF started at page load and never stopped:
-   it woke sixty times a second for the whole session — on the home screen, in
-   the shop, while reading About — to check whether an Everyone Spells round
-   happened to be live, and it made a full-document `.screen.active` query each
-   time to do it. It now parks itself the moment its one condition stops
-   holding and is re-armed by the round that needs it, the same way the arena's
-   own motion loop does. (The screen test reads CURRENT_SCREEN rather than
-   querying the DOM — same answer, and it can't throw when no screen is
-   active, which the old querySelector().id would have.) */
+   Date.now() guesses. Everyone Spells has no fuse broadcasts, so it draws its
+   own countdown from the server's deadline for that separate mode. */
+
+/* ---- the server's clock, in this browser's terms --------------------------
+   Everyone Spells is the ONE countdown in the game drawn from an absolute
+   server timestamp instead of from broadcasts, which made it the one thing
+   that could be wrecked by a device whose clock disagreed with the server's.
+   `deadline - Date.now()` on a laptop three minutes fast is a negative number
+   (bar pinned empty); on one three minutes slow it is larger than the whole
+   round (bar pinned full — a timer that visibly never moves, which is exactly
+   what was reported). Every typing_open now carries the server's own `now`
+   alongside the deadline, so the two timestamps can be compared on the same
+   clock. A server that doesn't send one leaves the skew at 0 and behaves
+   exactly as before. */
+let SERVER_CLOCK_SKEW=0;
+function noteServerNow(t){
+  const n=Number(t);
+  if(Number.isFinite(n) && n>0) SERVER_CLOCK_SKEW = n - Date.now();
+}
+function serverNow(){ return Date.now() + SERVER_CLOCK_SKEW; }
+
+/* ---- the Everyone Spells countdown ----------------------------------------
+   Everything above the bomb has to move for the whole round, and there were
+   four separate ways this could quietly stop moving:
+
+     · The clock skew above — the bar computed a ratio that clamped to 1 (or 0)
+       and stayed there for the entire round.
+     · Nothing painted until the first animation frame ran, so a round that
+       opened during a screen change started from whatever the last one left
+       behind. startEsTimer paints once, immediately, before scheduling.
+     · The loop parked itself on CURRENT_SCREEN!=="game" and could only be
+       re-armed from onScreenShown. Any ordering where typing_open landed
+       before the arena was on screen stranded the countdown. It now stays
+       alive for the round and skips the PAINT while the arena is off screen,
+       so no ordering between es_round_start, typing_open, the deadline and
+       the screen switch can strand it.
+     · Nothing ever cancelled the frame, so the loop leaned entirely on its own
+       guard conditions being reset in the right order. typing_close now stops
+       it outright.
+
+   It is still bounded by the round — stopEsTimer cancels the frame — so this
+   does not go back to being the always-on rAF that 8.3 removed. */
 let esTimerRaf=null;
+let esDeadlineAt=0;   // server-clock ms this round ends at; 0 when none is live
+let esTotalMs=0;      // the round's full length — the 100% the bar counts down from
+function esRemainingRatio(){
+  if(!(esDeadlineAt>0) || !(esTotalMs>0)) return 0;
+  return Math.max(0,Math.min(1,(esDeadlineAt-serverNow())/esTotalMs));
+}
 function esTimerTick(){
   esTimerRaf=null;
-  if(!(deadline && isEveryoneTurn && CURRENT_SCREEN==="game")) return;   // nothing to draw — stay parked
-  const left = deadline - Date.now();
-  const total = window._turnTimeMs || 8000;
-  setTimerFill(Math.max(0,Math.min(1,left/total)));
+  if(!(esDeadlineAt>0 && isEveryoneTurn)) return;   // the round is over — stay parked
+  if(CURRENT_SCREEN==="game") setTimerFill(esRemainingRatio());
   esTimerRaf=requestAnimationFrame(esTimerTick);
 }
-function startEsTimer(){ if(esTimerRaf==null) esTimerRaf=requestAnimationFrame(esTimerTick); }
+/* Arm the countdown. Called with the server's `deadline` and total duration at
+   the top of a round, and with nothing at all to re-arm an already-armed one
+   (coming back to the arena mid-round). Both paths derive the remaining
+   fraction from the deadline, so a reconnect halfway through a round comes
+   back at 50% rather than snapping to a full bar it has not earned. */
+function startEsTimer(opts){
+  if(opts && opts.deadline!=null){
+    esDeadlineAt = Number(opts.deadline)||0;
+    const total = Number(opts.totalMs)||Number(window._turnTimeMs)||0;
+    // A round with no announced length is measured from what is left of it —
+    // never from a hardcoded 8s that would draw a bar at the wrong speed.
+    esTotalMs = total>0 ? total : Math.max(1000, esDeadlineAt-serverNow());
+  }
+  if(!(esDeadlineAt>0)) return;
+  setTimerFill(esRemainingRatio());   // the initial render, before any frame runs
+  if(esTimerRaf==null) esTimerRaf=requestAnimationFrame(esTimerTick);
+}
+function stopEsTimer(){
+  if(esTimerRaf!=null){ cancelAnimationFrame(esTimerRaf); esTimerRaf=null; }
+  esDeadlineAt=0; esTotalMs=0;
+}
 socket.on("turn_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
-socket.on("es_round_start", ({turnTime})=>{ window._turnTimeMs = (turnTime||8)*1000; });
 
 /* ---- ghost powers ---- */
 $("ghostBar").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return;
@@ -3031,6 +3140,7 @@ function leaveRoomForDaily(){
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
   resetLobbyEntrances();   // a fresh room is a fresh arrival for everybody in it
   TickEngine.stop();
+  stopEsTimer();           // no room, no round, no countdown still drawing
   clearRoundTimer();
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
@@ -3069,9 +3179,11 @@ function updateReturnChip(){
 }
 function onScreenShown(name){
   navOpen(false);
-  // Coming back to the arena mid-round re-arms the Everyone Spells clock, which
-  // parked itself when the game screen went away.
-  if(name==="game" && isEveryoneTurn && deadline) startEsTimer();
+  // Coming back to the arena mid-round repaints the Everyone Spells bar at
+  // once, from the deadline it already holds, rather than waiting up to a frame
+  // to show a stale width. Deliberately NO deadline argument: the round is
+  // already running and its clock must not be restarted by walking back in.
+  if(name==="game" && isEveryoneTurn) startEsTimer();
   // The lobby panels skip painting while they're hidden (see paintLobby) —
   // this is the one paint that matters, on the way in.
   if(name==="lobby" && lobbyDirty) paintLobby();
@@ -5950,7 +6062,10 @@ function renderDailyDots(){
 function startDailyWord(){
   const w=dailyState.word;
   dailyState.locked=false; renderDailyDots();
-  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.total} · ${w.length} letters · take your time`;
+  // Same helper, same rule: the length only appears if this player asked for
+  // it. "Word 2 of 5 · take your time" is the plain line.
+  const len = window.WORD_LENGTH_HELPER ? ` · ${w.length} letters` : "";
+  $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.total}${len} · take your time`;
   $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
   setTimeout(()=>{ $("dailyInput").focus(); },50);
   speak(w);
@@ -6393,6 +6508,15 @@ function initVoicePicker(){
     document.body.classList.toggle("dyslexic", window.DYSLEXIC_FONT);
   });
   segInit("setShake", window.SHAKE_ON?"on":"off", v=>{ window.SHAKE_ON=(v==="on"); localStorage.setItem("spellbomb_shake",v); });
+  // Word Length Helper: the letter count and the letter slots, off by default.
+  // Repainted immediately rather than at the next word, so a player who flips
+  // it mid-round sees the answer strip appear or vanish while they watch —
+  // both renderers read the flag, so calling them is the whole update.
+  segInit("setWordHelper", window.WORD_LENGTH_HELPER?"on":"off", v=>{
+    AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5});
+    window.WORD_LENGTH_HELPER=(v==="on"); localStorage.setItem("spellbomb_word_length_helper",v);
+    renderWordHint();   // repaints the hint line AND, through it, the slots
+  });
   // The toggle reflects the player's SAVED preference, not whether the fog is
   // actually running right now (FXE.backdropOn() is the latter — it's also
   // false while reduced-motion is pausing an "on" preference, which would

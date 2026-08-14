@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.7",
+      title: "A clock that actually moves",
+      at: "2026-08-14T18:30:00Z",
+      intro: "The timer bar in Everyone Spells didn't count down. It sat there full and green for the whole round and then the bomb went off, which is a fairly hostile way to run a game about racing a fuse. It counts down now. While in there: the game has stopped telling you how many letters are in the word, and put that back in your hands as a setting.",
+      notes: [
+        { ico: "⏱️", head: "The Everyone Spells timer burns down for the whole round.",
+          text: "Full when the word is read out, empty when the bomb lands, and moving every single frame in between — the bar on a desktop, the ring on a phone, both from the server's real deadline. You can play the last two seconds like they're the last two seconds instead of being ambushed by a bar that was still bright green." },
+        { ico: "🕰️", head: "It was your device's clock that broke it.",
+          text: "The round's end time came from the server and was being measured against your own computer's clock. If those two disagreed by more than the round was long — and a laptop that hasn't been synced in a while is off by minutes, not seconds — the sum came out as \"more time left than the whole round\", every frame, forever. The server now sends what time IT thinks it is alongside the deadline, so the two numbers are finally on the same clock." },
+        { ico: "🔌", head: "Drop out mid-round and you come back into it.",
+          text: "A reconnect during an Everyone Spells round used to drop you into an arena with no word, no clock and no way to answer — you just lost the round. You now get caught up the way a spectator already was: the word spoken again, and a bar that resumes where the round actually is. Two seconds left looks like two seconds left, not a fresh full one." },
+        { ico: "🔢", head: "The game no longer tells you how many letters the word has.",
+          text: "\"7 letters\" and the row of empty letter boxes above the answer box are gone from the default game. Knowing the length rules out most of the ways you could be wrong, and it was switched on for everybody with no way to decline it. You hear the word and you spell it." },
+        { ico: "⚙️", head: "…unless you want it, in which case it's a setting.",
+          text: "Settings → Word Length Helper. Off unless you turn it on, and turning it on brings back exactly what was there before — the count and the letter slots, in both modes and the Daily. It's yours alone: a host can't set it for the room, and switching it on doesn't make anyone else's game easier or harder." },
+        { ico: "✅", head: "You still get told what the round is doing.",
+          text: "None of the actual feedback went anywhere. \"Answer not sent\", \"answer in\", how much of the room has answered, whether re-listen is available — all still there, just without the word's length riding along on the front of it." }
+      ]
+    },
+    {
       version: "8.6",
       title: "Your data, and the button that deletes it",
       at: "2026-08-08T19:00:00Z",

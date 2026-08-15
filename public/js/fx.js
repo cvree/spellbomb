@@ -751,7 +751,9 @@ window.FXE = (() => {
     const grid = document.getElementById("shopGrid");
     if (!grid) return;
     if (driftTrigger) { try { driftTrigger.kill(); } catch (e) {} driftTrigger = null; }
-    if (!grid.querySelector(".shop-item")) { ScrollTrigger.refresh(); return; }
+    // .feat-offer is the Featured storefront's own card shape — same drift, same
+    // single trigger; only the class differs (see style.css "card-art drift").
+    if (!grid.querySelector(".shop-item, .feat-offer")) { ScrollTrigger.refresh(); return; }
     driftTrigger = ScrollTrigger.create({
       trigger: grid, start: "top bottom", end: "bottom top", scrub: 0.5,
       onUpdate: self => grid.style.setProperty("--drift", ((self.progress - 0.5) * 16).toFixed(2) + "px")

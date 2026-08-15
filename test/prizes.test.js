@@ -46,6 +46,33 @@ const CATALOG = require("../lib/reward-catalog");
 const GAME_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
 const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.css"), "utf8");
 const SERVER_JS = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+
+/* Every `@media (prefers-reduced-motion: reduce)` block in the stylesheet, body
+   only, concatenated. This used to be `CSS.slice(CSS.lastIndexOf(...))` — the
+   LAST such block, run to the end of the file — which silently assumed the
+   prize rules were the last thing in style.css that opts out of motion. The
+   moment anything else was appended after them (the Featured storefront, in
+   this case) the assertion started reading the wrong block and failed for a
+   reason that had nothing to do with prizes. Collecting every block, with its
+   braces actually matched, asks the question the test means to ask: is this
+   selector turned off under reduced motion ANYWHERE. */
+function reducedMotionBlocks(css) {
+  const open = /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{/g;
+  const out = [];
+  let m;
+  while ((m = open.exec(css))) {
+    let depth = 1, i = m.index + m[0].length;
+    const start = i;
+    while (i < css.length && depth > 0) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}") depth--;
+      i++;
+    }
+    out.push(css.slice(start, i - 1));
+  }
+  return out.join("\n");
+}
+const REDUCED_MOTION_CSS = reducedMotionBlocks(CSS);
 const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
 
 /* Pull one @keyframes body out of the stylesheet by BALANCING BRACES.
@@ -328,7 +355,7 @@ t("the victory flourish can never swallow a click on the results screen", () => 
 });
 
 t("every prize animation is turned off under reduced motion", () => {
-  const rm = CSS.slice(CSS.lastIndexOf("@media(prefers-reduced-motion:reduce)"));
+  const rm = REDUCED_MOTION_CSS;
   for (const a of ENTRANCE_ANIMS) assert.ok(rm.includes(".pz-enter-" + a), ".pz-enter-" + a + " ignores reduced motion");
   assert.ok(rm.includes(".pz-victory"), "the victory flourish ignores reduced motion");
 });

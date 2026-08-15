@@ -96,9 +96,16 @@ async function newPage(opts = {}) {
   page.on("dialog", d => { lastDialog = d.message(); d.accept().catch(() => {}); });
   // A fresh context is a brand-new visitor: dismiss the first-visit tutorial
   // and the audio gate so they don't sit on top of the shop.
-  await ctx.addInitScript(() => {
-    try { localStorage.setItem("spellbomb_tutorial_seen", "1"); localStorage.setItem("spellbomb_sound_armed", "1"); } catch (e) {}
-  });
+  await ctx.addInitScript((revealedDay) => {
+    try {
+      localStorage.setItem("spellbomb_tutorial_seen", "1");
+      localStorage.setItem("spellbomb_sound_armed", "1");
+      // Featured hides one deal behind a sealed crate until it is opened. A
+      // test about PRICING should not have to run the reveal first, so it can
+      // start as a player who already opened today's crate.
+      if (revealedDay != null) localStorage.setItem("spellbomb_featured_reveal", String(revealedDay));
+    } catch (e) {}
+  }, opts.revealedDay ?? null);
   await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => !!window.__mock && !!window.__mock.socket, null, { timeout: 8000 });
   await page.evaluate(() => {
@@ -222,7 +229,9 @@ section("0g. Micro-interactions: delegated grid light, hover-once shine");
   const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
   await bootShop(page);
   // The spotlight must be ONE grid-level effect, not one per card (law L5).
-  await page.hover("#shopGrid .shop-item");
+  // Featured is the default tab, so the card here is a storefront offer — the
+  // light is painted on the GRID, so both card shapes get it from one layer.
+  await page.hover("#shopGrid .feat-offer");
   await sleep(220);
   const gl = await page.evaluate(() => {
     const g = document.getElementById("shopGrid");
@@ -263,14 +272,16 @@ section("0e. Skeletons, empty and error states");
   // Deliberately NOT booted: this is the pre-data state real players see.
   const { ctx, page } = await newPage();
   await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
-  await page.waitForSelector("#shopGrid .shop-item.sk", { timeout: 5000 });
-  const sk = await page.$$eval("#shopGrid .shop-item.sk", els => ({
+  await page.waitForSelector("#shopGrid .feat-offer.sk", { timeout: 5000 });
+  const sk = await page.$$eval("#shopGrid .feat-offer.sk", els => ({
     count: els.length,
-    hero: els.filter(e => e.dataset.feature === "hero").length,
+    hero: els.filter(e => e.classList.contains("fo-hero")).length,
+    major: els.filter(e => e.classList.contains("fo-major")).length,
     hidden: els.every(e => e.getAttribute("aria-hidden") === "true")
   }));
   ok("the shop shows skeleton cards before data arrives", sk.count === 8, "count=" + sk.count);
-  ok("skeletons mirror the real editorial roles", sk.hero === 1);
+  ok("skeletons mirror the storefront's real composition", sk.hero === 1 && sk.major === 3,
+    `hero=${sk.hero} major=${sk.major}`);
   ok("skeleton cards are hidden from assistive tech", sk.hidden);
   const status = await page.$$eval("#shopGrid [role=status]", els =>
     els.map(e => ({ text: e.textContent.trim(), clipped: getComputedStyle(e).clipPath !== "none" })));
@@ -279,7 +290,7 @@ section("0e. Skeletons, empty and error states");
   ok("…which is announced but not drawn", status[0] && status[0].clipped);
 
   // The whole point of a skeleton: real content must land WITHOUT reflow.
-  const skRect = await page.$eval("#shopGrid .shop-item.sk", e => {
+  const skRect = await page.$eval("#shopGrid .fo-hero.sk", e => {
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
   await bootShop(page);
@@ -291,7 +302,7 @@ section("0e. Skeletons, empty and error states");
   // Wait for the geometry to actually stop moving instead of guessing at a
   // duration; this asserts the same thing without assuming a frame rate.
   await page.waitForFunction(() => {
-    const e = document.querySelector("#shopGrid .shop-item");
+    const e = document.querySelector("#shopGrid .fo-hero");
     if (!e) return false;
     const r = e.getBoundingClientRect();
     const key = Math.round(r.width) + ":" + Math.round(r.top);
@@ -299,14 +310,14 @@ section("0e. Skeletons, empty and error states");
     window.__settleKey = key;
     return window.__settle >= 5;      // five identical frames = arrived
   }, null, { timeout: 15000, polling: "raf" });
-  const realRect = await page.$eval("#shopGrid .shop-item", e => {
+  const realRect = await page.$eval("#shopGrid .fo-hero", e => {
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
   ok("real cards land in the skeleton's exact footprint (no layout shift)",
     Math.abs(skRect.w - realRect.w) <= 2 && Math.abs(skRect.top - realRect.top) <= 2,
     `sk=${JSON.stringify(skRect)} real=${JSON.stringify(realRect)}`);
   ok("skeletons are gone once real content arrives",
-    (await page.$$eval("#shopGrid .shop-item.sk", n => n.length)) === 0);
+    (await page.$$eval("#shopGrid .sk", n => n.length)) === 0);
 
   // Empty state must offer the action that fixes it, not just state the fact.
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
@@ -330,7 +341,7 @@ section("0f. Shop failure state offers a retry rather than an eternal shimmer");
 {
   const { ctx, page } = await newPage();
   await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
-  await page.waitForSelector("#shopGrid .shop-item.sk", { timeout: 5000 });
+  await page.waitForSelector("#shopGrid .feat-offer.sk", { timeout: 5000 });
   // force the timeout the client arms when the catalog never arrives
   await page.evaluate(() => renderShopError());
   await sleep(150);
@@ -342,7 +353,7 @@ section("0f. Shop failure state offers a retry rather than an eternal shimmer");
   ok("retry re-requests the data", await page.evaluate(() =>
     window.__mock.emits.some(e => e.ev === "economy_get" || e.ev === "profile_hello")));
   ok("…and goes back to shimmering while it waits",
-    (await page.$$eval("#shopGrid .shop-item.sk", n => n.length)) === 8);
+    (await page.$$eval("#shopGrid .feat-offer.sk", n => n.length)) === 8);
   await ctx.close();
 }
 
@@ -383,26 +394,61 @@ section("0d. State-driven transitions: exit -> swap -> enter, one active pill");
 }
 
 /* =====================================================================  */
-section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
+section("0a. Editorial layout: a composed storefront on Featured, uniformity elsewhere");
 {
   const { ctx, page } = await newPage({ viewport: { width: 1440, height: 960 } });
   await bootShop(page);
-  const roles = await page.$$eval("#shopGrid .shop-item", els => els.map(e => e.dataset.feature || ""));
-  ok("Featured promotes exactly one hero card", roles.filter(r => r === "hero").length === 1, roles.join("|"));
-  ok("Featured gives prestige items a wider role", roles.filter(r => r === "wide").length >= 1, roles.join("|"));
-  const widths = await page.$$eval("#shopGrid .shop-item",
-    els => els.map(e => Math.round(e.getBoundingClientRect().width)));
-  ok("the hero card is visibly larger than a default card", Math.max(...widths) > Math.min(...widths) * 1.4,
-    `min=${Math.min(...widths)} max=${Math.max(...widths)}`);
-  ok("the grid is a real 12-column bed",
-    (await page.$eval("#shopGrid", e => getComputedStyle(e).gridTemplateColumns.split(" ").length)) === 12);
-  // roles must NOT leak into other tabs — they ride on shallow copies
+  const shape = await page.evaluate(() => {
+    const g = document.getElementById("shopGrid");
+    const box = (sel) => { const e = g.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().width * e.getBoundingClientRect().height) : 0; };
+    return {
+      showcase: g.classList.contains("feat-showcase"),
+      hero: g.querySelectorAll(".fo-hero").length,
+      major: g.querySelectorAll(".fo-major").length,
+      minor: g.querySelectorAll(".fo-minor").length,
+      mystery: g.querySelectorAll(".feat-mystery").length,
+      heroArea: box(".fo-hero"), minorArea: box(".fo-minor"),
+    };
+  });
+  ok("Featured renders a showcase, not the catalog grid", shape.showcase);
+  ok("…with exactly one dominant hero offer", shape.hero === 1, JSON.stringify(shape));
+  ok("…exactly one sealed mystery card", shape.mystery === 1);
+  ok("…and the eight deals split into hero / support / back shelf",
+    shape.hero + shape.major + shape.minor + shape.mystery === 8,
+    JSON.stringify(shape));
+  ok("the hero visibly dominates a back-shelf card", shape.heroArea > shape.minorArea * 2.2,
+    `hero=${shape.heroArea} minor=${shape.minorArea}`);
+
+  // Rarity, not discount, decides billing: a Legendary at 15% off must outrank
+  // a Common at 40%. That is the whole reason the ranking was changed.
+  const billing = await page.evaluate(() => {
+    const g = document.getElementById("shopGrid");
+    const rank = ["common", "uncommon", "rare", "epic", "legendary", "prestige", "ultra"];
+    const tierOf = (el) => rank.indexOf(el.dataset.tier);
+    const hero = g.querySelector(".fo-hero");
+    const others = [...g.querySelectorAll(".feat-shelf .fo-minor")];
+    return { hero: tierOf(hero), worstMinor: Math.max(0, ...others.map(tierOf)) };
+  });
+  ok("the hero is never outranked by the back shelf", billing.hero >= billing.worstMinor,
+    JSON.stringify(billing));
+
+  // The Featured tab is a curated shelf of eight — filtering it is a control
+  // with nothing to do, and a toolbar over a storefront is the clutter this
+  // whole section exists to avoid.
+  ok("Featured hides the catalog toolbar", await page.$eval("#shopToolbar", e => e.style.display === "none"));
+
+  // Nothing about the storefront may leak into the catalog tabs.
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
-  ok("category tabs stay uniform — no roles leak from Featured",
-    (await page.$$eval("#shopGrid .shop-item[data-feature]", n => n.length)) === 0);
+  ok("category tabs stay the uniform catalog grid",
+    await page.$eval("#shopGrid", e => e.classList.contains("shop-grid") && !e.classList.contains("feat-showcase")));
+  ok("…and get their toolbar back", await page.$eval("#shopToolbar", e => e.style.display !== "none"));
+  ok("…with no storefront cards in them",
+    (await page.$$eval("#shopGrid .feat-offer", n => n.length)) === 0);
+  ok("the catalog grid is still a real 12-column bed",
+    (await page.$eval("#shopGrid", e => getComputedStyle(e).gridTemplateColumns.split(" ").length)) === 12);
   await page.click('#shopTabs [data-tab="featured"]'); await sleep(320);
   ok("returning to Featured still has exactly one hero (no catalog mutation)",
-    (await page.$$eval('#shopGrid .shop-item[data-feature="hero"]', n => n.length)) === 1);
+    (await page.$$eval("#shopGrid .fo-hero", n => n.length)) === 1);
   // the Collection tab shares #shopGrid; its panels must stay full width
   await page.click('#shopTabs [data-tab="collection"]'); await sleep(300);
   const collFull = await page.evaluate(() => {
@@ -414,10 +460,12 @@ section("0a. Editorial layout: hierarchy on Featured, uniformity elsewhere");
   // will-change must not be parked on every card permanently (design law L4)
   await page.click('#shopTabs [data-tab="featured"]'); await sleep(320);
   ok("no card carries will-change while idle",
-    (await page.$$eval("#shopGrid .shop-item", els =>
+    (await page.$$eval("#shopGrid .feat-offer", els =>
       els.filter(e => getComputedStyle(e).willChange !== "auto").length)) === 0);
   ok("the shop page is wide enough for grid + rail together",
     (await page.$eval("#screen-shop", e => e.getBoundingClientRect().width)) > 1000);
+  ok("the storefront never pushes the page sideways",
+    await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
   await ctx.close();
 }
 
@@ -436,7 +484,7 @@ section("0a2. Featured deals: a deal is the ONE thing that buys an exclusive");
   if (!exclusiveDeal) throw new Error("day 200007's shelf no longer contains an exclusive — lib/economy.js's featured logic changed; re-pick a day");
   const exclusiveItem = E.COSMETIC_BY_ID.get(exclusiveDeal.id);
 
-  const { ctx, page } = await newPage();
+  const { ctx, page } = await newPage({ revealedDay: featured.day });
   const economy = { ...ECONOMY, featured };
   await page.evaluate(({ profile, catalog, economy }) => {
     window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
@@ -447,16 +495,22 @@ section("0a2. Featured deals: a deal is the ONE thing that buys an exclusive");
   await page.waitForSelector("#screen-shop.active"); await sleep(300);
 
   const card = `#shopGrid [data-id="${exclusiveDeal.id}"]`;
-  ok("the exclusive shows a sale badge on the Featured tab",
-    await page.$eval(`${card} .si-badge`, e => /%/.test(e.textContent)).catch(() => false));
+  ok("the exclusive shows its percentage off on the Featured tab",
+    await page.$eval(`${card} .fo-cut`, (e, pct) => e.textContent.includes(String(pct)),
+      exclusiveDeal.discountPct).catch(() => false));
   // gold() formats with thousands separators, so match the LOCALE string —
   // a bare String(price) is never a substring of "7,320".
   ok("its buy button charges the DISCOUNTED price, not the rarity-ladder original",
-    await page.$eval(`${card} [data-buy] .si-buy-label`, (e, price) => e.textContent.includes(price),
+    await page.$eval(`${card} [data-buy]`, (e, price) => e.textContent.includes(price),
       exclusiveDeal.price.toLocaleString("en-US")));
   ok("the original (pre-discount) price is struck through, not hidden",
-    await page.$eval(`${card} [data-buy] .si-was`, (e, orig) => e.textContent.includes(orig),
+    await page.$eval(`${card} .fo-was`, (e, orig) => e.textContent.includes(orig),
       exclusiveDeal.originalPrice.toLocaleString("en-US")).catch(() => false));
+  ok("…and the saving is spelled out in gold, not left as arithmetic",
+    await page.$eval(`${card} .fo-save`, (e, saved) => e.textContent.includes(saved),
+      (exclusiveDeal.originalPrice - exclusiveDeal.price).toLocaleString("en-US")).catch(() => false));
+  ok("the shelf says how you would get this on any OTHER day",
+    await page.$eval(`${card} .fo-source`, e => e.textContent.trim().length > 4).catch(() => false));
 
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   await page.click(`${card} [data-buy]`);
@@ -599,7 +653,7 @@ section("1. Shop boots, tabs render, nothing throws");
   const tabs = await page.$$eval("#shopTabs button", bs => bs.map(b => b.dataset.tab));
   ok("all nine categories present", tabs.length === 9 && tabs.includes("chests") && tabs.includes("collection"), tabs.join(","));
   ok("Featured is the default tab", await page.$eval('#shopTabs [data-tab="featured"]', b => b.classList.contains("on")));
-  const cards = await page.$$eval("#shopGrid .shop-item", n => n.length);
+  const cards = await page.$$eval("#shopGrid .feat-offer, #shopGrid .feat-mystery", n => n.length);
   ok("featured renders cards", cards > 0, "count=" + cards);
   ok("gold is formatted with the new scale", (await page.textContent("#shopCoins")).includes("120,000"));
   ok("vault pill shows the chest total", (await page.textContent("#shopVaultCount")).trim() === "11");
@@ -1189,8 +1243,10 @@ section("26. Accessibility of everything P0-P9 added");
   ok("every new control has a name", unlabelled.length === 0, unlabelled.join(","));
   ok("the preview rail announces changes politely",
     (await page.$eval("#shopRailInner", e => e.getAttribute("aria-live"))) === "polite");
-  // Focus must be visible, not just present.
-  await page.focus("#shopGrid .shop-item");
+  // Focus must be visible, not just present. Featured is the default tab, so
+  // the card under test is a storefront offer; both card shapes are focusable
+  // and both must show a ring.
+  await page.focus("#shopGrid .feat-offer");
   const ring = await page.evaluate(() => {
     const el = document.activeElement;
     const s = getComputedStyle(el);

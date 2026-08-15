@@ -1,3 +1,286 @@
+# SpellBomb V11.3 — the fuse stops coming loose, 100% zoom becomes the real layout, and Featured becomes a storefront
+
+_Shipped 2026-08-15. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Three things, and only the third is a feature. The first two are the same class
+of bug wearing different clothes: a value that was measured once, written down
+as a literal, and then left behind when the thing it was measured against
+started scaling.
+
+## 1. The flame that was not attached to the bomb
+
+The bomb is `.bomb-wrap` containing `.bomb-body`, `.bomb-cap`, and the fuse rig.
+V11.2 made the body and the cap responsive:
+
+```css
+.bomb-body{width:clamp(146px,11.4vw,204px); bottom:7px}
+.bomb-cap {bottom:clamp(138px,10.8vw,193px)}
+```
+
+The wick was not made responsive with them. It stayed where it had been written
+for the old fixed 160×180 bomb:
+
+```css
+.bomb-fuse{bottom:130px; width:150px; height:58px;
+           transform:translateX(-18px) rotate(-24deg); transform-origin:18px 33px}
+```
+
+The comment above it explained its own arithmetic — "the cap's top is at 158px,
+and 130px lands the root 3px inside the cap" — and that arithmetic was true of a
+bomb that no longer existed. On a 1920px-wide window the cap's top had climbed
+to ~213px while the wick's root stayed at ~155px. Measured with the fuse
+element's own bounding rect: the wick's anchor sat **60–75px clear of the cap**,
+so the flame burned in mid-air above the bomb. Four breakpoints re-guessed the
+same three numbers independently, which is why the gap had a different size at
+every width and why fixing it at one width always re-opened it at another.
+
+`setTimerFill()` had the matching version of the bug in JavaScript:
+
+```js
+const max = mobile ? (window.innerWidth <= 430 ? 88 : 98) : 132;
+line.style.width = (max * clamped) + "px";
+spark.style.left = (sparkBase + max * clamped) + "px";
+```
+
+Three hard-coded wick lengths, chosen off `window.innerWidth`, in a function
+that runs on every animation frame — and never re-evaluated on a resize that did
+not happen to cross a breakpoint.
+
+### The rig
+
+Everything about the bomb is now a multiple of one number, `--bomb-d`, the
+body's own diameter. The body is `1.0 × d`, the cap spans `.955d` to `1.067d`,
+and the wick's anchor sits at `1.042d`, just inside the cap's mouth. Change
+`--bomb-d` and the entire rig moves together; there is no second coordinate
+system to disagree with.
+
+The fuse itself is three pieces with one job each:
+
+* **`.bomb-fuse`** — a **zero-size** element. Because its box is a point,
+  `transform-origin:0 0` *is* that point: the −24° tilt pivots exactly where the
+  wick enters the cap, and no compensating `translateX` is needed. It is a plain
+  child of `.bomb-wrap`, so `panic`, `pass-pop`, `success-pop`, `explode-pop`
+  and every bomb skin carry it along for free.
+* **`.fuse-line`** — the wick, growing out of that point. It burns tip-to-root,
+  so its left edge is fixed and only its width changes.
+* **`.fuse-tip`** — the flame's carriage, riding the same distance along the
+  wick and counter-rotating so the flame stays upright at any tilt.
+
+The wick's length and the flame's offset are both `--fuse-len × --fuse-burn`, so
+they cannot disagree: they are the same expression. `setTimerFill()` now writes
+one unitless number and nothing else.
+
+### Two things this ran into, worth writing down
+
+**An unregistered custom property cannot be interpolated.** The first version
+kept `transition:width .12s` on `.fuse-line`. Because the width came from
+`calc(var(--fuse-len) * var(--fuse-burn))` and `--fuse-burn` was an ordinary
+custom property — a token stream, not a typed value — the engine could not
+interpolate it. Measured directly: the wick rendered at the *previous* tick's
+length, and stuck at 0 on the first tick. `@property --fuse-burn` fixes the
+typing, but the transition was dropped anyway: the wick is a readout of how much
+time is left, the server broadcasts it every 150ms, and a tween on top of that
+draws a length the player does not actually have.
+
+**Per-frame custom-property writes are not free.** `--fuse-burn` is inherited
+and registered, so every write invalidates the bomb's whole subtree.
+`setTimerFill` runs on every frame in Everyone Spells, so it now writes at 3dp
+(a fifth of a pixel on a 200px wick) and only when the value actually changed.
+
+### Dead rules removed
+
+`.spark` was shared between the bomb's flame and the FX particle layer. The
+bomb's half of it — `bottom:158px`, and an infinite `sparkle` animation on
+`transform` — was landing on every explosion spark `sparkBurst()` throws, where
+an animated transform overrides the inline one GSAP is using to fly the
+particle. The bomb's flame is `.fuse-flame` now and `.spark` belongs solely to
+the particle layer.
+
+Covered by `test/board-fit.test.mjs`: `.bomb-fuse` is zero-size, so its bounding
+rect *is* its transform-origin. The test asserts that point lands inside the
+cap at six viewport sizes, mid-`panic`/`pass-pop`/`success-pop`/`explode-pop`,
+across the full burn range, in the fuse-low state, and under every bomb skin.
+
+## 2. 100% browser zoom is now the layout, not a lucky case
+
+The gameplay screen is a vertical stack — board, input panel, Latest Moments —
+so the dimension it runs out of is **height**. V11.2 sized the board off `vw`
+alone, which made 100% zoom the broken case for a reason that is obvious once
+stated: a 1920×1080 window at 100% and at 90% have the *same* width, but the
+90% one reports ~110 more CSS pixels of height. The board kept its full size at
+both, and at 100% the input panel went off the bottom of the screen.
+
+Measured before, at 1920×1080 / 100% zoom: the page ran **69px past the
+viewport**, and Latest Moments was entirely below the fold. At 1366×768 / 110%
+it ran 198px past, taking the input row with it. At 2560×1440 the arena was a
+2100×900 letterbox with a 264px bomb marooned in the middle of it.
+
+`--game-chrome` is now the measured height of everything on the screen that is
+*not* the board — the fixed header, the gap, the input panel, Latest Moments,
+the bottom padding — so `--board-h` is the honest leftover rather than a guess:
+
+```css
+--game-chrome:400px;
+--board-h:clamp(300px, calc(100dvh - var(--game-chrome)), 780px);
+--board-w:min(94vw, calc(var(--board-h) * 2.35), 1560px);
+```
+
+Width follows from height, ratio-capped, which is what stops a 1440p monitor
+getting a letterbox. Three `max-height` steps shave `--game-chrome` further, and
+each one shrinks the panel by the same amount it hands back to the board, so the
+two can never disagree.
+
+Everything that sits *on* the board is a fraction of the board. The bomb and the
+player cards come off `--board-h` rather than `vw` — which is the whole point:
+on a 1920×1080 window at 100% the board is much shorter than its width implies,
+and the cards have to shrink with it.
+
+One correction found by `test/arena-layout.test.mjs`: the first version drove
+the cards off height alone, which inflated them on a phone (390×844 → a 113px
+card where the old formula gave 81px) until they collided with the bomb's
+top-centre corridor. The tokens now take `min()` of **both** constraints —
+whichever dimension is actually scarce wins, which is the only rule that holds
+on a laptop and a phone at once.
+
+No `zoom`, no `transform:scale()`, no browser sniffing. `test/board-fit.test.mjs`
+runs the checks at the CSS viewport a real browser reports at 90 / 100 / 110%
+zoom on 1366×768, 1920×1080 and 2560×1440: no horizontal overflow, the whole
+screen fits without scrolling, the input row is above the fold, the board does
+not overlap the panel, every player card is on-screen, and the bomb holds its
+share of the board.
+
+## 3. Featured stops being a grid of discounted cards
+
+Everything else in the shop — Chests, the six category tabs, Emotes, Collection,
+the filters, the search, the preview rail — is untouched. This is Featured only.
+
+`ECON.dailyFeaturedDeals()` already picked the day's eight items and their
+discounts, identically for every player until the next UTC day. What the client
+did with that was lay all eight out as equal `.shop-item` cards ranked **purely
+by discount percentage** — which let a 40%-off Common outrank a 20%-off Ultra. A
+storefront sorting itself by the least interesting fact about its own stock.
+
+### The composition
+
+One dominant billing card, a support column of three, a back shelf of four.
+Three genuinely different card *shapes* rather than one card at three scales —
+a tall billing card, a horizontal support card, a small shelf tile — which is
+what makes the page read as an edited spread at a glance, and also what lets
+three support cards stand exactly as tall as the hero beside them.
+
+Billing is ranked by **tier first, discount second**. Tier is not plain rarity:
+an Ultra-Chest legendary is a far rarer thing to be offered than a legendary you
+could already buy with gold, so the ladder runs
+`common → uncommon → rare → epic → legendary → prestige → ultra`, the same
+ranking `rarityAtmosphereFor()` already used for the backdrop.
+
+Rarity is carried by the card's *light*, not by a coloured label bolted onto a
+grey box: `--rar` is the item's tier colour and every accent reads from it.
+Escalation is attached to the tier — an extra ring at legendary, a live
+gradient rim at prestige, a slow aurora at ultra. Common and Uncommon get
+nothing beyond the base card, on purpose: if every tier glows, no tier does.
+
+Every card answers the same seven questions: what it is, how rare, where else
+you could get it, what it cost, what it costs now, how much that saves in gold,
+and whether you already own it. The layout measures itself with an
+`inline-size` container query rather than viewport width, because `#shopGrid`
+sits beside a 360px sticky rail on wide screens and a media query would flip at
+the wrong moment.
+
+Search, filters and sort are hidden on Featured. They belong to the catalog
+tabs; filtering a curated shelf of eight is a control with nothing to do.
+
+### The sealed crate
+
+One of the eight starts hidden every rotation, behind a wrapped SpellBomb crate
+with a golden ribbon cross and light already straining at the seams. Which one
+is derived from the UTC day number through the same seeded xorshift the server
+uses to pick the shelf itself, so it is the same crate hiding the same reward
+for every player, and refreshing cannot reroll it.
+
+The pick is drawn **first, from the unsorted list**, so concealment is
+independent of quality — the crate is as likely to be hiding a Common as an
+Ultra. Across 60 consecutive rotations the hidden pick spans several rarities;
+that is asserted, because the excitement has to come from not knowing rather
+than from the shelf quietly rigging a good result.
+
+Two things are spoilers, and both are handled. The sealed markup carries no
+trace of what is inside — not the id, not the name, not the rarity, not the
+discount, and its accessible name is an invitation rather than an announcement.
+And **position** is a spoiler too: while sealed the crate sits in a fixed slot
+regardless of what it holds, because a crate whose placement announced its tier
+would be readable from across the room.
+
+Once open, the reward takes the billing its rarity actually earns, like every
+other card, carrying a "today's hidden deal" tab wherever it lands. If it
+outranks the current hero the storefront re-forms around it on the spot — which
+only ever happens when there is genuinely something to celebrate, so the layout
+never moves for nothing. The slot geometry is identical sealed or open, so the
+page does not change shape.
+
+The reveal is five beats: **shake** → **crack** (light through the seams) →
+**burst** (the rarity's colour floods in, with particles, and light rays from
+legendary up) → the cosmetic → and only *then* the discount badge, as a second
+payoff. Legendary and above announce their own rarity mid-burst.
+
+Spectacle scales in four steps, not seven — the player has to be able to *feel*
+the difference, and seven barely distinguishable tiers of fanfare is the same as
+one:
+
+| tier | treatment | to reward | total |
+|---|---|---|---|
+| common, uncommon | quick playful pop | 540ms | 960ms |
+| rare, epic | stronger glow, particles | 810ms | 1400ms |
+| legendary | golden reveal, light rays | 1120ms | 1830ms |
+| prestige, ultra | cinematic, rarity announcement | 1460ms | 2260ms |
+
+Time-to-reward is the number that decides whether this is exciting or tedious,
+and it tops out at 1.46s; the rest is dwell time the player spends reading what
+they got. Under `prefers-reduced-motion` the crate opens straight to the reward
+with its discount already on it — the payoff is the information, not the
+animation.
+
+Revealed stays revealed for the rotation, keyed to the rotation itself, so
+tomorrow's crate is sealed again without anything having to clear yesterday's
+flag.
+
+### The rotation timer
+
+The banner is the reason to come back tomorrow, so it is a real object on the
+page rather than a grey caption: hours and minutes normally, switching to
+minutes-and-seconds inside the last hour, where a ticking clock is the
+difference between "later" and "now". It ticks every second but only paints
+while the Featured tab is actually on screen.
+
+### Skeleton
+
+The loading skeleton mirrors the storefront's real composition — one billing
+card, a support column of three, a back shelf — rather than a uniform grid, and
+renders the banner in full with only the countdown's digits missing. Two things
+were making real content land ~14px off its skeleton's footprint: the toolbar
+was up during the skeleton and gone afterwards, and the skeleton's card heights
+were a second set of numbers that had already drifted a `cqi` from the real
+ones. Both fixed at the source — the skeleton hides the toolbar too, and its
+shimmer boxes read the same `--stage-h` the real stage does.
+
+## Test-suite corrections
+
+`test/prizes.test.js` asserted that every prize entrance animation is opted out
+of reduced motion by slicing the stylesheet from `lastIndexOf("@media(prefers-
+reduced-motion:reduce)")` — the *last* such block, run to end of file. That
+silently assumed the prize rules were the last thing in `style.css` that opts
+out of motion, so appending anything after them broke the assertion for a reason
+that had nothing to do with prizes. It now collects every reduced-motion block
+in the file with braces matched, which is the question it meant to ask.
+
+`test/shop-qa.mjs`'s Featured assertions were rewritten against the storefront's
+markup; its catalog-tab assertions are unchanged.
+
+New: `test/board-fit.test.mjs` (`npm run test:board`) and
+`test/featured-qa.mjs` (`npm run test:featured`).
+
 # SpellBomb V11.2 — the arena stops floating in the middle of the screen
 
 _Shipped 2026-08-15. Player-facing notes live in the Updates section of the

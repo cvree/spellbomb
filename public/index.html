@@ -280,9 +280,17 @@
             <circle class="fuse-ring-bg" cx="95" cy="95" r="82"></circle>
             <circle class="fuse-ring-arc" id="fuseRingArc" cx="95" cy="95" r="82"></circle>
           </svg>
+          <!-- The fuse is a two-part rig, and the split is the whole point of
+               it. .bomb-fuse is a ZERO-SIZE anchor point pinned to the cap in
+               the bomb's own local coordinates; it carries the only rotation.
+               .fuse-line grows out of that point, and .fuse-tip rides along the
+               wick to wherever it has burnt down to, counter-rotating so the
+               flame stays upright. Nothing here is positioned in absolute
+               pixels, so the whole rig scales and animates with the bomb
+               instead of drifting off it. See style.css "bomb + fuse rig". -->
           <div class="bomb-fuse" id="bombFuse" aria-hidden="true">
             <div class="fuse-line" id="fuseLine"></div>
-            <div class="spark" id="fuseSpark">🔥</div>
+            <i class="fuse-tip" id="fuseTip"><span class="fuse-flame" id="fuseSpark">🔥</span></i>
           </div>
           <div class="bomb-cap"></div>
           <div class="bomb-body"></div>

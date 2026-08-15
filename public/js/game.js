@@ -863,13 +863,30 @@ function setTimerFill(ratio){
 
   // The wick uses the same server-driven remaining ratio as the bar, so it
   // visibly burns down at the exact same pace as the real bomb timer.
-  const line=$("fuseLine"), spark=$("fuseSpark"), arc=$("fuseRingArc");
-  const mobile=window.innerWidth<=720;
-  const max=mobile?(window.innerWidth<=430?88:98):132;
-  const sparkBase=mobile?14:18;
-  const sparkX=sparkBase + Math.max(2,max*clamped);
-  if(line) line.style.width=Math.max(0,max*clamped).toFixed(1)+"px";
-  if(spark) spark.style.left=sparkX.toFixed(1)+"px";
+  //
+  // ONE unitless number, published to the bomb's own root. The wick's length
+  // and the flame's position are both `--fuse-len × --fuse-burn` in CSS (see
+  // "bomb + fuse rig" in style.css), so the burn cannot disagree with the rig
+  // it is burning. This used to write pixels — a per-breakpoint `max` of
+  // 88/98/132px and a matching spark offset, read off window.innerWidth — which
+  // meant the wick was laid out in one coordinate system and the bomb in
+  // another: they only lined up at the exact widths those constants were
+  // measured at, and drifted apart everywhere else (and never updated at all
+  // on a resize that didn't happen to cross a breakpoint). Percentages of the
+  // bomb's own size have no such failure mode.
+  //
+  // Written at 3dp and only when it actually changed. This runs on every
+  // animation frame in Everyone Spells, and --fuse-burn is an INHERITED
+  // registered property, so each write invalidates the bomb's whole subtree —
+  // paying for that on a frame where the wick would not move a visible amount
+  // is pure cost. The wick is at most ~200px long, so 0.001 is a fifth of a
+  // pixel: past the point where anything could render differently.
+  const wrap=$("bombWrap"), arc=$("fuseRingArc");
+  const burn=clamped.toFixed(3);
+  if(wrap && setTimerFill._burn!==burn){
+    setTimerFill._burn=burn;
+    wrap.style.setProperty("--fuse-burn", burn);
+  }
   if(arc){
     const circumference=515.22;
     arc.style.strokeDashoffset=(circumference*(1-clamped)).toFixed(2);
@@ -3933,26 +3950,50 @@ function dealSourceLine(e){
    The shimmer animates background-position, which is the one non-transform
    property allowed here: it composites on the paint layer and never reflows.
    Reduced motion gets flat blocks instead. */
-const SKELETON_ROLES=["hero","wide","","","","","",""];
 function renderShopSkeleton(){
   const grid=$("shopGrid"); if(!grid) return;
-  // The skeleton always renders the Featured layout (tabs are inert until
-  // data lands), so the Featured deals banner is reserved here too — same
-  // markup shape updateFeaturedHead() falls back to before ECONOMY exists —
-  // so real content lands in its exact footprint, no reflow.
+  // The skeleton always renders the Featured layout (tabs are inert until data
+  // lands), so it mirrors the storefront's real composition — one billing card,
+  // a support column of three, a back shelf — rather than a uniform grid. The
+  // whole point of a skeleton is that content replaces it IN PLACE; a skeleton
+  // of the wrong shape guarantees the reflow it exists to prevent.
+  // The banner is rendered in FULL, live copy and all — only the countdown's
+  // digits are missing, because they are the one thing that needs the payload.
+  // Reserving its real height is the difference between "the shop appeared" and
+  // "the shop appeared and then jumped".
   const head=$("featuredHead");
-  if(head){ head.hidden=false; head.innerHTML='<span class="fh-title">🔥 Today\'s Deals</span>'; }
-  grid.className="shop-grid is-featured";
-  grid.innerHTML=SKELETON_ROLES.map(role=>
-    `<div class="shop-item sk" ${role?`data-feature="${role}"`:""} aria-hidden="true">
+  if(head){ head.hidden=false; head.dataset.built=""; head.className="featured-head feat-banner is-skeleton";
+    head.innerHTML=`
+      <div class="fb-lead">
+        <b class="fb-kicker">✨ Featured</b>
+        <h2 class="fb-title">Today's curated shelf</h2>
+        <p class="fb-sub">Eight rewards, marked down for one rotation — including chest exclusives that have no other price.</p>
+      </div>
+      <div class="fb-timer"><small>New shelf in</small><b>—</b></div>`; }
+  // Featured has no toolbar (see renderShop), and the skeleton always renders
+  // the Featured layout — leaving the toolbar up here and removing it when the
+  // data lands is a ~50px jump at exactly the moment the player starts reading.
+  const toolbar=$("shopToolbar");
+  if(toolbar){ toolbar.style.display="none"; $("shopFilters").hidden=true; }
+  const card=(role)=>`<div class="feat-offer sk fo-${role}" aria-hidden="true">
        <div class="sk-box sk-preview"></div>
        <div class="sk-box sk-line sk-line-name"></div>
        <div class="sk-box sk-line sk-line-rar"></div>
        <div class="sk-box sk-line sk-line-src"></div>
        <div class="sk-box sk-action"></div>
-     </div>`).join("");
-  // one polite announcement for assistive tech, since the cards are hidden
-  grid.insertAdjacentHTML("beforeend",'<div class="sr-only-live" role="status">Loading the shop…</div>');
+     </div>`;
+  grid.className="feat-showcase";
+  grid.innerHTML=`
+    <div class="feat-stage">
+      <div class="feat-billing"><span class="feat-eyebrow">Top billing</span>${card("hero")}</div>
+      <div class="feat-picks"><span class="feat-eyebrow">Today's picks</span>
+        <div class="feat-support">${card("major")}${card("major")}${card("major")}</div></div>
+    </div>
+    <div class="feat-shelf">
+      <div class="feat-shelf-head"><span>Also on the shelf</span><i></i></div>
+      <div class="feat-shelf-grid">${[0,0,0,0].map(()=>card("minor")).join("")}</div>
+    </div>
+    <div class="sr-only-live" role="status">Loading the shop…</div>`;
 }
 /* Shown when the economy table never arrives — an eternal skeleton is a lie.
    Mirrors the living-background Retry control in Settings. */
@@ -3991,17 +4032,58 @@ function armShopLoadTimeout(){
    Shown/hidden purely by TAB, never by whether the economy payload has
    landed yet — the skeleton state renders this same bar (just without a
    countdown), so it already occupies its final height before real content
-   arrives and swapping in the real cards never shifts the grid down. */
+   arrives and swapping in the real cards never shifts the grid down.
+
+   The countdown is the reason to come back tomorrow, so it is given real
+   presence rather than a grey caption: hours and minutes normally, and it
+   switches to minutes-and-SECONDS inside the last hour, where a ticking clock
+   is the difference between "later" and "now". */
+function featResetMsLeft(){
+  if(!ECONOMY || !ECONOMY.featured) return null;
+  return Math.max(0, ECONOMY.featured.resetAt - Date.now());
+}
+function featCountdownParts(ms){
+  const s=Math.floor(ms/1000);
+  return { h:Math.floor(s/3600), m:Math.floor((s%3600)/60), s:s%60 };
+}
 function updateFeaturedHead(){
   const head=$("featuredHead"); if(!head) return;
   if(shopTab!=="featured"){ head.hidden=true; return; }
   head.hidden=false;
-  if(!ECONOMY || !ECONOMY.featured){ head.innerHTML=`<span class="fh-title">🔥 Today's Deals</span>`; return; }
-  const msLeft=Math.max(0, ECONOMY.featured.resetAt-Date.now());
-  const h=Math.floor(msLeft/3600000), m=Math.floor((msLeft%3600000)/60000);
-  head.innerHTML=`<span class="fh-title">🔥 Today's Deals</span><span class="fh-reset">New deals in ${h}h ${m}m</span>`;
+  const ms=featResetMsLeft();
+  if(ms===null){
+    head.className="featured-head";
+    head.innerHTML=`<span class="fh-title">🔥 Today's Deals</span>`;
+    return;
+  }
+  const {h,m,s}=featCountdownParts(ms);
+  const last=h<1;
+  // Only the digits are rewritten once the shell exists, so a per-second tick
+  // never rebuilds (or re-animates) the whole banner underneath the player.
+  const clock=$("featClock");
+  const time = last ? `${m}:${String(s).padStart(2,"0")}` : `${h}h ${String(m).padStart(2,"0")}m`;
+  if(clock && head.dataset.built==="1"){
+    clock.textContent=time;
+    head.classList.toggle("is-closing", last);
+    return;
+  }
+  head.dataset.built="1";
+  head.className="featured-head feat-banner"+(last?" is-closing":"");
+  head.innerHTML=`
+    <span class="fb-spark" aria-hidden="true"></span>
+    <div class="fb-lead">
+      <b class="fb-kicker">✨ Featured</b>
+      <h2 class="fb-title">Today's curated shelf</h2>
+      <p class="fb-sub">Eight rewards, marked down for one rotation — including chest exclusives that have no other price.</p>
+    </div>
+    <div class="fb-timer" role="timer" aria-label="Time until the shelf rotates">
+      <small>${last?"Rotates in":"New shelf in"}</small>
+      <b id="featClock">${time}</b>
+    </div>`;
 }
-setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeaturedHead(); }, 60000);
+/* Ticks every second, but only paints while the player is actually looking at
+   the Featured tab — a countdown nobody can see is just a timer burning wakeups. */
+setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeaturedHead(); }, 1000);
 
 /* ---- the renderer ---- */
 function renderShop(){
@@ -4018,16 +4100,28 @@ function renderShop(){
   $("shopVaultPill").classList.toggle("has-chests", n>0);
   if(typeof Vault!=="undefined" && Vault.isOpen()) Vault.render();
   renderRarityChips();
-  const showToolbar = !["chests","collection"].includes(shopTab);
+  /* Search, filters and sort belong to the CATALOG tabs. Featured is eight
+     hand-picked offers that rotate daily — filtering a curated shelf of eight
+     is a control with nothing to do, and a toolbar over a storefront is the
+     exact "cluttered mobile-game store" this tab is trying not to be. Chests
+     and Collection opt out for the same reason. */
+  const showToolbar = !["chests","collection","featured"].includes(shopTab);
   $("shopToolbar").style.display=showToolbar?"":"none";
   if(!showToolbar) $("shopFilters").hidden=true;
   if(empty) empty.hidden=true;
 
   if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
   if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
-  grid.className = shopTab==="featured" ? "shop-grid is-featured" : "shop-grid";
+  if(shopTab==="featured"){
+    renderFeaturedShowcase();
+    if(RAIL_ID) grid.querySelector(`.feat-offer[data-id="${CSS.escape(RAIL_ID)}"]`)?.classList.add("selected");
+    shopTabsScroll?.updateEdges(); moveTabGlider(false);
+    if(window.FXE && FXE.refreshShopScroll) FXE.refreshShopScroll();
+    return;
+  }
+  grid.className="shop-grid";
 
-  const items = shopTab==="featured" ? featuredItems() : sortItems(catalogFor(shopTab).filter(passesFilters));
+  const items = sortItems(catalogFor(shopTab).filter(passesFilters));
   grid.innerHTML = items.map(itemCardHtml).join("");
   if(!items.length && empty){
     // An empty state that only says "nothing here" is a dead end. Say WHY it
@@ -4055,33 +4149,397 @@ function renderShop(){
   if(window.FXE && FXE.refreshShopScroll) FXE.refreshShopScroll();
 }
 
-/* Featured: today's rotating discount shelf. ECON.dailyFeaturedDeals() on the
-   server already picked WHICH items and by how much, identical for every
-   player until the next UTC day. Several of these normally have NO purchase
-   path at all outside this shelf (chest/daily/ultra exclusives) — buying one
-   here (via activeDealFor/shop_buy's `featured` flag) is the one way to get
-   it without opening chests. Secret unlocks are the one pool still excluded
-   server-side, since nobody but their name-matched owner could ever unlock
-   one regardless of this screen. This just orders them (biggest deal first)
-   and lays them out. */
-function featuredItems(){
-  const deals=[...((ECONOMY && ECONOMY.featured && ECONOMY.featured.items) || [])]
-    .sort((a,b)=>b.discountPct-a.discountPct);
-  const items=[];
-  for(const d of deals){
-    const it=findShopItem(d.id);
-    if(it && visibleInShop(it)) items.push(it);
+/* ==========================================================================
+   FEATURED — today's curated storefront
+
+   ECON.dailyFeaturedDeals() on the server already picked WHICH items are on
+   the shelf and by how much, identical for every player until the next UTC
+   day. Several of them normally have NO purchase path at all outside this
+   shelf (chest/daily/ultra exclusives) — buying one here (via activeDealFor
+   and shop_buy's `featured` flag) is the only way to get it without opening
+   chests, which is the single most valuable thing this tab does and the thing
+   the old uniform grid buried. Secret unlocks stay excluded server-side, since
+   nobody but their name-matched owner could ever unlock one anyway.
+
+   What this file adds on top of the server's list is EDITING: a composition of
+   one top billing, three supporting slots and a back shelf of four, with one of
+   the eight sealed inside a crate until the player opens it. The old version
+   laid all eight out as equal cards ranked purely by discount, which let a
+   40%-off Common outrank a 20%-off Ultra — a storefront sorting itself by the
+   least interesting fact about its own stock.
+   ========================================================================== */
+
+/* The tier ladder the whole tab reads from. It is deliberately NOT plain
+   rarity: an Ultra-Chest legendary is a far rarer thing to be offered than a
+   legendary you could already buy with gold, and the shelf should say so. Same
+   ranking rarityAtmosphereFor() uses for the backdrop, extended down through
+   the ordinary rarities so one scale covers every card. */
+const FEAT_TIERS=["common","uncommon","rare","epic","legendary","prestige","ultra"];
+const FEAT_TIER_LABEL={prestige:"Prestige", ultra:"Ultra"};
+const FEAT_TIER_COLOR={prestige:"#ff5db1", ultra:"#00e5ff"};
+function featTierOf(it){
+  const e=econOf(it.id), rar=rarityOf(it.id);
+  if(e && e.pool==="ultra") return "ultra";
+  if(rar!=="legendary") return rar;
+  return (e && (e.pool==="shop"||e.pool==="feat"||e.pool==="secret")) ? "prestige" : "legendary";
+}
+function featTierRank(t){ const i=FEAT_TIERS.indexOf(t); return i<0?0:i; }
+function featTierLabel(t){ return FEAT_TIER_LABEL[t] || rarityLabel(t); }
+function featTierColor(t){ return FEAT_TIER_COLOR[t] || rarityColor(t); }
+/* How much ceremony a reveal at this tier is worth. Four steps, not seven —
+   the point is that the player can FEEL the difference, and seven barely
+   distinguishable tiers of fanfare is the same as one. */
+function featSpectacleOf(tier){
+  if(tier==="ultra"||tier==="prestige") return "ultra";
+  if(tier==="legendary") return "gold";
+  if(tier==="epic"||tier==="rare") return "surge";
+  return "pop";
+}
+
+/* The same xorshift the server seeds its rotation with (see seededRng in
+   lib/economy.js), so "which one is hidden" is derived from the UTC day number
+   exactly like "which ones are on sale" is. Every player sees the same sealed
+   crate hiding the same reward, and a refresh cannot reroll it — the day is
+   the only input, and the client does not own the day. */
+function featSeededRng(seed){
+  let s=(seed>>>0)||1;
+  return ()=>{ s^=s<<13; s>>>=0; s^=s>>17; s^=s<<5; s>>>=0; return s/4294967296; };
+}
+const FEAT_HIDDEN_SALT=0x48494444; // "HIDD" — keeps this roll off the server's stream
+function featuredDay(){ return (ECONOMY && ECONOMY.featured && Number(ECONOMY.featured.day)) || 0; }
+
+/* Revealed stays revealed for the whole rotation, and only for it: the stored
+   value IS the day number, so tomorrow's crate is sealed again without anything
+   having to clear yesterday's flag. */
+const FEAT_REVEAL_KEY="spellbomb_featured_reveal";
+/* Mirrored in memory as well as in storage. localStorage can be unavailable
+   (private browsing, a locked-down embed) and it fails SILENTLY here — which
+   would mean the crate re-sealed itself the instant the reveal finished and
+   re-rendered, in front of a player who had just watched it open. Storage is
+   what carries the reveal across a reload; this is what carries it across the
+   next five milliseconds. */
+let featRevealedDay=0;
+function featIsRevealed(){
+  const day=featuredDay();
+  if(day && featRevealedDay===day) return true;
+  try{ return localStorage.getItem(FEAT_REVEAL_KEY)===String(day); }catch(e){ return false; }
+}
+function featMarkRevealed(){
+  featRevealedDay=featuredDay();
+  try{ localStorage.setItem(FEAT_REVEAL_KEY,String(featRevealedDay)); }catch(e){}
+}
+
+/* Today's shelf, edited into roles.
+
+   The hidden pick is drawn FIRST, from the UNSORTED list, so concealment is
+   independent of quality — the crate is as likely to be hiding a Common as an
+   Ultra. That is the whole mechanic: the excitement has to come from not
+   knowing, not from the shelf quietly rigging a good result.
+
+   Billing is then ranked by tier first and discount second, so a Legendary
+   always outranks a Common no matter how the percentages happened to roll.
+   (The old shelf ranked on discount alone, which meant a 40%-off Common took
+   top billing over a 20%-off Ultra — a storefront sorting itself by the least
+   interesting fact about its own stock.)
+
+   The one subtlety is WHEN the hidden item joins that ranking:
+
+     · Sealed — it is held out of the ranking entirely and the crate sits in a
+       FIXED slot in the support column. It has to be fixed. If the crate were
+       placed by the rank of what it contains, its position would quietly
+       announce the tier before the player ever clicked it, and a crate you can
+       read from across the room is not a surprise.
+     · Revealed — it takes the billing its rarity actually earns, like every
+       other card, and carries the "today's hidden deal" tab wherever it lands.
+       So uncovering something extraordinary genuinely rearranges the shelf
+       around it, which is the payoff the whole mechanic is for.
+
+   Either way the slot geometry is identical — one hero, three in the support
+   column, four on the back shelf — so the page does not change shape. */
+function featuredPlan(revealed=featIsRevealed()){
+  const deals=(ECONOMY && ECONOMY.featured && ECONOMY.featured.items) || [];
+  const entries=[];
+  for(const deal of deals){
+    const it=findShopItem(deal.id);
+    if(it && visibleInShop(it)) entries.push({ it, deal, tier:featTierOf(it) });
   }
-  // Editorial roles for the Featured tab only, ranked purely by discount
-  // (biggest deal = hero, next two = wide, everything else uniform) so the
-  // hierarchy exists every single day regardless of what the random discounts
-  // happen to roll. The catalog objects are shared with every other tab, so
-  // the role rides on a shallow COPY — tagging the originals would leak a
-  // "hero"/"wide" span into the bombs grid.
-  return items.map((it,i)=>{
-    const feature = i===0 ? "hero" : i<=2 ? "wide" : null;
-    return feature ? {...it, feature} : it;
-  });
+  if(!entries.length) return null;
+  const rng=featSeededRng((featuredDay() ^ FEAT_HIDDEN_SALT)>>>0);
+  const hiddenIdx=Math.floor(rng()*entries.length);
+  const hidden=entries[hiddenIdx];
+  const byBilling=(a,b)=> (featTierRank(b.tier)-featTierRank(a.tier)) || (b.deal.discountPct-a.deal.discountPct);
+  const ranked=(revealed ? [...entries] : entries.filter((_,i)=>i!==hiddenIdx)).sort(byBilling);
+  const majorCount = revealed ? 3 : 2;   // the crate takes the third support slot while sealed
+  return {
+    hidden, sealed:!revealed,
+    hero:ranked[0]||null,
+    majors:ranked.slice(1,1+majorCount),
+    minors:ranked.slice(1+majorCount),
+    all:entries,
+  };
+}
+
+/* ---- the price block ----
+   "Make discounts feel meaningful" is mostly arithmetic the player should not
+   have to do: what it was, what it is, the percentage, and — the number that
+   actually lands — how much gold stays in their pocket. */
+function featPriceHtml(deal,{big=false}={}){
+  const saved=Math.max(0, deal.originalPrice-deal.price);
+  return `<div class="fo-price${big?" fo-price-big":""}">
+    <s class="fo-was">${gold(deal.originalPrice)}</s>
+    <b class="fo-now">${gold(deal.price)}</b>
+    <span class="fo-save">You keep ${gold(saved)}</span>
+  </div>`;
+}
+/* The one line that says how you would EVER get this thing on a day it is not
+   featured — the reason a chest exclusive on this shelf is a genuine event and
+   a Common at 30% off is a nice-to-have. */
+function featSourceHtml(entry){
+  const e=econOf(entry.it.id);
+  const exclusive=!!(e && ["chest","daily","ultra"].includes(e.pool));
+  return `<p class="fo-source${exclusive?" is-exclusive":""}">
+    ${exclusive?'<span class="fo-key" aria-hidden="true">🔑</span>':""}
+    ${escapeHtml(shortSource(e||{pool:"core"}, entry.it.id))}
+  </p>`;
+}
+/* One offer card, at one of three sizes. Same data at every size — only how
+   much of it is given room changes, which is what makes the page read as an
+   edited shelf rather than a grid with two of the tiles stretched. */
+function featOfferHtml(entry, role){
+  const { it, deal, tier }=entry;
+  const owned=ownsItem(it), equipped=owned&&isEquipped(it);
+  const action = equipped ? '<span class="fo-act is-owned">✔ Equipped</span>'
+    : owned ? '<button class="btn ghosty fo-act" data-equip="1" type="button">Equip</button>'
+    : `<button class="btn fo-act fo-buy" data-buy="1" type="button">🛍️ ${gold(deal.price)}</button>`;
+  return `<article class="feat-offer fo-${role}${owned?" is-owned":""}" data-id="${it.id}"
+      data-tier="${tier}" style="--rar:${featTierColor(tier)}"
+      tabindex="0" role="button"
+      aria-label="${escapeHtml(it.name)} — ${escapeHtml(featTierLabel(tier))}, ${deal.discountPct}% off today, ${gold(deal.price)}${owned?", already owned":""}">
+    <span class="fo-glow" aria-hidden="true"></span>
+    <span class="fo-cut"><b>-${deal.discountPct}%</b><small>off</small></span>
+    ${owned?'<span class="fo-ownedpill">In your collection</span>':""}
+    <div class="fo-stage">${shopPreview(it)}</div>
+    <div class="fo-body">
+      <span class="fo-tier">${escapeHtml(featTierLabel(tier))}</span>
+      <h3 class="fo-name">${escapeHtml(it.name)}</h3>
+      ${featSourceHtml(entry)}
+      ${featPriceHtml(deal,{big:role==="hero"})}
+      ${action}
+    </div>
+    <button class="fo-info" data-detail="1" type="button" aria-label="Details for ${escapeHtml(it.name)}" tabindex="-1">i</button>
+  </article>`;
+}
+
+/* ---- the sealed crate ----
+   Concealed markup carries NO trace of what is inside — not the name, not the
+   rarity, not even the discount — because an aria-label or a data attribute
+   that spoils it is still a spoiler. The revealed card is built from the same
+   featOfferHtml() every other offer uses, so a revealed crate is a real offer
+   card in a real billing slot, not a special case that behaves differently. */
+function featRevealedWrap(entry, role){
+  const top=featTierRank(entry.tier)>=4;
+  return `<div class="feat-mystery is-revealed is-open" id="featMystery">
+    <span class="fm-openedpill${top?" is-top":""}">🔓 ${top?escapeHtml(featTierLabel(entry.tier).toUpperCase())+" — ":""}Today's hidden deal</span>
+    ${featOfferHtml(entry,role)}
+  </div>`;
+}
+function featMysteryHtml(){
+  return `<div class="feat-mystery" id="featMystery">
+    <button class="fm-seal" id="featMysteryBtn" type="button"
+        aria-label="Today's hidden featured deal is sealed. Activate to reveal it.">
+      <span class="fm-aura" aria-hidden="true"></span>
+      <span class="fm-crate" aria-hidden="true">
+        <i class="fm-lid"></i>
+        <i class="fm-band fm-band-v"></i>
+        <i class="fm-band fm-band-h"></i>
+        <i class="fm-leak"></i>
+        <i class="fm-rays"></i>
+        <span class="fm-glyph">?</span>
+      </span>
+      <span class="fm-particles" aria-hidden="true"></span>
+      <span class="fm-copy">
+        <b class="fm-kicker">🔒 Sealed today</b>
+        <span class="fm-title">The hidden deal</span>
+        <span class="fm-sub">One of today's rewards is locked in this crate. Crack the seal to see what it is — and how far its price has fallen.</span>
+        <span class="fm-cta">Break the seal</span>
+      </span>
+    </button>
+  </div>`;
+}
+
+/* The reveal. Five beats, scaled by tier, and short enough at every tier that
+   somebody opening the shop daily is never waiting on it:
+
+     shake  → the crate resists
+     crack  → light leaks out of the seams
+     burst  → the rarity's own colour floods in (+ particles, + rays)
+     reveal → the cosmetic lands
+     badge  → and THEN the discount drops, as a second payoff
+
+   Reduced motion skips the theatre and lands on the revealed card, because the
+   payoff is the information, not the animation. */
+const FEAT_REVEAL_BEATS={
+  pop:   { shake:220, crack:150, burst:170, badge:200, hold:220 },
+  surge: { shake:330, crack:230, burst:250, badge:250, hold:340 },
+  gold:  { shake:450, crack:340, burst:330, badge:290, hold:420 },
+  ultra: { shake:560, crack:470, burst:430, badge:340, hold:460 },
+};
+/* Time-to-reward — shake + crack + burst — is the number that decides whether
+   this is exciting or tedious, and it tops out at 1.46s even for the cinematic
+   tier. `hold` is only the dwell before the dimmed shelf comes back up, so the
+   player is already reading their reward through all of it. */
+const FEAT_REVEAL_SFX={
+  pop:   { crack:["ui_click_hi",.22],  land:["ui_success",.26] },
+  surge: { crack:["chest_open",.22],   land:["coin_hi",.3] },
+  gold:  { crack:["chest_open",.3],    land:["rare_unlock",.34] },
+  ultra: { crack:["chest_open",.34],   land:["rare_unlock",.4], extra:["personal_best",.3] },
+};
+let featRevealing=false;
+function featSpawnParticles(host,n,spread){
+  if(!host) return;
+  for(let i=0;i<n;i++){
+    const p=document.createElement("i");
+    const a=Math.random()*Math.PI*2, d=spread*(.35+Math.random()*.65);
+    p.style.setProperty("--dx",(Math.cos(a)*d).toFixed(1)+"px");
+    p.style.setProperty("--dy",(Math.sin(a)*d).toFixed(1)+"px");
+    p.style.setProperty("--pd",(160+Math.random()*520).toFixed(0)+"ms");
+    p.style.setProperty("--ps",(.5+Math.random()*.9).toFixed(2));
+    host.appendChild(p);
+  }
+}
+function featRunReveal(entry, sealedHero){
+  if(featRevealing) return;
+  const box=$("featMystery"), showcase=$("featShowcase");
+  if(!box || !entry) return;
+  featRevealing=true;
+  featMarkRevealed();
+  AudioFX.ensure();
+
+  const spectacle=featSpectacleOf(entry.tier);
+  const beats=FEAT_REVEAL_BEATS[spectacle];
+  const sfx=FEAT_REVEAL_SFX[spectacle];
+  const top=featTierRank(entry.tier)>=4;      // legendary, prestige, ultra
+  // Did the crate turn out to hold the best thing on the shelf? If so the whole
+  // storefront re-forms around it once the reveal settles — which only ever
+  // happens when there is genuinely something to celebrate, so the layout never
+  // moves for nothing.
+  const promotes=!!sealedHero && featTierRank(entry.tier)>featTierRank(sealedHero.tier);
+  const landHtml=`<span class="fm-openedpill${top?" is-top":""}">🔓 ${top?escapeHtml(featTierLabel(entry.tier).toUpperCase())+" — ":""}Today's hidden deal</span>${featOfferHtml(entry,"major")}`;
+
+  const land=()=>{
+    box.innerHTML=landHtml;
+    box.classList.add("is-revealed","is-open");
+    // The badge is a separate beat on purpose: the cosmetic lands, the player
+    // reads what it is, and only THEN the discount drops on top of it.
+    const cut=box.querySelector(".fo-cut");
+    if(cut) cut.classList.add("is-pending");
+    // Scoped to the crate. Re-running this over the whole grid would stack a
+    // SECOND set of listeners on the seven cards that were already wired when
+    // the storefront rendered — and two click handlers on a buy button is two
+    // shop_buy emits.
+    wireItemCards(".feat-offer", box);
+    return cut;
+  };
+  const finish=()=>{
+    box.classList.remove("is-revealing");
+    showcase?.classList.remove("is-focused");
+    box.style.removeProperty("--rar");
+    featRevealing=false;
+    if(window.FXE && FXE.rarityRelease && featTierRank(entry.tier)>=4) FXE.rarityRelease();
+    if(!promotes) return;
+    // Re-rank with the reward now in the running — it takes top billing, and
+    // says so on the way in.
+    renderShop();
+    const hero=$("shopGrid")?.querySelector(".feat-billing .feat-offer");
+    if(hero){ hero.classList.add("is-promoted"); setTimeout(()=>hero.classList.remove("is-promoted"), 1200); }
+  };
+
+  if(window.FXE && FXE.reduced && FXE.reduced()){
+    const cut=land();
+    if(cut) cut.classList.remove("is-pending");
+    finish();
+    AudioFX.play(sfx.land[0],{vol:sfx.land[1]});
+    return;
+  }
+
+  box.style.setProperty("--rar",featTierColor(entry.tier));
+  box.classList.add("is-revealing","fm-x-"+spectacle);
+  showcase?.classList.add("is-focused");
+  AudioFX.play("ui_click_hi",{vol:.18});
+
+  setTimeout(()=>{                                   // 2. light through the seams
+    box.classList.add("is-cracking");
+    AudioFX.play(sfx.crack[0],{vol:sfx.crack[1]});
+  }, beats.shake);
+
+  setTimeout(()=>{                                   // 3. the rarity colour arrives
+    box.classList.add("is-bursting");
+    // The rarity says its own name at the top tiers. This is the beat that
+    // turns "a discount" into "look what was in there" — and it is exactly the
+    // beat a Common must NOT get, or it stops meaning anything.
+    if(top){
+      const say=document.createElement("b");
+      say.className="fm-announce";
+      say.textContent=featTierLabel(entry.tier).toUpperCase();
+      box.querySelector(".fm-seal")?.appendChild(say);
+    }
+    const host=box.querySelector(".fm-particles");
+    if(spectacle!=="pop") featSpawnParticles(host, spectacle==="ultra"?26:spectacle==="gold"?18:12,
+      spectacle==="ultra"?150:spectacle==="gold"?120:90);
+    // Legendary and above take the whole room with them — the same backdrop
+    // atmosphere the rail uses for an item of that tier.
+    if(window.FXE && FXE.rarityFlash && featTierRank(entry.tier)>=4)
+      FXE.rarityFlash(entry.tier==="epic"?"legendary":(entry.tier==="legendary"?"legendary":entry.tier),
+        beats.burst+beats.badge+beats.hold+700);
+  }, beats.shake+beats.crack);
+
+  setTimeout(()=>{                                   // 4. the cosmetic
+    const cut=land();
+    AudioFX.play(sfx.land[0],{vol:sfx.land[1]});
+    if(sfx.extra) setTimeout(()=>AudioFX.play(sfx.extra[0],{vol:sfx.extra[1]}), 140);
+    setTimeout(()=>{                                 // 5. and then the discount
+      if(cut) cut.classList.remove("is-pending");
+      AudioFX.play("coin",{vol:.26});
+      setTimeout(finish, beats.hold);
+    }, beats.badge);
+  }, beats.shake+beats.crack+beats.burst);
+}
+
+/* ---- the page ---- */
+function renderFeaturedShowcase(){
+  const grid=$("shopGrid");
+  const plan=featuredPlan();
+  if(!plan || !plan.hero){
+    grid.className="shop-grid";
+    grid.innerHTML=`<div class="empty-note">Today's featured shelf is still being stocked — check back in a moment.</div>`;
+    return;
+  }
+  // A revealed hidden deal is drawn in whatever slot it ranked into, still
+  // wearing its tab; a sealed one is the crate, always in the support column.
+  const card=(e,role)=> (!plan.sealed && e===plan.hidden) ? featRevealedWrap(e,role) : featOfferHtml(e,role);
+  grid.className="feat-showcase";
+  grid.innerHTML=`
+    <div class="feat-stage" id="featShowcase">
+      <div class="feat-billing">
+        <span class="feat-eyebrow">Top billing</span>
+        ${card(plan.hero,"hero")}
+      </div>
+      <div class="feat-picks">
+        <span class="feat-eyebrow">Today's picks</span>
+        <div class="feat-support">
+          ${plan.sealed?featMysteryHtml():""}
+          ${plan.majors.map(e=>card(e,"major")).join("")}
+        </div>
+      </div>
+    </div>
+    ${plan.minors.length?`<div class="feat-shelf">
+      <div class="feat-shelf-head"><span>Also on the shelf</span><i></i></div>
+      <div class="feat-shelf-grid">${plan.minors.map(e=>card(e,"minor")).join("")}</div>
+    </div>`:""}`;
+
+  wireItemCards(".feat-offer");
+  $("featMysteryBtn")?.addEventListener("click",()=>featRunReveal(plan.hidden, plan.hero));
+  if(window.FXE) FXE.gridReveal("#shopGrid .feat-offer, #shopGrid .feat-mystery");
 }
 
 function renderRarityChips(){
@@ -4336,8 +4794,8 @@ function selectForPreview(id){
   const rail=railEl(); if(!rail) return;
   rail.classList.add("open");
   rail.dataset.rarity=it.rarity||rarityOf(it.id)||"common";
-  document.querySelectorAll("#shopGrid .shop-item.selected").forEach(c=>c.classList.remove("selected"));
-  $("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
+  document.querySelectorAll("#shopGrid .selected").forEach(c=>c.classList.remove("selected"));
+  $("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"], .feat-offer[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
   swapRail(railHtml(it));
   AudioFX.play("ui_click_hi",{vol:.12});
   // The living backdrop takes on the item's atmosphere and HOLDS it for as
@@ -4366,7 +4824,7 @@ function closeRail(){
   const rail=railEl(); if(!rail) return;
   rail.classList.remove("open");
   rail.dataset.atmo="";
-  document.querySelectorAll("#shopGrid .shop-item.selected").forEach(c=>c.classList.remove("selected"));
+  document.querySelectorAll("#shopGrid .selected").forEach(c=>c.classList.remove("selected"));
   $("shopRailInner").innerHTML=`<div class="sr-empty" id="shopRailEmpty">
     <span class="sr-empty-ico" aria-hidden="true">👀</span><p>Pick anything to preview it here.</p></div>`;
 }
@@ -4388,8 +4846,14 @@ function refreshRail(){ if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swap
    A card click PREVIEWS into the rail. Only the explicit action button buys or
    equips, so a drag that happens to end on a card can never spend anybody's
    gold. The "i" button still opens the full details drawer. */
-function wireItemCards(){
-  $("shopGrid").querySelectorAll(".shop-item").forEach(card=>{
+/* `sel` is how the Featured storefront reuses this: its offer cards are a
+   different shape, but the CONTRACT is identical — data-id on the card,
+   [data-buy]/[data-equip]/[data-detail] inside it — so the behaviour (preview
+   on card click, act only on the explicit button, drag-safe) is shared rather
+   than reimplemented, and a fix here reaches both surfaces. */
+function wireItemCards(sel=".shop-item", root=$("shopGrid")){
+  if(!root) return;
+  root.querySelectorAll(sel).forEach(card=>{
     const it=findShopItem(card.dataset.id); if(!it) return;
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]"), emEq=card.querySelector("[data-emote-eq]");
     if(buy) buy.addEventListener("click",e=>{ e.stopPropagation(); tryBuy(it,card); });

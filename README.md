@@ -134,12 +134,21 @@ and the whole economy re-derives.
 ### Tests
 
 ```
-npm test           # unit + integration, including test/economy.test.js
-npm run test:shop  # Playwright: the real shop UI + chest cinematic in a browser
+npm test              # unit + integration, including test/economy.test.js
+npm run test:shop     # Playwright: the real shop UI + chest cinematic in a browser
+npm run test:featured # Playwright: the Featured storefront + the hidden daily reveal
 npm run test:mobile
-npm run test:arena # Playwright: the top-center exclusion corridor, every player count
-npm run test:timer # Playwright: the Everyone Spells countdown, against the real server
+npm run test:arena    # Playwright: the top-center exclusion corridor, every player count
+npm run test:board    # Playwright: fuse anchoring, and the board at 90/100/110% zoom
+npm run test:timer    # Playwright: the Everyone Spells countdown, against the real server
 ```
+
+`test:board` is the regression guard for two bugs that were the same bug twice:
+a value measured once against a fixed-size layout, then left behind when that
+layout started scaling. It asserts the fuse's pivot lands on the bomb's cap at
+every size, animation and skin, and that the gameplay screen fits the viewport
+at the CSS dimensions a real browser reports at 90 / 100 / 110% zoom on
+1366×768, 1920×1080 and 2560×1440 — 100% being the one the layout is tuned for.
 
 `test:timer` is the odd one out: it boots `server.js` for real rather than
 stubbing the socket, plays an actual Everyone Spells round in a browser, and

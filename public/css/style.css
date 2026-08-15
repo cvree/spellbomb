@@ -44,25 +44,47 @@
   --sp-8:32px;   /* large   — outer board margins on a roomy viewport */
 
   /* ---- gameplay board scale ----
-     The arena used to be pinned to a small fixed-feeling box regardless of
-     how much screen the player actually had. These clamp()s size it off the
-     viewport itself — width AND height — so a 2560×1440 monitor gets a board
-     that fills most of the window instead of one that looks identical to a
-     1024px laptop with empty space padded on around it. */
-  --board-w:min(92vw, 2100px);
-  --board-h:clamp(420px, calc(100vh - 300px), 900px);
-  /* A pure `Nvw` middle term (the first version of these) put the FLOOR in
-     effect for every viewport under ~1300px wide — including a 320px phone,
-     where a 112px-floor card is close to half the arena's own radius and
-     leaves no room to clear the top-center corridor (see
-     topExclusionHalfAngle in game.js) without the angle degenerating to 90°.
-     calc(px + vw) fits two real points instead — a phone-sized card and a
-     desktop-sized one — so the floor only ever binds at genuinely tiny
-     viewports, and the value in between is an actual slope, not a plateau. */
-  --pcard-w:clamp(72px, calc(55px + 6.6vw), 176px);
-  --pcard-h:clamp(84px, calc(58px + 7.6vw), 190px);
-  --pcard-avatar:clamp(28px, calc(22px + 2vw), 56px);
-  --pcard-row:clamp(13px, calc(10px + 0.8vw), 20px);
+     The gameplay screen is a vertical stack — board, input panel, Latest
+     Moments — so the dimension it runs out of is HEIGHT, not width. Sizing the
+     board off `vw` alone is what made 100% browser zoom the broken case: a
+     1920×1080 window at 100% has the same width as one at 90% but ~110 fewer
+     CSS pixels of height, so the board kept its full size and pushed the input
+     panel off the bottom of the screen. Height drives everything here instead.
+
+     --game-chrome is the measured height of everything on the screen that is
+     NOT the board (the fixed header, the gap, the input panel, Latest Moments,
+     the bottom padding), so --board-h is the honest leftover rather than a
+     guess — which is what makes 100% zoom the canonical layout and every other
+     zoom level a proportional scale of it, with no browser-specific hacks, no
+     `zoom`, and no global transform:scale(). Short viewports shave --game-chrome
+     further down the file, where the panel itself also tightens up.
+
+     Width then follows from height, capped: a pure `min(92vw, 2100px)` gave a
+     1440p monitor a 2100×900 letterbox with a 264px bomb marooned in the middle
+     of it. The ratio cap keeps the arena a composed ellipse at every size. */
+  --game-chrome:400px;
+  --board-h:clamp(300px, calc(100dvh - var(--game-chrome)), 780px);
+  --board-w:min(94vw, calc(var(--board-h) * 2.35), 1560px);
+
+  /* Everything that sits ON the board is a fraction OF the board, never of the
+     raw viewport width. A card sized off `vw` alone kept its full 1920px size
+     on a 1920×1080 window whose board had shrunk to fit the height — which is
+     precisely the crowding and overlap this replaces. The clamp()s hold the
+     extremes: a 320px phone still gets a card it can read, a 4K monitor still
+     gets one that doesn't turn into a poster. */
+  --bomb-d:clamp(94px, calc(var(--board-h) * .295), 206px);
+  /* min() of BOTH constraints, not just the new one. The board term is what
+     fixes the desktop case (a 1920x1080 window at 100% zoom has a much shorter
+     board than its width implies, and the cards have to shrink with it). The
+     width term is the phone case, where the board is wide-open vertically but
+     the screen is 390px across — sizing those cards off height alone inflates
+     them past the bomb's top-center corridor and they collide with it. Whichever
+     dimension is actually scarce wins, which is the only rule that holds on
+     both a laptop and a phone. */
+  --pcard-w:clamp(72px, min(calc(var(--board-h) * .255), calc(55px + 6.6vw)), 176px);
+  --pcard-h:clamp(84px, min(calc(var(--board-h) * .283), calc(58px + 7.6vw)), 190px);
+  --pcard-avatar:clamp(28px, min(calc(var(--board-h) * .082), calc(22px + 2vw)), 56px);
+  --pcard-row:clamp(13px, min(calc(var(--board-h) * .029), calc(10px + 0.8vw)), 20px);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 /* html is deliberately NOT height:100%.
@@ -179,8 +201,13 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
   background:radial-gradient(circle at 34% 30%, #5a4a86 0%, #2b2145 42%, #14101f 100%);border:3px solid #0c0817;
   box-shadow:inset -12px -16px 30px rgba(0,0,0,.6), inset 10px 12px 24px rgba(255,255,255,.06)}
 .bomb-cap{position:absolute;bottom:118px;left:50%;transform:translateX(-50%);width:36px;height:20px;background:#4a3a75;border:3px solid #0c0817;border-radius:8px 8px 4px 4px}
-.spark{position:absolute;font-size:24px;bottom:158px;left:50%;transform:translateX(20px);animation:sparkle .18s linear infinite alternate}
-@keyframes sparkle{from{transform:translateX(20px) scale(.8) rotate(-14deg)}to{transform:translateX(24px) scale(1.2) rotate(16deg)}}
+/* No bare `.spark` rule for the bomb any more. The bomb's flame is .fuse-flame
+   and lives in the fuse rig; `.spark` now belongs solely to the FX particle
+   layer (see .spark-layer below). The two shared the class, and the bomb's
+   half of it — a `bottom` offset in absolute pixels and an infinite `sparkle`
+   animation on `transform` — was quietly landing on every explosion spark FX
+   throws, where an animated transform overrides the inline one GSAP is using to
+   fly the particle. One class, one owner. */
 .warn-text{position:absolute;top:0;left:50%;transform:translateX(-50%);font-weight:900;color:var(--hot);
   letter-spacing:.12em;font-size:.85rem;text-shadow:0 0 12px rgba(255,77,109,.8);white-space:nowrap;display:none}
 .boom-flash{position:fixed;inset:0;background:radial-gradient(circle,#fff6d8 0%,#ffb703 25%,#ff4d6d 55%,transparent 75%);opacity:0;pointer-events:none;z-index:50}
@@ -324,30 +351,88 @@ select:-webkit-autofill{
 .bomb-wrap.pass-pop{animation:bombPassPop .62s cubic-bezier(.2,1.5,.35,1)}
 .bomb-wrap.success-pop{animation:bombSuccess .54s ease-out;filter:drop-shadow(0 0 28px rgba(61,220,151,.7))}
 .bomb-wrap.explode-pop{animation:bombExplode .7s cubic-bezier(.1,1.7,.2,1);filter:drop-shadow(0 0 58px rgba(255,77,109,.95))}
-.bomb-body{width:clamp(146px,11.4vw,204px);height:clamp(146px,11.4vw,204px);bottom:7px}.bomb-cap{bottom:clamp(138px,10.8vw,193px)}.spark{bottom:clamp(178px,13.9vw,249px)}.fuse-ring{position:absolute;inset:-1px;width:clamp(190px,15vw,264px);height:clamp(190px,15vw,264px);transform:rotate(-90deg);z-index:0;overflow:visible}.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.09)}.fuse-ring-arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:515;stroke-dashoffset:0;transition:stroke-dashoffset .12s linear, stroke .18s}.bomb-wrap.panic .fuse-ring-arc{stroke:var(--hot);filter:drop-shadow(0 0 8px rgba(255,77,109,.9))}.arena-timebar{width:min(340px,32vw);height:16px;margin:var(--sp-2) auto 0;background:#07030f;border:1px solid rgba(255,255,255,.15);box-shadow:0 0 18px rgba(255,183,3,.14)}.arena-timebar i{background:linear-gradient(90deg,#ff4d6d,#ffb703,#3ddc97);transform-origin:left center}.warn-text{top:-34px;z-index:7;padding:5px 10px;border-radius:999px;background:rgba(18,13,29,.82);border:1px solid rgba(255,77,109,.55)}.typing-bubble{position:absolute;left:50%;bottom:100%;transform:translate(-50%,-14px);display:none;max-width:min(300px,74vw);padding:9px 13px;border-radius:16px;background:rgba(18,10,34,.96);border:1px solid rgba(180,130,255,.5);box-shadow:0 10px 34px rgba(0,0,0,.35);font-size:.86rem;font-weight:800;color:#fff;z-index:8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.typing-bubble.show{display:block;animation:bubbleIn .18s ease-out}.pass-arrow{position:absolute;left:50%;top:50%;width:var(--arrow-len,120px);height:26px;transform:rotate(var(--arrow-angle,0deg)) translateY(-50%);transform-origin:left center;z-index:2;opacity:0;transition:transform .42s cubic-bezier(.22,1.2,.25,1), width .42s cubic-bezier(.22,1.2,.25,1), opacity .18s;pointer-events:none}.pass-arrow.show{opacity:1}.pass-arrow::before{content:"";position:absolute;left:18px;right:14px;top:50%;height:12px;transform:translateY(-50%);border-radius:999px;background:linear-gradient(90deg,rgba(255,183,3,.15),#ffb703,#ff4d6d);box-shadow:0 0 22px rgba(255,183,3,.7)}.pass-arrow::after{content:"";position:absolute;right:-2px;top:50%;transform:translateY(-50%);border-left:26px solid #ff4d6d;border-top:17px solid transparent;border-bottom:17px solid transparent;filter:drop-shadow(0 0 10px rgba(255,77,109,.7))}.arena-label{position:absolute;left:50%;top:calc(50% + 112px);transform:translateX(-50%);z-index:9;opacity:0;pointer-events:none;padding:8px 16px;border-radius:999px;font-weight:1000;letter-spacing:.12em;text-transform:uppercase;background:#120a22;border:1px solid rgba(255,255,255,.14);box-shadow:0 0 26px rgba(255,183,3,.22)}.arena-label.show{animation:labelPop 1.05s ease-out forwards}.arena-label.your-turn{color:#120d1d;background:linear-gradient(90deg,#ffb703,#fff1a8)}.arena-label.pass{color:#fff;background:linear-gradient(90deg,#7c5cff,#ff4d6d)}.arena-label.good{color:#06281a;background:linear-gradient(90deg,#3ddc97,#c7ffdf)}.arena-label.boom{color:#fff;background:linear-gradient(90deg,#ff4d6d,#ffb703);font-size:1.05rem}.arena-players{position:absolute;inset:0;display:block;margin:0;z-index:3;pointer-events:none}.arena-players .pcard{position:absolute;width:var(--pcard-w);height:var(--pcard-h);left:50%;top:50%;transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(var(--pcard-scale,1));display:grid;grid-template-rows:var(--pcard-avatar) var(--pcard-row) var(--pcard-row) var(--pcard-row);align-content:center;row-gap:var(--sp-1);padding:var(--sp-3) var(--sp-2) var(--sp-2);background:rgba(34,23,57,.94);box-shadow:0 10px 26px rgba(0,0,0,.25);transition:transform .45s cubic-bezier(.22,1.2,.25,1), box-shadow .18s, opacity .18s;pointer-events:auto}.arena-players .pcard.current{--pcard-scale:1.09;border-color:#ffb703;box-shadow:0 0 0 5px rgba(255,183,3,.16),0 0 34px rgba(255,183,3,.62),0 13px 32px rgba(0,0,0,.35);z-index:5}.arena-players .pcard.current::before{content:"CURRENT TURN";position:absolute;left:50%;top:-24px;transform:translateX(-50%);padding:3px 8px;border-radius:999px;background:#ffb703;color:#120d1d;font-size:.56rem;font-weight:1000;letter-spacing:.08em;white-space:nowrap}.arena-players .pcard.dead{opacity:.34;filter:grayscale(.95);border-style:dashed}.arena-players .pcard.ghost{opacity:.46}.pcard.pass-in{animation:cardPassIn .75s cubic-bezier(.2,1.55,.3,1)}.pcard.pass-out{animation:cardPassOut .48s ease-out}.pcard.exploding{animation:cardExplodeShake .62s linear}.pcard .avatar{box-shadow:0 0 16px rgba(255,255,255,.10)}.turn-zone{margin:6px auto 12px;max-width:560px;background:rgba(18,10,34,.58);border:1px solid rgba(180,130,255,.18);border-radius:18px;padding:12px}.turn-name{font-size:1.28rem}.turn-status{font-size:.9rem;margin:4px 0 8px}.word-hint{font-weight:800;color:#cdbcf5}.feed{max-width:760px;min-height:70px;max-height:170px;overflow:auto;padding-right:2px}.feed .msg{font-size:.82rem;padding:7px 10px}.boom-flash.go{animation:boom .82s ease-out}@keyframes bombPanic{0%,100%{transform:translateX(0) rotate(-4deg) scale(1)}25%{transform:translateX(-4px) rotate(5deg) scale(1.015)}50%{transform:translateX(4px) rotate(-5deg) scale(1.03)}75%{transform:translateX(-2px) rotate(4deg) scale(1.015)}}@keyframes bombPassPop{0%{transform:translateY(0) scale(.94) rotate(-8deg)}45%{transform:translateY(-18px) scale(1.13) rotate(9deg)}100%{transform:translateY(0) scale(1) rotate(0)}}@keyframes bombSuccess{0%{transform:scale(1)}45%{transform:scale(1.12)}100%{transform:scale(1)}}@keyframes bombExplode{0%{transform:scale(.9)}18%{transform:scale(1.5) rotate(10deg)}38%{transform:scale(1.08) rotate(-9deg)}58%{transform:scale(1.22) rotate(5deg)}100%{transform:scale(1)}}@keyframes cardPassIn{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.82);filter:brightness(.7)}45%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.18);filter:brightness(1.55)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09);filter:brightness(1)}}@keyframes cardPassOut{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.08);filter:brightness(1.35)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.96);filter:brightness(.82)}}@keyframes cardExplodeShake{0%,100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09)}15%{transform:translate(calc(-50% + var(--px,0px) - 8px),calc(-50% + var(--py,0px) + 3px)) rotate(-4deg) scale(1.11)}30%{transform:translate(calc(-50% + var(--px,0px) + 8px),calc(-50% + var(--py,0px) - 3px)) rotate(4deg) scale(1.11)}45%{transform:translate(calc(-50% + var(--px,0px) - 5px),calc(-50% + var(--py,0px) - 4px)) rotate(-3deg) scale(1.11)}60%{transform:translate(calc(-50% + var(--px,0px) + 5px),calc(-50% + var(--py,0px) + 4px)) rotate(3deg) scale(1.11)}}@keyframes labelPop{0%{opacity:0;transform:translateX(-50%) translateY(8px) scale(.85)}22%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.08)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.96)}}@keyframes bubbleIn{from{opacity:0;transform:translate(-50%,-6px) scale(.94)}to{opacity:1;transform:translate(-50%,-14px) scale(1)}}
-@media(max-width:720px){.screen{padding:14px 10px 26px}.hud{justify-content:center}.arena{height:360px;border-radius:22px}.bomb-center{width:190px;max-width:48vw}.bomb-wrap{width:156px;height:176px}.fuse-ring{width:156px;height:156px;left:50%;transform:translateX(-50%) rotate(-90deg)}.bomb-body{width:120px;height:120px;bottom:8px}.bomb-cap{bottom:120px;width:32px}.spark{bottom:155px}.pass-arrow::before{height:9px}.pass-arrow::after{border-left-width:20px;border-top-width:13px;border-bottom-width:13px}.arena-label{top:calc(50% + 91px);font-size:.76rem;padding:7px 12px}.turn-zone{padding:10px;margin-top:4px}.answer-row{gap:6px}.answer-row input{font-size:1rem;padding:12px 10px}.answer-row .btn{padding:12px 14px}.repeat-row{margin-top:8px}.feed{max-height:130px}.typing-bubble{font-size:.76rem;max-width:68vw}.warn-text{top:-28px;font-size:.7rem}} 
+.bomb-body{width:clamp(146px,11.4vw,204px);height:clamp(146px,11.4vw,204px);bottom:7px}.bomb-cap{bottom:clamp(138px,10.8vw,193px)}.fuse-ring{position:absolute;inset:-1px;width:clamp(190px,15vw,264px);height:clamp(190px,15vw,264px);transform:rotate(-90deg);z-index:0;overflow:visible}.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.09)}.fuse-ring-arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:515;stroke-dashoffset:0;transition:stroke-dashoffset .12s linear, stroke .18s}.bomb-wrap.panic .fuse-ring-arc{stroke:var(--hot);filter:drop-shadow(0 0 8px rgba(255,77,109,.9))}.arena-timebar{width:min(340px,32vw);height:16px;margin:var(--sp-2) auto 0;background:#07030f;border:1px solid rgba(255,255,255,.15);box-shadow:0 0 18px rgba(255,183,3,.14)}.arena-timebar i{background:linear-gradient(90deg,#ff4d6d,#ffb703,#3ddc97);transform-origin:left center}.warn-text{top:-34px;z-index:7;padding:5px 10px;border-radius:999px;background:rgba(18,13,29,.82);border:1px solid rgba(255,77,109,.55)}.typing-bubble{position:absolute;left:50%;bottom:100%;transform:translate(-50%,-14px);display:none;max-width:min(300px,74vw);padding:9px 13px;border-radius:16px;background:rgba(18,10,34,.96);border:1px solid rgba(180,130,255,.5);box-shadow:0 10px 34px rgba(0,0,0,.35);font-size:.86rem;font-weight:800;color:#fff;z-index:8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.typing-bubble.show{display:block;animation:bubbleIn .18s ease-out}.pass-arrow{position:absolute;left:50%;top:50%;width:var(--arrow-len,120px);height:26px;transform:rotate(var(--arrow-angle,0deg)) translateY(-50%);transform-origin:left center;z-index:2;opacity:0;transition:transform .42s cubic-bezier(.22,1.2,.25,1), width .42s cubic-bezier(.22,1.2,.25,1), opacity .18s;pointer-events:none}.pass-arrow.show{opacity:1}.pass-arrow::before{content:"";position:absolute;left:18px;right:14px;top:50%;height:12px;transform:translateY(-50%);border-radius:999px;background:linear-gradient(90deg,rgba(255,183,3,.15),#ffb703,#ff4d6d);box-shadow:0 0 22px rgba(255,183,3,.7)}.pass-arrow::after{content:"";position:absolute;right:-2px;top:50%;transform:translateY(-50%);border-left:26px solid #ff4d6d;border-top:17px solid transparent;border-bottom:17px solid transparent;filter:drop-shadow(0 0 10px rgba(255,77,109,.7))}.arena-label{position:absolute;left:50%;top:calc(50% + 112px);transform:translateX(-50%);z-index:9;opacity:0;pointer-events:none;padding:8px 16px;border-radius:999px;font-weight:1000;letter-spacing:.12em;text-transform:uppercase;background:#120a22;border:1px solid rgba(255,255,255,.14);box-shadow:0 0 26px rgba(255,183,3,.22)}.arena-label.show{animation:labelPop 1.05s ease-out forwards}.arena-label.your-turn{color:#120d1d;background:linear-gradient(90deg,#ffb703,#fff1a8)}.arena-label.pass{color:#fff;background:linear-gradient(90deg,#7c5cff,#ff4d6d)}.arena-label.good{color:#06281a;background:linear-gradient(90deg,#3ddc97,#c7ffdf)}.arena-label.boom{color:#fff;background:linear-gradient(90deg,#ff4d6d,#ffb703);font-size:1.05rem}.arena-players{position:absolute;inset:0;display:block;margin:0;z-index:3;pointer-events:none}.arena-players .pcard{position:absolute;width:var(--pcard-w);height:var(--pcard-h);left:50%;top:50%;transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(var(--pcard-scale,1));display:grid;grid-template-rows:var(--pcard-avatar) var(--pcard-row) var(--pcard-row) var(--pcard-row);align-content:center;row-gap:var(--sp-1);padding:var(--sp-3) var(--sp-2) var(--sp-2);background:rgba(34,23,57,.94);box-shadow:0 10px 26px rgba(0,0,0,.25);transition:transform .45s cubic-bezier(.22,1.2,.25,1), box-shadow .18s, opacity .18s;pointer-events:auto}.arena-players .pcard.current{--pcard-scale:1.09;border-color:#ffb703;box-shadow:0 0 0 5px rgba(255,183,3,.16),0 0 34px rgba(255,183,3,.62),0 13px 32px rgba(0,0,0,.35);z-index:5}.arena-players .pcard.current::before{content:"CURRENT TURN";position:absolute;left:50%;top:-24px;transform:translateX(-50%);padding:3px 8px;border-radius:999px;background:#ffb703;color:#120d1d;font-size:.56rem;font-weight:1000;letter-spacing:.08em;white-space:nowrap}.arena-players .pcard.dead{opacity:.34;filter:grayscale(.95);border-style:dashed}.arena-players .pcard.ghost{opacity:.46}.pcard.pass-in{animation:cardPassIn .75s cubic-bezier(.2,1.55,.3,1)}.pcard.pass-out{animation:cardPassOut .48s ease-out}.pcard.exploding{animation:cardExplodeShake .62s linear}.pcard .avatar{box-shadow:0 0 16px rgba(255,255,255,.10)}.turn-zone{margin:6px auto 12px;max-width:560px;background:rgba(18,10,34,.58);border:1px solid rgba(180,130,255,.18);border-radius:18px;padding:12px}.turn-name{font-size:1.28rem}.turn-status{font-size:.9rem;margin:4px 0 8px}.word-hint{font-weight:800;color:#cdbcf5}.feed{max-width:760px;min-height:70px;max-height:170px;overflow:auto;padding-right:2px}.feed .msg{font-size:.82rem;padding:7px 10px}.boom-flash.go{animation:boom .82s ease-out}@keyframes bombPanic{0%,100%{transform:translateX(0) rotate(-4deg) scale(1)}25%{transform:translateX(-4px) rotate(5deg) scale(1.015)}50%{transform:translateX(4px) rotate(-5deg) scale(1.03)}75%{transform:translateX(-2px) rotate(4deg) scale(1.015)}}@keyframes bombPassPop{0%{transform:translateY(0) scale(.94) rotate(-8deg)}45%{transform:translateY(-18px) scale(1.13) rotate(9deg)}100%{transform:translateY(0) scale(1) rotate(0)}}@keyframes bombSuccess{0%{transform:scale(1)}45%{transform:scale(1.12)}100%{transform:scale(1)}}@keyframes bombExplode{0%{transform:scale(.9)}18%{transform:scale(1.5) rotate(10deg)}38%{transform:scale(1.08) rotate(-9deg)}58%{transform:scale(1.22) rotate(5deg)}100%{transform:scale(1)}}@keyframes cardPassIn{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.82);filter:brightness(.7)}45%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.18);filter:brightness(1.55)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09);filter:brightness(1)}}@keyframes cardPassOut{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.08);filter:brightness(1.35)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.96);filter:brightness(.82)}}@keyframes cardExplodeShake{0%,100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09)}15%{transform:translate(calc(-50% + var(--px,0px) - 8px),calc(-50% + var(--py,0px) + 3px)) rotate(-4deg) scale(1.11)}30%{transform:translate(calc(-50% + var(--px,0px) + 8px),calc(-50% + var(--py,0px) - 3px)) rotate(4deg) scale(1.11)}45%{transform:translate(calc(-50% + var(--px,0px) - 5px),calc(-50% + var(--py,0px) - 4px)) rotate(-3deg) scale(1.11)}60%{transform:translate(calc(-50% + var(--px,0px) + 5px),calc(-50% + var(--py,0px) + 4px)) rotate(3deg) scale(1.11)}}@keyframes labelPop{0%{opacity:0;transform:translateX(-50%) translateY(8px) scale(.85)}22%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.08)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.96)}}@keyframes bubbleIn{from{opacity:0;transform:translate(-50%,-6px) scale(.94)}to{opacity:1;transform:translate(-50%,-14px) scale(1)}}
+@media(max-width:720px){.screen{padding:14px 10px 26px}.hud{justify-content:center}.arena{height:360px;border-radius:22px}.bomb-center{width:190px;max-width:48vw}.bomb-wrap{width:156px;height:176px}.fuse-ring{width:156px;height:156px;left:50%;transform:translateX(-50%) rotate(-90deg)}.bomb-body{width:120px;height:120px;bottom:8px}.bomb-cap{bottom:120px;width:32px}.pass-arrow::before{height:9px}.pass-arrow::after{border-left-width:20px;border-top-width:13px;border-bottom-width:13px}.arena-label{top:calc(50% + 91px);font-size:.76rem;padding:7px 12px}.turn-zone{padding:10px;margin-top:4px}.answer-row{gap:6px}.answer-row input{font-size:1rem;padding:12px 10px}.answer-row .btn{padding:12px 14px}.repeat-row{margin-top:8px}.feed{max-height:130px}.typing-bubble{font-size:.76rem;max-width:68vw}.warn-text{top:-28px;font-size:.7rem}} 
 @media(max-width:430px){.arena{height:330px}.bomb-center{max-width:52vw}.arena-timebar{width:min(190px,50vw)}.turn-name{font-size:1.06rem}.word-hint,.turn-status{font-size:.78rem}.feed .msg{font-size:.76rem}}
 
 
 
 /* ================= timer accuracy + wick/arrow polish ================= */
 .fuse-ring{display:none !important}
-/* The fuse pivots around the WICK'S OWN ROOT, not an arbitrary point in its
-   box: .fuse-line sits at left:18px with its centre 33px down, so an origin of
-   18px 33px keeps that exact point fixed while the -24deg rotation swings the
-   rest of the wick away. Position then only has to put that one point on the
-   cap. bottom is derived: the box is 58px tall and the root is 33px from its
-   top, so the root sits (bottom + 25px) above the wrap's base — the cap's top
-   is at 158px, and 130px lands the root 3px inside the cap so the wick reads
-   as plugged into it rather than hovering above it. Both numbers move together
-   at every breakpoint below; changing one alone re-opens the gap. */
-.bomb-fuse{position:absolute;left:50%;bottom:130px;width:150px;height:58px;transform:translateX(-18px) rotate(-24deg);transform-origin:18px 33px;z-index:7;pointer-events:none}
-.fuse-line{position:absolute;left:18px;top:28px;width:132px;height:10px;border-radius:999px;background:repeating-linear-gradient(90deg,#3a2614 0 10px,#f0c36a 10px 18px,#3a2614 18px 28px);box-shadow:0 0 8px rgba(255,183,3,.28), inset 0 0 0 1px rgba(0,0,0,.35);transform-origin:left center;transition:width .12s linear, filter .12s linear}
-.bomb-fuse .spark{position:absolute;left:150px;top:18px;bottom:auto;transform:translate(-50%,-50%);font-size:25px;z-index:8;animation:fuseSpark .22s linear infinite alternate;filter:drop-shadow(0 0 9px rgba(255,183,3,.85))}
+/* ---- bomb + fuse rig ----
+   ONE local coordinate system, and its unit is --bomb-d, the bomb body's own
+   diameter. Every part of the bomb — body, cap, wick, flame — is a multiple of
+   it, so changing --bomb-d moves the whole rig together and nothing can drift
+   out of register.
+
+   This replaces a rig where the body and cap were sized in `clamp(...vw...)`
+   while the wick was pinned in literal pixels (bottom:130px, width:150px,
+   transform-origin:18px 33px, re-guessed at four breakpoints). Those two
+   systems agreed at exactly one viewport width and nowhere else: at 1920 the
+   cap's top had climbed to ~213px while the wick root stayed at ~155px, so the
+   flame floated a measured 60–75px clear of the bomb it was supposed to be
+   burning into. Any breakpoint that touched one number and not the other
+   re-opened the gap, which is why it kept coming back.
+
+   The rig is now three pieces with one job each:
+     .bomb-fuse — a ZERO-SIZE anchor point, pinned to the cap's mouth. Because
+                  the box is a point, transform-origin:0 0 IS that point: the
+                  -24° tilt pivots exactly where the wick enters the cap, and
+                  no translate is needed to compensate for a box offset. It is
+                  a plain child of .bomb-wrap, so every wrap animation (panic,
+                  pass-pop, success-pop, explode-pop) and every bomb skin
+                  carries it along for free.
+     .fuse-line — the wick, growing out of that point. It burns from the tip
+                  DOWN to the root, so its left edge is fixed and only its width
+                  changes: width = --fuse-len × --fuse-burn.
+     .fuse-tip  — the flame's carriage, riding the same distance along the wick
+                  and counter-rotating so the flame stays upright at any tilt.
+   --fuse-burn (0–1) is the single value gameplay drives (see setTimerFill), so
+   the burn is one custom property, not a pixel offset computed per breakpoint. */
+/* --fuse-burn is REGISTERED so it is a typed <number> rather than a token
+   stream: `calc(var(--fuse-len) * var(--fuse-burn))` then resolves against a
+   real number, and a malformed value falls back to the initial 1 instead of
+   poisoning the declaration and collapsing the wick to nothing.
+
+   Deliberately NOT transitioned. The wick is a readout of how much time is
+   left, the server broadcasts it every 150ms, and a tween on top of that
+   renders a length the player does not actually have — the timebar and the
+   ring already carry the easing. (It was tried: an unregistered custom
+   property cannot be interpolated at all, so `transition:width` on a width
+   derived from one rendered a recalc behind and could stick outright at the
+   previous tick's length. Registering it makes the tween legal, but "legal"
+   and "correct for a timer" are different questions.) */
+@property --fuse-burn{syntax:"<number>";inherits:true;initial-value:1}
+.bomb-wrap{--fuse-angle:-24deg;--fuse-burn:1;
+  --fuse-len:calc(var(--bomb-d) * .72);
+  --fuse-thick:max(5px, calc(var(--bomb-d) * .052))}
+.bomb-fuse{position:absolute;left:50%;bottom:calc(var(--bomb-d) * 1.042);
+  width:0;height:0;transform:rotate(var(--fuse-angle));transform-origin:0 0;
+  z-index:7;pointer-events:none}
+.fuse-line{position:absolute;left:0;top:calc(var(--fuse-thick) / -2);
+  width:calc(var(--fuse-len) * var(--fuse-burn));height:var(--fuse-thick);
+  border-radius:999px;
+  background:repeating-linear-gradient(90deg,#3a2614 0 10px,#f0c36a 10px 18px,#3a2614 18px 28px);
+  box-shadow:0 0 8px rgba(255,183,3,.28), inset 0 0 0 1px rgba(0,0,0,.35);
+  transform-origin:left center;transition:filter .12s linear}
+.fuse-tip{position:absolute;left:0;top:0;width:0;height:0;z-index:8;
+  transform:translateX(calc(var(--fuse-len) * var(--fuse-burn))) rotate(calc(var(--fuse-angle) * -1))}
+.fuse-flame{position:absolute;left:0;top:0;
+  font-size:max(14px, calc(var(--bomb-d) * .125));line-height:1;
+  animation:fuseSpark .22s linear infinite alternate;
+  filter:drop-shadow(0 0 9px rgba(255,183,3,.85))}
 .bomb-wrap.panic .fuse-line{filter:brightness(1.35) drop-shadow(0 0 9px rgba(255,77,109,.75))}
-.bomb-wrap.panic .bomb-fuse .spark{font-size:33px;animation-duration:.09s;filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
-.bomb-wrap.explode-pop .fuse-line{width:0 !important}
-.bomb-wrap.explode-pop .bomb-fuse .spark{left:20px !important;font-size:42px}
+.bomb-wrap.panic .fuse-flame{font-size:max(18px, calc(var(--bomb-d) * .165));animation-duration:.09s;
+  filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
+/* The explosion is the same one value going to zero: the wick vanishes into the
+   cap and the flame rides down with it, because both read --fuse-burn. Nothing
+   here overrides a position, so the flame lands ON the cap rather than at some
+   fixed pixel that only happened to be the cap at one screen size.
+   !important because setTimerFill publishes the live burn as an INLINE custom
+   property, and an inline value would otherwise outrank this one — the bomb has
+   gone off, so the burn is over no matter what the last broadcast said. */
+.bomb-wrap.explode-pop{--fuse-burn:0 !important}
+.bomb-wrap.explode-pop .fuse-flame{font-size:max(26px, calc(var(--bomb-d) * .21))}
 @keyframes fuseSpark{from{transform:translate(-50%,-50%) scale(.86) rotate(-12deg)}to{transform:translate(-50%,-50%) scale(1.22) rotate(14deg)}}
 .pass-arrow{z-index:8;height:44px;opacity:0;filter:drop-shadow(0 0 16px rgba(255,183,3,.8));}
 .pass-arrow.show{opacity:.98}
@@ -358,7 +443,11 @@ select:-webkit-autofill{
 .arena-timebar::before{content:"";position:absolute;inset:-1px;border-radius:999px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10);pointer-events:none;z-index:2}
 .arena-timebar i{transition:width .08s linear}
 .bomb-wrap.panic + .arena-timebar{box-shadow:0 0 22px rgba(255,77,109,.38);border-color:rgba(255,77,109,.55)}
-@media(max-width:720px){.bomb-fuse{bottom:140px;width:126px;height:48px;transform:translateX(-18px) rotate(-24deg)}.fuse-line{left:16px;top:24px;width:106px;height:8px}.bomb-fuse .spark{left:122px;top:15px;font-size:22px}.bomb-wrap.panic .bomb-fuse .spark{font-size:28px}.pass-arrow::before{left:var(--arrow-start,62px);height:12px}.pass-arrow::after{border-left-width:26px;border-top-width:17px;border-bottom-width:17px}}
+/* No .bomb-fuse / .fuse-line overrides here (or at any other breakpoint) on
+   purpose: the rig is a multiple of --bomb-d and --bomb-d is already responsive,
+   so a breakpoint that re-guesses the wick's pixels is exactly how the flame
+   came unstuck from the bomb in the first place. Resize the bomb, not the fuse. */
+@media(max-width:720px){.pass-arrow::before{left:var(--arrow-start,62px);height:12px}.pass-arrow::after{border-left-width:26px;border-top-width:17px;border-bottom-width:17px}}
 
 
 /* ================= mobile layout + bigger turn popups ================= */
@@ -413,15 +502,11 @@ select:-webkit-autofill{
   .chaos-banner{font-size:.72rem;padding:7px;margin-bottom:6px}
   .stage{padding:2px 0 0}
   .arena{height:min(342px,47dvh);min-height:292px;margin-bottom:8px;border-radius:20px;overflow:hidden}
-  .bomb-center{width:174px;max-width:50vw}
-  .bomb-wrap{width:146px;height:164px}
-  .bomb-body{width:112px;height:112px;bottom:8px}
-  .bomb-cap{bottom:112px;width:30px;height:18px}
+  /* One number, not six: the bomb rig (body, cap, wick, flame, and the wrap
+     they sit in) is all multiples of --bomb-d, so a phone only has to say how
+     big the bomb is. */
+  :root{--bomb-d:clamp(88px, 30vw, 118px)}
   .arena-timebar{width:min(176px,48vw);height:11px;margin-top:5px}
-  .bomb-fuse{bottom:132px;width:118px;height:44px;transform:translateX(-17px) rotate(-24deg)}
-  .fuse-line{left:15px;top:22px;width:98px;height:8px}
-  .bomb-fuse .spark{left:113px;top:14px;font-size:21px}
-  .bomb-wrap.panic .bomb-fuse .spark{font-size:27px}
   /* .pcard's box (width/height) and its avatar are continuous clamp() tokens
      now — see --pcard-w/--pcard-h/--pcard-avatar — so they already reach an
      appropriately smaller size here on their own, with no discontinuity at
@@ -468,14 +553,7 @@ select:-webkit-autofill{
 @media(max-width:430px){
   #screen-game{padding-left:6px;padding-right:6px}
   .arena{height:min(318px,45dvh);min-height:280px;border-radius:18px}
-  .bomb-center{width:156px;max-width:50vw}
-  .bomb-wrap{width:132px;height:150px}
-  .bomb-body{width:102px;height:102px;bottom:7px}
-  .fuse-ring{width:138px;height:138px;bottom:-6px}   /* smaller bomb here → smaller ring, re-centered */
-  .bomb-cap{bottom:102px;width:28px;height:16px}
-  .bomb-fuse{bottom:120px;width:106px;height:40px;transform:translateX(-15px) rotate(-24deg)}
-  .fuse-line{left:14px;top:20px;width:88px;height:7px}
-  .bomb-fuse .spark{left:102px;top:13px;font-size:20px}
+  :root{--bomb-d:clamp(80px, 27vw, 104px)}
   .arena-timebar{width:min(154px,48vw);height:10px}
   .pcard .nm{font-size:.63rem}
   .pcard .hearts{font-size:.6rem}
@@ -2311,23 +2389,33 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .shop-grid > .shop-item .si-preview{transform:translate3d(0,calc(var(--drift,0px) * var(--depth,.35)),0)}
 .shop-grid > .shop-item:nth-child(3n+2) .si-preview{--depth:.7}
 .shop-grid > .shop-item:nth-child(3n+3) .si-preview{--depth:1}
+/* The Featured storefront reads the same --drift off the same single trigger.
+   Its cards are laid out by ROLE rather than in one flat list, so the depth is
+   assigned by role — the hero sits furthest back, the back shelf furthest
+   forward — which is the same "varies by card, costs no per-card JS" trade the
+   catalog grid makes, aimed at a composition instead of at columns. */
+.feat-showcase .feat-offer .fo-stage{transform:translate3d(0,calc(var(--drift,0px) * var(--depth,.35)),0)}
+.feat-showcase .fo-hero .fo-stage{--depth:.28}
+.feat-showcase .fo-major .fo-stage{--depth:.62}
+.feat-showcase .fo-minor .fo-stage{--depth:1}
 @media(prefers-reduced-motion:reduce){
   #shopTabsWrap{position:static}
   .shop-grid > .shop-item .si-preview{transform:none}
+  .feat-showcase .feat-offer .fo-stage{transform:none}
 }
 
 /* ---- GridLight: one spotlight across the whole grid (see fx.js:bootGridLight)
    Painted on a pseudo-element of the GRID, not per card, so the cost is one
    layer for the entire surface. pointer-events:none so it never eats a click. */
-.shop-grid{position:relative}
-.shop-grid::before{
+.shop-grid,#shopGrid.feat-showcase{position:relative}
+.shop-grid::before,#shopGrid.feat-showcase::before{
   content:"";position:absolute;inset:-8px;pointer-events:none;z-index:0;opacity:0;
   transition:opacity .22s ease-out;border-radius:22px;
   background:radial-gradient(420px circle at var(--gx,50%) var(--gy,50%),
     rgba(124,92,255,.16),rgba(76,201,240,.07) 42%,transparent 68%);
 }
-.shop-grid.grid-lit::before{opacity:1}
-.shop-grid > *{position:relative;z-index:1}
+.shop-grid.grid-lit::before,#shopGrid.feat-showcase.grid-lit::before{opacity:1}
+.shop-grid > *,#shopGrid.feat-showcase > *{position:relative;z-index:1}
 
 /* ---- rarity shine sweep (magicui BorderBeam, hover-once not looping) ----
    Runs ONCE per hover rather than on a loop: a permanently sweeping card is
@@ -3758,12 +3846,12 @@ select:focus-visible,
 .bomb-wrap[style*="--pz-fuse"] .fuse-line{
   background:repeating-linear-gradient(90deg,#3a2614 0 10px,var(--pz-fuse,#f0c36a) 10px 18px,#3a2614 18px 28px);
   box-shadow:0 0 10px var(--pz-fuse-glow,rgba(255,183,3,.28)),inset 0 0 0 1px rgba(0,0,0,.35)}
-.bomb-wrap[style*="--pz-fuse"] .bomb-fuse .spark{
+.bomb-wrap[style*="--pz-fuse"] .fuse-flame{
   filter:drop-shadow(0 0 10px var(--pz-fuse-glow,rgba(255,183,3,.85)))}
 /* Panic still wins: at the bottom of the fuse everything goes red regardless
    of what is equipped, because that is a warning and not a decoration. */
 .bomb-wrap.panic[style*="--pz-fuse"] .fuse-line{filter:brightness(1.35) drop-shadow(0 0 9px rgba(255,77,109,.75))}
-.bomb-wrap.panic[style*="--pz-fuse"] .bomb-fuse .spark{filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
+.bomb-wrap.panic[style*="--pz-fuse"] .fuse-flame{filter:drop-shadow(0 0 14px rgba(255,77,109,1))}
 
 /* ---- pass trail ----
    [data-trail] outranks every .arrowskin-* rule above by specificity, which
@@ -3971,4 +4059,674 @@ details.patch.old[open]{background:var(--panel)}
      what you're scanning for. */
   details.patch.old>summary .patch-when{display:none}
   .patch-art{margin-bottom:10px}
+}
+
+
+/* =========================================================================
+   GAMEPLAY BOARD GEOMETRY + VIEWPORT FIT
+   The last word on how big the board and the bomb are, so there is exactly one
+   place to look. Everything above this either predates the height-aware board
+   (the `clamp(...vw...)` bomb) or is a per-breakpoint patch on it.
+
+   Two rules hold the whole thing together:
+     1. The BOARD is sized off the viewport's HEIGHT (--board-h), because the
+        gameplay screen is a vertical stack and height is the dimension it runs
+        out of. Width follows from height, ratio-capped.
+     2. Everything ON the board is a fraction OF the board. The bomb is
+        --bomb-d, the cards are --pcard-*, and both derive from --board-h — so
+        the composition is identical at every resolution and every zoom level,
+        just larger or smaller. No `zoom`, no transform:scale(), no UA sniffing.
+   ========================================================================= */
+
+/* ---- the bomb rig (all viewports) ----
+   .bomb-wrap is the local coordinate space and --bomb-d (the body's diameter)
+   is its unit. The ratios below are the original hand-tuned bomb — 204px body,
+   36×20 cap, 264×285 wrap — re-expressed as fractions of the body, so the
+   drawing is unchanged. What changed is that it is now ONE number instead of
+   three unrelated clamp()s that only agreed at one viewport width.
+
+   The cap's base sinks into the body (.955, under the body's top at 1.035) so it
+   reads as seated in the bomb rather than balanced on it, and its mouth clears
+   the sphere by .032d — enough of a nub to see the wick plug INTO something,
+   where the old desktop values left barely 1% of it showing and the wick looked
+   like it was sprouting from bare metal. The anchor at 1.042 sits just inside
+   that mouth. Those numbers are a set: move one alone and the fuse comes loose
+   again, which is the exact failure this rig exists to make impossible. */
+.bomb-center{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:calc(var(--bomb-d) * 1.66);max-width:46vw;
+  text-align:center;z-index:4;pointer-events:none;
+}
+.bomb-wrap{
+  position:relative;margin:0 auto;z-index:5;
+  width:calc(var(--bomb-d) * 1.30);
+  height:calc(var(--bomb-d) * 1.46);
+}
+.bomb-body{
+  left:50%;bottom:calc(var(--bomb-d) * .035);transform:translateX(-50%);
+  width:var(--bomb-d);height:var(--bomb-d);
+  border-width:max(2px, calc(var(--bomb-d) * .0147));
+}
+.bomb-cap{
+  left:50%;bottom:calc(var(--bomb-d) * .955);transform:translateX(-50%);
+  width:calc(var(--bomb-d) * .19);height:calc(var(--bomb-d) * .112);
+  border-width:max(2px, calc(var(--bomb-d) * .0147));
+}
+/* The mobile timer ring is centred on the bomb BODY, not on the wrap — the wrap
+   is taller than the body to leave the fuse room, so centring on it floats the
+   ring above the bomb. The body's centre sits .535×d above the wrap's base. */
+.fuse-ring{
+  inset:auto;left:50%;top:auto;
+  bottom:calc(var(--bomb-d) * -.055);
+  width:calc(var(--bomb-d) * 1.18);height:calc(var(--bomb-d) * 1.18);
+  transform:translateX(-50%) rotate(-90deg);transform-origin:center;
+}
+
+/* ---- desktop / laptop fit ----
+   Scoped to the pointer breakpoint so the phone layout above (which has its own
+   dvh caps, a sticky input panel, and a keyboard fold to respect) keeps every
+   decision it has already made. */
+@media(min-width:721px){
+  #screen-game{
+    /* The arena is the widest thing on this screen and it is ratio-capped now,
+       so the screen only has to be wide enough for it plus gutters. The old
+       2180px is what let a 1440p monitor stretch the board into a letterbox. */
+    max-width:min(96vw, 1640px);
+    padding-bottom:var(--sp-6);
+    /* Nothing here may push the page sideways. The board is the only element
+       wide enough to try and it is already min()-capped; this is the backstop
+       that keeps a glow, a badge or a mid-animation transform from turning into
+       a horizontal scrollbar. `clip` rather than `hidden` so the vertical axis
+       stays visible and the arena's popups are not trapped. */
+    overflow-x:clip;
+  }
+  .arena{width:min(var(--board-w), 100%);height:var(--board-h);margin:0 auto var(--sp-1)}
+  .arena-timebar{width:min(calc(var(--bomb-d) * 1.5), 48vw);margin:var(--sp-2) auto 0}
+}
+
+/* ---- vertical fit ----
+   --game-chrome is the height of everything on the screen that is NOT the
+   board. Each step here shrinks the panel AND hands --board-h exactly the room
+   the panel gave up, so the two can never disagree: the board grows into that
+   space and the input row stays above the fold instead of being pushed off it.
+
+   This is the whole "looks right at 90% zoom, cropped at 100%" fix. 90% zoom is
+   not a different layout — it just reports a taller viewport in CSS pixels, and
+   the viewport's height is now the input the layout actually reads. 100% is
+   what the numbers are tuned against; 90% and 110% fall out of the same
+   arithmetic. */
+@media(min-width:721px) and (max-height:900px){
+  :root{--game-chrome:372px}
+  .turn-zone{margin:var(--sp-4) auto var(--sp-4);padding:var(--sp-3) var(--sp-4)}
+  .feed-shell{margin-top:var(--sp-4)}
+}
+@media(min-width:721px) and (max-height:820px){
+  :root{--game-chrome:330px}
+  .turn-zone{margin:var(--sp-3) auto var(--sp-3);padding:var(--sp-3)}
+  .turn-status{margin:var(--sp-1) 0 var(--sp-2)}
+  .word-hint{margin-bottom:var(--sp-2)}
+  .action-btn{min-height:44px}
+  .repeat-row{margin-top:var(--sp-2)}
+  .feed-shell{margin-top:var(--sp-3);padding-top:var(--sp-2)}
+  /* Latest Moments keeps its header and its newest lines; the scrollback is one
+     click away. It is a log, not the game — the correct thing to give up first,
+     and the only thing given up at all. */
+  .feed{max-height:74px}
+}
+@media(min-width:721px) and (max-height:720px){
+  :root{--game-chrome:292px}
+  #screen-game{padding-bottom:var(--sp-3)}
+  .turn-zone{margin:var(--sp-2) auto var(--sp-2);padding:var(--sp-2) var(--sp-3)}
+  .action-btn{min-height:40px;font-size:.92rem}
+  .answer-row input{padding:9px 12px}
+  .feed-shell{margin-top:var(--sp-2)}
+  .feed-shell:not(.open) .feed{display:none}
+}
+
+
+/* =========================================================================
+   FEATURED — the curated storefront
+   Only this tab. Chests, Bombs, Avatars, Frames, Backgrounds, Arrows, Emotes,
+   Collection, the filters and the search all keep the .shop-grid / .shop-item
+   treatment above, untouched; nothing here is written against those selectors.
+
+   The brief for this section is different from the rest of the shop: the
+   catalog tabs are for BROWSING and must stay quiet and scannable, while
+   Featured is an event that rotates every day and has to be worth opening.
+   So it gets the theatre — depth, rarity light, motion — inside the same
+   purple / neon / gold language, and pays for it with composition: one
+   dominant offer, a support column, a back shelf, generous gutters, and
+   symmetry. Loud is not the same as cluttered.
+   ========================================================================= */
+
+/* The showcase measures ITSELF, not the window: #shopGrid sits beside a 360px
+   sticky rail on wide screens, so a viewport-width media query would flip the
+   layout at the wrong moment (a 1200px window has a ~790px grid column). An
+   inline-size container asks the only question that matters — how much room do
+   I actually have — and the containment is scoped to the Featured tab's own
+   root, so no other tab inherits it. */
+#shopGrid.feat-showcase{
+  container-type:inline-size;
+  container-name:featured;
+  display:grid;
+  gap:clamp(16px, 2.2cqi, 30px);
+  align-items:start;
+}
+
+/* ---- the banner: what this is, and how long it lasts ---- */
+.featured-head.feat-banner{
+  position:relative;overflow:hidden;
+  display:flex;align-items:center;gap:clamp(12px,2vw,26px);flex-wrap:wrap;
+  padding:clamp(14px,2vw,22px) clamp(16px,2.4vw,26px);
+  border-radius:22px;
+  background:
+    radial-gradient(120% 180% at 12% 0%, rgba(124,92,255,.30), transparent 62%),
+    radial-gradient(110% 200% at 88% 100%, rgba(255,77,109,.24), transparent 60%),
+    linear-gradient(140deg,#241640,#170e2c);
+  border:1px solid rgba(255,183,3,.34);
+  box-shadow:0 18px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.07);
+}
+/* A slow specular sweep across the banner. One element, transform-only, so it
+   composites and never reflows the header it lives in. */
+.feat-banner .fb-spark{
+  position:absolute;top:-60%;left:-40%;width:38%;height:220%;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.13),transparent);
+  transform:rotate(14deg);
+  animation:fbSweep 7.5s ease-in-out infinite;
+  pointer-events:none;
+}
+@keyframes fbSweep{0%,72%{transform:translateX(0) rotate(14deg)}100%{transform:translateX(360%) rotate(14deg)}}
+.feat-banner .fb-lead{position:relative;z-index:1;min-width:0;flex:1 1 320px}
+.feat-banner .fb-kicker{
+  display:block;font-size:.64rem;font-weight:1000;letter-spacing:var(--ls-caps);
+  text-transform:uppercase;color:var(--fuse);margin-bottom:4px;
+}
+.feat-banner .fb-title{
+  font-family:var(--font-display);font-size:clamp(1.25rem,2.4cqi,1.75rem);
+  font-weight:1000;line-height:1.05;letter-spacing:.005em;color:#fff;
+  text-shadow:0 0 26px rgba(255,183,3,.32);
+}
+.feat-banner .fb-sub{margin-top:5px;font-size:.82rem;font-weight:650;line-height:1.4;color:#c3b2e8;max-width:52ch}
+/* The countdown is the reason to come back tomorrow, so it is a real object on
+   the page rather than a grey caption in the corner. */
+.feat-banner .fb-timer{
+  position:relative;z-index:1;flex:none;text-align:center;
+  padding:10px 18px;border-radius:16px;min-width:132px;
+  background:rgba(6,3,14,.55);border:1px solid rgba(255,183,3,.3);
+  box-shadow:inset 0 0 26px rgba(255,183,3,.10);
+}
+.feat-banner .fb-timer small{
+  display:block;font-size:.56rem;font-weight:1000;letter-spacing:var(--ls-caps);
+  text-transform:uppercase;color:var(--dim);margin-bottom:3px;
+}
+.feat-banner .fb-timer b{
+  display:block;font-family:var(--font-mono);font-size:1.4rem;font-weight:900;
+  letter-spacing:.06em;color:var(--coin);font-variant-numeric:tabular-nums;
+  text-shadow:0 0 18px rgba(255,210,83,.45);
+}
+/* Inside the last hour the clock counts seconds and turns urgent — the one
+   moment the timer is genuinely news rather than background. */
+.feat-banner.is-closing{border-color:rgba(255,77,109,.5)}
+.feat-banner.is-closing .fb-timer{border-color:rgba(255,77,109,.55)}
+.feat-banner.is-closing .fb-timer b{color:#ff8fab;text-shadow:0 0 18px rgba(255,77,109,.55)}
+.feat-banner.is-skeleton .fb-spark{display:none}
+.feat-banner.is-skeleton .fb-timer b{color:var(--dim);opacity:.5}
+
+/* ---- the composition ---- */
+.feat-stage{display:grid;grid-template-columns:1fr;gap:clamp(14px,2cqi,24px);align-items:stretch}
+/* Both columns carry a label of the same height, so the hero and the support
+   stack start on the same line — the symmetry the composition depends on. */
+.feat-billing,.feat-picks{display:flex;flex-direction:column;gap:9px;min-width:0}
+.feat-billing > .feat-offer,.feat-picks > .feat-support{flex:1 1 auto}
+.feat-support{display:grid;grid-template-columns:1fr;gap:clamp(12px,1.6cqi,18px);min-width:0}
+.feat-eyebrow{
+  font-size:.6rem;font-weight:1000;letter-spacing:var(--ls-caps);text-transform:uppercase;
+  color:var(--fuse);padding-left:2px;
+}
+/* Wide enough for the real composition: the hero takes the larger column and
+   the support column stacks its three cards beside it. */
+@container featured (min-width:720px){
+  .feat-stage{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+  .feat-support{grid-template-rows:repeat(3,1fr)}
+}
+/* Narrower than that, the hero goes full width and the support column stays a
+   single stack under it. Two columns was tried and is wrong: the support slot
+   holds THREE cards, so an even split leaves one of them orphaned beside a hole
+   — and the cards are horizontal (art left, facts right), so stacked full-width
+   rows are the shape they already want. */
+
+.feat-shelf{display:grid;gap:clamp(10px,1.4cqi,16px)}
+.feat-shelf-head{display:flex;align-items:center;gap:12px}
+.feat-shelf-head span{
+  flex:none;font-size:.63rem;font-weight:1000;letter-spacing:var(--ls-caps);
+  text-transform:uppercase;color:var(--dim);
+}
+.feat-shelf-head i{flex:1;height:1px;background:linear-gradient(90deg,rgba(180,130,255,.34),transparent)}
+/* The back shelf always holds exactly four (eight, less the hero and the three
+   in the support column), so the track floor is set to fit all four in one row
+   wherever there is room for it — 168px left a 1024px-wide stage at three-plus-
+   one, which is the ragged half-row this composition is trying to avoid. */
+.feat-shelf-grid{display:grid;gap:clamp(10px,1.4cqi,16px);grid-template-columns:repeat(auto-fit,minmax(148px,1fr))}
+
+/* ---- an offer ----
+   One card, three sizes. --rar is the item's own tier colour, set inline, and
+   every accent below reads from it — so the rarity is carried by the card's
+   LIGHT rather than by a coloured label bolted onto a grey box. */
+.feat-offer{
+  --rar:var(--cool);
+  position:relative;display:flex;flex-direction:column;isolation:isolate;
+  padding:clamp(12px,1.5cqi,18px);
+  border-radius:20px;cursor:pointer;overflow:hidden;
+  background:linear-gradient(165deg,#241738,#150d29 70%);
+  border:1px solid var(--line);
+  box-shadow:0 12px 30px rgba(0,0,0,.34);
+  transition:transform .16s cubic-bezier(.22,1.2,.25,1), border-color .18s, box-shadow .22s;
+}
+/* The rarity glow lives on its own layer at low opacity, so it reads as light
+   IN the card rather than as a coloured background ON it. */
+.feat-offer .fo-glow{
+  position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--rar) 26%, transparent), transparent 66%);
+  opacity:.75;transition:opacity .22s;
+}
+.feat-offer:hover,.feat-offer:focus-visible{
+  transform:translateY(-3px);
+  border-color:color-mix(in srgb, var(--rar) 58%, var(--line));
+  box-shadow:0 18px 42px rgba(0,0,0,.45), 0 0 30px color-mix(in srgb, var(--rar) 26%, transparent);
+  outline:none;
+}
+.feat-offer:hover .fo-glow{opacity:1}
+.feat-offer.selected{border-color:var(--rar);box-shadow:0 0 0 2px color-mix(in srgb, var(--rar) 40%, transparent),0 18px 42px rgba(0,0,0,.45)}
+.feat-offer.is-owned{border-color:rgba(61,220,151,.34)}
+
+/* The stage is a WINDOW onto the cosmetic, with a definite height and hard
+   edges. Both matter: the previews are shared with the catalog grid and several
+   of them (avatar SVGs, background swatches) have no intrinsic size of their
+   own, so without a definite height they inflate the card to whatever their
+   natural drawing is — and without overflow:hidden a background swatch paints
+   straight over the name and the buy button beneath it. */
+.feat-offer .fo-stage{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  flex:1 1 var(--stage-h);height:var(--stage-h);overflow:hidden;
+  border-radius:16px;
+  background:radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--rar) 16%, transparent), transparent 68%), rgba(6,3,14,.42);
+  border:1px solid rgba(255,255,255,.05);
+}
+.feat-offer .fo-stage > .si-preview{
+  margin:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;
+}
+.feat-offer .fo-stage .si-preview > *{max-width:100%;max-height:100%}
+.feat-offer .fo-body{display:flex;flex-direction:column;gap:5px;min-width:0}
+.feat-offer .fo-tier{
+  font-size:.58rem;font-weight:1000;letter-spacing:var(--ls-caps);text-transform:uppercase;
+  color:var(--rar);
+}
+.feat-offer .fo-name{
+  font-family:var(--font-display);font-weight:1000;line-height:1.1;color:#fff;
+  font-size:clamp(.95rem,1.35cqi,1.12rem);
+  overflow:hidden;text-overflow:ellipsis;
+}
+.feat-offer .fo-source{font-size:.7rem;font-weight:700;line-height:1.32;color:var(--dim)}
+/* A chest/daily/ultra exclusive on this shelf is the whole reason the tab is
+   worth opening: on any other day it has no price at all. Say so loudly. */
+.feat-offer .fo-source.is-exclusive{color:#ffd9a3}
+.feat-offer .fo-key{margin-right:3px}
+
+/* ---- the discount ---- */
+.feat-offer .fo-cut{
+  position:absolute;top:10px;right:10px;z-index:3;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:52px;padding:6px 8px;border-radius:13px;
+  background:linear-gradient(150deg,var(--hot),var(--fuse));
+  color:#220d06;box-shadow:0 8px 20px rgba(0,0,0,.42),0 0 22px rgba(255,120,60,.35);
+  transform:rotate(4deg);
+}
+.feat-offer .fo-cut b{font-size:.94rem;font-weight:1000;line-height:1}
+.feat-offer .fo-cut small{font-size:.5rem;font-weight:1000;letter-spacing:.14em;text-transform:uppercase;opacity:.75}
+.feat-offer .fo-price{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:3px}
+.feat-offer .fo-was{font-size:.76rem;font-weight:700;color:var(--dim);opacity:.75}
+.feat-offer .fo-now{font-size:1.02rem;font-weight:1000;color:var(--coin);text-shadow:0 0 16px rgba(255,210,83,.3)}
+.feat-offer .fo-price-big .fo-now{font-size:clamp(1.2rem,1.9cqi,1.55rem)}
+.feat-offer .fo-save{
+  flex-basis:100%;font-size:.64rem;font-weight:900;letter-spacing:.03em;color:#7fe8b4;
+}
+.feat-offer .fo-act{
+  margin-top:10px;align-self:flex-start;
+  padding:9px 16px;border-radius:999px;font-weight:1000;font-size:.8rem;
+  background:linear-gradient(135deg,var(--hot),#ff8a3d);color:#2a0a12;border:none;
+  box-shadow:0 8px 20px rgba(255,77,109,.28);cursor:pointer;
+}
+.feat-offer .fo-act.is-owned,.feat-offer .fo-act.btn.ghosty{
+  background:transparent;border:1px solid rgba(61,220,151,.45);color:#7fe8b4;box-shadow:none;
+}
+.feat-offer .fo-ownedpill{
+  position:absolute;top:12px;left:12px;z-index:3;
+  padding:4px 9px;border-radius:999px;font-size:.55rem;font-weight:1000;
+  letter-spacing:.08em;text-transform:uppercase;
+  background:rgba(61,220,151,.16);border:1px solid rgba(61,220,151,.45);color:#7fe8b4;
+}
+.feat-offer.is-owned .fo-cut{opacity:.45;filter:saturate(.55)}
+.feat-offer .fo-info{
+  position:absolute;bottom:10px;right:10px;z-index:3;width:22px;height:22px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.45);color:var(--text);
+  font-size:.64rem;font-weight:1000;line-height:1;cursor:pointer;
+}
+.feat-offer .fo-info:hover{background:var(--cool);border-color:transparent}
+
+/* ---- the three sizes ----
+   Three genuinely different card SHAPES, not one card at three scales: a tall
+   billing card, a horizontal support card, and a small shelf tile. The shapes
+   are what make the page read as an edited spread at a glance — and the
+   horizontal support card is also what lets three of them stand exactly as
+   tall as the hero beside them, which is where the symmetry comes from. */
+.fo-hero{--stage-h:clamp(150px,21cqi,260px);gap:clamp(10px,1.2cqi,14px)}
+.fo-hero .fo-stage{font-size:clamp(3rem,7cqi,5rem)}
+.fo-hero .fo-name{font-size:clamp(1.3rem,2.6cqi,2rem)}
+.fo-hero .fo-source{font-size:.8rem}
+.fo-hero .fo-cut{min-width:70px;padding:9px 12px;border-radius:16px}
+.fo-hero .fo-cut b{font-size:1.35rem}
+.fo-hero .fo-act{padding:12px 24px;font-size:.92rem}
+/* Bomb, frame and arrow previews are drawn at fixed pixel sizes for the catalog
+   grid. On the billing card they are scaled rather than re-specified, so the
+   art stays the shared art and only its presentation changes. */
+.fo-hero .fo-stage .live-bomb{transform:scale(2.5)}
+.fo-hero .fo-stage .equip-swatch{width:clamp(96px,13cqi,150px);height:clamp(96px,13cqi,150px);border-radius:50%}
+.fo-hero .fo-stage .arrow-track{width:100%;max-width:min(90%,300px);height:clamp(48px,7cqi,84px)}
+
+.fo-major{--stage-h:clamp(80px,9cqi,112px);
+  flex-direction:row;align-items:center;gap:clamp(11px,1.4cqi,16px);
+  min-height:clamp(112px,13cqi,152px)}
+.fo-major .fo-stage{flex:0 0 var(--stage-h);width:var(--stage-h);border-radius:14px;font-size:clamp(1.5rem,2.6cqi,2.1rem)}
+.fo-major .fo-body{flex:1 1 auto;justify-content:center}
+.fo-major .fo-name{font-size:clamp(.92rem,1.3cqi,1.08rem)}
+.fo-major .fo-act{margin-top:7px;padding:7px 13px;font-size:.75rem}
+.fo-major .fo-stage .live-bomb{transform:scale(1.15)}
+.fo-major .fo-stage .arrow-track{width:100%;height:70%}
+
+.fo-minor{--stage-h:78px;gap:9px;min-height:170px}
+.fo-minor .fo-stage{font-size:1.9rem}
+.fo-minor .fo-save{display:none}     /* the back shelf keeps the numbers, not the sermon */
+.fo-minor .fo-cut{min-width:44px;padding:4px 6px;border-radius:11px}
+.fo-minor .fo-cut b{font-size:.78rem}
+.fo-minor .fo-act{margin-top:8px;padding:7px 13px;font-size:.76rem}
+/* Cards fill their cell by ordinary grid/flex stretch, so the support column
+   lines up with the hero without a ragged edge — and a card whose content runs
+   long still grows instead of being clipped against overflow:hidden. */
+.feat-stage .fm-seal{min-height:100%}
+
+/* ---- rarity earns the attention, not the discount ----
+   A Legendary at 15% off has to outweigh a Common at 40%, so the escalation is
+   attached to the TIER: an extra ring at legendary, a live gradient border at
+   prestige, and a slow aurora at ultra. Common and Uncommon get nothing beyond
+   the base card on purpose — if every tier glows, no tier does. */
+.feat-offer[data-tier="rare"],.feat-offer[data-tier="epic"]{
+  border-color:color-mix(in srgb, var(--rar) 34%, var(--line));
+}
+.feat-offer[data-tier="legendary"],
+.feat-offer[data-tier="prestige"],
+.feat-offer[data-tier="ultra"]{
+  border-color:transparent;
+  box-shadow:0 0 0 1px color-mix(in srgb, var(--rar) 55%, transparent),
+             0 14px 36px rgba(0,0,0,.42),
+             0 0 34px color-mix(in srgb, var(--rar) 22%, transparent);
+}
+.feat-offer[data-tier="legendary"] .fo-glow,
+.feat-offer[data-tier="prestige"] .fo-glow,
+.feat-offer[data-tier="ultra"] .fo-glow{opacity:1}
+/* The top two tiers get a border that is actually moving light: a conic
+   gradient masked down to a 1.6px ring, so it is a RIM and not a wash over the
+   card's own content. The sweep animates the gradient's own start ANGLE rather
+   than rotating the element — rotating it would spin the rounded-rectangle mask
+   with it, which is why the angle is a registered property. */
+@property --rim-angle{syntax:"<angle>";inherits:false;initial-value:0deg}
+.feat-offer[data-tier="prestige"]::before,
+.feat-offer[data-tier="ultra"]::before{
+  content:"";position:absolute;inset:0;z-index:4;border-radius:inherit;pointer-events:none;
+  padding:1.6px;
+  background:conic-gradient(from var(--rim-angle),
+    transparent 0deg, color-mix(in srgb, var(--rar) 85%, transparent) 40deg,
+    #fff 62deg, color-mix(in srgb, var(--rar) 85%, transparent) 84deg, transparent 150deg,
+    transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  animation:foRim 5.5s linear infinite;
+}
+@keyframes foRim{to{--rim-angle:360deg}}
+.feat-offer[data-tier="ultra"] .fo-stage{
+  background:
+    radial-gradient(80% 70% at 22% 18%, rgba(255,46,136,.26), transparent 60%),
+    radial-gradient(75% 70% at 80% 26%, rgba(0,229,255,.22), transparent 60%),
+    radial-gradient(120% 100% at 50% 112%, rgba(124,0,255,.30), transparent 62%),
+    rgba(6,3,14,.5);
+  background-size:180% 180%,180% 180%,200% 200%,auto;
+  animation:ultraBloom 7s ease-in-out infinite alternate;
+}
+
+/* =========================================================================
+   THE SEALED CRATE — one featured reward starts hidden every rotation
+   Which one is hidden is derived from the UTC day number (see featuredPlan),
+   so it is the same crate hiding the same reward for every player, and a
+   refresh cannot reroll it. Revealed stays revealed until the shelf rotates.
+   ========================================================================= */
+.feat-mystery{position:relative;display:flex;min-width:0}
+.fm-seal{
+  position:relative;display:flex;align-items:center;gap:clamp(12px,1.8cqi,20px);
+  width:100%;padding:clamp(12px,1.5cqi,18px);
+  border-radius:20px;cursor:pointer;overflow:hidden;text-align:left;
+  background:linear-gradient(165deg,#2a1b46,#150d29 72%);
+  border:1px dashed rgba(255,183,3,.45);
+  box-shadow:0 12px 30px rgba(0,0,0,.36), inset 0 0 40px rgba(124,92,255,.12);
+  transition:transform .18s cubic-bezier(.22,1.2,.25,1), box-shadow .22s, border-color .22s;
+}
+.fm-seal:hover,.fm-seal:focus-visible{
+  transform:translateY(-3px);
+  border-color:rgba(255,183,3,.85);
+  box-shadow:0 18px 44px rgba(0,0,0,.46), 0 0 34px rgba(255,183,3,.3), inset 0 0 46px rgba(124,92,255,.2);
+  outline:none;
+}
+.fm-aura{
+  position:absolute;inset:-40% -20%;pointer-events:none;
+  background:radial-gradient(closest-side, rgba(255,183,3,.18), transparent 70%);
+  animation:fmAura 3.6s ease-in-out infinite alternate;
+}
+@keyframes fmAura{from{opacity:.45;transform:scale(.9)}to{opacity:1;transform:scale(1.08)}}
+
+/* The crate itself: a lidded box with a ribbon cross, light already straining
+   at the seams before you touch it. */
+.fm-crate{
+  position:relative;flex:none;
+  width:clamp(76px,9cqi,104px);height:clamp(76px,9cqi,104px);
+  border-radius:14px;
+  background:linear-gradient(160deg,#4a3a75,#2a1c4d 60%,#1b1233);
+  border:2px solid #0c0817;
+  box-shadow:inset 0 -10px 22px rgba(0,0,0,.5), inset 0 8px 16px rgba(255,255,255,.07);
+  animation:fmFloat 3.2s ease-in-out infinite alternate;
+}
+@keyframes fmFloat{from{transform:translateY(0) rotate(-2deg)}to{transform:translateY(-6px) rotate(2deg)}}
+.fm-lid{
+  position:absolute;left:-4%;right:-4%;top:-6%;height:30%;
+  border-radius:10px;background:linear-gradient(160deg,#5b478d,#33245c);
+  border:2px solid #0c0817;transform-origin:50% 100%;
+}
+.fm-band{position:absolute;background:linear-gradient(90deg,#e0a92c,#ffd97a,#e0a92c);box-shadow:0 0 10px rgba(255,183,3,.4)}
+.fm-band-v{left:calc(50% - 6%);top:-8%;bottom:0;width:12%}
+.fm-band-h{left:0;right:0;top:44%;height:12%}
+.fm-glyph{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-family:var(--font-display);font-size:clamp(1.8rem,3cqi,2.6rem);font-weight:1000;
+  color:#fff;text-shadow:0 0 18px rgba(255,183,3,.8),0 2px 0 rgba(0,0,0,.4);
+  animation:fmGlyph 2.1s ease-in-out infinite;
+}
+@keyframes fmGlyph{0%,100%{opacity:.72;transform:scale(1)}50%{opacity:1;transform:scale(1.12)}}
+/* Light through the seams. Idle it is a hint; during the reveal it is the
+   whole card. */
+.fm-leak{
+  position:absolute;inset:0;border-radius:12px;pointer-events:none;
+  background:
+    linear-gradient(90deg,transparent calc(50% - 3px),var(--rar,#ffd97a) 50%,transparent calc(50% + 3px)),
+    linear-gradient(0deg,transparent calc(50% - 3px),var(--rar,#ffd97a) 50%,transparent calc(50% + 3px));
+  opacity:.14;filter:blur(1px);transition:opacity .2s, filter .2s;
+}
+.fm-rays{
+  position:absolute;inset:-90%;pointer-events:none;opacity:0;
+  background:conic-gradient(from 0deg,
+    transparent 0 12deg, color-mix(in srgb, var(--rar,#ffd97a) 60%, transparent) 14deg, transparent 18deg 42deg,
+    color-mix(in srgb, var(--rar,#ffd97a) 45%, transparent) 44deg, transparent 48deg 90deg,
+    transparent 360deg);
+  mask-image:radial-gradient(closest-side,#000 20%,transparent 78%);
+  transition:opacity .28s;
+}
+.fm-particles{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.fm-particles i{
+  position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;
+  background:var(--rar,#ffd97a);box-shadow:0 0 12px var(--rar,#ffd97a);
+  animation:fmParticle var(--pd,420ms) cubic-bezier(.15,.85,.35,1) forwards;
+}
+@keyframes fmParticle{
+  0%{opacity:1;transform:translate(-50%,-50%) scale(var(--ps,.8))}
+  100%{opacity:0;transform:translate(calc(-50% + var(--dx,0px)),calc(-50% + var(--dy,0px))) scale(0)}
+}
+.fm-copy{position:relative;display:flex;flex-direction:column;gap:4px;min-width:0}
+.fm-kicker{font-size:.58rem;font-weight:1000;letter-spacing:var(--ls-caps);text-transform:uppercase;color:var(--fuse)}
+.fm-title{font-family:var(--font-display);font-size:clamp(1rem,1.5cqi,1.22rem);font-weight:1000;color:#fff}
+.fm-sub{font-size:.71rem;font-weight:650;line-height:1.35;color:#c3b2e8}
+.fm-cta{
+  align-self:flex-start;margin-top:6px;padding:8px 15px;border-radius:999px;
+  font-size:.74rem;font-weight:1000;letter-spacing:.03em;
+  background:linear-gradient(135deg,var(--fuse),#ff8a3d);color:#2a1600;
+  box-shadow:0 8px 20px rgba(255,183,3,.28);
+}
+/* A tab on the card's top edge rather than a pill inside it: the corners are
+   already spoken for by the discount badge and the owned marker, and a fourth
+   floating chip in the body is how a clean card turns into a cluttered one. */
+.fm-openedpill{
+  position:absolute;left:16px;top:-9px;z-index:5;
+  padding:3px 10px;border-radius:999px;font-size:.53rem;font-weight:1000;
+  letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;
+  background:linear-gradient(135deg,#ffd97a,var(--fuse));color:#2a1600;
+  box-shadow:0 6px 16px rgba(0,0,0,.4);
+}
+
+/* ---- the reveal ----
+   Five beats, each a class the timeline in game.js turns on in order:
+   shake → crack (light through the seams) → burst (the rarity's colour floods
+   in) → the cosmetic → and only THEN the discount. The tier decides how long
+   each beat lasts and how much light it gets (fm-x-pop … fm-x-ultra); the
+   longest is still under two seconds, because this happens every day. */
+.feat-stage.is-focused .feat-billing,
+.feat-stage.is-focused .feat-support > .feat-offer{
+  opacity:.24;filter:saturate(.45) blur(1.5px);
+  transition:opacity .3s ease-out, filter .3s ease-out;
+}
+.feat-showcase:has(.feat-stage.is-focused) .feat-shelf{
+  opacity:.2;filter:saturate(.45) blur(2px);transition:opacity .3s ease-out, filter .3s ease-out;
+}
+.feat-mystery.is-revealing{z-index:6}
+.feat-mystery.is-revealing .fm-seal{
+  border-style:solid;border-color:var(--rar,#ffd97a);
+  animation:fmShake .13s linear infinite;
+}
+@keyframes fmShake{
+  0%,100%{transform:translate(0,0) rotate(0)}
+  25%{transform:translate(-3px,1px) rotate(-.7deg)}
+  50%{transform:translate(3px,-1px) rotate(.7deg)}
+  75%{transform:translate(-2px,-1px) rotate(-.4deg)}
+}
+.feat-mystery.is-cracking .fm-leak{opacity:1;filter:blur(3px)}
+.feat-mystery.is-cracking .fm-crate{animation:fmStrain .5s ease-in-out infinite alternate}
+@keyframes fmStrain{from{transform:scale(1)}to{transform:scale(1.07)}}
+.feat-mystery.is-cracking .fm-lid{transform:translateY(-14%) rotate(-7deg)}
+.feat-mystery.is-bursting .fm-seal{
+  box-shadow:0 0 0 2px var(--rar,#ffd97a),
+             0 0 60px color-mix(in srgb, var(--rar,#ffd97a) 70%, transparent),
+             inset 0 0 90px color-mix(in srgb, var(--rar,#ffd97a) 45%, transparent);
+}
+.feat-mystery.is-bursting .fm-glyph{opacity:0;transform:scale(2.4);transition:opacity .18s, transform .18s}
+.feat-mystery.is-bursting .fm-crate{filter:brightness(2.2) saturate(1.4)}
+/* The pitch has done its job by the time the rarity announces itself — clear it
+   out so the announcement has the card to itself rather than printing over the
+   sentence that invited the click. */
+.feat-mystery.is-bursting .fm-copy{opacity:0;transition:opacity .18s ease-out}
+/* The rarity announces itself, mid-burst, for legendary and above. It is the
+   difference between "there was a discount in the box" and "look what was in
+   the box" — which is why nothing below legendary is allowed to say it. */
+.fm-announce{
+  position:absolute;left:50%;top:50%;z-index:6;pointer-events:none;white-space:nowrap;
+  font-family:var(--font-display);font-weight:1000;letter-spacing:.16em;
+  font-size:clamp(1.1rem,2.6cqi,1.9rem);color:#fff;
+  text-shadow:0 0 26px var(--rar,#ffd97a),0 0 60px var(--rar,#ffd97a),0 3px 0 rgba(0,0,0,.4);
+  animation:fmAnnounce .82s cubic-bezier(.16,1.3,.3,1) forwards;
+}
+@keyframes fmAnnounce{
+  0%{opacity:0;transform:translate(-50%,-50%) scale(.5)}
+  35%{opacity:1;transform:translate(-50%,-50%) scale(1.12)}
+  70%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  100%{opacity:0;transform:translate(-50%,-50%) scale(1.35)}
+}
+.fm-openedpill.is-top{
+  background:linear-gradient(135deg,#fff,var(--rar,#ffd97a));
+  box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 22px color-mix(in srgb,var(--rar,#ffd97a) 60%,transparent);
+}
+/* Rays are reserved for legendary and above: at Rare the burst is colour and
+   particles, and that is the difference the player is meant to feel. */
+.feat-mystery.fm-x-gold.is-bursting .fm-rays,
+.feat-mystery.fm-x-ultra.is-bursting .fm-rays{opacity:.85;animation:fmRays 2.4s linear infinite}
+.feat-mystery.fm-x-ultra.is-bursting .fm-rays{opacity:1;animation-duration:1.5s}
+@keyframes fmRays{to{transform:rotate(1turn)}}
+/* Ultra gets the one extra thing nothing else on this page has: the reveal
+   physically pushes the shelf back. */
+.feat-mystery.fm-x-ultra.is-bursting .fm-seal{transform:scale(1.07)}
+.feat-mystery.fm-x-gold.is-bursting .fm-seal{transform:scale(1.04)}
+
+.feat-mystery.is-revealed .feat-offer{animation:fmLand .46s cubic-bezier(.16,1.5,.3,1) both}
+@keyframes fmLand{
+  0%{opacity:0;transform:scale(.72) rotate(-4deg);filter:brightness(2.4)}
+  60%{opacity:1;filter:brightness(1.25)}
+  100%{opacity:1;transform:scale(1) rotate(0);filter:brightness(1)}
+}
+/* The second payoff: the cosmetic lands, the player reads what it is, and the
+   discount drops on top of it a beat later. */
+.feat-mystery.is-revealed .fo-cut{animation:fmBadge .44s cubic-bezier(.16,1.7,.3,1) both}
+.feat-mystery.is-revealed .fo-cut.is-pending{animation:none;opacity:0;transform:scale(.3) rotate(-24deg)}
+@keyframes fmBadge{
+  0%{opacity:0;transform:scale(.3) rotate(-24deg)}
+  55%{opacity:1;transform:scale(1.28) rotate(6deg)}
+  100%{opacity:1;transform:scale(1) rotate(4deg)}
+}
+.feat-mystery.is-open{box-shadow:0 0 34px rgba(255,183,3,.16);border-radius:20px}
+/* The hidden deal can be drawn in any billing slot once it is open, so the
+   wrapper has to fill whichever one it landed in. */
+.feat-billing > .feat-mystery,.feat-shelf-grid > .feat-mystery{flex:1 1 auto;min-width:0}
+.feat-mystery > .feat-offer{flex:1 1 auto;min-width:0}
+/* …and when it turns out to hold the best thing on the shelf, the shelf re-forms
+   around it and the new top billing says so on arrival. */
+.feat-offer.is-promoted{animation:foPromote 1.1s cubic-bezier(.16,1.3,.3,1) both}
+@keyframes foPromote{
+  0%{transform:scale(.94);box-shadow:0 0 0 3px var(--rar),0 0 70px color-mix(in srgb,var(--rar) 75%,transparent)}
+  45%{transform:scale(1.015);box-shadow:0 0 0 2px var(--rar),0 0 50px color-mix(in srgb,var(--rar) 55%,transparent)}
+  100%{transform:scale(1)}
+}
+
+/* ---- skeleton, in the storefront's own shape ---- */
+.feat-offer.sk{cursor:default;pointer-events:none;border-color:var(--line);box-shadow:none;
+  flex-direction:column;justify-content:flex-start}
+.feat-offer.sk .fo-glow{display:none}
+/* Height comes from the SAME --stage-h the real stage uses, rather than a
+   second set of numbers to keep in sync — the previous pair had already drifted
+   apart by a cqi, which is exactly how a "lands without a shift" guarantee
+   quietly stops being true. */
+.feat-offer.sk .sk-preview{height:var(--stage-h);margin-bottom:0;flex:0 0 auto}
+
+@media(prefers-reduced-motion:reduce){
+  .feat-banner .fb-spark,.fm-aura,.fm-crate,.fm-glyph,.fm-rays,
+  .feat-offer[data-tier="prestige"]::before,.feat-offer[data-tier="ultra"]::before,
+  .feat-offer[data-tier="ultra"] .fo-stage{animation:none !important}
+  .feat-mystery.is-revealing .fm-seal{animation:none !important}
+  .feat-mystery.is-revealed .feat-offer,.feat-mystery.is-revealed .fo-cut{animation:none !important}
+  .feat-offer.is-promoted{animation:none !important}
+  .fm-announce{display:none}
+  .feat-offer:hover{transform:none}
 }

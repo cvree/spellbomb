@@ -27,6 +27,22 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.9",
+      title: "The bomb keeps its fuse, and Featured gets a mystery box",
+      at: "2026-08-15T23:00:00Z",
+      intro: "Two of these are things you probably never consciously clocked as wrong, and one is a whole new reason to check the shop. The bomb's flame used to drift away from the fuse on some screens — it's welded on now, at every size, every skin, every animation. The gameplay screen was tuned for a phone and never revisited for a real monitor, so 100% browser zoom could look cramped or oversized depending on what your browser happened to be doing — that's fixed at the source, not papered over with a zoom trick. And the Featured tab stopped being a plain grid of discount tags: it's a real daily storefront now, with one reward sealed inside a mystery crate every rotation until you crack it open.",
+      notes: [
+        { ico: "🔥", head: "The bomb's fuse is actually attached to the bomb now.",
+          text: "The flame was positioned with old fixed pixel numbers while the rest of the bomb had already gone responsive around it, so at some screen sizes it burned in mid-air a good 60-plus pixels clear of the wick. It's one piece now, sized off the bomb itself — resize the window, switch skins, watch it burn down to nothing, the flame rides the fuse the whole way." },
+        { ico: "🖥️", head: "100% browser zoom is the real layout now, not the lucky one.",
+          text: "The board used to be sized off window width alone, which happened to look right around 90% zoom and cropped the answer box off the bottom of the screen at 100%. It's sized off how much vertical room you actually have instead, so 90/100/110% zoom — and anything from a 1366×768 laptop to a 2560×1440 monitor — all land correctly, centered, nothing overlapping." },
+        { ico: "✨", head: "Featured is a real storefront now, not a grid of discount tags.",
+          text: "One reward gets top billing, three more sit beside it, and the rest line a shelf underneath — ranked by how rare they actually are, not just by the size of the discount. A live countdown up top says exactly when the shelf turns over." },
+        { ico: "🎁", head: "One deal a day starts hidden in a sealed crate.",
+          text: "Which item it's hiding is locked in the moment the shelf rotates — refreshing the page can't reroll it — and it stays a mystery until you tap the crate open. Crack it: a shake, a crack of light through the seams, and a reveal that gets more dramatic the rarer what's inside turns out to be." }
+      ]
+    },
+    {
       version: "8.8",
       title: "The arena finally uses the screen you gave it",
       at: "2026-08-15T20:00:00Z",

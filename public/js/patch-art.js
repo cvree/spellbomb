@@ -93,6 +93,53 @@
   }
 
   const ART = {
+    /* ---- 8.9 : the fuse stays lit, the screen fits, and Featured hides a
+       crate ----
+       Three panels this time instead of a WAS/NOW split, because this update
+       is three genuinely separate fixes and none of them is "the opposite" of
+       another. Left: the bomb, lit, with a checkmark by the flame — the fuse
+       is attached and staying that way. Middle: a monitor with the board
+       filling the screen edge to edge instead of floating in a sea of empty
+       space. Right: a ribboned crate with a big "?" on it and a couple of
+       sparkles, because that's the whole pitch for the hidden Featured deal
+       in one object. */
+    "8.9": () => canvas(
+      "A hand-drawn picture split into three panels. On the left, a lit bomb with its fuse attached and a green checkmark beside the flame. In the middle, a computer monitor whose screen is completely filled by a small game board with a bomb and four tiny player cards in the corners, no empty space around it. On the right, a wrapped mystery crate tied with a ribbon, a big question mark on its front, and a couple of sparkles beside it.",
+      // the two dividers, splitting the canvas into three equal columns
+      '<path d="M106 8 l0 164" stroke="' + PAL.silver + '" stroke-width="3" stroke-dasharray="6 5"/>' +
+      '<path d="M214 8 l0 164" stroke="' + PAL.silver + '" stroke-width="3" stroke-dasharray="6 5"/>' +
+
+      // --- LEFT: the fuse, attached and staying that way ---
+      bomb(53, 96, 22, true) +
+      // a checkmark right where the flame lands, because "it's fixed" is
+      // easier to draw as an approval than as a diagram of the geometry
+      '<path d="M78 52 l5 6 l11 -15" stroke="' + PAL.green + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(53, 152, "FUSE STAYS LIT", 9, PAL.green) +
+
+      // --- MIDDLE: a screen with nothing wasted on it ---
+      '<rect x="128" y="34" width="64" height="48" rx="3" ' + fill(PAL.grey) + "/>" +
+      '<rect x="133" y="39" width="54" height="38" ' + fill(PAL.cyan) + "/>" +
+      '<circle cx="160" cy="58" r="7" ' + fill(PAL.black) + "/>" +
+      // four identical little player-card squares, right in the corners —
+      // the same shorthand 8.8's art used for "everyone gets the same size"
+      [[135, 42], [176, 42], [135, 65], [176, 65]].map(([x, y]) =>
+        '<rect x="' + x + '" y="' + y + '" width="9" height="9" ' + fill(PAL.white) + "/>"
+      ).join("") +
+      '<rect x="152" y="82" width="16" height="8" ' + fill(PAL.grey) + "/>" +
+      '<rect x="140" y="90" width="40" height="7" ' + fill(PAL.grey) + "/>" +
+      label(160, 152, "FILLS THE SCREEN", 8, PAL.navy) +
+
+      // --- RIGHT: a sealed crate, tied shut, hiding something ---
+      '<rect x="242" y="52" width="50" height="40" ' + fill(PAL.purple) + "/>" +
+      '<rect x="238" y="40" width="58" height="12" ' + fill(PAL.magenta) + "/>" +
+      '<rect x="263" y="40" width="8" height="52" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="238" y="68" width="58" height="8" ' + fill(PAL.yellow) + "/>" +
+      label(267, 79, "?", 20, PAL.white) +
+      '<path d="M225 46 l7 0 M228.5 42.5 l0 7" stroke="' + PAL.yellow + '" stroke-width="2"/>' +
+      '<path d="M300 92 l6 0 M303 89 l0 6" stroke="' + PAL.yellow + '" stroke-width="2"/>' +
+      label(267, 152, "MYSTERY DEAL", 9, PAL.maroon)
+    ),
+
     /* ---- 8.7 : the clock moves, and the word keeps its length to itself ----
        Split down the middle, WAS on the left and NOW on the right, because
        both halves of this update are the same shape: something that was on

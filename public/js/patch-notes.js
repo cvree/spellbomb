@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "8.8",
+      title: "The arena finally uses the screen you gave it",
+      at: "2026-08-15T20:00:00Z",
+      intro: "The gameplay screen was a small floating panel in the middle of a lot of empty page — on a real monitor, most of your screen was just background. It's a real board now, sized off your actual window instead of a guess tuned for a phone. While rebuilding it: a player card's size used to depend on whether they had a title equipped or a bot tag, which is why a plain player's card could look subtly wrong next to a decorated one. Every card is one fixed size now, no matter who's on it.",
+      notes: [
+        { ico: "🖥️", head: "The board fills the screen you're actually playing on.",
+          text: "On a 1080p window it's roughly the size a game board should be — most of the screen, not a third of it. On a wider monitor it keeps growing instead of hitting the same cap a laptop would. It still scales down cleanly on a phone; nothing about small screens changed." },
+        { ico: "🪪", head: "Every player card is the exact same size.",
+          text: "A card used to be exactly as tall as its own content — a bot's badge row or a player's earned title added height that a plain card didn't have, so cards were quietly different sizes depending on who was on them, and since each card is centered on its own box, a different size meant a different position too. Every card now reserves the same rows whether they're filled in or not, so a bot, a titled player, and a plain one all draw identically — just with different rows lit up." },
+        { ico: "✂️", head: "A long title can no longer catch a card off guard.",
+          text: "Something like \"CERTIFIED SPELLING CHAMPION\" now behaves exactly like a long username already did: it ellipsizes cleanly inside its own row and stops, never pushing the card wider or taller than its neighbors." },
+        { ico: "🎯", head: "A reseated card moves without nudging anything else.",
+          text: "Passing the bomb, a card sliding into a new spot, the current-turn glow — all of that used to animate by changing the card's actual on-page position, which is one of the more expensive ways a browser can move something. It's a single transform now, which is also just a cleaner way to say \"this card is sliding,\" not \"this card's coordinates changed.\"" },
+        { ico: "📏", head: "One spacing scale for the whole gameplay screen.",
+          text: "The board's padding, the gap around the bomb, the input panel, the buttons, Latest Moments, the volume control — all pulled from the same small set of spacing values instead of each picking its own number. The gap above the answer box and the gap above Latest Moments are deliberately the same size now, being the same kind of gap." },
+        { ico: "🎨", head: "Nothing about how it looks changed.",
+          text: "Same dark purple, same neon borders, same pink bomb, same gold current-turn glow. This was a layout and sizing pass — the personality stayed exactly where it was." }
+      ]
+    },
+    {
       version: "8.7",
       title: "A clock that actually moves",
       at: "2026-08-14T18:30:00Z",

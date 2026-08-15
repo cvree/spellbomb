@@ -1,3 +1,182 @@
+# SpellBomb V11.2 — the arena stops floating in the middle of the screen
+
+_Shipped 2026-08-15. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The gameplay screen was built and tuned for a phone, then never revisited for
+a monitor: `#screen-game{max-width:1120px}` and `.arena{height:clamp(330px,
+52vw,470px)}` meant the board looked identical — a small panel with a lot of
+black around it — on a 1366px laptop and a 2560px ultrawide. Measured before
+this change, the arena used roughly 51% of the viewport's width and left over
+half its height empty on a 2560×1440 display.
+
+Separately, a real bug report: a player card's rendered size depended on
+whether the player had an equipped title or a bot tag. Both traced to the same
+root cause once found, which is why they're one change.
+
+## The card that wasn't the same size as its neighbours
+
+`.pc-title` and `.pc-bot` were `:empty{display:none}` — deliberately, per the
+comment removed in this change: "a human card keeps exactly the height it
+always had." That was true for a SINGLE card in isolation and false for the
+room: a plain player (neither row populated) rendered measurably shorter than
+a titled one (title row populated) or a bot (bot-tag row populated), and since
+`.pcard` is centred on its own box via `transform:translate(-50%,-50%)`, a
+different height also meant a different vertical anchor — the shorter card's
+visual centre sat lower than a taller neighbour's. Measured directly: a plain
+player's card rendered 87.7px tall against 103–104px for a titled or bot card,
+at the same viewport width.
+
+`.pcard` now has a fixed `height` (not `min-height`) laid out as a 4-row CSS
+Grid — avatar / name / a bot-tag-or-title row shared between the two (mutually
+exclusive in practice: a bot never carries a prize title) / hearts — with
+every row's track a fixed size, populated or not. A bot, a titled player, and
+a plain player now render pixel-identical outer boxes; verified directly by a
+new Playwright scene (`test/arena-layout.test.mjs`, "card sizing") that
+measures all three side by side, including with an artificially long forced
+title, at all four of the suite's viewport widths.
+
+### Two Grid pitfalls this actually ran into, not just avoided in theory
+
+**A grid item's own `min-height` doesn't protect an `auto`-sized TRACK.** The
+first fix attempt set `grid-template-rows: ... auto auto auto` and gave `.nm`
+an explicit `min-height`. It didn't work: `overflow:hidden` (needed for the
+name's ellipsis) makes the CSS Grid spec's "automatic minimum size" resolve to
+zero for that item, and that's a property of the auto-sized TRACK, which an
+item's own `min-height` doesn't override — the item's min-height constrains
+the item, not what the track is willing to shrink to. Under space pressure
+(five rows fighting the avatar's fixed track for whatever height was left),
+the algorithm took the whole deficit out of the one row it was allowed to
+zero, and the player's name rendered at `height:0` — present in the DOM,
+fully opaque, visible in the accessibility tree, invisible on screen.
+Confirmed on a real render: `grid-template-rows` reported `"56px 0px 20px
+20px"` — followed by a full-page screenshot of a genuinely nameless card.
+Fixed by making every row track an explicit fixed length instead of `auto` —
+`grid-template-rows: var(--pcard-avatar) var(--pcard-row) var(--pcard-row)
+var(--pcard-row)` — which isn't subject to the automatic-minimum-size clause
+at all, since it never depends on content sizing in the first place.
+
+**Two items sharing a `grid-row` without a matching `grid-column` isn't the
+same as two items sharing a cell.** Giving `.pc-bot` and `.pc-title` the same
+`grid-row: 3` (intending them to overlay, since only one is ever populated for
+a real player) without ALSO pinning `grid-column: 1` made the auto-placement
+algorithm treat the second one as conflicting with the first — and rather than
+overlapping them, it invented a second implicit column for whichever placed
+second. That stray column then pulled every auto-placed item into a
+two-column layout: avatar and name, both left as `grid-row/column: auto`,
+ended up side by side in row 1 instead of stacked in rows 1 and 2. Confirmed
+directly: `getComputedStyle(card).gridTemplateColumns` reported two columns
+(`"48.6875px 43.3125px"`) where none had been declared. Fixed by giving every
+row — avatar, name, the shared bot/title row, hearts — an explicit
+`grid-row` AND `grid-column`, so nothing is left to auto-placement's
+discretion.
+
+Both of these were caught by literally looking at the rendered page rather
+than trusting `getComputedStyle` numbers in isolation — several rounds of this
+investigation reasoned from computed-style output that turned out to be
+consistent with a real bug (`0px` track) and, separately, consistent with a
+correct-but-misread number (a `.current` card's `transform:scale(1.09)` makes
+`getBoundingClientRect()` report a bigger box than a sibling's — expected, not
+a regression, and indistinguishable from one without a screenshot to check
+against).
+
+## Positioning: `transform`, not `left`/`top`
+
+`arrangeArena()` (game.js) used to write `card.style.left`/`card.style.top` as
+absolute pixel coordinates, with `.pcard{transition:left .45s, top .45s}`
+animating a reseat. Both are layout properties — animating them forces a
+layout pass on every one of sixty animated frames, for every card on screen,
+for the full .45s of every pass, seat-shuffle, or window resize.
+
+`.pcard`'s own `left`/`top` are now the constant `50%`/`50%` at every seat.
+`arrangeArena()` writes two CSS custom properties instead — `--px`/`--py`, the
+seat's offset from the arena's centre — and `.pcard`'s `transform` composes
+them: `translate(calc(-50% + var(--px,0px)), calc(-50% + var(--py,0px)))
+scale(var(--pcard-scale,1))`. `--pcard-scale` folds in what used to be a
+literal `scale(1.09)`/`scale(.98)` written directly into `.current`'s and
+`:not(.current)`'s `transform`, so a single formula on the base rule handles
+both the seat and the current-turn glow without either state needing to
+restate the translate math. The three keyframes that animate a card mid-pass
+or mid-explosion (`cardPassIn`, `cardPassOut`, `cardExplodeShake`) had to be
+updated too — they hardcoded `translate(-50%,-50%)`, which without the
+`--px`/`--py` term would have snapped a mid-animation card to the arena's dead
+centre for the animation's duration instead of animating around its actual
+seat.
+
+One dependent fix: the `transitionend` listener that re-measures the pass
+arrow once a reseat settles was filtering on `e.propertyName==="left"||"top"`.
+Updated to `"transform"` — the property that now actually transitions — or
+the arrow would never re-measure after a seat change again.
+
+## The board itself: sized off the viewport, not a guess
+
+`--board-w: min(92vw, 2100px)` and `--board-h: clamp(420px, calc(100vh -
+340px), 900px)` replace the old fixed clamp caps. The height formula
+deliberately isn't a flat `vh` percentage — that was tried first (`78vh`) and
+overflowed a 768px-tall laptop window, pushing the answer input below the
+fold, which is the one element on this screen that must never require a
+scroll to reach. Subtracting a fixed estimate of the surrounding chrome
+(header, turn zone, input row, Latest Moments) from `100vh` instead means the
+board's height adapts to what's actually left over on any given window,
+verified by measuring `answerInput`'s bottom edge against the viewport at
+five representative window sizes down to 720px tall.
+
+`--pcard-w`/`--pcard-h`/`--pcard-avatar`/`--pcard-row` all moved from a bare
+`Nvw` middle term to `calc(px + vw)`. A bare `8.6vw` puts the clamp's FLOOR in
+effect for every viewport under ~1300px wide — including a 320px phone, where
+a 112px-floor card is close to half the arena's own placement radius and
+leaves `topExclusionHalfAngle()` (the function that keeps cards clear of the
+centered typing preview) no room to work with; the angle degenerates to 90°
+and cards start intruding on the corridor. `calc(px + vw)` fits two real
+points — a phone-sized card and a desktop-sized one — instead of one, so the
+floor only binds at genuinely tiny viewports and the space between is an
+actual slope. Regressed and re-fixed twice while tuning this: `test:arena`
+(`test/arena-layout.test.mjs`) caught it both times, at 16 and then 7
+failures, before landing at 0 across all four viewport widths × nine player
+counts.
+
+## Spacing
+
+A `--sp-1` through `--sp-8` scale (4/8/12/16/24/32px) added to `:root`. The
+gameplay screen's paddings and margins — the board's outer padding, the turn
+zone, the answer row, the repeat row, the ghost bar, the volume control — now
+draw from it instead of each carrying its own one-off px value. The two gaps
+that separate the arena from the input panel and the input panel from Latest
+Moments are both `--sp-6` on purpose: they're the same kind of gap (between
+major sections of the screen) and are now the literal same size rather than
+two nearby-but-different numbers (14px vs 18px, previously).
+
+## Tests
+
+`test/arena-layout.test.mjs` gained two new sections, both driving the real
+served client (not a re-implementation):
+
+- **Card sizing** — a titled player, a plain player, and a bot, at all four
+  viewport widths. Asserts identical outer width/height across all three, a
+  non-zero name-row height (the auto-track-collapse regression), avatar
+  strictly above name rather than beside it (the implicit-second-column
+  regression), and no self-overflow with a long forced title.
+- **Positioning architecture** — asserts `arrangeArena()` writes no inline
+  `left`/`top` on a card, writes `--px`/`--py` instead, and that
+  `transitionProperty` includes `transform` and excludes `left`/`top`.
+
+Full sweep: `npm test` (unit/integration), `npm run test:arena` (169
+assertions, 0 failures — up from the existing 117 corridor/overlap checks),
+`npm run test:mobile` (174), `npm run test:shop` (213), `npm run test:timer`
+(24, unaffected — confirms the Everyone Spells countdown work from V11.1
+survived this pass untouched), all green.
+
+## Explicitly out of scope
+
+No changes to the arena's radial player-placement formula for counts other
+than the size tokens it reads (still handles 1–10 players, unchanged
+algorithm), the answer input's own behaviour, the difficulty system, audio, or
+game rules. The visual identity — dark purple background, neon borders, pink
+bomb, green progress bar, gold current-turn glow — is unchanged; this was a
+layout and sizing pass.
+
+
 # SpellBomb V11.1 — the Everyone Spells countdown, and the letter count becomes a choice
 
 _Shipped 2026-08-14. Player-facing notes live in the Updates section of the

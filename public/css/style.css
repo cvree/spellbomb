@@ -29,6 +29,40 @@
   --shadow-pop:0 2px 0 rgba(0,0,0,.35);                              /* soft cartoon lift */
   --glow-gold:0 0 22px rgba(255,183,3,.55);
   --glow-hot:0 0 22px rgba(255,77,109,.55);
+
+  /* ---- spacing scale ----
+     One shared rhythm for the gameplay screen (board padding, card gaps,
+     input-panel padding, button alignment, Latest Moments, HUD, the volume
+     control) instead of every element picking its own px value. Pick the
+     nearest step rather than inventing a new number; --sp-5 is deliberately
+     absent so "20px" doesn't sneak back in between standard and section. */
+  --sp-1:4px;    /* micro   — icon/text gaps */
+  --sp-2:8px;    /* small   — tight control padding */
+  --sp-3:12px;   /* compact — card padding, row gaps */
+  --sp-4:16px;   /* standard — panel padding */
+  --sp-6:24px;   /* section — gaps between major blocks */
+  --sp-8:32px;   /* large   — outer board margins on a roomy viewport */
+
+  /* ---- gameplay board scale ----
+     The arena used to be pinned to a small fixed-feeling box regardless of
+     how much screen the player actually had. These clamp()s size it off the
+     viewport itself — width AND height — so a 2560×1440 monitor gets a board
+     that fills most of the window instead of one that looks identical to a
+     1024px laptop with empty space padded on around it. */
+  --board-w:min(92vw, 2100px);
+  --board-h:clamp(420px, calc(100vh - 300px), 900px);
+  /* A pure `Nvw` middle term (the first version of these) put the FLOOR in
+     effect for every viewport under ~1300px wide — including a 320px phone,
+     where a 112px-floor card is close to half the arena's own radius and
+     leaves no room to clear the top-center corridor (see
+     topExclusionHalfAngle in game.js) without the angle degenerating to 90°.
+     calc(px + vw) fits two real points instead — a phone-sized card and a
+     desktop-sized one — so the floor only ever binds at genuinely tiny
+     viewports, and the value in between is an actual slope, not a plateau. */
+  --pcard-w:clamp(72px, calc(55px + 6.6vw), 176px);
+  --pcard-h:clamp(84px, calc(58px + 7.6vw), 190px);
+  --pcard-avatar:clamp(28px, calc(22px + 2vw), 56px);
+  --pcard-row:clamp(13px, calc(10px + 0.8vw), 20px);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 /* html is deliberately NOT height:100%.
@@ -169,9 +203,22 @@ body.shaking.hard{animation:screenshakeHard .09s infinite}
 .repeat-row{margin-top:10px;display:flex;justify-content:center;gap:8px}
 .players{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin:6px 0 14px}
 .pcard{position:relative;border-radius:14px;padding:12px 10px 10px;text-align:center;background:var(--panel);border:2px solid var(--line)}
-.pcard .avatar{width:40px;height:40px;border-radius:50%;margin:0 auto 6px;display:flex;align-items:center;justify-content:center;font-weight:900;color:#120d1d}
+/* Arena cards lay their rows out on CSS Grid (see .arena-players .pcard),
+   each row item stretched to the card's own fixed width — not shrink-to-fit
+   — for exactly one reason: a grid item sized to its content defaults to a
+   min-width equal to that content's UNWRAPPED width, and a name or title row
+   with white-space:nowrap has no smaller width to offer. Left at the grid
+   default that content-driven minimum wins the argument with the row's
+   assigned track and forces it (and everything sharing that column) wider
+   than the fixed card — invisibly, since .pcard keeps overflow:visible for
+   the badges below, so nothing would even clip to make it obvious. Stretched
+   to the track and floored at min-width:0, the row can never be wider than
+   the card that owns it, and text-align:center (above) centers what actually
+   fits inside it. */
+.pcard>*{min-width:0}
+.pcard .avatar{grid-row:1;grid-column:1;width:var(--pcard-avatar);height:var(--pcard-avatar);border-radius:50%;display:flex;align-items:center;justify-content:center;justify-self:center;font-weight:900;color:#120d1d}
 .pcard .nm{font-weight:800;font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pcard .hearts{font-size:.8rem;margin-top:2px}
+.pcard .hearts{font-size:.8rem}
 .pcard.current{border-color:var(--fuse);transform:scale(1.05);box-shadow:0 0 22px rgba(255,183,3,.35)}
 .pcard.current::after{content:"💣";position:absolute;top:-12px;right:-6px;font-size:20px;animation:bob 1s ease-in-out infinite}
 .pcard.dead{opacity:.5;filter:grayscale(.9)}
@@ -268,18 +315,18 @@ select:-webkit-autofill{
 .stepper,.seg{background:#120a22;border-color:rgba(180,130,255,.35)}
 .seg button,.stepper button{color:rgba(255,255,255,.78)}
 .setting.static-rule span{font-size:.86rem;font-weight:900;color:var(--fuse);text-align:right}
-#screen-game{max-width:1120px;padding-bottom:28px}
+#screen-game{max-width:min(96vw,2180px);padding-bottom:var(--sp-6)}
 .stage{position:relative;display:block;padding:0;margin:0 auto 10px;width:100%}
-.arena{position:relative;width:min(100%,980px);height:clamp(330px,52vw,470px);margin:0 auto 4px;border:1px solid rgba(124,92,255,.16);border-radius:28px;background:radial-gradient(circle at center, rgba(255,183,3,.08), transparent 32%), radial-gradient(circle at center, rgba(124,92,255,.13), transparent 60%);overflow:visible}
-.bomb-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:230px;max-width:44vw;text-align:center;z-index:4;pointer-events:none}
-.bomb-wrap{width:190px;height:205px;margin:0 auto;z-index:5;transition:filter .15s, transform .15s;animation:none}
+.arena{position:relative;width:var(--board-w);height:clamp(330px,52vw,470px);margin:0 auto var(--sp-1);border:1px solid rgba(124,92,255,.16);border-radius:28px;background:radial-gradient(circle at center, rgba(255,183,3,.08), transparent 32%), radial-gradient(circle at center, rgba(124,92,255,.13), transparent 60%);overflow:visible}
+.bomb-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:clamp(230px,20vw,340px);max-width:44vw;text-align:center;z-index:4;pointer-events:none}
+.bomb-wrap{width:clamp(190px,15vw,264px);height:clamp(205px,16.2vw,285px);margin:0 auto;z-index:5;transition:filter .15s, transform .15s;animation:none}
 .bomb-wrap.panic{animation:bombPanic .18s linear infinite;filter:drop-shadow(0 0 34px rgba(255,77,109,.78))}
 .bomb-wrap.pass-pop{animation:bombPassPop .62s cubic-bezier(.2,1.5,.35,1)}
 .bomb-wrap.success-pop{animation:bombSuccess .54s ease-out;filter:drop-shadow(0 0 28px rgba(61,220,151,.7))}
 .bomb-wrap.explode-pop{animation:bombExplode .7s cubic-bezier(.1,1.7,.2,1);filter:drop-shadow(0 0 58px rgba(255,77,109,.95))}
-.bomb-body{width:146px;height:146px;bottom:7px}.bomb-cap{bottom:138px}.spark{bottom:178px}.fuse-ring{position:absolute;inset:-1px;width:190px;height:190px;transform:rotate(-90deg);z-index:0;overflow:visible}.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.09)}.fuse-ring-arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:515;stroke-dashoffset:0;transition:stroke-dashoffset .12s linear, stroke .18s}.bomb-wrap.panic .fuse-ring-arc{stroke:var(--hot);filter:drop-shadow(0 0 8px rgba(255,77,109,.9))}.arena-timebar{width:min(230px,46vw);height:13px;margin:7px auto 0;background:#07030f;border:1px solid rgba(255,255,255,.15);box-shadow:0 0 18px rgba(255,183,3,.14)}.arena-timebar i{background:linear-gradient(90deg,#ff4d6d,#ffb703,#3ddc97);transform-origin:left center}.warn-text{top:-34px;z-index:7;padding:5px 10px;border-radius:999px;background:rgba(18,13,29,.82);border:1px solid rgba(255,77,109,.55)}.typing-bubble{position:absolute;left:50%;bottom:100%;transform:translate(-50%,-14px);display:none;max-width:min(300px,74vw);padding:9px 13px;border-radius:16px;background:rgba(18,10,34,.96);border:1px solid rgba(180,130,255,.5);box-shadow:0 10px 34px rgba(0,0,0,.35);font-size:.86rem;font-weight:800;color:#fff;z-index:8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.typing-bubble.show{display:block;animation:bubbleIn .18s ease-out}.pass-arrow{position:absolute;left:50%;top:50%;width:var(--arrow-len,120px);height:26px;transform:rotate(var(--arrow-angle,0deg)) translateY(-50%);transform-origin:left center;z-index:2;opacity:0;transition:transform .42s cubic-bezier(.22,1.2,.25,1), width .42s cubic-bezier(.22,1.2,.25,1), opacity .18s;pointer-events:none}.pass-arrow.show{opacity:1}.pass-arrow::before{content:"";position:absolute;left:18px;right:14px;top:50%;height:12px;transform:translateY(-50%);border-radius:999px;background:linear-gradient(90deg,rgba(255,183,3,.15),#ffb703,#ff4d6d);box-shadow:0 0 22px rgba(255,183,3,.7)}.pass-arrow::after{content:"";position:absolute;right:-2px;top:50%;transform:translateY(-50%);border-left:26px solid #ff4d6d;border-top:17px solid transparent;border-bottom:17px solid transparent;filter:drop-shadow(0 0 10px rgba(255,77,109,.7))}.arena-label{position:absolute;left:50%;top:calc(50% + 112px);transform:translateX(-50%);z-index:9;opacity:0;pointer-events:none;padding:8px 16px;border-radius:999px;font-weight:1000;letter-spacing:.12em;text-transform:uppercase;background:#120a22;border:1px solid rgba(255,255,255,.14);box-shadow:0 0 26px rgba(255,183,3,.22)}.arena-label.show{animation:labelPop 1.05s ease-out forwards}.arena-label.your-turn{color:#120d1d;background:linear-gradient(90deg,#ffb703,#fff1a8)}.arena-label.pass{color:#fff;background:linear-gradient(90deg,#7c5cff,#ff4d6d)}.arena-label.good{color:#06281a;background:linear-gradient(90deg,#3ddc97,#c7ffdf)}.arena-label.boom{color:#fff;background:linear-gradient(90deg,#ff4d6d,#ffb703);font-size:1.05rem}.arena-players{position:absolute;inset:0;display:block;margin:0;z-index:3;pointer-events:none}.arena-players .pcard{position:absolute;width:122px;min-height:104px;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 9px 9px;background:rgba(34,23,57,.94);box-shadow:0 10px 26px rgba(0,0,0,.25);transition:left .45s cubic-bezier(.22,1.2,.25,1), top .45s cubic-bezier(.22,1.2,.25,1), transform .18s, box-shadow .18s, opacity .18s;pointer-events:auto}.arena-players .pcard.current{border-color:#ffb703;transform:translate(-50%,-50%) scale(1.09);box-shadow:0 0 0 5px rgba(255,183,3,.16),0 0 34px rgba(255,183,3,.62),0 13px 32px rgba(0,0,0,.35);z-index:5}.arena-players .pcard.current::before{content:"CURRENT TURN";position:absolute;left:50%;top:-24px;transform:translateX(-50%);padding:3px 8px;border-radius:999px;background:#ffb703;color:#120d1d;font-size:.56rem;font-weight:1000;letter-spacing:.08em;white-space:nowrap}.arena-players .pcard.dead{opacity:.34;filter:grayscale(.95);border-style:dashed}.arena-players .pcard.ghost{opacity:.46}.pcard.pass-in{animation:cardPassIn .75s cubic-bezier(.2,1.55,.3,1)}.pcard.pass-out{animation:cardPassOut .48s ease-out}.pcard.exploding{animation:cardExplodeShake .62s linear}.pcard .avatar{box-shadow:0 0 16px rgba(255,255,255,.10)}.turn-zone{margin:6px auto 12px;max-width:560px;background:rgba(18,10,34,.58);border:1px solid rgba(180,130,255,.18);border-radius:18px;padding:12px}.turn-name{font-size:1.28rem}.turn-status{font-size:.9rem;margin:4px 0 8px}.word-hint{font-weight:800;color:#cdbcf5}.feed{max-width:760px;min-height:70px;max-height:170px;overflow:auto;padding-right:2px}.feed .msg{font-size:.82rem;padding:7px 10px}.boom-flash.go{animation:boom .82s ease-out}@keyframes bombPanic{0%,100%{transform:translateX(0) rotate(-4deg) scale(1)}25%{transform:translateX(-4px) rotate(5deg) scale(1.015)}50%{transform:translateX(4px) rotate(-5deg) scale(1.03)}75%{transform:translateX(-2px) rotate(4deg) scale(1.015)}}@keyframes bombPassPop{0%{transform:translateY(0) scale(.94) rotate(-8deg)}45%{transform:translateY(-18px) scale(1.13) rotate(9deg)}100%{transform:translateY(0) scale(1) rotate(0)}}@keyframes bombSuccess{0%{transform:scale(1)}45%{transform:scale(1.12)}100%{transform:scale(1)}}@keyframes bombExplode{0%{transform:scale(.9)}18%{transform:scale(1.5) rotate(10deg)}38%{transform:scale(1.08) rotate(-9deg)}58%{transform:scale(1.22) rotate(5deg)}100%{transform:scale(1)}}@keyframes cardPassIn{0%{transform:translate(-50%,-50%) scale(.82);filter:brightness(.7)}45%{transform:translate(-50%,-50%) scale(1.18);filter:brightness(1.55)}100%{transform:translate(-50%,-50%) scale(1.09);filter:brightness(1)}}@keyframes cardPassOut{0%{transform:translate(-50%,-50%) scale(1.08);filter:brightness(1.35)}100%{transform:translate(-50%,-50%) scale(.96);filter:brightness(.82)}}@keyframes cardExplodeShake{0%,100%{transform:translate(-50%,-50%) scale(1.09)}15%{transform:translate(calc(-50% - 8px),calc(-50% + 3px)) rotate(-4deg) scale(1.11)}30%{transform:translate(calc(-50% + 8px),calc(-50% - 3px)) rotate(4deg) scale(1.11)}45%{transform:translate(calc(-50% - 5px),calc(-50% - 4px)) rotate(-3deg) scale(1.11)}60%{transform:translate(calc(-50% + 5px),calc(-50% + 4px)) rotate(3deg) scale(1.11)}}@keyframes labelPop{0%{opacity:0;transform:translateX(-50%) translateY(8px) scale(.85)}22%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.08)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.96)}}@keyframes bubbleIn{from{opacity:0;transform:translate(-50%,-6px) scale(.94)}to{opacity:1;transform:translate(-50%,-14px) scale(1)}}
-@media(max-width:720px){.screen{padding:14px 10px 26px}.hud{justify-content:center}.arena{height:360px;border-radius:22px}.bomb-center{width:190px;max-width:48vw}.bomb-wrap{width:156px;height:176px}.fuse-ring{width:156px;height:156px;left:50%;transform:translateX(-50%) rotate(-90deg)}.bomb-body{width:120px;height:120px;bottom:8px}.bomb-cap{bottom:120px;width:32px}.spark{bottom:155px}.arena-players .pcard{width:96px;min-height:88px;padding:9px 6px 7px}.pcard .avatar{width:32px;height:32px}.pcard .nm{font-size:.74rem}.pcard .hearts{font-size:.72rem}.arena-players .pcard.current::before{font-size:.48rem;top:-20px}.pass-arrow::before{height:9px}.pass-arrow::after{border-left-width:20px;border-top-width:13px;border-bottom-width:13px}.arena-label{top:calc(50% + 91px);font-size:.76rem;padding:7px 12px}.turn-zone{padding:10px;margin-top:4px}.answer-row{gap:6px}.answer-row input{font-size:1rem;padding:12px 10px}.answer-row .btn{padding:12px 14px}.repeat-row{margin-top:8px}.feed{max-height:130px}.typing-bubble{font-size:.76rem;max-width:68vw}.warn-text{top:-28px;font-size:.7rem}} 
-@media(max-width:430px){.arena{height:330px}.bomb-center{max-width:52vw}.arena-players .pcard{width:86px;min-height:82px}.arena-timebar{width:min(190px,50vw)}.turn-name{font-size:1.06rem}.word-hint,.turn-status{font-size:.78rem}.feed .msg{font-size:.76rem}}
+.bomb-body{width:clamp(146px,11.4vw,204px);height:clamp(146px,11.4vw,204px);bottom:7px}.bomb-cap{bottom:clamp(138px,10.8vw,193px)}.spark{bottom:clamp(178px,13.9vw,249px)}.fuse-ring{position:absolute;inset:-1px;width:clamp(190px,15vw,264px);height:clamp(190px,15vw,264px);transform:rotate(-90deg);z-index:0;overflow:visible}.fuse-ring-bg,.fuse-ring-arc{fill:none;stroke-width:10}.fuse-ring-bg{stroke:rgba(255,255,255,.09)}.fuse-ring-arc{stroke:var(--good);stroke-linecap:round;stroke-dasharray:515;stroke-dashoffset:0;transition:stroke-dashoffset .12s linear, stroke .18s}.bomb-wrap.panic .fuse-ring-arc{stroke:var(--hot);filter:drop-shadow(0 0 8px rgba(255,77,109,.9))}.arena-timebar{width:min(340px,32vw);height:16px;margin:var(--sp-2) auto 0;background:#07030f;border:1px solid rgba(255,255,255,.15);box-shadow:0 0 18px rgba(255,183,3,.14)}.arena-timebar i{background:linear-gradient(90deg,#ff4d6d,#ffb703,#3ddc97);transform-origin:left center}.warn-text{top:-34px;z-index:7;padding:5px 10px;border-radius:999px;background:rgba(18,13,29,.82);border:1px solid rgba(255,77,109,.55)}.typing-bubble{position:absolute;left:50%;bottom:100%;transform:translate(-50%,-14px);display:none;max-width:min(300px,74vw);padding:9px 13px;border-radius:16px;background:rgba(18,10,34,.96);border:1px solid rgba(180,130,255,.5);box-shadow:0 10px 34px rgba(0,0,0,.35);font-size:.86rem;font-weight:800;color:#fff;z-index:8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.typing-bubble.show{display:block;animation:bubbleIn .18s ease-out}.pass-arrow{position:absolute;left:50%;top:50%;width:var(--arrow-len,120px);height:26px;transform:rotate(var(--arrow-angle,0deg)) translateY(-50%);transform-origin:left center;z-index:2;opacity:0;transition:transform .42s cubic-bezier(.22,1.2,.25,1), width .42s cubic-bezier(.22,1.2,.25,1), opacity .18s;pointer-events:none}.pass-arrow.show{opacity:1}.pass-arrow::before{content:"";position:absolute;left:18px;right:14px;top:50%;height:12px;transform:translateY(-50%);border-radius:999px;background:linear-gradient(90deg,rgba(255,183,3,.15),#ffb703,#ff4d6d);box-shadow:0 0 22px rgba(255,183,3,.7)}.pass-arrow::after{content:"";position:absolute;right:-2px;top:50%;transform:translateY(-50%);border-left:26px solid #ff4d6d;border-top:17px solid transparent;border-bottom:17px solid transparent;filter:drop-shadow(0 0 10px rgba(255,77,109,.7))}.arena-label{position:absolute;left:50%;top:calc(50% + 112px);transform:translateX(-50%);z-index:9;opacity:0;pointer-events:none;padding:8px 16px;border-radius:999px;font-weight:1000;letter-spacing:.12em;text-transform:uppercase;background:#120a22;border:1px solid rgba(255,255,255,.14);box-shadow:0 0 26px rgba(255,183,3,.22)}.arena-label.show{animation:labelPop 1.05s ease-out forwards}.arena-label.your-turn{color:#120d1d;background:linear-gradient(90deg,#ffb703,#fff1a8)}.arena-label.pass{color:#fff;background:linear-gradient(90deg,#7c5cff,#ff4d6d)}.arena-label.good{color:#06281a;background:linear-gradient(90deg,#3ddc97,#c7ffdf)}.arena-label.boom{color:#fff;background:linear-gradient(90deg,#ff4d6d,#ffb703);font-size:1.05rem}.arena-players{position:absolute;inset:0;display:block;margin:0;z-index:3;pointer-events:none}.arena-players .pcard{position:absolute;width:var(--pcard-w);height:var(--pcard-h);left:50%;top:50%;transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(var(--pcard-scale,1));display:grid;grid-template-rows:var(--pcard-avatar) var(--pcard-row) var(--pcard-row) var(--pcard-row);align-content:center;row-gap:var(--sp-1);padding:var(--sp-3) var(--sp-2) var(--sp-2);background:rgba(34,23,57,.94);box-shadow:0 10px 26px rgba(0,0,0,.25);transition:transform .45s cubic-bezier(.22,1.2,.25,1), box-shadow .18s, opacity .18s;pointer-events:auto}.arena-players .pcard.current{--pcard-scale:1.09;border-color:#ffb703;box-shadow:0 0 0 5px rgba(255,183,3,.16),0 0 34px rgba(255,183,3,.62),0 13px 32px rgba(0,0,0,.35);z-index:5}.arena-players .pcard.current::before{content:"CURRENT TURN";position:absolute;left:50%;top:-24px;transform:translateX(-50%);padding:3px 8px;border-radius:999px;background:#ffb703;color:#120d1d;font-size:.56rem;font-weight:1000;letter-spacing:.08em;white-space:nowrap}.arena-players .pcard.dead{opacity:.34;filter:grayscale(.95);border-style:dashed}.arena-players .pcard.ghost{opacity:.46}.pcard.pass-in{animation:cardPassIn .75s cubic-bezier(.2,1.55,.3,1)}.pcard.pass-out{animation:cardPassOut .48s ease-out}.pcard.exploding{animation:cardExplodeShake .62s linear}.pcard .avatar{box-shadow:0 0 16px rgba(255,255,255,.10)}.turn-zone{margin:6px auto 12px;max-width:560px;background:rgba(18,10,34,.58);border:1px solid rgba(180,130,255,.18);border-radius:18px;padding:12px}.turn-name{font-size:1.28rem}.turn-status{font-size:.9rem;margin:4px 0 8px}.word-hint{font-weight:800;color:#cdbcf5}.feed{max-width:760px;min-height:70px;max-height:170px;overflow:auto;padding-right:2px}.feed .msg{font-size:.82rem;padding:7px 10px}.boom-flash.go{animation:boom .82s ease-out}@keyframes bombPanic{0%,100%{transform:translateX(0) rotate(-4deg) scale(1)}25%{transform:translateX(-4px) rotate(5deg) scale(1.015)}50%{transform:translateX(4px) rotate(-5deg) scale(1.03)}75%{transform:translateX(-2px) rotate(4deg) scale(1.015)}}@keyframes bombPassPop{0%{transform:translateY(0) scale(.94) rotate(-8deg)}45%{transform:translateY(-18px) scale(1.13) rotate(9deg)}100%{transform:translateY(0) scale(1) rotate(0)}}@keyframes bombSuccess{0%{transform:scale(1)}45%{transform:scale(1.12)}100%{transform:scale(1)}}@keyframes bombExplode{0%{transform:scale(.9)}18%{transform:scale(1.5) rotate(10deg)}38%{transform:scale(1.08) rotate(-9deg)}58%{transform:scale(1.22) rotate(5deg)}100%{transform:scale(1)}}@keyframes cardPassIn{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.82);filter:brightness(.7)}45%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.18);filter:brightness(1.55)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09);filter:brightness(1)}}@keyframes cardPassOut{0%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.08);filter:brightness(1.35)}100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(.96);filter:brightness(.82)}}@keyframes cardExplodeShake{0%,100%{transform:translate(calc(-50% + var(--px,0px)),calc(-50% + var(--py,0px))) scale(1.09)}15%{transform:translate(calc(-50% + var(--px,0px) - 8px),calc(-50% + var(--py,0px) + 3px)) rotate(-4deg) scale(1.11)}30%{transform:translate(calc(-50% + var(--px,0px) + 8px),calc(-50% + var(--py,0px) - 3px)) rotate(4deg) scale(1.11)}45%{transform:translate(calc(-50% + var(--px,0px) - 5px),calc(-50% + var(--py,0px) - 4px)) rotate(-3deg) scale(1.11)}60%{transform:translate(calc(-50% + var(--px,0px) + 5px),calc(-50% + var(--py,0px) + 4px)) rotate(3deg) scale(1.11)}}@keyframes labelPop{0%{opacity:0;transform:translateX(-50%) translateY(8px) scale(.85)}22%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.08)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.96)}}@keyframes bubbleIn{from{opacity:0;transform:translate(-50%,-6px) scale(.94)}to{opacity:1;transform:translate(-50%,-14px) scale(1)}}
+@media(max-width:720px){.screen{padding:14px 10px 26px}.hud{justify-content:center}.arena{height:360px;border-radius:22px}.bomb-center{width:190px;max-width:48vw}.bomb-wrap{width:156px;height:176px}.fuse-ring{width:156px;height:156px;left:50%;transform:translateX(-50%) rotate(-90deg)}.bomb-body{width:120px;height:120px;bottom:8px}.bomb-cap{bottom:120px;width:32px}.spark{bottom:155px}.pass-arrow::before{height:9px}.pass-arrow::after{border-left-width:20px;border-top-width:13px;border-bottom-width:13px}.arena-label{top:calc(50% + 91px);font-size:.76rem;padding:7px 12px}.turn-zone{padding:10px;margin-top:4px}.answer-row{gap:6px}.answer-row input{font-size:1rem;padding:12px 10px}.answer-row .btn{padding:12px 14px}.repeat-row{margin-top:8px}.feed{max-height:130px}.typing-bubble{font-size:.76rem;max-width:68vw}.warn-text{top:-28px;font-size:.7rem}} 
+@media(max-width:430px){.arena{height:330px}.bomb-center{max-width:52vw}.arena-timebar{width:min(190px,50vw)}.turn-name{font-size:1.06rem}.word-hint,.turn-status{font-size:.78rem}.feed .msg{font-size:.76rem}}
 
 
 
@@ -375,10 +422,14 @@ select:-webkit-autofill{
   .fuse-line{left:15px;top:22px;width:98px;height:8px}
   .bomb-fuse .spark{left:113px;top:14px;font-size:21px}
   .bomb-wrap.panic .bomb-fuse .spark{font-size:27px}
-  .arena-players .pcard{width:84px;min-height:78px;padding:8px 5px 6px;border-radius:13px}
+  /* .pcard's box (width/height) and its avatar are continuous clamp() tokens
+     now — see --pcard-w/--pcard-h/--pcard-avatar — so they already reach an
+     appropriately smaller size here on their own, with no discontinuity at
+     the breakpoint edge. */
+  .arena-players .pcard{border-radius:13px}
   .arena-players .pcard.current{box-shadow:0 0 0 4px rgba(255,183,3,.25),0 0 26px rgba(255,183,3,.82),0 9px 22px rgba(0,0,0,.35)}
   .arena-players .pcard.current::before{top:-18px;font-size:.43rem;padding:2px 6px}
-  .pcard .avatar{width:29px;height:29px;margin-bottom:4px;font-size:.83rem}
+  .pcard .avatar{font-size:.83rem}
   .pcard .nm{font-size:.68rem;line-height:1.05}
   .pcard .hearts{font-size:.66rem;margin-top:1px}
   .pass-arrow{height:22px;z-index:4}
@@ -426,8 +477,6 @@ select:-webkit-autofill{
   .fuse-line{left:14px;top:20px;width:88px;height:7px}
   .bomb-fuse .spark{left:102px;top:13px;font-size:20px}
   .arena-timebar{width:min(154px,48vw);height:10px}
-  .arena-players .pcard{width:76px;min-height:72px;padding:7px 4px 5px}
-  .pcard .avatar{width:27px;height:27px}
   .pcard .nm{font-size:.63rem}
   .pcard .hearts{font-size:.6rem}
   .turn-zone{padding:9px;border-radius:16px}
@@ -719,29 +768,38 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   box-shadow:none;
 }
 .pcard .nm{
+  grid-row:2;
+  grid-column:1;
+  min-height:1.3em;
   max-width:100%;
   color:#fff;
   text-shadow:0 1px 3px rgba(0,0,0,.7);
 }
 .pcard .hearts{
+  grid-row:4;
+  grid-column:1;
   color:#ff4d6d;
   letter-spacing:.02em;
   text-shadow:0 1px 3px rgba(0,0,0,.7);
 }
 .arena-players .pcard{
-  min-height:92px;
-  padding:10px 8px 8px;
+  /* height, not min-height: a plain player and one wearing a long title must
+     be the SAME box. The internal grid (see the base .pcard rule) reserves
+     a row for the title and one for the bot tag whether either is populated
+     or not, so nothing here ever has content to grow around. */
+  height:var(--pcard-h);
+  padding:var(--sp-3) var(--sp-2) var(--sp-2);
   background:rgba(28,19,47,.88);
   border-color:rgba(180,130,255,.26);
   box-shadow:0 8px 18px rgba(0,0,0,.20);
 }
 .arena-players .pcard:not(.current){
-  transform:translate(-50%,-50%) scale(.98);
+  --pcard-scale:.98;
   box-shadow:0 8px 18px rgba(0,0,0,.20);
 }
 .arena-players .pcard.current{
+  --pcard-scale:1.08;
   border-color:#ffb703;
-  transform:translate(-50%,-50%) scale(1.08);
   box-shadow:0 0 0 5px rgba(255,183,3,.18),0 0 32px rgba(255,183,3,.66),0 13px 32px rgba(0,0,0,.34);
   z-index:5;
 }
@@ -763,13 +821,14 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
   .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:6px;padding:8px;width:min(380px,94vw)}
   .avatar-choice{min-height:72px;border-radius:11px}
   .avatar-choice .avatar-choice-art{max-width:52px}
-  .arena-players .pcard{min-height:74px;padding:7px 4px 5px}
+  /* .pcard's own height is a continuous clamp() (--pcard-h) now, so it
+     already reaches this breakpoint's floor on its own — a separate
+     override here would only fight the shared token. */
 }
 @media(max-width:430px){
   .avatar-picker{grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:5px;width:min(340px,95vw);max-height:min(40vh,250px)}
   .avatar-choice{min-height:66px}
   .avatar-choice .avatar-choice-art{max-width:46px}
-  .arena-players .pcard{min-height:68px}
 }
 
 
@@ -911,7 +970,7 @@ body.spectating .stream-banner.show{
 
 
 /* ================= focused timer/arrow/audio patch ================= */
-.audio-control{position:fixed;top:12px;right:12px;z-index:82;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
+.audio-control{position:fixed;top:var(--sp-3);right:var(--sp-3);z-index:82;display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2);border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
 .audio-control .mute-btn{position:static;width:38px;height:38px;border-radius:50%;font-size:18px;background:#120a22;border:1px solid rgba(180,130,255,.45);flex:none}
 .volume-wrap{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.72);font-size:.62rem;font-weight:1000;letter-spacing:.09em;user-select:none}
 .volume-wrap input[type="range"]{-webkit-appearance:none;-moz-appearance:none;appearance:none;width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
@@ -1632,11 +1691,16 @@ body:not(.scr-game) .tier-pick-wrap{display:none}
   .currency-pill.game-pill{padding:4px 6px;font-size:.68rem}
 }
 
-/* ---- more room for the bomb: the arena grows into the space the HUD freed.
-   Mobile keeps the dvh caps so the turn zone still fits above the keyboard fold. ---- */
-.arena{height:clamp(360px,55vw,510px)}
-@media(max-width:720px){.arena{height:min(385px,53dvh);min-height:310px}}
-@media(max-width:430px){.arena{height:min(355px,51dvh);min-height:296px}}
+/* ---- the board is the main event: it grows into most of the viewport
+   instead of sitting as a small fixed-feeling panel in the middle of a dark
+   page. --board-h is a clamp() of the viewport HEIGHT (not just width), so a
+   tall monitor actually gets a taller board rather than one capped at what a
+   1080p window happened to need. Mobile keeps its own dvh caps — a phone
+   still has to leave room for the turn zone above the on-screen keyboard
+   fold, which vh/vw alone can't account for. ---- */
+.arena{height:var(--board-h)}
+@media(max-width:720px){.arena{height:min(430px,56dvh);min-height:330px}}
+@media(max-width:430px){.arena{height:min(390px,53dvh);min-height:304px}}
 
 /* ---- activity feed: color-coded status badges, grid rows ---- */
 .feed .msg{
@@ -1657,19 +1721,25 @@ body:not(.scr-game) .tier-pick-wrap{display:none}
 .feed .msg.ghost .feed-badge{background:rgba(143,123,208,.18);color:#cbb7f5;border-color:rgba(143,123,208,.55)}
 @media(max-width:430px){.feed .msg{grid-template-columns:56px 1fr;gap:8px}.feed .msg .feed-badge{font-size:.53rem}}
 
-/* ---- whitespace & hierarchy: input zone breathes, feed is its own section ---- */
-.turn-zone{padding:16px 16px 14px;margin:14px auto 18px}
-.turn-status{margin:5px 0 12px}
-.word-hint{margin-bottom:12px}
-.answer-row{gap:10px}
-.repeat-row{margin-top:12px}
-.feed-shell{margin-top:18px;padding-top:14px;border-top:1px solid rgba(180,130,255,.16)}
-.ghost-bar{margin:0 0 18px}
+/* ---- whitespace & hierarchy: one shared spacing scale (--sp-1..--sp-8, see
+   :root) instead of each element inventing its own px value. The two gaps
+   that separate the BOARD from the input panel and the input panel from
+   Latest Moments are both --sp-6 ("section spacing") on purpose — they are
+   the same kind of gap (between major sections of the screen) and are now
+   the same size, not two nearby-but-different numbers a reader has to
+   squint to tell apart. ---- */
+.turn-zone{padding:var(--sp-4) var(--sp-4) var(--sp-3);margin:var(--sp-6) auto var(--sp-6)}
+.turn-status{margin:var(--sp-1) 0 var(--sp-3)}
+.word-hint{margin-bottom:var(--sp-3)}
+.answer-row{gap:var(--sp-3)}
+.repeat-row{margin-top:var(--sp-3)}
+.feed-shell{margin-top:var(--sp-6);padding-top:var(--sp-3);border-top:1px solid rgba(180,130,255,.16)}
+.ghost-bar{margin:0 0 var(--sp-4)}
 @media(max-width:720px){
-  .turn-zone{padding:13px 12px 12px;margin:10px auto 14px}
-  .feed-shell{margin-top:12px;padding-top:10px}
+  .turn-zone{padding:var(--sp-3);margin:var(--sp-3) auto var(--sp-4)}
+  .feed-shell{margin-top:var(--sp-3);padding-top:var(--sp-2)}
 }
-body.kb-open .turn-zone{padding:9px}
+body.kb-open .turn-zone{padding:var(--sp-2)}
 
 /* ---- standardized action buttons: GO + RE-LISTEN, uniform hit targets ---- */
 .action-btn{min-height:50px;border-radius:14px;font-weight:900;font-size:1rem;letter-spacing:.04em}
@@ -1814,11 +1884,23 @@ body.kb-open .turn-zone{padding:9px}
 .lobby-item.is-bot .bot-tag + .pill{margin-left:6px}
 /* The arena card's BOT badge lives on its own row (see buildPlayerCard) so it
    can never be clipped by the name's ellipsis or push the name out of the
-   card. Empty on humans, and :empty removes the row entirely so a human card
-   keeps exactly the height it always had. */
-.pc-bot{line-height:1;margin-top:3px}
-.pc-bot:empty{display:none}
-.pc-bot .bot-tag{margin-left:0;font-size:.5rem;padding:2px 6px;letter-spacing:.06em}
+   card. This row is RESERVED — never collapsed on :empty — even though it's
+   blank on every human card: a card is a fixed grid of rows (avatar / name /
+   bot tag / title / hearts) precisely so a bot and a human, or a titled
+   player and a plain one, are pixel-identical outside whichever of these two
+   rows they actually use. Letting an empty row disappear used to mean a
+   plain player's card was measurably shorter than a titled one, and being
+   absolutely positioned and centred on its own box, a shorter card also sat
+   at a different Y — the "inconsistent card" bug. min-height (not the
+   line-height) is what reserves the space; an empty row would otherwise
+   collapse to 0 as a block with nothing in it. */
+/* Shares grid row 3 AND column 1 with .pc-title (see .arena-players
+   .pcard): the two are mutually exclusive in practice — a bot never carries
+   a prize title — so there is no real card where both would need the cell
+   at once. Both axes have to be explicit, not just the row — see the note
+   above .pc-title for why. */
+.pc-bot{grid-row:3;grid-column:1;min-height:1.05em;line-height:1;margin-top:3px}
+.pc-bot .bot-tag{margin-left:0;font-size:.5rem;padding:2px 6px;letter-spacing:.06em;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:520px){.pc-bot .bot-tag{font-size:.45rem;padding:1px 5px}}
 
 
@@ -3653,8 +3735,16 @@ select:focus-visible,
 .pz-title{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   color:var(--pz-title,#cbd5e1);font-size:.56rem;font-weight:1000;letter-spacing:.1em;
   text-transform:uppercase;text-shadow:0 0 10px currentColor,0 1px 2px rgba(0,0,0,.7)}
-.pc-title{min-height:0;line-height:1.2;margin-top:1px}
-.pc-title:empty{display:none}
+/* Reserved, not collapsed — see the matching note on .pc-bot: a card with no
+   equipped title must take up exactly the same row this one takes on a
+   titled player's card, or the two cards stop being the same size. Shares
+   grid row 3 AND column 1 with .pc-bot: leaving the column to auto-placement
+   made the grid invent a second implicit column to avoid overlapping the
+   two — which then dragged the WHOLE card (avatar and name included) into a
+   two-column layout instead of the intended single stacked column. An
+   explicit, MATCHING cell on both axes is what lets two items genuinely
+   share one cell on purpose. */
+.pc-title{grid-row:3;grid-column:1;min-height:1.1em;line-height:1.2;margin-top:1px}
 /* On a leaderboard row the title rides beside the name (rows are a single
    line by design); on the podium it gets its own line under it. */
 .lb-name .pz-title{margin-left:6px;vertical-align:middle}

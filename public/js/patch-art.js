@@ -100,6 +100,39 @@
        — a full green bar with a stopped clock on the end of it, next to one
        that is visibly half gone and still moving. Bottom row is the letter
        slots, crossed out, next to the box you type the word into yourself. */
+    /* ---- 8.8 : the arena finally uses the screen you gave it ----
+       Same WAS/NOW split as 8.7, because it's still the clearest way to draw
+       "before and after" — but the two halves are now a tiny board next to a
+       huge one, and four IDENTICAL little squares standing in for the player
+       cards, because "every card is the same size now" is a fact about
+       relative sizes and four squares says it without a word of text. */
+    "8.8": () => canvas(
+      "A hand-drawn picture in two halves, labelled WAS and NOW. On the left, a tiny game board the size of a postage stamp sits in a sea of empty page. On the right, a huge board fills almost the whole half, with a lit bomb in the middle and four identical small squares standing in for player cards, one in each corner.",
+      // the wall between before and after
+      '<path d="M160 8 l0 168" stroke="' + PAL.silver + '" stroke-width="3" stroke-dasharray="6 5"/>' +
+      label(80, 18, "WAS", 11, PAL.maroon) +
+      label(240, 18, "NOW", 11, PAL.green) +
+
+      // --- WAS: a tiny board, adrift in empty page ---
+      '<rect x="60" y="80" width="42" height="30" ' + fill(PAL.white) + "/>" +
+      '<circle cx="81" cy="95" r="5" ' + fill(PAL.black) + "/>" +
+      // the empty page around it, drawn as a few lonely corner ticks — the
+      // joke is there is nothing else here to draw
+      '<path d="M20 30 l10 0 M20 30 l0 10" ' + INK2 + "/>" +
+      '<path d="M140 150 l-10 0 M140 150 l0 -10" ' + INK2 + "/>" +
+      '<path d="M20 150 l10 0 M20 150 l0 -10" ' + INK2 + "/>" +
+      '<path d="M140 30 l-10 0 M140 30 l0 10" ' + INK2 + "/>" +
+
+      // --- NOW: the board fills the half, four IDENTICAL cards, one bomb ---
+      '<rect x="176" y="26" width="128" height="140" rx="10" ' + fill(PAL.white) + "/>" +
+      [[186, 36], [270, 36], [186, 122], [270, 122]].map(([x, y]) =>
+        '<rect x="' + x + '" y="' + y + '" width="34" height="28" ' + fill(PAL.cyan) + "/>" +
+        '<circle cx="' + (x + 17) + '" cy="' + (y + 10) + '" r="6" ' + fill(PAL.black) + "/>" +
+        '<path d="M' + (x + 6) + " " + (y + 22) + "l22 0" + '" ' + INK2 + "/>"
+      ).join("") +
+      bomb(240, 96, 20, true)
+    ),
+
     "8.7": () => canvas(
       "A hand-drawn picture in two halves, labelled WAS and NOW. Along the top, two timer bars: the old one is completely full with a stopped clock on it and a red cross through it; the new one is half burned away with speed lines showing it moving. Below them, a row of empty letter boxes with a big red cross through them and the crossed-out words 7 LETTERS, beside a plain answer box with the word BOMB typed into it and the caption JUST SPELL IT.",
       // the wall between what the game used to do and what it does now

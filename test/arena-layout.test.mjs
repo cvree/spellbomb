@@ -154,6 +154,157 @@ for (const viewport of VIEWPORTS) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Card sizing: every seat is the SAME box, regardless of what's on it.
+//
+// The reported bug ("the human-player card has a sizing/content problem")
+// traced to two independent things, both fixed by giving .pcard a fixed
+// height and an internal CSS Grid instead of letting title/bot-tag rows
+// collapse when empty:
+//   1. .pc-title/.pc-bot used to :empty{display:none} — a plain player with
+//      neither was measurably SHORTER than a titled one, and since the card
+//      is centred on its own box (translate(-50%,-50%)), a shorter card also
+//      sat at a different Y. Reserved (never-collapsing) rows fix this.
+//   2. Giving those two rows the same grid-row without ALSO pinning their
+//      grid-column made Grid invent a second implicit column to avoid
+//      "overlapping" them — which then pulled the whole card (avatar and
+//      name included) into a two-column layout, avatar beside the name
+//      instead of above it. An explicit column on every row is what makes
+//      two rows deliberately sharing one cell actually work.
+// Both are asserted here directly, on the real served client, so either one
+// regressing fails this file rather than only showing up in a screenshot.
+async function cardConsistencyScene(viewport) {
+  const ctx = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(80);
+  await page.evaluate(() => { const b = document.getElementById("tutorialGotIt"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
+
+  await server(page, "joined", { code: "ABCD", you: "titled", host: true });
+  const room = {
+    code: "ABCD", hostId: "titled", running: true, round: 1, tier: "Medium", holder: "nobody",
+    settings: { hearts: 3, turnStyle: "passed", streamerMode: false },
+    spectatorCount: 0, spectators: [],
+    players: [
+      // A titled human, a plain human (neither title nor bot tag — the
+      // shortest possible card before the fix), and a bot (bot-tag row
+      // populated, title row empty) — the three distinct row-occupancy
+      // patterns a real room can produce.
+      { id: "titled", name: "Wolfsbane", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true },
+      { id: "plain", name: "Cee", avatar: "av_bomb_bob", color: "#7c5cff", hearts: 1, alive: true, connected: true },
+      { id: "bot", name: "Dex", avatar: "av_bomb_bob", color: "#ff4d6d", hearts: 3, alive: true, connected: true, bot: true, botLevel: "easy" },
+    ],
+  };
+  await server(page, "room_update", room);
+  await server(page, "turn_start", { playerId: "titled", name: "Wolfsbane", wordLength: 7, tier: "Medium", round: 1, turnTime: 10, boss: false });
+  await page.evaluate(() => { const b = document.getElementById("soundGateBtn"); if (b && document.getElementById("soundGate").classList.contains("show")) b.click(); });
+  // A brand-new card gets a one-off entrance flourish (pulseClass, up to
+  // 1000ms — see game.js) on top of the .45s seat-transition; settling
+  // short of that measures mid-animation sizes that legitimately differ
+  // between cards for a few hundred ms and has nothing to do with the fixed
+  // layout this scene is checking.
+  await sleep(1200);
+  // Force a real, long title onto the one player who has neither a bot tag
+  // nor (in this stub) a resolvable prize catalog entry — bypassing the
+  // catalog is fine here, since what's under test is purely the CSS
+  // containment, not the reward pipeline that fills the title in normally.
+  await page.evaluate(() => {
+    const t = document.querySelector("#pc-titled [data-role='title']");
+    if (t) { t.innerHTML = '<span class="pz-title" style="--pz-title:#ffd166">CERTIFIED SPELLING CHAMPION</span>'; }
+  });
+  await sleep(150);
+
+  const data = await page.evaluate(() => {
+    const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+    return ["titled", "plain", "bot"].map((id) => {
+      const c = document.getElementById("pc-" + id);
+      const av = c.querySelector(".avatar");
+      const nm = c.querySelector('[data-role="name"]');
+      return {
+        id, card: rect(c), avatar: rect(av), name: rect(nm),
+        overflowsSelf: c.scrollWidth > c.clientWidth + 1,
+      };
+    });
+  });
+
+  await ctx.close();
+  return { data, errors };
+}
+
+console.log(`\n── card sizing: same box for every seat, on the real client ──`);
+for (const viewport of VIEWPORTS) {
+  const { data, errors } = await cardConsistencyScene(viewport);
+  const label = `sizing/${viewport.name}`;
+  ok(`${label}: no fatal JS errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+
+  const [titled, plain, bot] = data;
+  const widths = new Set(data.map((c) => Math.round(c.card.width)));
+  const heights = new Set(data.map((c) => Math.round(c.card.height)));
+  ok(`${label}: a titled player, a plain player, and a bot are the SAME width`,
+    widths.size === 1, `widths: ${[...widths].join(", ")}`);
+  ok(`${label}: …and the SAME height, even with a long title on only one of them`,
+    heights.size === 1, `heights: ${[...heights].join(", ")}`);
+
+  for (const c of data) {
+    ok(`${label}: ${c.id}'s name never collapses to zero height`, c.name.height >= 5, `${c.name.height}px`);
+    ok(`${label}: ${c.id}'s avatar sits ABOVE the name, not beside it`,
+      c.avatar.bottom <= c.name.top + 2, `avatar bottom ${c.avatar.bottom}, name top ${c.name.top}`);
+    ok(`${label}: ${c.id}'s card never overflows its own fixed width`, !c.overflowsSelf);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reseating a card must be a `transform` change, not a `left`/`top` change —
+// the latter forces a layout pass on every animated frame for every card on
+// screen; the former is compositor-only. arrangeArena (game.js) now writes
+// --px/--py custom properties instead of style.left/style.top, and .pcard's
+// own left/top stay a constant 50%/50% at every seat.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(80);
+  await page.evaluate(() => { const b = document.getElementById("tutorialGotIt"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
+  await server(page, "joined", { code: "ABCD", you: "p0", host: true });
+  const players = Array.from({ length: 4 }, (_, i) => ({
+    id: "p" + i, name: "Player" + i, avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true,
+  }));
+  await server(page, "room_update", {
+    code: "ABCD", hostId: "p0", running: true, round: 1, tier: "Medium", holder: "p0",
+    settings: { hearts: 3, turnStyle: "passed" }, spectatorCount: 0, spectators: [], players,
+  });
+  await page.evaluate(() => { const b = document.getElementById("soundGateBtn"); if (b && document.getElementById("soundGate").classList.contains("show")) b.click(); });
+  await sleep(700);
+  const architecture = await page.evaluate(() => {
+    const c = document.getElementById("pc-p1");
+    const cs = getComputedStyle(c);
+    return {
+      // getComputedStyle resolves a percentage left/top to its used pixel
+      // value, so THAT can't distinguish "authored as 50% in CSS" from "set
+      // as a pixel value by JS" — the inline style attribute can: arrangeArena
+      // used to write card.style.left/top directly, and now writes only the
+      // --px/--py custom properties instead.
+      inlineLeft: c.style.left, inlineTop: c.style.top,
+      inlinePx: c.style.getPropertyValue("--px"), inlinePy: c.style.getPropertyValue("--py"),
+      hasOffset: cs.transform !== "none" && cs.transform !== "",
+      transitionProps: cs.transitionProperty,
+    };
+  });
+  console.log(`\n── positioning architecture: transform, not left/top ──`);
+  ok("arrangeArena writes no inline left/top on a seated card",
+    architecture.inlineLeft === "" && architecture.inlineTop === "", JSON.stringify(architecture));
+  ok("…it writes the seat as --px/--py custom properties instead",
+    architecture.inlinePx !== "" && architecture.inlinePy !== "", JSON.stringify(architecture));
+  ok("…and that offset actually reaches the rendered transform", architecture.hasOffset);
+  ok("…and that's what transitions, not left/top",
+    architecture.transitionProps.includes("transform") &&
+    !architecture.transitionProps.includes("left") && !architecture.transitionProps.includes("top"),
+    architecture.transitionProps);
+  await ctx.close();
+}
+
 await browser.close();
 srv.kill();
 console.log("\n" + "=".repeat(48));

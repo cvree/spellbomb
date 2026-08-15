@@ -951,7 +951,6 @@ function arrangeArena(state=ROOM){
   const rect=arena.getBoundingClientRect();
   if(rect.width<20 || rect.height<20){ requestAnimationFrame(()=>arrangeArena(state)); return; }
   const count=state.players.length, small=rect.width<520;
-  const cx=rect.width/2, cy=rect.height/2;
   const rx=Math.max(small?112:150, rect.width/2 - (small?50:76));
   const ry=Math.max(small?110:140, rect.height/2 - (small?52:68));
   // offsetWidth (not getBoundingClientRect) on purpose: it's the resting box
@@ -963,16 +962,22 @@ function arrangeArena(state=ROOM){
   // a card ever gets — the current-turn glow (scale 1.09) — not just its
   // resting size, so that factor is applied as a fixed known constant instead.
   const sampleCard=document.querySelector(".arena-players .pcard");
-  const cardW=(sampleCard ? sampleCard.offsetWidth : (small?84:122))*1.1;
+  const cardW=(sampleCard ? sampleCard.offsetWidth : (small?116:150))*1.1;
   const spacing=small?26:40;
   const theta=topExclusionHalfAngle(rx,cardW,spacing);
   const angles=slotAngles(count,theta);
   state.players.forEach((p,i)=>{
     const card=$("pc-"+p.id); if(!card) return;
     const a=(angles[i]??90)*Math.PI/180;
-    const x=cx+Math.cos(a)*rx;
-    const y=cy+Math.sin(a)*ry;
-    card.style.left=x+"px"; card.style.top=y+"px";
+    // Offsets from the arena's centre, not absolute coordinates: .pcard's
+    // own left/top stay a constant 50%/50% (see style.css) and these two
+    // custom properties are the ONLY thing a reseat changes. A card sliding
+    // to a new seat is then a `transform` transition — compositor-only, no
+    // layout/paint work — rather than the `left`/`top` transition this used
+    // to run, which forced a layout pass on every one of sixty animated
+    // frames for however many cards were on screen at once.
+    card.style.setProperty("--px",(Math.cos(a)*rx)+"px");
+    card.style.setProperty("--py",(Math.sin(a)*ry)+"px");
   });
   updatePassArrow(state.holder);
   clearTimeout(arrangeArena._h);
@@ -1045,12 +1050,13 @@ function updatePassArrow(holderId=currentHolderId){
   }
   const sx=ar.width/2, sy=ar.height/2;
   /* A card that has not been placed yet still sits at the arena's exact
-     centre (its resting left/top is 50%/50% and arrangeArena slides it out
-     from there over .45s). Measuring in that instant produces a zero-length
-     direction vector and therefore a collapsed arrow, which is exactly what
-     used to be left on screen whenever the last update landed mid-slide.
-     Re-measure on the next frame instead of drawing a stub — and the
-     transitionend hook below covers the settle itself. */
+     centre (its resting position is left:50%/top:50% with --px/--py at their
+     0px default, and arrangeArena slides it out from there over .45s via
+     transform). Measuring in that instant produces a zero-length direction
+     vector and therefore a collapsed arrow, which is exactly what used to be
+     left on screen whenever the last update landed mid-slide. Re-measure on
+     the next frame instead of drawing a stub — and the transitionend hook
+     below covers the settle itself. */
   if(cards.some(c=>{ const r=c.getBoundingClientRect();
       return Math.hypot(r.left-ar.left+r.width/2-sx, r.top-ar.top+r.height/2-sy) < 2; })){
     requestAnimationFrame(()=>updatePassArrow(holderId)); return;
@@ -1263,13 +1269,18 @@ window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame
 window.addEventListener("orientationchange",()=>{ setTimeout(()=>{ arrangeArena(ROOM); updatePassArrow(currentHolderId); },280); });
 // Mobile keyboards resize the visual viewport without always firing window resize.
 if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
-/* Cards SLIDE to their seats (.45s on left/top), and an arrow measured while
-   one is still in flight points at where it was, not where it is. The fixed
-   120ms/460ms re-measures in arrangeArena are a guess at when that ends; this
-   is the actual answer. Delegated on the container — CSS transitions bubble —
-   so it costs one listener regardless of how many players are in the room. */
+/* Cards SLIDE to their seats (.45s on transform — see arrangeArena/--px/--py),
+   and an arrow measured while one is still in flight points at where it was,
+   not where it is. The fixed 120ms/460ms re-measures in arrangeArena are a
+   guess at when that ends; this is the actual answer. Delegated on the
+   container — CSS transitions bubble — so it costs one listener regardless
+   of how many players are in the room.
+   `transform` is also what toggling `.current` transitions (the turn glow's
+   scale), so this fires on every turn change too — harmless, since
+   updatePassArrow() only draws from live geometry and a redundant call here
+   is cheap next to a stale arrow. */
 $("playerCards")?.addEventListener("transitionend",e=>{
-  if(e.propertyName!=="left" && e.propertyName!=="top") return;
+  if(e.propertyName!=="transform") return;
   if(!e.target.classList || !e.target.classList.contains("pcard")) return;
   updatePassArrow();
 });

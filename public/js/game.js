@@ -1310,18 +1310,39 @@ if("ResizeObserver" in window){
   }
 }
 
-/* ---------------- socket + state ---------------- */
-const socket = io();
+/* ---------------- socket + state ----------------
+   The options object is empty on the website. Inside a Discord Activity it
+   carries the proxied socket path (/.proxy/socket.io) — see public/js/discord.js
+   — because the page is served through Discord's proxy domain there. It is the
+   same server, the same protocol and the same rooms either way; only the path
+   the handshake travels down differs. */
+const socket = io(window.SBDiscord ? window.SBDiscord.socketOptions() : {});
 let ME=null, ROOM=null, IS_HOST=false, IS_SPECTATOR=false;
 let deadline=null, isEveryoneTurn=false, myTurn=false;
 
-socket.on("connect", ()=>{
-  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); $("connFlag").setAttribute("aria-label","Connection: live");
+/* Everything that has to happen on a live socket, in order. Split out of the
+   "connect" handler because the Discord Activity reaches this same point by a
+   different route: its identity handshake can still be in flight when the
+   socket comes up, so the boot block at the foot of this file calls in here
+   once it lands. On the website the two are the same moment. */
+function onSocketReady(){
+  // Nothing may speak for this player until we know who they are: in Discord
+  // the profile id is derived from the Discord account, and the server refuses
+  // a dc_ profile from a socket that has not proved it owns it.
+  if(discordHandshakePending()) return;
+  sendDiscordIdentity();
   sendProfileHello();
   // If we hold a seat in a room (page reload, iOS tab refresh, network blip →
   // socket.io reconnect), reclaim it automatically.
   const savedRoom=sessionStorage.getItem("spellbomb_room");
-  if(savedRoom) socket.emit("rejoin_room",{code:savedRoom,pid:PID});
+  if(savedRoom){ socket.emit("rejoin_room",{code:savedRoom,pid:PID}); return; }
+  // No seat to reclaim, and we are an Activity: the voice channel's lobby is
+  // where this player belongs. See maybeJoinDiscordRoom().
+  maybeJoinDiscordRoom();
+}
+socket.on("connect", ()=>{
+  $("connFlag").textContent="🟢 live"; $("connFlag").classList.remove("bad"); $("connFlag").setAttribute("aria-label","Connection: live");
+  onSocketReady();
 });
 // Distinct from "disconnect" (was connected, then dropped) — this fires
 // when a connection attempt itself never succeeds (server down, bad
@@ -1365,11 +1386,17 @@ socket.on("rejoin_failed", ()=>{
   clearTimeout(window._reconnShowT);
   clearTimeout(window._reconnGiveUpT);
   const ov=$("reconnectOverlay");
+  const inDiscord = !!(window.SBDiscord && SBDiscord.active && DISCORD_AUTOJOIN);
   if(ov.classList.contains("show")){
     ov.classList.remove("show");
-    toast("Couldn't get you back in — the room moved on. Join again with the code.");
+    // In an Activity there is somewhere better to send them than the home
+    // screen: the voice channel's lobby, which by now may be a new one.
+    toast(inDiscord
+      ? "That game moved on — putting you back in this channel's lobby."
+      : "Couldn't get you back in — the room moved on. Join again with the code.");
     showScreen("home");
   }
+  maybeJoinDiscordRoom();
 });
 socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg,{error:true}); });
 
@@ -1546,12 +1573,17 @@ $("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name
 $("createBtn").addEventListener("click",()=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  // A deliberate room of their own outranks this channel's lobby from here on.
+  DISCORD_AUTOJOIN=false;
   socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
 });
 $("joinBtn").addEventListener("click",()=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
+  // Typing a code inside Discord is how you join a friend who is playing on
+  // the website — don't drag them back to the voice channel's lobby later.
+  DISCORD_AUTOJOIN=false;
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"typed"});
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
@@ -1562,9 +1594,18 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
   if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
   AudioFX.play(host?"room_create":"room_join",{vol:.7});
-  const link=`${location.origin}${location.pathname}?room=${code}`;
+  // Inside Discord, location.origin is Discord's proxy domain — a link to it
+  // opens nothing for a friend who isn't in this voice channel. The server's
+  // SITE_URL is the address that actually works from anywhere, and it is the
+  // one that makes a Discord lobby joinable from the website.
+  const origin = window.SBDiscord && SBDiscord.active ? SBDiscord.publicOrigin() : location.origin;
+  const link = window.SBDiscord && SBDiscord.active
+    ? `${origin}/?room=${code}`
+    : `${origin}${location.pathname}?room=${code}`;
   $("shareLink").value=link;
-  history.replaceState(null,"",`?room=${code}`);
+  // Not in an Activity: the query string is Discord's handshake (frame_id,
+  // instance_id), and rewriting it would break the SDK on the next reload.
+  if(!(window.SBDiscord && SBDiscord.active)) history.replaceState(null,"",`?room=${code}`);
   showScreen("lobby");
   if(IS_SPECTATOR) toast("👀 Watching live — you'll be seated for the next game.");
 });
@@ -1587,7 +1628,21 @@ $("copyCodeBtn")?.addEventListener("click",()=>{
   AudioFX.play("room_copy_code",{vol:.25});
   copyTextWithFallback(code,`Code ${code} copied — friends type it on the home screen.`,`Couldn't auto-copy — the code is: ${code}`);
 });
-$("backHomeBtn").addEventListener("click",()=>{ sessionStorage.removeItem("spellbomb_room"); location.reload(); });
+$("backHomeBtn").addEventListener("click",()=>{
+  sessionStorage.removeItem("spellbomb_room");
+  // In an Activity a reload would re-run the Discord handshake and drop the
+  // player straight back into the voice channel's lobby they just left — a
+  // trap door. Leave the room for real and show the home screen instead.
+  if(window.SBDiscord && SBDiscord.active){
+    socket.emit("leave_room");
+    DISCORD_AUTOJOIN=false;          // they asked to be out; a reconnect must not undo that
+    ROOM=null; IS_HOST=false; IS_SPECTATOR=false;
+    document.body.classList.remove("spectating");
+    showScreen("home");
+    return;
+  }
+  location.reload();
+});
 
 /* ---- lobby / settings ----
    The VALUE strings and hearts bounds come from the shared settings-schema
@@ -8030,6 +8085,111 @@ document.addEventListener("visibilitychange",()=>{
   window.addEventListener("orientationchange",()=>{ maxH=0; setTimeout(refresh,350); });
   syncVars();
 })();
+
+/* =====================================================================
+   DISCORD ACTIVITY BOOT
+   =====================================================================
+   SpellBomb inside Discord is this exact client, in Discord's iframe,
+   talking to the same server about the same rooms. There is no second
+   game. What this block does is remove the three steps an Activity player
+   should never have to take:
+
+     · typing a name       — their Discord account already has one;
+     · pressing Create     — the voice channel decides who hosts;
+     · reading out a code  — everyone in the channel lands in one lobby.
+
+   The room they land in is an ordinary room with an ordinary 4-letter
+   code, shown in the lobby exactly as always, so a friend on the website
+   can join the same match from a browser. Cross-play is not a feature
+   bolted on the side; it is what happens when there is only one server
+   and one kind of room.
+
+   Everything here is inert on the website: SBDiscord.active is false, no
+   SDK is fetched and no request is made. If any step fails, the Activity
+   degrades to the ordinary home screen — type a name, join a code — which
+   is a worse experience but still a working game.
+   ===================================================================== */
+/** The signed statement from our server that this browser is a given Discord
+    user. Presented on every (re)connect; see guardPid() in server.js. */
+let DISCORD_IDENTITY=null;
+/** False until the handshake resolves one way or the other. */
+let DISCORD_HANDSHAKE_DONE=!(window.SBDiscord && SBDiscord.active);
+/** Turned off the moment the player deliberately joins some other room. */
+let DISCORD_AUTOJOIN=true;
+
+function discordHandshakePending(){ return !DISCORD_HANDSHAKE_DONE; }
+function sendDiscordIdentity(){
+  if(DISCORD_IDENTITY) socket.emit("discord_identify",{token:DISCORD_IDENTITY});
+}
+/** Ask the server for this voice channel's lobby — joining the existing one,
+    or opening it if we are the first person here. Safe to call whenever: it
+    no-ops on the website, once the player has chosen a different room, and
+    while we are already seated somewhere. */
+function maybeJoinDiscordRoom(){
+  if(!(window.SBDiscord && SBDiscord.active)) return;
+  if(!DISCORD_AUTOJOIN || !DISCORD_IDENTITY) return;
+  if(sessionStorage.getItem("spellbomb_room")) return;
+  const d=SBDiscord;
+  if(!d.instanceId) return;
+  socket.emit("discord_room",{
+    instanceId: d.instanceId,
+    name: ($("nameInput").value||"").trim() || (d.user && d.user.name) || "Player",
+    avatar: selectedAvatar,
+    pid: PID
+  });
+}
+
+(async function bootDiscord(){
+  if(!(window.SBDiscord && SBDiscord.active)) return;
+  document.body.classList.add("in-discord");
+  const hint=$("homeHint");
+  if(hint) hint.textContent="Connecting to Discord…";
+
+  const st=await SBDiscord.ready();
+
+  if(!st || !st.user || !st.identity){
+    // An honest dead end rather than a spinner: the game still plays, they
+    // just have to introduce themselves the way a website visitor does.
+    DISCORD_HANDSHAKE_DONE=true;
+    DISCORD_AUTOJOIN=false;
+    if(hint) hint.textContent="Couldn't sign in with Discord — you can still play: pick a name and create or join a room.";
+    if(socket.connected) onSocketReady();
+    return;
+  }
+
+  DISCORD_IDENTITY=st.identity;
+  /* The profile follows the Discord ACCOUNT, not this browser. That is what
+     makes progress survive Discord's storage rules, a different device, and
+     the desktop/web/mobile clients all being different origins. The server
+     will not accept this id from anyone who cannot present the identity
+     above, which is why a public snowflake is safe to use as a profile key. */
+  PID="dc_"+st.user.id;
+  try{ localStorage.setItem("spellbomb_pid",PID); }catch(e){}
+  const nameEl=$("nameInput");
+  if(nameEl && !nameEl.value.trim() && st.user.name){
+    nameEl.value=st.user.name.slice(0,12);
+    try{ localStorage.setItem("spellbomb_name",nameEl.value); }catch(e){}
+  }
+  if(hint) hint.textContent="Signed in as "+(st.user.name||"your Discord account")+" — putting you in this channel's game…";
+
+  DISCORD_HANDSHAKE_DONE=true;
+  // The socket is almost certainly already up: it opened while the OAuth
+  // round trip was in flight. Whichever finished last drives the same path.
+  if(socket.connected) onSocketReady();
+})();
+
+/* In an iframe with no back button, a plain link to /privacy would replace
+   the game with a policy page and strand the player there. Discord's own
+   openExternalLink hands it to the real browser instead. Delegated, so it
+   covers the two links in the About panel and anything added later. */
+document.addEventListener("click", e=>{
+  if(!(window.SBDiscord && SBDiscord.active)) return;
+  const a=e.target && e.target.closest && e.target.closest("a[href]");
+  if(!a) return;
+  const href=a.getAttribute("href")||"";
+  if(!href || href.startsWith("#")) return;
+  if(SBDiscord.openLink(href)) e.preventDefault();
+});
 
 CURRENT_SCREEN="home";
 document.body.classList.add("scr-home"); // mirrors what showScreen() does on every later nav — boot skips showScreen, so this has to happen here too

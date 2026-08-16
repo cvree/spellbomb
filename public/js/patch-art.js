@@ -93,6 +93,47 @@
   }
 
   const ART = {
+    /* ---- 9.0 : SpellBomb is a Discord activity ----
+       The whole update is one idea — two different doors, one room behind
+       them — so the drawing is that and nothing else. A voice channel on the
+       left, a browser window on the right, arrows from both pointing at a
+       single bomb in the middle with a single room code under it. The point
+       is not "Discord support"; it is that the Discord players and the web
+       players end up in the SAME game, which is why there is one bomb in the
+       picture and not two. */
+    "9.0": () => canvas(
+      "A hand-drawn picture with three parts. On the left, a panel labelled VOICE CHANNEL with two stick figures inside it. On the right, a browser window labelled THE WEBSITE with one stick figure inside it. In the middle, between them, a single lit bomb above a yellow sign reading ABCD, with red arrows pointing in from both the left panel and the right window. Underneath, the words SAME ROOM.",
+      // --- LEFT: a voice channel, two people already in it ---
+      label(60, 38, "VOICE CHANNEL", 9, PAL.navy) +
+      '<rect x="8" y="44" width="104" height="96" rx="4" ' + fill(PAL.silver) + "/>" +
+      // far enough apart that their outstretched arms don't cross — two
+      // people in a call, not one four-armed person
+      guy(34, 78, PAL.blue) +
+      guy(86, 78, PAL.purple) +
+
+      // --- RIGHT: a browser window, one person in it ---
+      label(260, 38, "THE WEBSITE", 9, PAL.navy) +
+      '<rect x="208" y="44" width="104" height="96" ' + fill(PAL.white) + "/>" +
+      '<rect x="208" y="44" width="104" height="14" ' + fill(PAL.silver) + "/>" +
+      // the three window buttons, drawn as squares because circles are hard
+      '<rect x="214" y="48" width="6" height="6" fill="' + PAL.black + '"/>' +
+      '<rect x="224" y="48" width="6" height="6" fill="' + PAL.black + '"/>' +
+      '<rect x="234" y="48" width="6" height="6" fill="' + PAL.black + '"/>' +
+      guy(260, 88, PAL.green) +
+
+      // --- MIDDLE: one bomb, one code, both sides pointing at it ---
+      bomb(160, 76, 20, true) +
+      '<rect x="130" y="108" width="60" height="26" ' + fill(PAL.yellow) + "/>" +
+      label(160, 128, "ABCD", 17, PAL.black) +
+      // arrows in from both doors — the same room, reached two ways
+      '<path d="M114 92 l14 0" ' + INK + "/>" +
+      '<path d="M128 92 l-7 -5 l0 10 z" ' + fill(PAL.red) + "/>" +
+      '<path d="M206 92 l-14 0" ' + INK + "/>" +
+      '<path d="M192 92 l7 -5 l0 10 z" ' + fill(PAL.red) + "/>" +
+
+      label(160, 166, "SAME ROOM", 13, PAL.green)
+    ),
+
     /* ---- 8.9 : the fuse stays lit, the screen fits, and Featured hides a
        crate ----
        Three panels this time instead of a WAS/NOW split, because this update

@@ -189,6 +189,91 @@ running for the session.
 
 Railway.app and Fly.io work the same way if you prefer those.
 
+## Playing inside Discord (the Activity)
+
+SpellBomb runs as a **Discord Activity**: start it in a voice channel and
+everybody in that channel lands in the same lobby, with no name to type and
+no code to read out.
+
+**It is not a separate game.** The Activity *is* this client — same
+`public/index.html`, same `game.js`, same Socket.IO protocol, same server,
+same rooms. A Discord lobby has an ordinary 4-letter room code shown in the
+lobby like any other, so:
+
+- a friend who isn't in the voice channel (or isn't on Discord at all) can
+  join the same match from the website with that code;
+- a Discord player can type a *web* player's code and join **their** room
+  instead;
+- host settings, chests, gold, the leaderboard and the Daily are one shared
+  world — there is no "Discord economy" and no separate ranking.
+
+That compatibility isn't a feature bolted on the side. It falls out of there
+being exactly one server and one kind of room: `discord_room` in `server.js`
+ends in the same `joinRoom()` the website's Join button does.
+
+### What's different inside Discord
+
+| | Website | Discord Activity |
+|---|---|---|
+| Who you are | a name you type | your Discord display name |
+| Your profile | random id in this browser's storage | `dc_<your Discord user id>` — follows the **account**, so it survives a new device or a cleared cache |
+| Getting into a room | create one, or type a code | the voice channel's lobby, automatically |
+| Sharing | the URL in the address bar | `SITE_URL` + the room code (Discord's own URL is unreachable from outside) |
+
+Because a Discord user id is *public*, a `dc_` profile is only ever handed
+over to a socket that has presented an identity token **this server signed**
+(`lib/discord.js`, enforced by `guardPid()` in `server.js`). Guessing
+somebody's snowflake gets you nothing.
+
+### Setting it up
+
+1. **Deploy the game somewhere public over HTTPS** (see the Render option
+   above). Set `SITE_URL` to that address — inside Discord it is the only
+   address the game knows how to share with people outside the channel.
+2. In the [Discord developer portal](https://discord.com/developers/applications),
+   create an application. Copy its **Application ID** and, under **OAuth2**,
+   its **Client Secret**.
+3. Set both on your host (Render → Environment; never in the repo):
+   `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. Redeploy.
+4. In the portal, open **Activities → Settings** and enable the Activity.
+   Under **URL Mappings**, map the root prefix `/` to your host
+   (`spellbomb.onrender.com` — hostname only, no scheme).
+5. Under **Activities → Settings**, set the supported platforms (desktop
+   and/or mobile) and save.
+6. Open a voice channel → the rocket/activity button → your app. Check
+   `GET https://your-host/api/discord/config` first if it doesn't appear:
+   it should report `"enabled": true`.
+
+Nothing above is required to run the game normally. With the two variables
+unset, `/api/discord/config` reports `enabled: false`, the client never
+loads a byte of the Discord SDK, and the website behaves exactly as it did.
+
+### How it works, and the one piece of plumbing worth knowing
+
+Discord doesn't serve the Activity from your domain — it serves it from
+`https://<application id>.discordsays.com` and proxies requests through to
+you. The documented way for the page to reach its own backend through that
+proxy is a `/.proxy` path prefix, so inside Discord the client asks for
+`/.proxy/socket.io` and `/.proxy/api/discord/token`.
+
+The server **strips a leading `/.proxy` off every incoming request** before
+anything else sees it (`PROXY_PREFIX` in `server.js`). Both spellings reach
+the same routes, the same static files and the same Socket.IO handshake, so
+no route, no cache rule and no test has to know Discord exists. It is done by
+wrapping the HTTP server's `emit` rather than with a middleware, because
+Socket.IO matches its own path on the raw request — including the WebSocket
+upgrade, which never reaches Express at all.
+
+The client half is `public/js/discord.js` (`window.SBDiscord`). It answers
+"are we in Discord?" synchronously from the `frame_id` query parameter
+Discord adds to the URL, and does the slow part — the SDK handshake and
+OAuth — in the background. Every failure path ends at the ordinary home
+screen with an honest message rather than a spinner: a degraded Activity
+that still plays beats a blank iframe.
+
+`test/discord.test.js` boots the real server twice (with and without
+credentials) and puts a Discord player and a website player in one lobby.
+
 ## How multiplayer works
 
 - `server.js` is authoritative: it owns rounds, hearts, the fuse timer, and
@@ -335,7 +420,9 @@ dynamic origins) working exactly as before.
 | `TRUST_PROXY` | unset (off) | **Set this to `1` on any host that terminates TLS in front of the process** (Render, Fly, Railway, a reverse proxy). The per-IP socket cap reads the raw socket address by default, which behind a load balancer is *the balancer* for every player — turning a 40-sockets-per-player cap into a 40-sockets-per-server ceiling that silently disconnects everyone after the fortieth. With it on, `clientIp()` takes the **last** hop of `X-Forwarded-For`, which a client can prepend to but cannot truncate. Leave it unset for LAN/local play, where the socket address is the honest one. |
 | `FORCE_HTTPS` | unset (off) | `1` redirects plain http to https (308) and sends HSTS on secure requests. **Off by default on purpose:** the LAN setup above is plain `http://<your-ip>:3000`, and defaulting this on would break it. Turn it on for a real public deploy. |
 | `SITE_URL` | unset | Canonical origin, e.g. `https://spellbomb.onrender.com`. Makes `og:image`/`twitter:image` absolute (relative ones don't render in most link unfurlers, Discord's included) and adds `rel=canonical`. `robots.txt`/`sitemap.xml` fall back to the requesting host when it's unset. |
-| `FRAME_ANCESTORS` | `'self' https://discord.com https://*.discord.com` | Who may embed the game in an `<iframe>`, via CSP. The Discord entries are what let a future Discord Activity load the client; set to `'self'` to forbid outside embedding entirely. |
+| `FRAME_ANCESTORS` | `'self' https://discord.com https://*.discord.com https://*.discordsays.com` | Who may embed the game in an `<iframe>`, via CSP. The Discord entries are what let the Discord Activity load the client; set to `'self'` to forbid outside embedding entirely. |
+| `DISCORD_CLIENT_ID` | unset (Activity off) | Your Discord application id. Public — it is shipped to the client and appears in the Activity's own URL. |
+| `DISCORD_CLIENT_SECRET` | unset (Activity off) | The matching OAuth2 client secret. **Never leaves the server**: it exists only to turn the SDK's one-time code into an access token, and to sign the identity tokens a socket presents. Both variables must be set for the Activity to work — see "Playing inside Discord" above. |
 
 **Security headers:** `X-Content-Type-Options`, `Referrer-Policy`,
 `Permissions-Policy` and a `frame-ancestors` CSP on every response.
@@ -433,6 +520,11 @@ tool/dependency and a maintained baseline-image set).
 - `public/js/patch-art.js` — one MS Paint-style SVG drawing per update, keyed
   by `version`. Add one alongside every new patch note.
 - `public/js/fx.js` — the living background (Vanta/GSAP) and juice effects.
+- `lib/discord.js` / `public/js/discord.js` — the Discord Activity, server half
+  and client half: OAuth exchange, signed identities, the `dc_` profile
+  namespace, and the bridge that puts a voice channel into one lobby. Both are
+  inert without `DISCORD_CLIENT_ID`/`DISCORD_CLIENT_SECRET`. See "Playing
+  inside Discord" above.
 - `public/manifest.json`, `public/icons/`, `public/fonts/`, `public/css/fonts.css`
   — PWA manifest, favicon/app icons + social preview image, and the
   self-hosted Baloo 2 / Nunito font files (replacing the Google Fonts CDN).
@@ -440,4 +532,6 @@ tool/dependency and a maintained baseline-image set).
   "Production hardening" above).
 - `.github/workflows/ci.yml` — runs the full test suite on push/PR.
 - `package.json` — runtime deps: `express`, `socket.io`, `pg` (optional
-  Postgres), `compression`.
+  Postgres), `compression`, `@discord/embedded-app-sdk` (the Activity's client
+  library — a runtime dep because the *server* serves it to the browser out of
+  `node_modules`, as an ES module tree with no build step).

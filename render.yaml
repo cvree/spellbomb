@@ -8,7 +8,9 @@ services:
     runtime: node
     plan: free
     # --omit=dev installs ONLY runtime deps (express, socket.io, pg,
-    # compression) and skips the test-only devDeps (playwright, jsdom,
+    # compression, @discord/embedded-app-sdk — the Activity's client library,
+    # which the server serves to the browser out of node_modules and therefore
+    # needs in production) and skips the test-only devDeps (playwright, jsdom,
     # socket.io-client). That keeps the build fast and, crucially, stops
     # Playwright's postinstall from trying to download a Chromium browser
     # on every deploy. Tests run in CI (.github/workflows/ci.yml), not here.
@@ -47,4 +49,14 @@ services:
       #                      makes the social-card image absolute so link
       #                      unfurlers actually render it
       #   FRAME_ANCESTORS  — override who may iframe the game (default allows
-      #                      this origin + Discord, for a future Activity)
+      #                      this origin + Discord, so the Activity can load)
+      #   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET
+      #                    — turn the Discord Activity on. Both come from the
+      #                      Discord developer portal (Applications → OAuth2).
+      #                      Set them in the DASHBOARD, never here: the secret
+      #                      must not live in the repository. Unset, the game
+      #                      runs as a plain website exactly as before. Set
+      #                      SITE_URL alongside them — inside Discord it is the
+      #                      only address the game knows to share with friends
+      #                      who are not in the voice channel. Full walkthrough
+      #                      in README → "Discord Activity".

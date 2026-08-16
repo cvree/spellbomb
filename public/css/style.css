@@ -185,6 +185,18 @@ h2{font-size:1.05rem;font-weight:900;letter-spacing:.05em;text-transform:upperca
 .preset-row button:hover{border-color:var(--cool);color:var(--text)}
 .preset-row .preset-hint{width:100%;color:var(--dim);font-size:.72rem;font-weight:700;margin:-4px 0 2px}
 .hint{color:var(--dim);font-size:.85rem;margin-top:10px}
+/* ---- Discord Activity ----------------------------------------------------
+   body.in-discord is set by the Discord boot block in game.js and ONLY when
+   the game is running inside Discord's iframe (public/js/discord.js). It is
+   the one hook for "this is the Activity", so anything that reads wrong in an
+   embedded panel gets corrected from here rather than from a second stylesheet.
+
+   #homeHint carries the sign-in status there ("Connecting to Discord…",
+   "Signed in as …"), which is live state rather than a footnote, so it stops
+   looking like the small print it is everywhere else. The home screen is only
+   glimpsed on the way into the voice channel's lobby — but if the handshake
+   fails, this line IS the explanation, and it has to be readable. */
+body.in-discord #homeHint{color:var(--text);font-size:.92rem;font-weight:700;max-width:34ch;line-height:var(--lh-body)}
 .hud{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .hud .stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:.78rem;font-weight:800}
 .hud .stat b{color:var(--fuse)}

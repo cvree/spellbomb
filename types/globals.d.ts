@@ -132,6 +132,33 @@ interface FXEApi {
   onStatusChange(fn: (s: Record<string, unknown>) => void): () => void;
 }
 
+/** The Discord Activity bridge (public/js/discord.js).
+    Everything here is safe to call on the website: `active` is false and the
+    rest degrade to the plain-web answer rather than throwing. */
+interface SBDiscordApi {
+  /** True only inside Discord's Activity iframe. Known synchronously, at load. */
+  readonly active: boolean;
+  /** The signed-in Discord user, once the handshake lands. */
+  readonly user: { id: string; name: string; avatar: string | null } | null;
+  /** This server's signed statement of who that user is. */
+  readonly identity: string | null;
+  /** One launch of the Activity in one voice channel — the shared lobby key. */
+  readonly instanceId: string | null;
+  /** Why the handshake failed, when it did. */
+  readonly error: string | null;
+  readonly sdk: any;
+  /** Socket.IO options: the proxied path in Discord, `{}` on the website. */
+  socketOptions(): { path?: string };
+  /** The game's real public address — what a link is worth sharing as. */
+  publicOrigin(): string;
+  /** Hand a link to the real browser. False if that wasn't possible. */
+  openLink(href: string): boolean;
+  /** Prefix a same-origin path for Discord's proxy. Identity on the website. */
+  url(path: string): string;
+  /** Runs the handshake once; every caller shares the same promise. */
+  ready(): Promise<unknown>;
+}
+
 // --- vendored libraries (public/vendor/*) -----------------------------------
 declare var gsap: any;
 declare var ScrollTrigger: any;
@@ -157,6 +184,8 @@ interface Window {
   FXE?: FXEApi;
   SBAudioCore?: any;
   SBAvatars?: SBAvatarsApi;
+  /** The Discord Activity bridge (public/js/discord.js). Absent on the website. */
+  SBDiscord?: SBDiscordApi;
   /** Coarse-pointer / mobile UA sniff, set once at boot in game.js. */
   IS_MOBILE?: boolean;
   /** Player's screen-shake preference. */

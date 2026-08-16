@@ -782,6 +782,11 @@
 <script src="/js/cosmetics-arrows.js"></script>
 <script src="/js/cosmetics-backgrounds.js"></script>
 <script src="/js/cosmetics.js"></script>
+<!-- Discord Activity bridge. MUST load before game.js: game.js reads
+     window.SBDiscord at module scope to decide which path its socket
+     connects on. On the website this file costs one `if` and loads nothing —
+     the Discord SDK is only ever fetched from inside Discord's iframe. -->
+<script src="/js/discord.js"></script>
 <script src="/js/game.js"></script>
 </body>
 </html>

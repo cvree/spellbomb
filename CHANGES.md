@@ -1,3 +1,208 @@
+# SpellBomb V11.4 — the game becomes a Discord activity, without becoming a second game
+
+_Shipped 2026-08-16. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+SpellBomb now runs as a Discord Activity: start it in a voice channel and
+everyone in that channel is in the same lobby. The design constraint that
+shaped every decision below is the one thing that could have gone wrong and
+did not:
+
+> **There is no Discord version of SpellBomb.** There is SpellBomb, and there
+> is a door into it that happens to be inside Discord.
+
+Same `public/index.html`, same `game.js`, same Socket.IO protocol, same
+`rooms` map, same economy, same leaderboard. A Discord lobby is an ordinary
+room with an ordinary 4-letter code, so a browser player can join it and a
+Discord player can join a browser player's room. `test/discord.test.js` puts
+one of each in a single lobby and asserts the room has three players in it,
+because that assertion is the entire point of the feature.
+
+## 1. The proxy prefix, and why it is not a middleware
+
+Discord does not serve an Activity from your domain. It serves it from
+`https://<application id>.discordsays.com` and proxies through to you
+according to URL mappings set in the developer portal. The documented way for
+the page to reach its own backend through that proxy is a `/.proxy` path
+prefix — so inside Discord the client asks for `/.proxy/socket.io` and
+`/.proxy/api/discord/token`.
+
+Whether that prefix survives the trip depends on how the mapping is
+configured, which is not ours to control. So the server accepts both
+spellings by stripping a leading `/.proxy` off every request before anything
+else sees it:
+
+```js
+const rawEmit = server.emit.bind(server);
+server.emit = function (event, ...args) {
+  if (event === "request" || event === "upgrade") {
+    const req = args[0];
+    if (req && typeof req.url === "string" && req.url.startsWith("/.proxy/")) {
+      req.url = req.url.slice("/.proxy".length);
+    }
+  }
+  return rawEmit(event, ...args);
+};
+```
+
+It wraps `emit` rather than being an Express middleware, and that is the whole
+trick. Socket.IO does not go through Express: `engine.attach()` captures the
+HTTP server's existing `request` listeners, removes them, and installs its own
+that matches `req.url` against its configured path first — so an Express
+middleware registered before it still runs *after* it, and would never see
+`/.proxy/socket.io` in time. The `upgrade` event does not reach Express at
+all. Wrapping `emit` is the one hook guaranteed to run ahead of every listener
+for both events.
+
+The payoff is that nothing else in the codebase knows Discord exists: routes,
+`express.static`, `cachePolicy()`, the `?v=` asset stamps and Socket.IO's own
+path matching all work unchanged, on both spellings. The test walks `/`,
+`/js/game.js`, `/js/discord.js`, `/healthz`, `/api/discord/config` and the
+Socket.IO polling handshake under both.
+
+## 2. Identity: a public id needs a signature
+
+This is the part that is a security decision, not plumbing.
+
+A SpellBomb profile is addressed by a `pid`. On the web that pid is a random
+UUID the browser generates — unguessable, which is deliberate: knowing it *is*
+being that player, and it doubles as the profile transfer code.
+
+A Discord player's profile should follow their Discord **account** rather than
+a browser's storage (three Discord clients, three origins, and an iframe whose
+storage may be partitioned — a browser-local id would lose progress on all of
+them). The obvious id is the Discord user id. But a snowflake is *public*.
+Deriving a pid from it and accepting it the way web pids are accepted would
+mean anyone could type someone else's snowflake and take their gold.
+
+So:
+
+- `lib/discord.js` mints an HMAC-signed identity token (`v1.<payload>.<mac>`,
+  12-hour expiry, key derived from the client secret) after — and only after —
+  the OAuth code has been exchanged with Discord and `/users/@me` has
+  confirmed who the token belongs to.
+- The client presents that token on `discord_identify`, on every connect and
+  reconnect. Verification is a local constant-time MAC check, so a reconnect
+  costs nothing and does not rate-limit against Discord.
+- `guardPid()` in `server.js` sits in front of `create_room`, `join_room`,
+  `rejoin_room`, `profile_hello` and `discord_room`: a `dc_`-prefixed pid is
+  honoured only from a socket that has proved it owns that exact one, and
+  rejected otherwise. Ordinary web pids pass through untouched.
+
+The prefix is `dc_` rather than the more readable `discord:` because
+`validPid()` is `/^[A-Za-z0-9_-]{6,64}$/` — a colon would have been rejected
+by the existing validator, which is the correct outcome for a value that
+reaches storage keys.
+
+The test covers the round trip, a re-pointed payload carrying a valid old
+signature, a tampered MAC, a malformed token, and a correctly signed but
+expired one (forged in the test by deriving the same key, so it is a genuine
+expiry check rather than a shape check).
+
+## 3. One voice channel, one lobby
+
+`discordRooms` maps an Activity instance id — one launch of the Activity in
+one voice channel — to a room code. First person in creates a room and hosts
+it; everyone after joins it. Nothing new happens to the room: the handler ends
+in the same `joinRoom()` / `joinSpectator()` / `resumeSeat()` the website's
+Join button ends in, which is why cross-play needed no work at all.
+
+Two details worth writing down:
+
+- **The mapping dies with the room.** `removePlayerNow()` already tears down a
+  room once the last human leaves; it now unregisters the instance too.
+  Without that, reopening the Activity would send everyone to a room code that
+  no longer exists.
+- **Duplicate names are disambiguated, not rejected.** `join_room` refuses a
+  name already taken in the room, which is right when the player typed it and
+  wrong when it came off their Discord account. Two people called Sam become
+  Sam and Sam2. The suffix is applied at 11 characters so the result still
+  survives `cleanName()`'s 12-character clip.
+
+## 4. The SDK, with no build step
+
+`@discord/embedded-app-sdk` is a real dependency now, and the server serves it
+to the browser straight out of `node_modules` at `/vendor/discord-sdk/` —
+`.mjs` files only, nothing else exposed. Its ESM build is a 70-file tree whose
+imports are entirely relative, so a browser loads it as-is and this project's
+"no bundler, no build step" promise survives intact. The test asserts the
+relative-imports property, because that is the property the whole approach
+rests on.
+
+It is fetched with a dynamic `import()` that only ever runs inside Discord. A
+player on the website downloads none of it.
+
+## 5. The client, and every way it can fail
+
+`public/js/discord.js` (`window.SBDiscord`) is the only file in the client
+that knows Discord exists. It answers the synchronous question — *are we in
+Discord?*, from the `frame_id` query parameter — before `game.js` opens its
+socket, because that decides the socket path. Everything slow (SDK handshake,
+OAuth, token exchange) happens in the background and lands later.
+
+`game.js` gained a `onSocketReady()` seam: the connect handler and the Discord
+boot block reach the same place by different routes, because the identity
+handshake can still be in flight when the socket comes up. Until it lands,
+nothing is sent — otherwise `profile_hello` would run under a throwaway random
+pid and mint a junk profile before the real one is known.
+
+Failure paths all end somewhere honest rather than at a spinner:
+
+- No credentials configured, OAuth refused, token exchange failed → the
+  ordinary home screen, with the reason on it. Type a name, join a code.
+- `sdk.ready()` never answers (a stale iframe, a bookmarked URL with a
+  leftover `?frame_id=`) → a 15-second deadline, then the same fallback. A
+  postMessage handshake with a host that is not there has no natural end.
+- Seat expired while away → in an Activity, back to the voice channel's
+  current lobby rather than to the home screen.
+
+Three web behaviours are wrong inside an iframe and are now conditional:
+
+- `history.replaceState("?room=CODE")` would overwrite Discord's own handshake
+  parameters and break the SDK on the next reload.
+- The share link is built from `location.origin`, which inside Discord is the
+  proxy domain and reaches nobody. It uses `SITE_URL` there, handed to the
+  client by `/api/discord/config`.
+- `<a href="/privacy">` would replace the game with a policy page in a frame
+  with no back button. A delegated click handler routes links through
+  `openExternalLink` instead.
+- "Back to home" reloaded the page, which in an Activity re-runs the handshake
+  and drops the player straight back into the lobby they just left. It leaves
+  the room for real instead, and turns auto-join off so a later reconnect does
+  not undo the decision.
+
+## 6. Configuration
+
+Two variables, both unset by default: `DISCORD_CLIENT_ID` and
+`DISCORD_CLIENT_SECRET`. Without them `/api/discord/config` reports
+`enabled: false`, no SDK is fetched, and the website is byte-for-byte what it
+was. `SITE_URL` becomes load-bearing when the Activity is on — it is the only
+address the game can share with someone outside the voice channel.
+
+Two existing settings grew a Discord clause:
+
+- `FRAME_ANCESTORS` now also allows `https://*.discordsays.com`. The Activity
+  is served from the proxy origin and can sit a frame deeper than
+  `discord.com`; `frame-ancestors` checks the whole chain.
+- `ALLOWED_ORIGINS`, when set, additionally accepts any
+  `https://*.discordsays.com` origin — but only while the Activity is
+  configured. An operator cannot be expected to guess their own Activity's
+  proxy origin in advance. Matched by exact host suffix over https, so
+  `discordsays.com.evil.test` and a plain-http lookalike both fail.
+
+Scopes requested: `identify`, and nothing else. Every extra scope is another
+line on a consent screen the player has to agree to before they can play a
+word game.
+
+## Tests
+```
+npm test                     # now includes test/discord.test.js (51 checks)
+node test/discord.test.js    # boots the real server twice: without and with credentials
+```
+
+---
+
 # SpellBomb V11.3 — the fuse stops coming loose, 100% zoom becomes the real layout, and Featured becomes a storefront
 
 _Shipped 2026-08-15. Player-facing notes live in the Updates section of the

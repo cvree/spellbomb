@@ -190,7 +190,7 @@ const socketRegistry = new Map();
 let connectionHandler = null;
 const stubs = {
   express: Object.assign(() => ({ set() {}, use() {}, get() {}, post() {} }),
-    { static: () => (req, res, next) => {} }),
+    { static: () => (req, res, next) => {}, json: () => (req, res, next) => {} }),
   "socket.io": {
     Server: class {
       constructor() { this.sockets = { sockets: socketRegistry }; }

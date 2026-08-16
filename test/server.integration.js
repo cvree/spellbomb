@@ -41,7 +41,10 @@ const stubs = {
   // set() is the trust-proxy call; the rest are route/middleware registrations
   // this harness deliberately never drives (it exercises socket handlers, not
   // HTTP). They only need to exist and swallow their arguments.
-  express: Object.assign(() => ({ set() {}, use() {}, get() {}, post() {} }), { static: () => (req, res, next) => {} }),
+  express: Object.assign(() => ({ set() {}, use() {}, get() {}, post() {} }), {
+    static: () => (req, res, next) => {},
+    json: () => (req, res, next) => {}      // the Discord token route's body parser
+  }),
   "socket.io": {
     Server: class {
       constructor() { this.sockets = { sockets: socketRegistry }; }

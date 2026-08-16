@@ -48,6 +48,12 @@ const ACH = require("./lib/achievements");
 /* ECONOMY — every chest, price, drop table, pity rule and farming guard lives
    in lib/economy.js. Nothing in this file invents an economy number. */
 const ECON = require("./lib/economy");
+/* DISCORD — the Activity's server half: OAuth exchange, signed identities,
+   and the pid namespace a Discord player's profile lives in. Everything
+   Discord-specific is in lib/discord.js; what is left in this file is the
+   wiring (routes, the two socket events, the instance -> room map). Unset
+   credentials mean DISCORD.ENABLED is false and none of it does anything. */
+const DISCORD = require("./lib/discord");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
@@ -59,10 +65,56 @@ let botRng = Math.random;
 // Set ALLOWED_ORIGINS (comma-separated) in production to restrict this to
 // your real domain(s) instead — see README's "Production hardening" section.
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
-const CORS_ORIGIN = ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : "*";
+/* When ALLOWED_ORIGINS is set, the Discord Activity still has to get in: its
+   page is served from https://<application id>.discordsays.com, an origin the
+   operator has no way to know in advance. Rather than making them guess it,
+   any Discord proxy origin is accepted whenever the Activity is configured —
+   and only then. Unset ALLOWED_ORIGINS stays "*", as before. */
+const CORS_ORIGIN = ALLOWED_ORIGINS.length
+  ? (origin, cb) => {
+      const ok = !origin                                   // same-origin / non-browser client
+        || ALLOWED_ORIGINS.includes(origin)
+        || (DISCORD.ENABLED && DISCORD.isDiscordProxyOrigin(origin));
+      cb(ok ? null : new Error("Origin not allowed"), ok);
+    }
+  : "*";
 
 const app = express();
 const server = http.createServer(app);
+
+/* =====================================================================
+   THE /.proxy PREFIX (Discord Activities)
+   =====================================================================
+   Inside Discord the game is not loaded from our domain. It is loaded from
+   <application id>.discordsays.com, and Discord's proxy forwards it here
+   according to the URL mappings configured in the developer portal. The
+   documented way for the page to reach its own backend through that proxy
+   is to prefix the path with "/.proxy" — so the client asks for
+   /.proxy/socket.io/... and /.proxy/api/discord/token.
+
+   Whether that prefix survives the trip to us depends on how the mapping is
+   configured, and the answer is not ours to control. So we accept it either
+   way: strip a leading /.proxy off every incoming request and the rest of
+   the server — routes, static files, Socket.IO's own path matching, the
+   cache policy — never has to know Discord exists.
+
+   This has to happen before ANY listener runs, and Socket.IO installs its
+   own 'request'/'upgrade' listeners ahead of Express's when it attaches (it
+   captures the existing ones and calls them only on a miss). Wrapping emit()
+   is the one hook that is guaranteed to run first for both events, which is
+   what makes the WebSocket upgrade work and not just the HTTP polling. */
+const PROXY_PREFIX = "/.proxy";
+const rawEmit = server.emit.bind(server);
+server.emit = function (event, ...args) {
+  if (event === "request" || event === "upgrade") {
+    const req = args[0];
+    if (req && typeof req.url === "string" && req.url.startsWith(PROXY_PREFIX + "/")) {
+      req.url = req.url.slice(PROXY_PREFIX.length);
+    }
+  }
+  return rawEmit(event, ...args);
+};
+
 const io = new Server(server, { cors: { origin: CORS_ORIGIN } });
 // Render (and every PaaS this deploys to) terminates TLS at a reverse proxy
 // and forwards the real scheme in X-Forwarded-Proto. "1" trusts exactly that
@@ -89,8 +141,11 @@ const CANONICAL_HOST = (() => {
 // Who may put this page in an <iframe>. Discord Activities ARE the web client
 // running inside Discord's iframe, so the allowlist ships Discord-ready; a
 // deploy that wants to forbid embedding entirely can set FRAME_ANCESTORS='self'.
+// discordsays.com is the proxy origin the Activity itself is served from —
+// on some clients the game ends up one frame deeper than discord.com, and
+// frame-ancestors checks the whole chain, not just the top of it.
 const FRAME_ANCESTORS = process.env.FRAME_ANCESTORS ||
-  "'self' https://discord.com https://*.discord.com";
+  "'self' https://discord.com https://*.discord.com https://*.discordsays.com";
 app.use((req, res, next) => {
   if (FORCE_HTTPS && req.protocol !== "https" && req.path !== "/healthz" && req.headers.host) {
     // /healthz is exempt: a platform health check may hit the container over
@@ -277,6 +332,78 @@ app.get("/sitemap.xml", (req, res) => {
 });
 
 app.use(express.static(PUBLIC_DIR, { cacheControl: false, index: false }));
+
+/* =====================================================================
+   DISCORD ACTIVITY ROUTES
+   =====================================================================
+   Three routes, and only the first one exists when the Activity is not
+   configured. Everything here is about getting a Discord player *into* the
+   normal game — once they are in a room they are an ordinary player and
+   none of this is involved again. */
+
+/* The official Embedded App SDK, straight out of node_modules.
+   It is an ES module tree with nothing but relative imports, so the browser
+   can load it as-is — no bundler, which keeps this project's "no build step"
+   promise intact. Only .mjs files are exposed (no .d.ts, no .cjs, no
+   package.json), and only when the dependency is actually installed. */
+const SDK_DIR = (() => {
+  try { return path.join(path.dirname(require.resolve("@discord/embedded-app-sdk/package.json")), "output"); }
+  catch { return null; }   // not installed → Discord mode reports itself unavailable
+})();
+if (SDK_DIR && fs.existsSync(SDK_DIR)) {
+  app.use("/vendor/discord-sdk", (req, res, next) => {
+    if (!req.path.endsWith(".mjs")) return res.status(404).end();
+    // A day, not the month /vendor/ normally gets: the URL is unversioned and
+    // an npm bump changes the bytes underneath it.
+    res.setHeader("Cache-Control", `public, max-age=${DAY}`);
+    next();
+  }, express.static(SDK_DIR, { cacheControl: false, index: false, dotfiles: "deny" }));
+}
+
+/* What the client needs to know before it can talk to Discord at all: the
+   application id (public by design — it is in the Activity's own URL), and
+   whether this deploy is set up to complete the OAuth handshake.
+
+   `siteUrl` is the one genuinely important field. Inside the Activity,
+   location.origin is Discord's proxy domain, so every "share this link"
+   and every "read the privacy policy" would otherwise point at a URL that
+   only works inside Discord. This hands the client the real public address
+   of the game, which is what a friend on the web needs. */
+app.get("/api/discord/config", (req, res) => {
+  res.json({
+    enabled: DISCORD.ENABLED && !!SDK_DIR,
+    clientId: DISCORD.CLIENT_ID || null,
+    scopes: DISCORD.SCOPES,
+    sdkUrl: SDK_DIR ? "/vendor/discord-sdk/index.mjs" : null,
+    siteUrl: (process.env.SITE_URL || "").replace(/\/$/, "") || null
+  });
+});
+
+/* The OAuth exchange. The browser cannot do this itself — it needs the
+   client secret, which never leaves this process. In exchange for a valid
+   one-time code the client gets back:
+     · access_token — which it hands to the SDK's authenticate() command, the
+       step that actually marks the Activity as authorized inside Discord;
+     · identity     — an HMAC-signed statement from THIS server that the
+       bearer is a particular Discord user, which is what a socket later
+       presents to claim its `dc_` profile. See lib/discord.js. */
+app.post("/api/discord/token", express.json({ limit: "4kb" }), async (req, res) => {
+  if (!DISCORD.ENABLED) return res.status(503).json({ error: "Discord Activity is not configured on this server." });
+  try {
+    const token = await DISCORD.exchangeCode(req.body && req.body.code);
+    const user = await DISCORD.fetchUser(token.access_token);
+    res.json({
+      access_token: token.access_token,
+      identity: DISCORD.mintIdentity(user),
+      user: { id: String(user.id), name: DISCORD.displayName(user), avatar: user.avatar || null }
+    });
+  } catch (e) {
+    // The reason stays in the server log. The client gets a flat failure:
+    // Discord's error bodies can echo request parameters straight back.
+    console.error("[discord] token exchange:", e.message);
+    res.status(400).json({ error: "Discord sign-in failed. Close the activity and open it again." });
+  }
+});
 // Word-list browsing is DISABLED for now — no studying/tryharding the pools.
 // Flip this to true (and restore the Words nav button in index.html) to bring the page back.
 const WORDS_API_ENABLED = false;
@@ -319,8 +446,10 @@ app.get("/api/stats", (req, res) => {
   res.json({
     uptimeSec: Math.round(process.uptime()),
     storage: pgPool ? "postgres" : "json-file",
+    discordActivity: DISCORD.ENABLED ? "configured" : "off",
     profilesStored: profiles.size,
     liveRooms: rooms.size,
+    liveDiscordRooms: discordRooms.size,
     liveConnections: io.engine?.clientsCount ?? socketsByIp.size,
     peakConcurrentSockets: analytics.peakConcurrentSockets,
     gamesCompletedSinceStart: analytics.gamesCompleted,
@@ -336,7 +465,9 @@ const ALLOW_TEST_CHEATS = process.env.ALLOW_TEST_CHEATS === "1";
    data instead of vibes. "link" = arrived via a shared ?room= URL,
    "daily" = via a shared ?ref=daily result, "typed" = entered a code by
    hand, "created" = started their own room, "rejoin" = reconnect resume. */
-const joinStats = { link: 0, typed: 0, created: 0, daily: 0, rejoin: 0 };
+// "discord" is one bucket on purpose: an Activity player never types a code
+// and never follows a link — the voice channel is the invite.
+const joinStats = { link: 0, typed: 0, created: 0, daily: 0, rejoin: 0, discord: 0 };
 function countJoin(src) {
   const key = joinStats.hasOwnProperty(src) ? src : "typed";
   joinStats[key]++;
@@ -1876,10 +2007,21 @@ function roomCode() { return Array.from({ length: 4 }, () => rand("ABCDEFGHJKMNP
    visible countdown and the timer that actually fires are the same clock. */
 const LOBBY_RETURN_MS = 21000;
 const rooms = new Map(); // code -> room
+/* Discord Activity instance -> room code. One launch of the Activity in one
+   voice channel is one instance, and everybody who opens it lands on the same
+   id — so this map is the whole reason a voice channel ends up in one lobby
+   without anybody reading a code out loud. Torn down with the room it points
+   at (see removePlayerNow), so a reopened Activity gets a fresh lobby rather
+   than a dangling code. */
+const discordRooms = new Map(); // instance id -> room code
 
 function newRoom(code) {
   return {
     code, hostId: null,
+    // Set only for a room opened by the Discord Activity — the key this room
+    // is registered under in discordRooms, kept here so tearing the room down
+    // can unregister it without searching the map.
+    discordInstance: null,
     // Round clock — tracks THIS round's active gameplay, not the room's lifetime.
     // roundStartedAt is stamped fresh by start_game (see there); roundEndedAt freezes
     // the displayed elapsed time once the round ends, until the next start_game resets it.
@@ -2742,6 +2884,9 @@ function removePlayerNow(room, p) {
     stopTicker(room); clearTimeout(room.lobbyTimer); clearBotTimers(room);
     room.players.forEach(pl => clearTimeout(pl.dcTimer));
     rooms.delete(room.code);
+    // A Discord instance must not outlive its room, or the next person to
+    // open the Activity would be sent to a lobby that no longer exists.
+    if (room.discordInstance) discordRooms.delete(room.discordInstance);
     return;
   }
   if (room.hostId === p.id) {
@@ -2950,8 +3095,45 @@ io.on("connection", socket => {
     lastAt[key] = now; return false;
   }
 
+  /* ---------------- Discord identity ----------------
+     Null until this socket has proved, with a token this server signed, that
+     it belongs to a particular Discord user. Everything Discord-shaped on
+     this connection hangs off it. */
+  let discordUser = null;
+
+  /* The Activity client presents the identity it got back from
+     /api/discord/token. Verification is a local HMAC check — no round trip to
+     Discord — so a reconnecting socket re-proves itself instantly. */
+  socket.on("discord_identify", ({ token } = {}) => {
+    if (tooFast("discord_identify", 400)) return;
+    const id = DISCORD.verifyIdentity(token);
+    discordUser = id;
+    socket.emit("discord_identified", id
+      ? { ok: true, pid: id.pid, name: id.name }
+      : { ok: false });
+  });
+
+  /* THE PROFILE-THEFT GUARD.
+     A web pid is a random UUID: knowing it IS being that player, which is
+     what makes it usable as a transfer code. A Discord pid is derived from a
+     Discord user id, which anybody can read off a profile — so it is only
+     ever honoured on a socket that has presented a valid identity for that
+     exact user.
+
+     Returns the pid to use, or false to reject the whole request. Ordinary
+     web pids (and no pid at all) pass through untouched. */
+  function guardPid(pid) {
+    if (!DISCORD.isDiscordPid(pid)) return pid;
+    if (discordUser && discordUser.pid === pid) return pid;
+    return false;
+  }
+  function rejectPid() {
+    socket.emit("error_msg", "That Discord profile isn't yours to use — reopen the activity to sign in.");
+  }
+
   socket.on("create_room", ({ name, avatar, pid, src }) => {
     if (tooFast("create_room", 1500)) return;
+    pid = guardPid(pid); if (pid === false) return rejectPid();
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
     countJoin(typeof src === "string" && src === "daily" ? "daily" : "created");
@@ -2964,6 +3146,7 @@ io.on("connection", socket => {
     // every live private lobby on the server. Throttle the attempt, and hang
     // up on a socket that is clearly enumerating rather than mistyping.
     if (tooFast("join_room", 750)) return;
+    pid = guardPid(pid); if (pid === false) return rejectPid();
     const room = rooms.get((code || "").toUpperCase());
     if (!room) {
       badJoins++;
@@ -2983,6 +3166,65 @@ io.on("connection", socket => {
     countJoin(typeof src === "string" ? src : "typed");
     joinRoom(socket, room, name, false, avatar, pid);
   });
+
+  /* ---------------- the Discord front door ----------------
+     One event that replaces "type a name, press Create, read the code out
+     loud, everyone types it": the Activity hands over its instance id and the
+     server works out whether that voice channel already has a lobby.
+
+     Deliberately built on the SAME joinRoom/joinSpectator/resumeSeat the
+     website uses. The room it lands in is an ordinary room with an ordinary
+     4-letter code, so a friend who is not in the voice channel — or not on
+     Discord at all — can join it from the website and play in the same match.
+     That is the whole compatibility story, and it is one shared code path
+     rather than two implementations that have to be kept in step. */
+  socket.on("discord_room", ({ instanceId, name, avatar, pid } = {}) => {
+    if (tooFast("discord_room", 750)) return;
+    if (!DISCORD.ENABLED) return socket.emit("error_msg", "This server isn't set up for Discord activities.");
+    // No identity, no instance room: otherwise anyone who can guess an
+    // instance id could drop into a private voice channel's game.
+    if (!discordUser) return socket.emit("error_msg", "Discord sign-in hasn't finished — give it a second and try again.");
+    if (!DISCORD.isInstanceId(instanceId)) return socket.emit("error_msg", "Discord didn't say which activity this is.");
+    pid = guardPid(pid); if (pid === false) return rejectPid();
+
+    const existing = rooms.get(discordRooms.get(instanceId) || "");
+    if (!existing) {
+      // First one in from this voice channel opens the lobby and hosts it.
+      let code; do { code = roomCode(); } while (rooms.has(code));
+      const room = newRoom(code);
+      room.discordInstance = instanceId;
+      rooms.set(code, room);
+      discordRooms.set(instanceId, code);
+      countJoin("discord");
+      return joinRoom(socket, room, name, true, avatar, pid);
+    }
+    // Their own seat, held open across a reload or a dropped connection.
+    if (pid && existing.players.some(pl => pl.profileId === pid && pl.connected === false)) {
+      countJoin("rejoin");
+      return resumeSeat(socket, existing, pid);
+    }
+    countJoin("discord");
+    if (existing.running) return joinSpectator(socket, existing, name, avatar, pid);
+    if (existing.players.length >= 8) return socket.emit("error_msg", "This activity's lobby is full (8 players max).");
+    // Nobody chose this name — it came off their Discord account — so a
+    // collision is not their mistake to fix. Two people called "Sam" become
+    // Sam and Sam2 rather than one of them being turned away at the door.
+    joinRoom(socket, existing, uniqueNameIn(existing, name), false, avatar, pid);
+  });
+
+  /* Free variant of `name` within a room, for names the player did not type.
+     Clipped to 11 characters before the digit so the result still survives
+     cleanName()'s 12-character limit intact. */
+  function uniqueNameIn(room, name) {
+    const taken = n => room.players.some(p => p.name.toLowerCase() === cleanName(n).toLowerCase());
+    const base = String(name || "Player").trim() || "Player";
+    if (!taken(base)) return base;
+    for (let i = 2; i <= 9; i++) {
+      const candidate = base.slice(0, 11) + i;
+      if (!taken(candidate)) return candidate;
+    }
+    return base.slice(0, 8) + String(Date.now() % 1000);
+  }
 
   function joinRoom(socket, room, name, isHost, avatar, pid) {
     roomCodeRef = room.code; socket.join(room.code);
@@ -3066,6 +3308,7 @@ io.on("connection", socket => {
   /* ---------------- reconnect: resume a held seat ---------------- */
   socket.on("rejoin_room", ({ code, pid } = {}) => {
     if (tooFast("rejoin_room", 1000)) return;   // a held seat is claimed by pid — don't allow guessing at speed
+    pid = guardPid(pid); if (pid === false) return socket.emit("rejoin_failed");
     const room = rooms.get((code || "").toUpperCase());
     if (!room || !pid) return socket.emit("rejoin_failed");
     if (!room.players.some(pl => pl.profileId === pid && pl.connected === false)) return socket.emit("rejoin_failed");
@@ -3348,6 +3591,7 @@ io.on("connection", socket => {
 
   socket.on("profile_hello", ({ pid, name, avatar, backup } = {}) => {
     if (tooFast("profile_hello", 500)) return;
+    pid = guardPid(pid); if (pid === false) return rejectPid();
     const existed = validPid(pid) && profiles.has(pid);
     const prof = getProfile(pid, name, avatar);
     if (!prof) return socket.emit("error_msg", "Could not load your profile.");
@@ -4051,6 +4295,7 @@ io.on("connection", socket => {
 if (process.env.SPELLBOMB_TEST === "1") {
   global.__spellbombTest = {
     rooms,
+    discordRooms,      // instance -> room code, so test/discord.test.js can prove one voice channel gets one lobby
     profiles,
     LOBBY_RETURN_MS,   // the results-screen dwell, so a test reads it rather than restating it
     grantGameRewards,

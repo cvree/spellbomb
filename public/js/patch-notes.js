@@ -27,6 +27,22 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.0",
+      title: "SpellBomb is a Discord activity now",
+      at: "2026-08-16T18:30:00Z",
+      intro: "You can start SpellBomb straight from a Discord voice channel. Everyone in the channel lands in the same lobby — nobody types a name, nobody reads a code out loud, and the game just starts. The part worth saying twice: it is the same game. A Discord lobby has an ordinary 4-letter code like every other room, so your friend who is playing in a browser can join it, and you can join theirs. One server, one set of rooms, one leaderboard, one shopping list of chests. There is no second SpellBomb.",
+      notes: [
+        { ico: "🎮", head: "Start it in a voice channel and everyone's already in.",
+          text: "Open the activity from a voice call and you land in that channel's lobby automatically — hosted by whoever opened it first, with your Discord name and your avatar already filled in. The bit where three people type a code wrong and one person joins the wrong room is gone." },
+        { ico: "🔗", head: "Discord players and browser players share the same game.",
+          text: "The lobby still has its 4-letter code, and it still works. A friend who isn't in the call — or isn't on Discord at all — can open the website, type the code, and sit down at the same table. It works the other way too: from inside Discord you can type a friend's code and join the room they made in their browser." },
+        { ico: "👤", head: "Your stuff follows your Discord account, not your browser.",
+          text: "Gold, chests, cosmetics, streaks and rank belong to the Discord account you're signed into, so they're the same on desktop, on the phone app and on the web player — no transfer code, nothing to lose when a cache gets cleared. And nobody can pick up your profile by knowing your username: the game only hands it over after Discord has confirmed you're you." },
+        { ico: "🌍", head: "One leaderboard, one economy, one everything.",
+          text: "There's no separate Discord ranking and no separate Discord shop. A match you play in a voice channel counts exactly as much as one you play in a browser tab, pays the same chests, and moves you up the same board." }
+      ]
+    },
+    {
       version: "8.9",
       title: "The bomb keeps its fuse, and Featured gets a mystery box",
       at: "2026-08-15T23:00:00Z",

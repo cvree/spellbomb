@@ -63,7 +63,14 @@
      1440p monitor a 2100×900 letterbox with a 264px bomb marooned in the middle
      of it. The ratio cap keeps the arena a composed ellipse at every size. */
   --game-chrome:400px;
-  --board-h:clamp(300px, calc(100dvh - var(--game-chrome)), 780px);
+  /* The board's floor. A flat 300px was right for a browser window and wrong
+     for a Discord Activity panel: a 412px-tall iframe cannot spare 300px for
+     the board AND still show the answer box, so the floor itself has to be a
+     share of the viewport once the viewport gets short. It only ever binds when
+     the panel is short enough that 100dvh minus the chrome dips under it —
+     below about 440px tall — so no window that worked before sees it at all. */
+  --board-min:min(300px, 32dvh);
+  --board-h:clamp(var(--board-min), calc(100dvh - var(--game-chrome)), 780px);
   --board-w:min(94vw, calc(var(--board-h) * 2.35), 1560px);
 
   /* Everything that sits ON the board is a fraction OF the board, never of the
@@ -72,7 +79,14 @@
      precisely the crowding and overlap this replaces. The clamp()s hold the
      extremes: a 320px phone still gets a card it can read, a 4K monitor still
      gets one that doesn't turn into a poster. */
-  --bomb-d:clamp(94px, calc(var(--board-h) * .295), 206px);
+  /* Every floor below is itself capped by a share of the viewport height. A
+     flat 94px bomb and an 84px card were sized for a board at least ~300px
+     tall — the smallest a browser window produces — and inside a Discord
+     Activity panel (which can hand the game 412px in total) those floors are
+     what closed the gap between the seating ring and the bomb. The dvh term
+     only takes over below roughly 700px of viewport: at every window size that
+     existed before, `min(94px, 13dvh)` IS 94px and nothing moves. */
+  --bomb-d:clamp(min(94px, 13dvh), calc(var(--board-h) * .295), 206px);
   /* min() of BOTH constraints, not just the new one. The board term is what
      fixes the desktop case (a 1920x1080 window at 100% zoom has a much shorter
      board than its width implies, and the cards have to shrink with it). The
@@ -81,10 +95,16 @@
      them past the bomb's top-center corridor and they collide with it. Whichever
      dimension is actually scarce wins, which is the only rule that holds on
      both a laptop and a phone. */
-  --pcard-w:clamp(72px, min(calc(var(--board-h) * .255), calc(55px + 6.6vw)), 176px);
-  --pcard-h:clamp(84px, min(calc(var(--board-h) * .283), calc(58px + 7.6vw)), 190px);
-  --pcard-avatar:clamp(28px, min(calc(var(--board-h) * .082), calc(22px + 2vw)), 56px);
-  --pcard-row:clamp(13px, min(calc(var(--board-h) * .029), calc(10px + 0.8vw)), 20px);
+  --pcard-w:clamp(min(72px, 10.5dvh), min(calc(var(--board-h) * .255), calc(55px + 6.6vw)), 176px);
+  --pcard-h:clamp(min(84px, 12.5dvh), min(calc(var(--board-h) * .283), calc(58px + 7.6vw)), 190px);
+  --pcard-avatar:clamp(min(28px, 4.6dvh), min(calc(var(--board-h) * .082), calc(22px + 2vw)), 56px);
+  --pcard-row:clamp(min(13px, 2.2dvh), min(calc(var(--board-h) * .029), calc(10px + 0.8vw)), 20px);
+
+  /* The board's ceiling. It is --board-h everywhere except on a phone, which
+     has its own dvh-tuned board height (see "the board is the main event"
+     below) — one name for it here so the flex column can cap the board without
+     restating those numbers or overriding the phone's choice. */
+  --arena-cap:var(--board-h);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 /* html is deliberately NOT height:100%.
@@ -1788,9 +1808,9 @@ body:not(.scr-game) .tier-pick-wrap{display:none}
    1080p window happened to need. Mobile keeps its own dvh caps — a phone
    still has to leave room for the turn zone above the on-screen keyboard
    fold, which vh/vw alone can't account for. ---- */
-.arena{height:var(--board-h)}
-@media(max-width:720px){.arena{height:min(430px,56dvh);min-height:330px}}
-@media(max-width:430px){.arena{height:min(390px,53dvh);min-height:304px}}
+.arena{height:var(--arena-cap)}
+@media(max-width:720px){:root{--arena-cap:min(430px,56dvh)} .arena{min-height:330px}}
+@media(max-width:430px){:root{--arena-cap:min(390px,53dvh)} .arena{min-height:304px}}
 
 /* ---- activity feed: color-coded status badges, grid rows ---- */
 .feed .msg{
@@ -4193,6 +4213,263 @@ details.patch.old[open]{background:var(--panel)}
   .answer-row input{padding:9px 12px}
   .feed-shell{margin-top:var(--sp-2)}
   .feed-shell:not(.open) .feed{display:none}
+}
+
+
+/* =========================================================================
+   THE GAMEPLAY SCREEN IS A COLUMN, NOT A PAGE
+   =========================================================================
+   Everything above this point sizes the board from --game-chrome — a hand-kept
+   estimate of how tall the rest of the screen is. That arithmetic is good, and
+   it stays; what it could not do on its own is GUARANTEE a fit, because a
+   number that is 20px optimistic shows up as a scrollbar rather than as a
+   slightly smaller board. Inside a Discord Activity that is exactly what
+   happened: the panel is a short iframe (a 940x530 Discord window gives the
+   game about 530 CSS pixels of height, a small one closer to 410), the board
+   bottomed out on its 300px floor, and Latest Moments plus the answer row were
+   pushed off the bottom of a page nobody could scroll comfortably.
+
+   So the gameplay screen is now a real flex column exactly one viewport tall:
+
+     · #screen-game.active — height:100dvh (not min-height), so the column
+       measures the space it actually has. `.active` is on the selector on
+       purpose: `.screen{display:none}` is what hides an inactive screen, and an
+       id-level `display:flex` here would out-specify it and paint every screen
+       at once.
+     · .stage — flex:1 1 auto with min-height:0. Without that min-height a flex
+       item refuses to shrink below its content's intrinsic height, which is the
+       single most common way a column like this overflows anyway.
+     · .arena — flexes into whatever the column has left, capped by the tuned
+       --board-h/--arena-cap so a roomy window keeps precisely the board it has
+       today, and free to shrink below it on a panel that cannot afford it.
+     · the answer panel and the ghost bar — flex:none, natural height. They are
+       the controls; they never shrink and never scroll away.
+     · Latest Moments — the one flexible passenger, weighted to give up its
+       room long before the board does. See its own note below.
+
+   The bomb, the cards and their spacing already scale off --board-h (see the
+   :root block at the top of this file), so a shorter board means a smaller
+   bomb and smaller cards, not a cropped one. Nothing here is Discord-specific:
+   a browser window 500px tall was just as broken and is fixed by the same
+   rules. Other screens (home, lobby, shop, About) are untouched and scroll
+   normally — this section names #screen-game and nothing else.
+   ========================================================================= */
+#screen-game.active{
+  display:flex;
+  flex-direction:column;
+  height:100dvh;
+  /* The column is sized to fit, so anything that still wants to spill (a
+     mid-animation card transform, a glow) is clipped rather than turned into a
+     scrollbar. Fixed-position overlays — the toast, the boom flash, the sound
+     gate — are not descendants of the padding box in the clipping sense and are
+     unaffected. */
+  overflow:hidden;
+}
+/* Both of these are guarded against body.kb-open, the on-screen-keyboard frame
+   (see "On-screen keyboard open" above). That mode is a different column with
+   the same job — it measures the visible viewport instead of the layout one,
+   because the keyboard covers part of the window — and it authors its own
+   .stage and .arena. Without the guard these two would out-specify it purely by
+   carrying an id, and the phone would get this column while the keyboard was
+   up, which is the one situation where 100dvh is the wrong number. */
+body:not(.kb-open) #screen-game.active .stage{
+  /* display:flex explicitly — .stage is authored twice above (block wins by
+     source order), and a block box does not shrink its child, which is how the
+     board came to hang 10px out of the stage that was supposed to contain it. */
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  /* Shrink weight 1 against Latest Moments' 400 (below). Flex shrinks its
+     items in PROPORTION rather than in priority order, and lopsided weights are
+     how you spell priority: the log gives up ~99.9% of any shortfall before the
+     board gives up a pixel, and only once the log is down to its header does
+     the rest reach the board. That ordering is the difference between a board
+     that holds still all match and one that flinches every time a message
+     arrives — which is what an unweighted column did, because the board and the
+     log were shrinking as equals. (The weights live here, on the stage, rather
+     than on the board itself: the board is the stage's only child, and a lone
+     child cannot express a priority against anything.)
+
+     Both weights are >= 1 deliberately. Flex has a trap here: when the shrink
+     factors of the items still in play sum to LESS than one, they absorb only
+     that fraction of the shortfall and the rest simply overflows. A tempting
+     `.05` on this stage looks like "resist shrinking" and reads as "let 95% of
+     the overflow through", which is precisely what happened the moment Latest
+     Moments hit its floor and the stage was the only flexible item left. The
+     ratio between 1 and 400 does all the prioritising needed. */
+  flex:1 1 auto;
+  min-height:0;
+  width:100%;
+  margin:0;
+  padding:0;
+}
+/* The board takes what the column has left, up to the tuned --board-h and no
+   further. The ceiling matters as much as the floor: the seating ring is drawn
+   around the board but the cards hang OUTSIDE it (a seat is on the rim, not
+   inside it), so the slack --game-chrome leaves around the board is not waste —
+   it is where the top and bottom seats live. Letting the board eat that slack
+   is what would push those two cards onto the answer panel. */
+body:not(.kb-open) #screen-game.active .arena{
+  flex:1 1 auto;
+  min-height:0;
+  max-height:var(--arena-cap);
+}
+/* Everything else in the column keeps its own height and gives up nothing. */
+#screen-game.active .chaos-banner,
+#screen-game.active .boss-banner,
+#screen-game.active .stream-banner,
+#screen-game.active .stop-watching-chip,
+#screen-game.active .turn-zone,
+#screen-game.active .ghost-bar{flex:none}
+/* ---- Latest Moments: the shock absorber ----
+   Before this, the log was pure addition — every message made the page taller,
+   and one single message was enough to put a scrollbar on a 1080p window (the
+   board was sized as if the log were always empty). It is now the column's
+   flexible member: a scroll box that surrenders its scrollback to whatever else
+   needs the room, down to just its header, with the newest moments always the
+   ones still on screen. Opening it deliberately is the one case that IS allowed
+   to take room back from the board — that is a choice the player just made. */
+#screen-game.active .feed-shell{
+  display:flex;
+  flex-direction:column;
+  flex:0 400 auto;
+  /* No min-height:0 here on purpose. The default (auto) resolves to this box's
+     own minimum — its header, and nothing else, because .feed below is a
+     scroll container and a scroll container's automatic minimum is zero. That
+     is exactly the floor wanted: the log can be squeezed down to its header and
+     not one pixel further, so the header never gets clipped by the column. */
+}
+#screen-game.active .feed-toggle{flex:none}
+#screen-game.active .feed{
+  flex:1 1 auto;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+/* Opening it is a request for the scrollback, so it stops giving room back and
+   the board yields instead — for as long as it is open. */
+#screen-game.active .feed-shell.open{min-height:min(150px, 22dvh)}
+/* On a window with the room for it, the log keeps enough height to show its
+   newest moment rather than a 4px sliver of one. It is a fixed reservation, not
+   a per-message one: the board settles at one size on the first frame of the
+   match and stays there, however busy the log gets. */
+@media(min-height:721px){
+  #screen-game.active .feed-shell{min-height:84px}
+}
+
+/* ---- short windows: the ladder below 720px of height ----
+   The tiers above stop at 720px tall and are scoped to min-width:721px, which
+   is a browser-window assumption: a Discord panel is routinely 530px or 410px
+   tall at any width, and a phone in landscape is short AND narrow. These tiers
+   are deliberately width-agnostic, so both branches converge on the same
+   compact panel, and each one hands the room it saves straight to --board-h.
+
+   What shrinks, in the order it is given up: the gaps, then the panel's own
+   padding, then the button heights, then Latest Moments' scrollback (its
+   header, its count and its newest line stay), then the header. What never
+   shrinks: the answer box, GO, and Re-listen stay full-width, tappable
+   controls at every size on this ladder. */
+@media(max-height:700px){
+  /* Below 700px tall the phone's own board height stops being the right
+     ceiling too — a landscape phone is short AND narrow — so both branches go
+     back to --board-h, which is the only expression that knows how much room
+     the panel actually left. */
+  :root{
+    --game-chrome:300px;
+    --arena-cap:var(--board-h);
+    /* Back to the height-driven bomb on narrow screens too. The phone's
+       `clamp(88px, 30vw, 118px)` asks only how WIDE the screen is, which is the
+       wrong question in a 620x480 panel: it sized a 118px bomb onto a 248px
+       board. Below 700px of height the bomb is a fraction of the board again,
+       whatever the width. */
+    --bomb-d:clamp(min(94px, 13dvh), calc(var(--board-h) * .295), 206px);
+  }
+  #screen-game{padding-bottom:var(--sp-3)}
+  .arena{min-height:0}
+  .turn-zone{margin:var(--sp-2) auto var(--sp-2);padding:var(--sp-2) var(--sp-3)}
+  .action-btn{min-height:40px;font-size:.92rem}
+  .answer-row input{padding:9px 12px}
+  .word-hint{margin-bottom:var(--sp-2)}
+  .feed-shell{margin-top:var(--sp-2);padding-top:var(--sp-2)}
+  .feed-shell:not(.open) .feed{display:none}
+  .ghost-bar{margin:0 0 var(--sp-2)}
+}
+@media(max-height:620px){
+  :root{--game-chrome:280px}
+  .turn-zone{margin:var(--sp-1) auto var(--sp-2);padding:var(--sp-2)}
+  .word-hint{margin-bottom:var(--sp-1);font-size:.76rem}
+  .action-btn{min-height:38px;font-size:.9rem}
+  .answer-row{gap:var(--sp-2)}
+  .answer-row input{padding:8px 10px}
+  .repeat-row{margin-top:var(--sp-2)}
+  .repeat-row .btn.action-btn{padding:8px 14px;font-size:.86rem}
+  .feed-shell{margin-top:var(--sp-1);padding-top:var(--sp-1)}
+  .feed-toggle{padding:5px 10px;font-size:.68rem}
+  .feed-toggle b{min-width:20px;height:20px;font-size:.66rem}
+  .arena-timebar{margin-top:var(--sp-1)}
+}
+@media(max-height:540px){
+  :root{--game-chrome:256px}
+  /* The card's box is a clamp of the viewport height by now (see :root), so
+     its own padding has to come down with it or four rows stop fitting in the
+     box they are given. */
+  .arena-players .pcard{padding:var(--sp-2) var(--sp-1) var(--sp-1);row-gap:2px}
+  .arena-players .pcard.current::before{top:-16px;font-size:.46rem;padding:2px 6px}
+  /* The header is the last thing asked to give, and it only gives on the game
+     screen — every other page keeps the header it always had. */
+  body.scr-game .app-header{height:46px}
+  body.scr-game .app-header .menu-btn{width:36px;height:36px;font-size:16px}
+  body.scr-game #screen-game{padding-top:52px}
+  body.scr-game .audio-control{top:56px}
+  .turn-zone{margin:var(--sp-1) auto var(--sp-1);padding:var(--sp-1) var(--sp-2) var(--sp-2)}
+  .action-btn{min-height:36px;font-size:.86rem}
+  .answer-row input{padding:7px 10px;font-size:1rem}
+  .repeat-row{margin-top:var(--sp-1)}
+  .repeat-row .btn.action-btn{padding:6px 12px;font-size:.82rem}
+  .ghost-bar{margin:0 0 var(--sp-1)}
+  .ghost-bar .btn{padding:6px 9px;font-size:.72rem}
+}
+@media(max-height:470px){
+  :root{--game-chrome:230px}
+  /* The seat drops to its three essential rows here: who you are, your name,
+     your hearts. The fourth row (the earned title, or a bot's BOT tag) is the
+     one piece of a card that is flavour rather than game state, and at this
+     size its ~12px is the difference between a ring of readable cards and a
+     ring that collides with the bomb. The hearts move up into row 3 with it
+     gone — leaving them on row 4 would have Grid invent the empty row back. */
+  .arena-players .pcard{
+    grid-template-rows:var(--pcard-avatar) var(--pcard-row) var(--pcard-row);
+    padding:var(--sp-1) 3px 2px;row-gap:1px;
+  }
+  .arena-players .pcard .pc-title,
+  .arena-players .pcard .pc-bot{display:none}
+  .arena-players .pcard .hearts{grid-row:3}
+  .pcard .nm{font-size:.62rem}
+  .pcard .hearts{font-size:.6rem}
+  .arena-players .pcard.current::before{top:-13px;font-size:.42rem;padding:1px 5px}
+  body.scr-game .app-header{height:40px;gap:6px}
+  body.scr-game .app-header .menu-btn{width:32px;height:32px;font-size:15px}
+  body.scr-game .app-header .currency-pill{padding:4px 8px;font-size:.7rem}
+  body.scr-game #screen-game{padding-top:46px;padding-bottom:var(--sp-2)}
+  body.scr-game .audio-control{top:48px;padding:4px 6px}
+  body.scr-game .audio-control .mute-btn{width:30px;height:30px;font-size:15px}
+  body.scr-game .volume-wrap input[type="range"]{width:74px}
+  .word-hint{font-size:.72rem;margin-bottom:2px}
+  .action-btn{min-height:34px;font-size:.82rem}
+  .answer-row input{padding:6px 9px;font-size:.95rem}
+  .arena-timebar{height:11px}
+  .feed-shell{margin-top:2px;padding-top:4px}
+  .feed-toggle{padding:4px 9px;font-size:.64rem}
+  .feed-toggle b{min-width:18px;height:18px;font-size:.6rem}
+}
+/* Under 400px of height — a phone held sideways, a Discord window dragged to
+   its floor — Latest Moments goes altogether. Everything left on the screen is
+   something the round needs: the bomb, the seats, the timer, the box you type
+   in, GO and Re-listen. The log is the only passenger, and it is the only thing
+   given up. */
+@media(max-height:400px){
+  #screen-game.active .feed-shell{display:none}
 }
 
 

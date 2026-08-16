@@ -968,8 +968,6 @@ function arrangeArena(state=ROOM){
   const rect=arena.getBoundingClientRect();
   if(rect.width<20 || rect.height<20){ requestAnimationFrame(()=>arrangeArena(state)); return; }
   const count=state.players.length, small=rect.width<520;
-  const rx=Math.max(small?112:150, rect.width/2 - (small?50:76));
-  const ry=Math.max(small?110:140, rect.height/2 - (small?52:68));
   // offsetWidth (not getBoundingClientRect) on purpose: it's the resting box
   // width, untouched by the .current glow scale-up or by the entrance/pass
   // transform animations that can be mid-flight on any given frame — reading
@@ -980,6 +978,30 @@ function arrangeArena(state=ROOM){
   // resting size, so that factor is applied as a fixed known constant instead.
   const sampleCard=document.querySelector(".arena-players .pcard");
   const cardW=(sampleCard ? sampleCard.offsetWidth : (small?116:150))*1.1;
+  const cardH=(sampleCard ? sampleCard.offsetHeight : (small?120:160))*1.1;
+  /* The seating ellipse is the board inset by a card's worth of margin, with a
+     floor so that a modest board still pushes the ring clear of the bomb rather
+     than stacking the cards on top of it. That floor used to be a flat 140px /
+     150px, which assumed a board at least ~420px tall — true of every browser
+     window, false of a Discord Activity panel, where the whole game can be
+     410px tall and the board around 200px. At that size a 280px-wide ring sits
+     entirely outside the board, over the answer panel.
+
+     So the floor is now the clearance it was always standing in for: half the
+     bomb plus half a card plus a gap, measured from the real elements, capped
+     at the old constants. On any board big enough for those constants the
+     constant still wins and nothing moves; on a short one the ring shrinks
+     exactly as much as the bomb and the cards did.
+
+     The bomb is measured with offsetWidth/offsetHeight for the same reason the
+     card above is: the bomb WOBBLES, and a rotating box reports a bounding rect
+     that swells and shrinks on every frame of the animation. Layout read off
+     that would breathe along with it. */
+  const bombEl=$("bombWrap");
+  const clearX=(bombEl?bombEl.offsetWidth:small?120:160)/2 + cardW/2 + 8;
+  const clearY=(bombEl?bombEl.offsetHeight:small?130:180)/2 + cardH/2 + 8;
+  const rx=Math.max(Math.min(small?112:150, clearX), rect.width/2 - (small?50:76));
+  const ry=Math.max(Math.min(small?110:140, clearY), rect.height/2 - (small?52:68));
   const spacing=small?26:40;
   const theta=topExclusionHalfAngle(rx,cardW,spacing);
   const angles=slotAngles(count,theta);

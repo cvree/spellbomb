@@ -195,11 +195,91 @@ Scopes requested: `identify`, and nothing else. Every extra scope is another
 line on a consent screen the player has to agree to before they can play a
 word game.
 
+## 7. The panel is short, and the gameplay screen has to fit it
+
+A Discord Activity is not a browser window. Discord hands the game the call
+area of its client, so a maximised Discord on a 1080p monitor is a ~1280×720
+panel, a windowed one is ~940×530, and a Discord dragged down to its minimum
+is closer to 730×412 — heights no browser window ever reports. The gameplay
+screen did not fit any of the short ones: the answer box, Re-listen and Latest
+Moments all sat below the fold of an iframe nobody can comfortably scroll.
+
+The cause was two assumptions, both true of a browser and false of a panel.
+
+**The board had a 300px floor.** `--board-h` is `clamp(300px, 100dvh −
+--game-chrome, 780px)`, and `--game-chrome` (the measured height of everything
+that is *not* the board) bottomed out at 292px for windows 720px tall — the
+shortest case that existed. A 412px panel has 120px left after that chrome and
+takes the 300px floor instead, which is 180px more than it owns. Every floor in
+the sizing block — the board, the bomb, the card, its avatar, its rows — is now
+capped by a share of the viewport height as well (`min(94px, 13dvh)` and
+friends). Above roughly 700px of viewport every one of those expressions is
+exactly the constant it always was, so no window that worked before moves at
+all. Below it, the whole arena scales down together instead of one part of it
+holding its size and pushing the rest off the screen. The `--game-chrome`
+ladder gained four more rungs on the way down (700 / 620 / 540 / 470), each
+shrinking the panel and handing the room it saves straight to the board, and
+they are width-agnostic — a phone in landscape is short *and* narrow, and the
+old rungs were all scoped to `min-width:721px`.
+
+**Latest Moments was pure addition.** The board was sized as though the log
+were always empty, so every message made the page taller. One message was
+enough to put a scrollbar on a 1920×1080 browser window — this was never a
+Discord-only bug, it just took a small panel to make it unmissable.
+
+So the gameplay screen is a flex column exactly `100dvh` tall (`#screen-game`
+only; every other screen scrolls as it always did), and the log is the column's
+flexible member: a scroll box that gives up its scrollback, down to just its
+header, to whatever else needs the room. Two details make that work:
+
+- **`min-height:0`.** A flex item will not shrink below its content's
+  intrinsic height without it, which is the ordinary way a column like this
+  overflows. `.stage` and `.feed` carry it; `.feed-shell` deliberately does
+  not, because its automatic minimum already resolves to its header alone (a
+  scroll container contributes zero).
+- **Shrink weights of 1 and 400, not 0.05 and 60.** Flex distributes shrinkage
+  in proportion, never in priority order, so the lopsided ratio is what makes
+  the log yield ~99.9% of any shortfall before the board yields a pixel — the
+  difference between a board that holds still all match and one that flinches
+  every time a message arrives. Both weights have to be ≥ 1: when the shrink
+  factors still in play sum to *less* than one, the items absorb only that
+  fraction of the shortfall and the rest silently overflows. A `.05` "resist
+  shrinking" weight reads to the layout engine as "let 95% of the overflow
+  through", which is what happened the moment the log hit its floor and the
+  stage was the only flexible item left.
+
+One thing in the arena is not CSS. `arrangeArena` seats the player cards on an
+ellipse inset from the board, with a floor of 140×150px so a modest board still
+pushes the ring clear of the bomb. That floor assumed a board ~420px tall; on a
+200px board it seats a 280px ring *outside* the board, over the answer panel.
+It is now the clearance it was always standing in for — half the bomb plus half
+a card plus a gap, measured off the real elements with `offsetWidth`/
+`offsetHeight` (the bomb wobbles, and a rotating box reports a bounding rect
+that breathes) — capped at the old constants, so any board big enough for them
+is seated exactly as before.
+
+Below 470px of height a seat drops its fourth row (the earned title, or a bot's
+BOT tag: the one part of a card that is flavour rather than game state), and
+below 400px Latest Moments goes altogether. Everything else on the screen is
+something the round needs, and all of it stays: the header pills, the board,
+the bomb, the fuse timer, the answer box, GO and Re-listen.
+
 ## Tests
 ```
 npm test                     # now includes test/discord.test.js (51 checks)
 node test/discord.test.js    # boots the real server twice: without and with credentials
+npm run test:discord         # test/discord-fit.test.mjs — the panel fits (352 checks)
 ```
+
+`test/discord-fit.test.mjs` drives the real client inside seven Discord-shaped
+panels (1280×720 down to 730×412, plus a narrow 620×480) at three player
+counts, with the log full, and asserts the things a player would notice: no
+scrollbar, nothing clipped to fake one, and the answer box, GO, Re-listen, the
+bomb and the fuse timer all above the fold. It also asserts the board is the
+same height empty, after one message and after nine — the jitter check — and
+walks one live match through twelve window sizes, because dragging the Discord
+window is where a stale board height would show up and a fresh page per size
+would not.
 
 ---
 

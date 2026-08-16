@@ -9,6 +9,7 @@
     "test:mobile": "node test/mobile-qa.mjs",
     "test:arena": "node test/arena-layout.test.mjs",
     "test:board": "node test/board-fit.test.mjs",
+    "test:discord": "node test/discord-fit.test.mjs",
     "test:timer": "node test/es-timer-qa.mjs",
     "test:rewards": "node test/rewards-qa.mjs",
     "rewards": "node scripts/rewards-cli.js",

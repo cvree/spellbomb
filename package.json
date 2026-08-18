@@ -19,7 +19,8 @@
     "test:shop": "node test/shop-qa.mjs",
     "test:featured": "node test/featured-qa.mjs",
     "test:cosmetics": "node test/cosmetic-visual.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "test:fit": "node test/shop-fit.mjs"
   },
   "engines": {
     "node": ">=18"

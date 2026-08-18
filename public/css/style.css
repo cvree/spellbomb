@@ -5394,3 +5394,297 @@ body.scr-rush{--rush-accent:var(--fuse)}
   .rush-hex{border:1px solid CanvasText}
   .rush-hex.center{border-width:3px}
 }
+
+/* =========================================================================
+   THE SHOP IS ONE SCREENFUL
+   =========================================================================
+   The shop used to be a document: a title, a wallet, a paragraph, a tab rail,
+   a toolbar and then however many rows of cards the tab happened to hold, with
+   the browser's scrollbar making up the difference. On a laptop that meant the
+   goods started below the fold; on a phone it meant three scrolls to reach the
+   thing you came for; and the "live preview" rail — a panel whose whole job is
+   to be looked at WHILE you browse — scrolled away from the cards it was
+   previewing.
+
+   So the shop is now sized the way the game board is (see "#screen-game.active"
+   above): a fixed column exactly one viewport tall that never scrolls, with one
+   flexible member. The chrome is fixed, the stage takes everything left, and a
+   tab holding more than fits pages rather than growing — measured from the real
+   cards, so the same rule works across four column breakpoints, three card
+   shapes and a Featured tab whose children are whole compositions.
+
+   THE ORDER THINGS GIVE UP ROOM, as the viewport gets shorter: the earn-gold
+   paragraph, then the page subtitle, then the previews inside the cards (every
+   card size below is dvh-aware), then — and only then — cards move to page two.
+   The tab rail, the toolbar and the wallet never shrink: they are how you steer.
+   ========================================================================= */
+#screen-shop.active{
+  display:flex;
+  flex-direction:column;
+  height:100dvh;
+  padding-bottom:max(12px, env(safe-area-inset-bottom, 0px));
+  overflow:hidden;
+}
+/* Every direct child holds its natural height and the stage absorbs the rest.
+   min-height:0 on the stage is the load-bearing half: without it a flex item
+   refuses to shrink below its content, which is exactly how a "fixed" column
+   ends up taller than the screen it was measured against. */
+#screen-shop.active > *{flex:none}
+#screen-shop.active > .shop-stage{flex:1 1 auto;min-height:0}
+
+/* ---- the chrome, compacted ---- */
+.shop-topbar{
+  display:flex;align-items:flex-end;justify-content:space-between;
+  gap:clamp(12px,2vw,26px);flex-wrap:wrap;
+}
+.shop-topbar > .page-head{margin:0;min-width:0}
+.shop-topbar > .shop-balance{margin:0;flex:none}
+/* Two height tiers, and they drop the two things that are read once and never
+   again — never a control, never a price. */
+@media(max-height:900px){
+  #screen-shop.active .shop-earn-note{display:none}
+}
+@media(max-height:760px){
+  #screen-shop.active .page-sub{display:none}
+  #screen-shop.active .page-head h1{font-size:1.5rem}
+}
+
+/* ---- the stage: head, goods, pager, and the preview beside them ---- */
+.shop-stage{display:flex;flex-direction:column;gap:14px;min-height:0}
+.shop-stage > .featured-head,
+.shop-stage > .shop-empty,
+.shop-stage > .shop-pager{flex:none}
+/* The goods are the flexible member, and they are CLIPPED rather than scrolled
+   on purpose: anything the clip would have hidden has already been moved to the
+   next page by fitShopPages(), so the clip is a guarantee and not a fallback. */
+/* position:relative makes the grid the offsetParent of its cards, which is what
+   lets fitShopPages() measure them in pure layout coordinates (offsetTop) while
+   an entrance animation is transforming them. */
+.shop-stage > #shopGrid{
+  flex:1 1 auto;min-height:0;overflow:hidden;position:relative;
+  /* align-content:start is load-bearing, not a tidy-up. The grid now has a
+     DEFINITE height (it is the flexible member of a fixed column), and the
+     default `normal` resolves to stretch — which makes the row tracks divide
+     that height between them rather than take their content's. Cards then
+     overflow rows that are a third of their height, every offsetTop is wrong,
+     and the page measurement below it reads a layout nobody is looking at.
+     Pinned to start, rows are content-sized and simply overflow — which is
+     exactly what fitShopPages is there to measure and page away.
+
+     grid-auto-rows:max-content is the other half of the same fix, and the
+     stronger one: as a SHRINKABLE flex item the grid is handed a used height
+     smaller than its content, and Chromium then divides that height between the
+     auto row tracks — cards keep their real 210px height while their row track
+     is told it is 58px, so every offsetTop after the first row is a fiction.
+     max-content tracks are sized by their cards and nothing else. */
+  align-content:start;
+  grid-auto-rows:max-content;
+}
+@media(min-width:1100px){
+  .shop-stage{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 360px;
+    grid-template-areas:"head head" "grid rail" "empty rail" "pager rail";
+    grid-template-rows:auto minmax(0,1fr) auto auto;
+    gap:18px 22px;
+    align-items:stretch;
+  }
+  .shop-stage > .shop-pager{grid-area:pager}
+  /* The rail was sticky because the page under it moved. Nothing moves now, so
+     it is simply a full-height column — which is what "live preview" wanted to
+     be in the first place. It keeps its own overflow as a safety valve for the
+     tallest item panels; the shop around it still never scrolls. */
+  .shop-stage > .shop-rail{
+    position:static;align-self:stretch;
+    max-height:100%;height:100%;
+  }
+}
+/* Nothing scrolls, so there is nothing for a sticky rail to stick to and no
+   scroll position for its stuck styling to describe. */
+#shopTabsWrap{position:static}
+
+/* ---- the pager ---- */
+.shop-pager{
+  display:flex;align-items:center;justify-content:center;gap:14px;
+  padding-top:2px;
+}
+.shop-pager[hidden]{display:none}
+.sp-btn{
+  width:34px;height:34px;border-radius:50%;
+  border:1px solid var(--line);background:rgba(18,10,34,.72);color:var(--text);
+  font-size:1.1rem;font-weight:1000;line-height:1;cursor:pointer;
+  transition:border-color .16s,background-color .16s,opacity .16s;
+}
+.sp-btn:hover:not(:disabled){border-color:var(--cool);background:rgba(124,92,255,.18)}
+.sp-btn:disabled{opacity:.32;cursor:default}
+.sp-btn:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
+.sp-label{
+  font-family:var(--font-mono);font-size:.74rem;font-weight:900;
+  letter-spacing:.08em;color:var(--dim);font-variant-numeric:tabular-nums;
+  min-width:56px;text-align:center;
+}
+
+/* ---- the goods scale with the device, not just with the window's width ----
+   Every card size below was a width-only clamp, which is the right instinct on
+   a document that can scroll and the wrong one on a fixed screen: a 1440x700
+   laptop got the same 260px hero as a 1440x1200 monitor and paid for it by
+   pushing the back shelf off the bottom. Each one now takes the SMALLER of its
+   width-based size and a height-based one, so the composition shrinks on a
+   short screen instead of overflowing it. */
+#screen-shop.active .fo-hero{--stage-h:clamp(110px, min(21cqi, 30dvh), 260px)}
+#screen-shop.active .fo-major{
+  --stage-h:clamp(58px, min(9cqi, 11dvh), 112px);
+  min-height:clamp(80px, min(13cqi, 15dvh), 152px);
+}
+#screen-shop.active .fo-minor{
+  --stage-h:clamp(52px, 10dvh, 78px);
+  min-height:clamp(124px, 21dvh, 170px);
+}
+#screen-shop.active .shop-item .si-preview{height:clamp(40px, 8dvh, 56px);margin-top:clamp(8px,2dvh,18px)}
+#screen-shop.active .shop-item[data-feature="hero"] .si-preview{height:clamp(72px, 15dvh, 112px)}
+#screen-shop.active .shop-item[data-feature="wide"] .si-preview{height:clamp(56px, 11dvh, 78px)}
+#screen-shop.active .sr-stage{height:clamp(120px, 24dvh, 220px)}
+#screen-shop.active .sr-empty{min-height:0}
+
+/* ---- Featured: one composition, filling the stage ----
+   A flex column rather than a grid so the billing block can claim whatever the
+   back shelf does not need — on a tall screen the hero art grows into the room
+   instead of leaving a gap under it, and when the shelf moves to page two the
+   composition simply takes the whole stage. */
+#screen-shop.active #shopGrid.feat-showcase{
+  display:flex;flex-direction:column;
+  height:100%;
+}
+/* The composition breathes between a floor and the room available. It GROWS
+   into a tall screen (the hero art claims the surplus) and SHRINKS on a short
+   one — but only down to the floor, and once the floor plus the back shelf no
+   longer fit, the shelf is what moves to page two. That ordering is the whole
+   design: the billing card and today's picks are the tab, the shelf is the
+   extra. Every min-height inside is released so the shrink actually reaches the
+   art instead of being absorbed as overflow. */
+#screen-shop.active .feat-stage{flex:1 1 auto;min-height:min(240px,38dvh)}
+#screen-shop.active .feat-shelf{flex:none}
+#screen-shop.active .feat-billing,
+#screen-shop.active .feat-picks,
+#screen-shop.active .feat-support{min-height:0}
+#screen-shop.active .feat-billing > .feat-offer,
+#screen-shop.active .fo-major{min-height:0}
+#screen-shop.active .fo-hero .fo-stage{flex:1 1 auto;height:auto;min-height:0}
+
+/* ---- the tallest card in the catalogue still has to fit ----
+   Below this the two-column card grid is what a phone shows, and the pager
+   handles the rest. Kept as a floor rather than a scroll: a 44px tap target and
+   a legible name are the two things a card cannot give up. */
+@media(max-height:560px){
+  #screen-shop.active .shop-topbar{gap:8px}
+  #screen-shop.active .page-head h1{font-size:1.25rem}
+  .shop-stage{gap:10px}
+  .shop-pager{padding-top:0}
+  .sp-btn{width:30px;height:30px}
+}
+
+/* Collection panels are full-width children of the 12-column bed, one section
+   each so the pager can deal them out (see renderCollectionTab). */
+.coll-sec{grid-column:1/-1;min-width:0}
+.coll-sec > h2{margin:0 0 8px}
+.coll-sec + .coll-sec{margin-top:2px}
+
+/* ---- the shortest screens the shop has to survive ----
+   A phone in landscape and a Discord panel are ~390px tall, of which the app
+   header takes 68. What is left is not enough for a title AND the goods, so the
+   title goes: the tab rail already says where you are, and the goods are the
+   only reason anyone opened this screen. */
+@media(max-height:520px){
+  #screen-shop.active .page-head{display:none}
+  #screen-shop.active .shop-topbar{justify-content:flex-end}
+}
+/* Chest cards are the tallest thing in the shop — a 104px lid, a blurb and two
+   full-width buttons. On a short screen they trade the artwork down rather than
+   taking a whole page each. */
+@media(max-height:640px){
+  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:64px;height:64px}
+  #screen-shop.active .chest-card .cc-blurb{min-height:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  #screen-shop.active .chest-card .cc-actions .btn{padding:8px 10px;font-size:.76rem}
+}
+@media(max-height:480px){
+  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:44px;height:44px}
+  #screen-shop.active .chest-card .cc-blurb{display:none}
+  #screen-shop.active .chest-card .cc-view{display:none}
+}
+
+/* ---- compact mode: the shop on a short screen ----
+   A phone in landscape and a Discord panel are ~390-560px tall. Everything
+   above has already given up what it can; what is left is the card itself, and
+   a 210px portrait card in a 130px region is not a card, it is a crop. So the
+   card turns horizontal — art left, facts right — the same shape the Featured
+   support cards already use, at roughly half the height. Two or three rows of
+   real cards beats one clipped one. */
+@media(max-height:560px){
+  #screen-shop.active .shop-item{
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr);
+    grid-auto-rows:min-content;
+    align-content:center;justify-items:start;text-align:left;
+    gap:1px 10px;padding:8px 10px;
+  }
+  #screen-shop.active .shop-item .si-preview{
+    grid-column:1;grid-row:1 / span 4;align-self:center;
+    width:46px;height:46px;margin:0;font-size:1.5rem;
+  }
+  #screen-shop.active .shop-item > :not(.si-preview):not(.si-lock):not(.si-info){grid-column:2}
+  #screen-shop.active .shop-item .si-source,
+  #screen-shop.active .shop-item .si-lock,
+  #screen-shop.active .shop-item .si-info{display:none}
+  #screen-shop.active .shop-item .si-action{margin-top:4px}
+  /* The source badge floats over the top-right corner of a portrait card. In a
+     horizontal one that corner is where the name lives, so the badge joins the
+     column and sits above it instead of across it. */
+  #screen-shop.active .shop-item .si-badge{
+    position:static;justify-self:start;font-size:.5rem;padding:2px 5px;margin-bottom:1px;
+  }
+  /* The banner explains the shelf; it is read once a day and it costs a whole
+     card row here. The countdown it carries also lives on the offers. */
+  #screen-shop.active .featured-head{display:none}
+  #screen-shop.active .shop-balance .bal small{display:none}
+  #screen-shop.active .shop-toolbar{gap:6px}
+  #screen-shop.active .shop-search input{padding-top:8px;padding-bottom:8px}
+}
+@media(max-height:760px){
+  /* Two lines of marketing under the shelf's title is the first thing a short
+     screen can spare. */
+  #screen-shop.active .feat-banner .fb-sub{display:none}
+}
+
+/* The last three things standing between a 390px-tall panel and a usable shop.
+   Each is a label or an ornament, and each costs a whole card row here. */
+@media(max-height:700px){
+  /* The shelf's banner: a title, a blurb and a countdown. On a screen this
+     short the offers themselves are the announcement. */
+  #screen-shop.active .featured-head{display:none}
+}
+@media(max-height:560px){
+  #screen-shop.active .coll-ring{width:56px;height:56px}
+  #screen-shop.active .coll-ring b{font-size:.95rem}
+  #screen-shop.active .coll-hero{padding:10px 12px;gap:12px}
+  #screen-shop.active .coll-hero .ch-text p{display:none}
+}
+@media(max-height:560px){
+  /* The pity line is a sentence about future chests, above the chests. */
+  #screen-shop.active .chest-tab-note{display:none}
+}
+/* Same trade the catalogue cards make one tier up: a chest turns horizontal
+   rather than being shown as the top third of a chest. */
+@media(max-height:480px){
+  #screen-shop.active .chest-card{
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+    align-items:center;gap:10px;padding:8px 10px;text-align:left;
+  }
+  #screen-shop.active .chest-card .cc-tier,
+  #screen-shop.active .chest-card .cc-highlight{display:none}
+  #screen-shop.active .chest-card .cc-art-wrap{padding:0}
+  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:38px;height:38px}
+  #screen-shop.active .chest-card .cc-body{gap:1px}
+  #screen-shop.active .chest-card .cc-name{font-size:.86rem}
+  #screen-shop.active .chest-card .cc-actions{margin:0;padding:0;width:auto;flex:none}
+  #screen-shop.active .chest-card .cc-actions .btn{width:auto;padding:7px 12px;font-size:.74rem;white-space:nowrap}
+}

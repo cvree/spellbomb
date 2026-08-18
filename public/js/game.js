@@ -3706,6 +3706,7 @@ function setShopTab(tab){
   if(shopTabSwitching || tab===shopTab){ if(tab!==shopTab) shopTab=tab; else return; }
   shopTabSwitching=true;
   shopTab=tab;
+  shopPage=0;   // a new tab always opens on its first page
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
   const btn=$("shopTabs").querySelector(`[data-tab="${tab}"]`);
   if(btn && btn.scrollIntoView) btn.scrollIntoView({block:"nearest",inline:"nearest"});
@@ -4184,7 +4185,126 @@ function updateFeaturedHead(){
 setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeaturedHead(); }, 1000);
 
 /* ---- the renderer ---- */
+/* ==========================================================================
+   ONE SCREENFUL — the shop pages instead of scrolling
+
+   The shop screen is a fixed column exactly one viewport tall (see "THE SHOP IS
+   ONE SCREENFUL" in style.css). That leaves one question this code answers:
+   what happens to a tab holding more cards than fit?
+
+   It pages. And the page size is MEASURED, never guessed. Everything is laid
+   out for real, then the first child whose bottom crosses the region's floor
+   marks the boundary — which is the only method that stays correct across four
+   column breakpoints, three card shapes, a Chests tab whose cards live one
+   wrapper down, and a Featured tab whose children are whole compositions rather
+   than cards. A formula over (rows x columns) would need re-deriving every time
+   any of those changed; a measurement does not.
+
+   `.shop-paged` marks the element whose CHILDREN are the pages' contents, for
+   the tabs where that is not #shopGrid itself.
+   ========================================================================== */
+let shopPage=0, shopPageSize=0, shopPageCount=1;
+
+function shopPageHost(){
+  const grid=$("shopGrid");
+  return grid ? (grid.querySelector(".shop-paged") || grid) : null;
+}
+
+/* The pager is a chicken-and-egg: showing it takes a row off the very region
+   whose height decided to show it, which used to push the last row of cards
+   back out of view. Settling it is a two-line fixed point — measure, apply, and
+   if that flipped the pager on or off, measure again against the height that
+   answer produced. It converges in at most two passes (the only thing that can
+   change between them is the pager's own row); the third is paranoia. */
+function fitShopPages(){
+  const pager=$("shopPager");
+  for(let pass=0;pass<3;pass++){
+    const before=pager && pager.hidden;
+    fitShopPagesOnce();
+    if(!pager || pager.hidden===before) return;
+  }
+}
+function fitShopPagesOnce(){
+  const grid=$("shopGrid"), host=shopPageHost(), pager=$("shopPager");
+  if(!grid||!host||!pager) return;
+  const kids=[...host.children];
+  for(const k of kids) k.style.removeProperty("display");
+  shopPageCount=1; shopPageSize=kids.length;
+  // A hidden screen measures as zero and would "fit" nothing at all, which is
+  // how you get a one-card-per-page shop the first time the tab is painted.
+  if(!kids.length || CURRENT_SCREEN!=="shop" || grid.clientHeight<40){ pager.hidden=true; return; }
+
+  /* offsetTop/offsetHeight, NOT getBoundingClientRect: cards arrive under an
+     entrance animation that translates them, and a rect includes that transform
+     — so a rect-based measurement taken mid-animation pages the shop against
+     where the cards are flying FROM. Offsets are pure layout, and #shopGrid is
+     positioned (see the CSS) so they are measured against the grid itself. */
+  const floor=grid.clientHeight;
+  let fits=0;
+  // DOM order follows row order, so the first child that overflows ends the
+  // page — everything after it is either in that same overflowing row or below.
+  for(const k of kids){ if(k.offsetTop+k.offsetHeight<=floor+1) fits++; else break; }
+
+  if(fits>=kids.length){ pager.hidden=true; shopPage=0; return; }
+  shopPageSize=Math.max(1,fits);
+  shopPageCount=Math.ceil(kids.length/shopPageSize);
+  shopPage=Math.min(shopPage,shopPageCount-1);
+  const from=shopPage*shopPageSize, to=from+shopPageSize;
+  kids.forEach((k,i)=>{ if(i<from||i>=to) k.style.display="none"; });
+  pager.hidden=false;
+  $("shopPageLabel").textContent=`${shopPage+1} / ${shopPageCount}`;
+  $("shopPagePrev").disabled = shopPage===0;
+  $("shopPageNext").disabled = shopPage>=shopPageCount-1;
+}
+/* Measured after the browser has actually laid the cards out — reading a box
+   in the same frame you wrote the markup reads the PREVIOUS layout. */
+function scheduleShopFit(){
+  cancelAnimationFrame(scheduleShopFit._h||0);
+  scheduleShopFit._h=requestAnimationFrame(()=>requestAnimationFrame(fitShopPages));
+}
+function goShopPage(n){
+  if(n===shopPage||n<0||n>=shopPageCount) return;
+  shopPage=n;
+  AudioFX.play("ui_click",{vol:.2});
+  fitShopPages();
+  revealShopPage();
+}
+$("shopPagePrev")?.addEventListener("click",()=>goShopPage(shopPage-1));
+$("shopPageNext")?.addEventListener("click",()=>goShopPage(shopPage+1));
+/* The viewport changing is the one thing that invalidates a measured page size,
+   and on a phone it happens every time the address bar slides away. */
+addEventListener("resize",()=>{
+  clearTimeout(fitShopPages._r);
+  fitShopPages._r=setTimeout(()=>{ if(CURRENT_SCREEN==="shop") fitShopPages(); },140);
+});
+
 function renderShop(){
+  renderShopBody();
+  /* Synchronously, in the same task that wrote the markup: reading a layout
+     value forces the browser to lay out on demand, so the page is decided
+     BEFORE the first paint. Deferring it by a frame is what makes a shop flash
+     four rows of cards and then swallow three of them. The scheduled pass after
+     it is idempotent, and catches anything that settles late (a web font, an
+     image, the address bar sliding away on a phone). */
+  fitShopPages();
+  revealShopPage();
+  scheduleShopFit();
+}
+/* The entrance stagger runs on the page the player can actually SEE. Before the
+   shop paged, that distinction did not exist; now a 78-arrow tab would spend
+   three and a half seconds staggering cards nobody is looking at, and the last
+   visible card would land long after the first was forgotten. */
+function revealShopPage(){
+  if(!window.FXE || !FXE.gridReveal) return;
+  const grid=$("shopGrid"); if(!grid) return;
+  // offsetParent is null for anything inside a display:none subtree, which is
+  // how a card two levels down (a chest inside the chest grid, an offer inside
+  // the Featured composition) reports that its whole page is off.
+  const shown=[...grid.querySelectorAll(".shop-item, .feat-offer, .feat-mystery, .chest-card, .coll-sec")]
+    .filter(el=>el.offsetParent!==null);
+  if(shown.length) FXE.gridReveal(shown);
+}
+function renderShopBody(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
   if(!CATALOG||!PROFILE){ renderShopSkeleton(); armShopLoadTimeout(); return; }
   clearTimeout(shopLoadTimer);
@@ -4236,7 +4356,6 @@ function renderShop(){
     $("shopEmptyReset")?.addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.2}); $("shopFilterReset").click(); });
     $("shopEmptyChests")?.addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.2}); setShopTab("chests"); });
   }
-  if(window.FXE) FXE.gridReveal("#shopGrid .shop-item");
   wireItemCards();
   // The grid was rebuilt from scratch, so the previewed card lost its
   // highlight — restore it rather than leaving the rail pointing at nothing.
@@ -4637,7 +4756,6 @@ function renderFeaturedShowcase(){
 
   wireItemCards(".feat-offer");
   $("featMysteryBtn")?.addEventListener("click",()=>featRunReveal(plan.hidden, plan.hero));
-  if(window.FXE) FXE.gridReveal("#shopGrid .feat-offer, #shopGrid .feat-mystery");
 }
 
 function renderRarityChips(){
@@ -4649,9 +4767,12 @@ function renderRarityChips(){
     const r=b.dataset.rarity;
     if(shopFilters.rarity.has(r)) shopFilters.rarity.delete(r); else shopFilters.rarity.add(r);
     b.classList.toggle("on",shopFilters.rarity.has(r));
-    updateFilterCount(); renderShop();
+    updateFilterCount(); refilterShop();
   }));
 }
+/* Any change to WHICH items are on the shelf returns to page one — landing on
+   "page 3 of 1" after a search is a dead end the player has to back out of. */
+function refilterShop(){ shopPage=0; renderShop(); }
 function updateFilterCount(){
   const n=shopFilters.rarity.size + (shopFilters.owned!=="all"?1:0) + (shopFilters.source!=="all"?1:0);
   const el=$("shopFilterCount"); if(!el) return;
@@ -4661,6 +4782,7 @@ $("shopFilterBtn")?.addEventListener("click",()=>{
   const p=$("shopFilters"); p.hidden=!p.hidden;
   $("shopFilterBtn").setAttribute("aria-expanded",p.hidden?"false":"true");
   AudioFX.play(p.hidden?"ui_dropdown_close":"ui_dropdown_open",{vol:.2,lp:4200});
+  scheduleShopFit();   // the panel is chrome: opening it takes room off the goods
 });
 $("shopFilterReset")?.addEventListener("click",()=>{
   shopFilters.rarity.clear(); shopFilters.owned="all"; shopFilters.source="all"; shopFilters.q="";
@@ -4668,27 +4790,27 @@ $("shopFilterReset")?.addEventListener("click",()=>{
   document.querySelectorAll("#sfRarity button").forEach(b=>b.classList.remove("on"));
   document.querySelectorAll("#sfOwned button").forEach(b=>b.classList.toggle("on",b.dataset.owned==="all"));
   document.querySelectorAll("#sfSource button").forEach(b=>b.classList.toggle("on",b.dataset.source==="all"));
-  updateFilterCount(); renderShop();
+  updateFilterCount(); refilterShop();
 });
 $("sfOwned")?.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
   shopFilters.owned=b.dataset.owned;
   $("sfOwned").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
-  updateFilterCount(); renderShop();
+  updateFilterCount(); refilterShop();
 }));
 $("sfSource")?.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
   shopFilters.source=b.dataset.source;
   $("sfSource").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
-  updateFilterCount(); renderShop();
+  updateFilterCount(); refilterShop();
 }));
-$("shopSort")?.addEventListener("change",e=>{ shopFilters.sort=e.target.value; renderShop(); });
+$("shopSort")?.addEventListener("change",e=>{ shopFilters.sort=e.target.value; refilterShop(); });
 $("shopSearch")?.addEventListener("input",e=>{
   shopFilters.q=e.target.value.trim();
   $("shopSearchClear").hidden=!shopFilters.q;
   clearTimeout(renderShop._searchT);
-  renderShop._searchT=setTimeout(renderShop,120);
+  renderShop._searchT=setTimeout(refilterShop,120);
 });
 $("shopSearchClear")?.addEventListener("click",()=>{
-  shopFilters.q=""; $("shopSearch").value=""; $("shopSearchClear").hidden=true; renderShop(); $("shopSearch").focus();
+  shopFilters.q=""; $("shopSearch").value=""; $("shopSearchClear").hidden=true; refilterShop(); $("shopSearch").focus();
 });
 /* ================= THE VAULT =================
    The "N chests waiting" pill used to just jump to the Chests tab, where the
@@ -5068,7 +5190,8 @@ function chestsTabHtml(){
       </div>
     </div>`;
   }).join("");
-  return pityNote + `<div class="chest-grid">${cards}</div>`;
+  // .shop-paged: the chest CARDS are what pages, not the note above them.
+  return pityNote + `<div class="chest-grid shop-paged">${cards}</div>`;
 }
 function ownsCosmeticId(id){
   if(!PROFILE||!PROFILE.owned) return false;
@@ -5218,8 +5341,13 @@ function renderCollectionTab(){
     </div>` : "";
   const missing=sortItems(allCosmetics().filter(it=>visibleInShop(it)&&!ownsItem(it))).slice(0,12);
   grid.className="shop-grid";
+  /* One section per panel rather than one panel holding all of them. The shop
+     is a single screenful now (see fitShopPages), and pages are made of whole
+     children — a Collection that arrived as one enormous child could only ever
+     be page one of one, with everything past the fold clipped away. Split like
+     this it pages the way the card tabs do, a couple of panels at a time. */
   grid.innerHTML=`
-    <div style="grid-column:1/-1">
+    <section class="coll-sec">
       <div class="coll-hero">
         <div class="coll-ring" style="--pct:${c.pct}"><b>${c.pct}%</b></div>
         <div class="ch-text">
@@ -5227,16 +5355,13 @@ function renderCollectionTab(){
           <p>Chest-exclusive: ${c.chestExclusive.owned} / ${c.chestExclusive.total} · Chests in your vault: ${totalChests()}</p>
         </div>
       </div>
-      ${pityHtml}
-      <h2 style="margin:14px 0 8px">By category</h2>
-      <div class="coll-bars">${catBars}</div>
-      <h2 style="margin:14px 0 8px">By rarity</h2>
-      <div class="coll-bars">${rarBars}</div>
-      <h2 style="margin:14px 0 8px">Collection milestones</h2>
-      <div class="coll-milestones">${milestones}</div>
-      ${prizeCaseHtml()}
-      <h2 style="margin:14px 0 8px">Still missing</h2>
-    </div>
+    </section>
+    ${pityHtml ? `<section class="coll-sec">${pityHtml}</section>` : ""}
+    <section class="coll-sec"><h2>By category</h2><div class="coll-bars">${catBars}</div></section>
+    <section class="coll-sec"><h2>By rarity</h2><div class="coll-bars">${rarBars}</div></section>
+    <section class="coll-sec"><h2>Collection milestones</h2><div class="coll-milestones">${milestones}</div></section>
+    <section class="coll-sec">${prizeCaseHtml()}</section>
+    <section class="coll-sec"><h2>Still missing</h2></section>
     ${missing.map(itemCardHtml).join("") || '<div class="empty-note" style="grid-column:1/-1">🏆 You own every cosmetic in the game. Absolute legend.</div>'}`;
   wireItemCards();
 }

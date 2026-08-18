@@ -548,12 +548,17 @@
 
 <!-- SHOP -->
 <section class="screen page" id="screen-shop">
-  <div class="page-head"><h1>🛒 Shop</h1><p class="page-sub">Everything in here is unlocked by playing.</p></div>
-  <div class="shop-balance">
-    <div class="bal"><small>Your gold</small><span id="shopCoins">🪙 0</span></div>
-    <button type="button" class="vault-pill" id="shopVaultPill" aria-label="Open your chest vault">
-      <span class="vp-ico">🎁</span><b id="shopVaultCount">0</b><small>chests waiting</small>
-    </button>
+  <!-- Title and wallet share one line. The shop is a single screenful (see
+       "the shop is one screenful" in style.css), so every row of chrome above
+       the goods is a row taken off the goods. -->
+  <div class="shop-topbar">
+    <div class="page-head"><h1>🛒 Shop</h1><p class="page-sub">Everything in here is unlocked by playing.</p></div>
+    <div class="shop-balance">
+      <div class="bal"><small>Your gold</small><span id="shopCoins">🪙 0</span></div>
+      <button type="button" class="vault-pill" id="shopVaultPill" aria-label="Open your chest vault">
+        <span class="vp-ico">🎁</span><b id="shopVaultCount">0</b><small>chests waiting</small>
+      </button>
+    </div>
   </div>
   <p class="shop-note shop-earn-note">Earn gold from correct words, surviving rounds, placing well, the Daily, and every chest you open. Chests come from placing 1st–3rd, beating bots, and the Daily Challenge.</p>
   <div class="hscroll-wrap" id="shopTabsWrap">
@@ -610,6 +615,15 @@
     <div class="featured-head" id="featuredHead" hidden></div>
     <div class="shop-grid" id="shopGrid"></div>
     <div class="empty-note shop-empty" id="shopEmpty" hidden>Nothing matches those filters.</div>
+    <!-- The shop never scrolls, so a tab holding more than one screenful pages
+         instead. The page size is measured from the real cards — see
+         fitShopPages() in game.js — so this bar appears only when the device
+         genuinely cannot hold the tab in one view. -->
+    <nav class="shop-pager" id="shopPager" aria-label="Shop pages" hidden>
+      <button type="button" class="sp-btn" id="shopPagePrev" aria-label="Previous page">‹</button>
+      <span class="sp-label" id="shopPageLabel" aria-live="polite">1 / 1</span>
+      <button type="button" class="sp-btn" id="shopPageNext" aria-label="Next page">›</button>
+    </nav>
     <!-- Live preview: a sticky rail on desktop, a dismissible bottom sheet on
          touch. Never a modal — browsing must continue underneath it. -->
     <aside class="shop-rail" id="shopRail" aria-label="Selected item preview" data-lenis-prevent>

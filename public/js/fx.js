@@ -386,7 +386,7 @@ window.FXE = (() => {
       G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
       return;
     }
-    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-balance, :scope > .shop-grid, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .share-box, :scope > .lobby-rules, :scope > .lobby-grid > .card, :scope > .start-bar, :scope > .updates-block");
+    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .share-box, :scope > .lobby-rules, :scope > .lobby-grid > .card, :scope > .start-bar, :scope > .updates-block");
     const targets = kids.length ? kids : [sec];
     G.killTweensOf(targets);
     G.fromTo(targets,
@@ -674,10 +674,13 @@ window.FXE = (() => {
   /* stagger-pop for freshly rendered grids (shop cards, lobby list, leaderboard)
      The clip-path wipe rides along with the y/scale so cards resolve rather
      than simply appearing; clip-path composites, so this stays within L4. */
+  /* `sel` is a selector, or the elements themselves — the shop pages its grid
+     and has to reveal the page rather than everything the selector would find
+     (see revealShopPage in game.js). */
   function gridReveal(sel, y = 12) {
     if (!G || REDUCED) return;
-    const els = document.querySelectorAll(sel);
-    if (!els.length) return;
+    const els = typeof sel === "string" ? document.querySelectorAll(sel) : sel;
+    if (!els || !els.length) return;
     G.fromTo(els,
       { opacity: 0, y, scale: 0.97, clipPath: "inset(0 0 12% 0 round 16px)" },
       { opacity: 1, y: 0, scale: 1, clipPath: "inset(0 0 0% 0 round 16px)",

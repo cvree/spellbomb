@@ -1676,7 +1676,7 @@ $("backHomeBtn").addEventListener("click",()=>{
    a deliberate UI choice) and is validated server-side against WORDS. */
 const SETTING_LABELS = {
   mode:      { bomb: "💣 Spell Bomb", rush: "🐝 Word Rush" },
-  rushRounds:{ "1": "1 round (quick)", "3": "3 rounds" },
+  rushRounds:{ "1": "Single round", "3": "Best of 3" },
   turnStyle: { passed: "Passed Bomb", everyone: "Everyone Spells" },
   growth:    { slow: "Slow", normal: "Normal", fast: "Fast", evil: "Evil" },
   startTier: { easy: "Easy", medium: "Medium", hard: "Hard", evil: "Evil" },
@@ -1705,7 +1705,7 @@ function renderSettings(settings){
     else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
     return `<div class="setting"><label>${def.label}</label>${ctrl}</div>`;
   }).join("") + (mode==="rush"
-    ? `<div class="setting static-rule"><label>How it works</label><span>60s · 7 letters · centre letter required · longer = more · all 7 = PANGRAM</span></div>`
+    ? `<div class="setting static-rule"><label>How it works</label><span>60s · 7 letters · every word starts with the centre · longer = more · all 7 = PANGRAM</span></div>`
     : `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`);
   if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
   $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
@@ -1963,13 +1963,31 @@ function feedBadgeFor(text,cls){
   if(/round/i.test(text)) return "ROUND";
   return "PLAY";
 }
+/* How far back the log remembers. The scrollback IS the feature — the box only
+   ever shows a few lines, so anything beyond this is what the player scrolls to
+   when they missed the moment everyone else is talking about. */
+const FEED_MAX=20;
 function feed(text,cls){
   const d=document.createElement("div"); d.className="msg "+(cls||"");
   const b=document.createElement("span"); b.className="feed-badge fb-"+(cls||"info"); b.textContent=feedBadgeFor(text,cls);
   const t=document.createElement("span"); t.className="msg-text"; t.textContent=text;
   d.append(b,t);
   const f=$("feed"), shell=$("feedShell"); if(!f) return;
-  f.prepend(d); while(f.children.length>6) f.removeChild(f.lastChild);
+  /* The list is column-reverse, so the NEWEST moment sits at the bottom and
+     "following along" means scrolled to the end. Two behaviors fall out of
+     that, and both matter once there are twenty moments to walk back through:
+       · following  → stay stuck to the newest line, as a chat log does.
+       · reading back → do not move them. Neither the arriving moment (added
+         below their viewport) nor the oldest one falling off the top (measured
+         and subtracted) is allowed to shift the line they are reading. */
+  const following = f.scrollHeight - f.scrollTop - f.clientHeight <= 8;
+  f.prepend(d);
+  while(f.children.length>FEED_MAX){
+    const before=f.scrollHeight;
+    f.removeChild(f.lastChild);
+    if(!following) f.scrollTop-=(before-f.scrollHeight);
+  }
+  if(following) f.scrollTop=f.scrollHeight;
   setFeedCount();
   if(shell){ shell.classList.add("has-new"); clearTimeout(feed._h); feed._h=setTimeout(()=>shell.classList.remove("has-new"),900); }
 }
@@ -1979,6 +1997,9 @@ $("feedToggle")?.addEventListener("click",()=>{
   const open=shell.classList.toggle("open");
   shell.classList.toggle("collapsed",!open && window.innerWidth>760);
   $("feedToggle").setAttribute("aria-expanded",open?"true":"false");
+  // Opening reveals the scrollback, and it should open ON the newest moment —
+  // the one that made them look — not on whatever was oldest in memory.
+  if(open){ const f=$("feed"); if(f) f.scrollTop=f.scrollHeight; }
 });
 
 /* ---- player cards ----

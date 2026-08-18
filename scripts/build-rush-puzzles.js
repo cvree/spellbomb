@@ -2,9 +2,9 @@
 /* ============================================================================
    BUILD THE WORD RUSH PUZZLE BOOK   →  lib/rush-puzzles.js
 
-   Word Rush is a 60-second honeycomb race: seven letters, one of them
-   required, find as many words as you can. That format lives or dies on the
-   quality of its puzzles, and "quality" here is a very specific thing:
+   Word Rush is a 60-second honeycomb race: seven letters, every answer STARTS
+   with the centre one, find as many words as you can. That format lives or dies
+   on the quality of its puzzles, and "quality" here is a very specific thing:
 
      · the answer list must be words people ACTUALLY KNOW. A honeycomb with
        forty findable words of which thirty are `alow`, `naled` and `tolane`
@@ -33,6 +33,13 @@
        is also a word, and the mode collapses into typing plurals.
      · four letters minimum. Three-letter words turn the first ten seconds
        into an alphabet crawl.
+     · every answer BEGINS with the centre letter (see `judge` in
+       lib/word-rush.js). This is the constraint the whole book is cut to, and
+       it is roughly a five-fold cut: the same letter set that offered ~40
+       answers when the centre could sit anywhere offers ~16 when it has to
+       lead. The answer-count bounds below are calibrated to THAT, so raising
+       them back to the old numbers does not make richer boards — it makes no
+       boards at all.
 
    RE-RUN:  node scripts/build-rush-puzzles.js
    The output is deterministic (seeded PRNG), so re-running without changing
@@ -48,11 +55,11 @@ const OUT = path.join(__dirname, "..", "lib", "rush-puzzles.js");
 
 /* ---------------- knobs ---------------- */
 const TARGET_PUZZLES = 260;
-const MIN_ANSWERS = 22;         // fewer than this and a good player runs dry
-const MAX_ANSWERS = 58;         // more than this and nobody feels they cleared it
+const MIN_ANSWERS = 14;         // fewer than this and a good player runs dry
+const MAX_ANSWERS = 40;         // more than this and nobody feels they cleared it
 const MIN_PANGRAMS = 1;
 const MAX_PANGRAMS = 3;
-const MIN_LONG = 5;             // words of 6+ letters — the scoreboard movers
+const MIN_LONG = 4;             // words of 6+ letters — the scoreboard movers
 const MIN_VOWELS = 2;
 const MAX_VOWELS = 3;
 const SEED = 0x5be11b0;
@@ -183,7 +190,8 @@ function main() {
     // Each of the seven letters is a candidate centre; keep the best board.
     let best = null;
     for (const center of letters) {
-      const words = pool.filter(w => w.includes(center)).sort();
+      // STARTS with the centre, not merely contains it — the mode's one rule.
+      const words = pool.filter(w => w[0] === center).sort();
       if (words.length < MIN_ANSWERS || words.length > MAX_ANSWERS) continue;
       const pangrams = words.filter(w => new Set(w).size === RUSH.LETTERS);
       if (pangrams.length < MIN_PANGRAMS || pangrams.length > MAX_PANGRAMS) continue;

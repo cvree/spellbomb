@@ -2037,7 +2037,7 @@ function newRoom(code) {
     // word, a fuse, a pass — before the rules start changing under it. The
     // host turns it on deliberately (and that switch is also what unlocks the
     // live difficulty override, see set_tier).
-    settings: { mode: "bomb", rushRounds: "3", hearts: 3, turnStyle: "passed", bombTimer: "mostly",
+    settings: { mode: "bomb", rushRounds: "1", hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", startTier: "easy", chaos: "off", category: "normal", ghosts: false, streamerMode: false },
     // Match identity + play-proof counters. matchId is stamped fresh by
     // start_game and is the idempotency key for every reward this match pays
@@ -3044,7 +3044,12 @@ function startRushRound(room) {
     startsAt, now: now(),
     standings: rushStandings(room)
   });
-  sys(room, `🍯 Round ${rs.roundIdx + 1} of ${rs.rounds} — ${puzzle.words.length} words are hiding in there.`, "boom");
+  /* A one-round match never says "round". There is no second one to be
+     counting towards, and naming a round in a game that has exactly one is how
+     players come away thinking they missed something. */
+  sys(room, rs.rounds > 1
+    ? `🍯 Round ${rs.roundIdx + 1} of ${rs.rounds} — ${puzzle.words.length} words are hiding in there.`
+    : `🍯 Sixty seconds — ${puzzle.words.length} words are hiding in there.`, "boom");
   broadcastRoom(room);
   rs.timers.push(setTimeout(() => goRushRound(room), RUSH_INTRO_MS));
 }
@@ -3259,7 +3264,9 @@ function finishRushRound(room) {
     nextInMs: last ? 0 : RUSH.INTERMISSION_MS
   });
   const top = roundStandings[0];
-  if (top && top.score > 0) sys(room, `🏁 Round ${rs.roundIdx + 1}: ${top.name} takes it with ${top.score} points.`, "good");
+  // On a single-round match the results screen is two seconds away and says
+  // this better than a log line can, so it is left to do the job alone.
+  if (top && top.score > 0 && rs.rounds > 1) sys(room, `🏁 Round ${rs.roundIdx + 1}: ${top.name} takes it with ${top.score} points.`, "good");
   rs.roundIdx++;
   if (last) {
     rs.timers.push(setTimeout(() => rushMatchOver(room), 2600));

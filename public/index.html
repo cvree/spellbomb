@@ -202,7 +202,7 @@
   </div>
   <div class="lobby-rules" id="lobbyRulesRush" aria-label="Word Rush rules" style="display:none">
     <div class="rule-chip"><b>🐝 Rush</b><span>Everyone gets the same 7 letters. 60 seconds. Find as many words as you can.</span></div>
-    <div class="rule-chip"><b>Centre</b><span>Every word must use the middle letter, and be at least 4 letters long. Letters can repeat.</span></div>
+    <div class="rule-chip"><b>Centre</b><span>Every word must <b>start</b> with the middle letter, and be at least 4 letters long. Letters can repeat.</span></div>
     <div class="rule-chip"><b>Longer = more</b><span>A 4-letter word is a heartbeat. A 9-letter word is an event.</span></div>
     <div class="rule-chip"><b>👑 Pangram</b><span>Use all seven letters in one word for a jackpot big enough to steal the match.</span></div>
     <div class="rule-chip"><b>🔥 Heat</b><span>Words back-to-back build a multiplier, up to ×3. It fades on the clock, never on a mistake.</span></div>
@@ -343,7 +343,7 @@
   </div>
   <div class="feed-shell compact" id="feedShell">
     <button class="feed-toggle" id="feedToggle" type="button" aria-expanded="false"><span>Latest moments</span><b id="feedCount">0</b></button>
-    <div class="feed" id="feed" aria-live="polite" data-lenis-prevent></div>
+    <div class="feed sb-scroll" id="feed" aria-live="polite" data-lenis-prevent tabindex="0"></div>
   </div>
 </section>
 

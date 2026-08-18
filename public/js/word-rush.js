@@ -63,7 +63,7 @@
     active: false,
     board: null,             // {id, center, outer[], totalWords, totalPangrams, perfectScore}
     petals: [],              // local shuffle order — cosmetic only
-    round: 1, rounds: 3,
+    round: 1, rounds: 1,
     endsAt: 0, startsAt: 0, roundMs: 60000,
     skew: 0,                 // serverNow - Date.now(), so the clock is the ROOM's clock
     phase: "idle",           // idle | intro | live | locked | recap | over
@@ -76,6 +76,25 @@
     callTimer: null, overlayTimer: null, recapTimer: null,
     showTimers: []
   };
+  /* A one-round match is the default and is not a "match" in any sense the
+     player needs told about: there is no round 2 to count towards, no standings
+     to carry forward, nothing to say. `multi()` gates every piece of copy that
+     only makes sense when a lobby deliberately asked for three. */
+  function multi() { return (S.rounds || 1) > 1; }
+  /* The HUD's left cell. On a one-round match it stays EMPTY rather than being
+     removed: .rush-hud is a 1fr/auto/1fr grid, and an empty cell is what keeps
+     the clock in the middle of the screen where it belongs. */
+  function paintRoundPill() {
+    const pill = el("rushRoundPill");
+    if (!pill) return;
+    pill.innerHTML = multi() ? `ROUND ${S.round}<small>/${S.rounds}</small>` : "";
+  }
+  /* The rule strip under the live scoreboard. One place, because it is painted
+     both at the round intro and on a reconnect, and a rule that reads two
+     different ways in two places is a rule players argue about. */
+  function tipHtml(board) {
+    return `<b>${esc(((board && board.center) || "").toUpperCase())}</b> starts every word · 4 letters minimum · all seven letters = <b>PANGRAM</b>`;
+  }
   function serverNow() { return Date.now() + S.skew; }
   function noteNow(t) { if (Number.isFinite(t)) S.skew = t - Date.now(); }
   function msLeft() { return Math.max(0, S.endsAt - serverNow()); }
@@ -114,7 +133,7 @@
       { k: S.petals[3], cls: "p3" }, { k: S.petals[4], cls: "p4" }, { k: S.petals[5], cls: "p5" }
     ];
     comb.innerHTML = cells.map(c =>
-      `<button type="button" class="rush-hex ${c.cls}" data-letter="${esc(c.k)}" aria-label="Letter ${esc((c.k || "").toUpperCase())}${c.cls === "center" ? ", required in every word" : ""}"><span>${esc((c.k || "").toUpperCase())}</span></button>`
+      `<button type="button" class="rush-hex ${c.cls}" data-letter="${esc(c.k)}" aria-label="Letter ${esc((c.k || "").toUpperCase())}${c.cls === "center" ? ", every word starts with this letter" : ""}"><span>${esc((c.k || "").toUpperCase())}</span></button>`
     ).join("");
   }
 
@@ -132,9 +151,11 @@
     paintTyped();
   }
   /* Live letter feedback while typing: a letter that is not on the board, or a
-     word still missing the centre, is visible BEFORE you press enter. This is
-     the single biggest quality-of-life difference between a fun minute and a
-     minute of "why was that rejected". */
+     word that did not open on the centre, is visible BEFORE you press enter.
+     This is the single biggest quality-of-life difference between a fun minute
+     and a minute of "why was that rejected" — and the start-with-the-centre
+     rule makes it sharper still, because the verdict now lands on the very
+     first keystroke instead of somewhere in the middle of a word. */
   function paintTyped() {
     const input = el("rushInput");
     const comb = el("rushComb");
@@ -143,9 +164,9 @@
     if (input.value !== raw) input.value = raw;
     const board = new Set([S.board.center].concat(S.petals));
     const bad = raw.split("").some(c => !board.has(c));
-    const hasCenter = raw.includes(S.board.center);
+    const opensOnCenter = raw[0] === S.board.center;
     input.classList.toggle("off-board", bad);
-    input.classList.toggle("no-center", !bad && raw.length >= 2 && !hasCenter);
+    input.classList.toggle("no-center", !bad && raw.length >= 1 && !opensOnCenter);
     if (comb) {
       const used = new Set(raw.split(""));
       comb.querySelectorAll(".rush-hex").forEach(h => h.classList.toggle("used", used.has(h.dataset.letter)));
@@ -167,7 +188,7 @@
      ===================================================================== */
   const REASON_COPY = {
     short: "too short — four letters minimum",
-    "no-center": "must use the centre letter!",
+    "no-center": "must START with the centre letter!",
     "off-board": "that letter isn't on the board",
     unknown: "not in this puzzle's word list",
     duplicate: "already found it"
@@ -451,7 +472,7 @@
       if (left <= 0) { clearOverlay(); return; }
       const n = Math.ceil(left / 1000);
       overlay(`<div class="rush-intro">
-          <div class="ri-round">ROUND ${S.round} <small>of ${S.rounds}</small></div>
+          <div class="ri-round">${multi() ? `ROUND ${S.round} <small>of ${S.rounds}</small>` : "SIXTY SECONDS"}</div>
           <div class="ri-count">${n <= 3 ? n : "GET READY"}</div>
           <div class="ri-hint">${S.board ? `${S.board.totalWords} words are hiding in here` : ""}</div>
         </div>`, { cls: "intro" });
@@ -479,7 +500,7 @@
 
   socket.on("rush_match_start", ({ rounds, roundMs, rules } = {}) => {
     S.active = true;
-    S.rounds = rounds || 3; S.roundMs = roundMs || 60000; S.rules = rules || null;
+    S.rounds = rounds || 1; S.roundMs = roundMs || 60000; S.rules = rules || null;
     S.words = []; S.score = 0; S.roundScore = 0; S.chain = 0;
     clearShowTimers();
     goRushScreen();
@@ -496,12 +517,11 @@
     if (screen) screen.classList.remove("tense", "final", "locked");
     paintComb(); paintFound(); bumpHeat(0, 1);
     if (standings) paintRanks(standings);
-    const pill = el("rushRoundPill");
-    if (pill) pill.innerHTML = `ROUND ${round}<small>/${rounds}</small>`;
+    paintRoundPill();
     const clock = el("rushClock"); if (clock) clock.textContent = "1:00";
     const fill = el("rushFuseFill"); if (fill) fill.style.width = "100%";
     const tip = el("rushTip");
-    if (tip) tip.innerHTML = `<b>${esc((board.center || "").toUpperCase())}</b> must appear in every word · 4 letters minimum · all seven letters = <b>PANGRAM</b>`;
+    if (tip) tip.innerHTML = tipHtml(board);
     setInput(false);
     goRushScreen();
     runIntro(startsAt);
@@ -554,6 +574,7 @@
 
   socket.on("rush_match_over", data => {
     S.phase = "over";
+    if (data && data.rounds) S.rounds = data.rounds;   // the show asks multi() too
     stopClock();
     clearOverlay();
     runTheShow(data);
@@ -577,12 +598,11 @@
       // totals are the server's and are exact.
       S.words = (data.you.words || []).slice().reverse().map(w => ({ word: w, points: 0, pangram: false, mult: 1 }));
     } else { S.score = 0; S.roundScore = 0; S.chain = 0; }
-    const pill = el("rushRoundPill");
-    if (pill) pill.innerHTML = `ROUND ${S.round}<small>/${S.rounds}</small>`;
+    paintRoundPill();
     paintComb(); paintFound(); paintMine(data.you ? data.you.ladder : null);
     paintRanks(data.standings);
     const tip = el("rushTip");
-    if (tip) tip.innerHTML = `<b>${esc((S.board.center || "").toUpperCase())}</b> must appear in every word · 4 letters minimum · all seven letters = <b>PANGRAM</b>`;
+    if (tip) tip.innerHTML = tipHtml(S.board);
     if (typeof showScreen === "function") showScreen("rush");
     if (S.phase === "live") { setInput(!data.spectator && !!data.you); startClock(); clearOverlay(); }
     else setInput(false);
@@ -849,8 +869,8 @@
           <h4>😱 Great words you ALL walked past</h4><div class="wall-chips">${chips(wall.missed)}</div>
         </div>` : ""}
         ${boards.length ? `<div class="wall-card boards">
-          <h4>🍯 The boards</h4>
-          ${boards.map((b, i) => `<div class="wall-board"><span class="wall-bletters"><i>${esc((b.center || "").toUpperCase())}</i>${(b.outer || []).map(c => `<em>${esc(c.toUpperCase())}</em>`).join("")}</span><small>round ${i + 1} · ${b.totalWords} words</small></div>`).join("")}
+          <h4>🍯 ${boards.length > 1 ? "The boards" : "The board"}</h4>
+          ${boards.map((b, i) => `<div class="wall-board"><span class="wall-bletters"><i>${esc((b.center || "").toUpperCase())}</i>${(b.outer || []).map(c => `<em>${esc(c.toUpperCase())}</em>`).join("")}</span><small>${boards.length > 1 ? `round ${i + 1} · ` : ""}${b.totalWords} words</small></div>`).join("")}
         </div>` : ""}
       </div>`;
     const g = G();

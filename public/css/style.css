@@ -991,11 +991,27 @@ body.spectating .stream-banner.show{
 .feed-shell.has-new{
   opacity:1;
 }
+/* Closed, the log is ambient: the three newest moments and nothing else, so it
+   reads at a glance without competing with the bomb. Open, it is the archive —
+   every moment still in memory, reachable by scrolling. */
 .feed-shell .feed .msg:nth-child(n+4){
   display:none;
 }
+/* grid, not block: the row layout (badge column + text column, see the
+   activity-feed block) is what keeps twenty stacked moments scannable, and
+   opening the log is exactly when that matters most. */
 .feed-shell.open .feed .msg{
-  display:block;
+  display:grid;
+}
+/* Open, the box has to be tall enough to BE a scrollback rather than a
+   one-line peephole, and the gutter is reserved up front so the text does not
+   jump sideways the moment the twentieth moment makes the bar appear. The bar
+   itself is .sb-scroll, the house one (see its block above) — the log is the
+   second place in the app where a scrollbar is doing real work, and it should
+   not be the one place that looks like the operating system. */
+.feed-shell.open .feed{
+  max-height:min(300px,34dvh);
+  scrollbar-gutter:stable;
 }
 .feed .msg{
   background:rgba(24,16,40,.78);
@@ -4346,6 +4362,13 @@ body:not(.kb-open) #screen-game.active .arena{
 /* Opening it is a request for the scrollback, so it stops giving room back and
    the board yields instead — for as long as it is open. */
 #screen-game.active .feed-shell.open{min-height:min(150px, 22dvh)}
+/* Opened deliberately on a window with room, the log is worth a real slice of
+   it: enough travel that the thumb is grabbable and a scroll shows several
+   moments at once instead of nudging one line at a time. Short windows keep
+   the tighter reservation above — there is nothing there to give. */
+@media(min-height:721px){
+  #screen-game.active .feed-shell.open{min-height:min(260px, 30dvh)}
+}
 /* On a window with the room for it, the log keeps enough height to show its
    newest moment rather than a 4px sliver of one. It is a fixed reservation, not
    a per-message one: the board settles at one size on the first frame of the

@@ -26,12 +26,13 @@ function t(name, fn) {
 }
 
 /* A tiny synthetic board, so the scoring tests do not depend on which puzzle
-   happens to be first in the book. */
+   happens to be first in the book. Every answer opens on the centre `t`,
+   because that is the rule the shipped book is cut to. */
 const BOARD = {
   id: "test", center: "t", outer: "acipnl",
   letters: "tacipnl".split(""),
-  words: ["tail", "plant", "captain", "platinum"],
-  wordSet: new Set(["tail", "plant", "captain", "plantain", "capital"]),
+  words: ["tail", "taint", "tactic", "titanic"],
+  wordSet: new Set(["tail", "taint", "tactic", "titanic", "tincan"]),
   pangrams: ["catnip"],
   perfectScore: 0
 };
@@ -83,9 +84,18 @@ t("every way of being wrong has its own reason", () => {
   const st = { found: [], chain: 0, lastFindAt: 0 };
   assert.strictEqual(RUSH.judge(BOARD, "tin", st, 0).reason, RUSH.REJECT.SHORT);
   assert.strictEqual(RUSH.judge(BOARD, "clap", st, 0).reason, RUSH.REJECT.NO_CENTER);
-  assert.strictEqual(RUSH.judge(BOARD, "brat", st, 0).reason, RUSH.REJECT.OFF_BOARD);
-  assert.strictEqual(RUSH.judge(BOARD, "plait", st, 0).reason, RUSH.REJECT.UNKNOWN);
+  assert.strictEqual(RUSH.judge(BOARD, "tramp", st, 0).reason, RUSH.REJECT.OFF_BOARD);
+  assert.strictEqual(RUSH.judge(BOARD, "titan", st, 0).reason, RUSH.REJECT.UNKNOWN);
   assert.strictEqual(RUSH.judge(BOARD, "tail", { found: ["tail"], chain: 0, lastFindAt: 0 }, 0).reason, RUSH.REJECT.DUPLICATE);
+});
+
+t("the centre letter has to LEAD the word, not merely appear in it", () => {
+  const st = { found: [], chain: 0, lastFindAt: 0 };
+  // "tactic" and "attic" are the same letters on the same board. One opens on
+  // the centre and one does not, and that is the whole difference.
+  assert.ok(RUSH.judge(BOARD, "tactic", st, 0).ok, "opens on the centre → judged on its merits");
+  assert.strictEqual(RUSH.judge(BOARD, "attic", st, 0).reason, RUSH.REJECT.NO_CENTER,
+    "contains the centre but does not start with it → rejected, and rejected for THAT reason");
 });
 
 t("the found list may be an array or a Set — both answer 'do I have this'", () => {
@@ -95,10 +105,10 @@ t("the found list may be an array or a Set — both answer 'do I have this'", ()
 
 t("the chain lives on the clock, and continues or resets on the gap", () => {
   const base = { found: [], chain: 3, lastFindAt: 10000 };
-  const quick = RUSH.judge(BOARD, "plant", base, 10000 + RUSH.HEAT_WINDOW_MS - 1);
+  const quick = RUSH.judge(BOARD, "taint", base, 10000 + RUSH.HEAT_WINDOW_MS - 1);
   assert.strictEqual(quick.chain, 4, "inside the window the chain grows");
   assert.strictEqual(quick.chainBroken, false);
-  const slow = RUSH.judge(BOARD, "plant", base, 10000 + RUSH.HEAT_WINDOW_MS + 1);
+  const slow = RUSH.judge(BOARD, "taint", base, 10000 + RUSH.HEAT_WINDOW_MS + 1);
   assert.strictEqual(slow.chain, 1, "outside it, the chain starts over");
   assert.strictEqual(slow.chainBroken, true);
 });
@@ -231,6 +241,15 @@ t("only the two supported match lengths are accepted", () => {
   assert.strictEqual(RUSH.sanitizeRounds("banana"), RUSH.DEFAULT_ROUNDS);
 });
 
+t("the mode is ONE round unless a lobby asks for more", () => {
+  // Three rounds is an opt-in. Anything that falls through to the default —
+  // an unset setting, a stale client, a garbage value — plays the single
+  // sixty-second round the mode is named after.
+  assert.strictEqual(RUSH.DEFAULT_ROUNDS, 1);
+  assert.strictEqual(RUSH.sanitizeRounds(undefined), 1);
+  assert.strictEqual(RUSH.sanitizeRounds(null), 1);
+});
+
 t("a late round can still win the match — every round is worth full points", () => {
   const rows = [
     { id: "a", name: "Ana", roundScores: [400, 400, 0] },
@@ -272,7 +291,7 @@ t("every answer is actually findable on its own board", () => {
     const board = new Set(p.letters);
     for (const w of p.words) {
       assert.ok(w.length >= RUSH.MIN_WORD_LEN, `${p.id}: "${w}" is too short to be an answer`);
-      assert.ok(w.includes(p.center), `${p.id}: "${w}" does not use the centre letter`);
+      assert.strictEqual(w[0], p.center, `${p.id}: "${w}" does not START with the centre letter`);
       for (const ch of w) assert.ok(board.has(ch), `${p.id}: "${w}" uses "${ch}", which is not on the board`);
     }
     assert.strictEqual(new Set(p.words).size, p.words.length, p.id + " lists no answer twice");
@@ -288,8 +307,10 @@ t("every board has a pangram, and not so many that finding one stops mattering",
 
 t("every board is winnable in a minute, and worth playing for a minute", () => {
   for (const p of BOOK.PUZZLES) {
-    assert.ok(p.words.length >= 20, `${p.id} only has ${p.words.length} answers — a good player runs dry`);
-    assert.ok(p.words.length <= 60, `${p.id} has ${p.words.length} answers — nobody feels they cleared it`);
+    // Calibrated to the start-with-the-centre rule, which cuts a board's answer
+    // list to roughly a fifth of what "contains the centre" allowed.
+    assert.ok(p.words.length >= 14, `${p.id} only has ${p.words.length} answers — a good player runs dry`);
+    assert.ok(p.words.length <= 40, `${p.id} has ${p.words.length} answers — nobody feels they cleared it`);
     assert.ok(p.words.some(w => w.length >= 8), `${p.id} has no big finish in it`);
     assert.strictEqual(p.perfectScore, RUSH.perfectScore(p.words), p.id + " ships a perfect score that matches its answers");
   }

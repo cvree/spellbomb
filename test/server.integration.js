@@ -2650,7 +2650,12 @@ const CATALOG = require("../lib/reward-catalog");
   await t("the round result reveals every word, and the match show hands out awards and a wall", async () => {
     const { host, guest, room } = await stageRush("rush6");
     const short = RUSH_BOARD.words.find(w => w.length === 4);
-    const long = RUSH_BOARD.words.slice().sort((a, b) => b.length - a.length)[0];
+    /* Deliberately the longest NON-pangram answer. A pangram would win its own
+       award first, and awardsFor hands each player only one until every award
+       has had a chance — so picking the outright longest word would test the
+       spread rule rather than the Longest Word rule asserted below. */
+    const long = RUSH_BOARD.words.filter(w => !RUSH_BOARD.pangrams.includes(w))
+      .sort((a, b) => b.length - a.length)[0];
     host.fire("rush_submit", { text: short }); await sleep(RUSH_SUBMIT_GAP);
     host.fire("rush_submit", { text: long }); await sleep(RUSH_SUBMIT_GAP);
     guest.fire("rush_submit", { text: short }); await sleep(RUSH_SUBMIT_GAP);

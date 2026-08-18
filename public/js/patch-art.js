@@ -78,6 +78,17 @@
       (lit ? '<path d="M' + (cx + 20) + " " + (cy - r - 13) + "l6 -8 l3 7 l7 -4 l-4 9 z" + '" ' + fill(PAL.yellow) + "/>" : "");
   }
 
+  /* A hexagon, for the Word Rush honeycomb. Flat-topped, drawn as six
+     straight lines because Paint's polygon tool is six straight lines. */
+  function hex(cx, cy, r, color) {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI / 180 * (60 * i - 90);
+      pts.push(Math.round(cx + r * Math.cos(a)) + "," + Math.round(cy + r * Math.sin(a)));
+    }
+    return '<polygon points="' + pts.join(" ") + '" ' + fill(color) + "/>";
+  }
+
   /* A player, drawn as the stick figure everyone draws first. */
   function guy(x, y, shirt, opts) {
     const o = opts || {};
@@ -93,6 +104,42 @@
   }
 
   const ART = {
+    /* ---- 9.1 : Word Rush ----
+       The whole mode in one picture: the honeycomb on the left with its
+       required centre letter, a clock stuck on the minute, and two people
+       typing at the SAME time rather than passing anything to each other.
+       The old bomb still shows up, because it is still SpellBomb — it is just
+       sitting on top of a clock now instead of in somebody's hands. */
+    "9.1": () => canvas(
+      "A hand-drawn picture. On the left, a honeycomb of seven hexagons with a yellow centre hexagon marked T, labelled SEVEN LETTERS. In the middle, a lit bomb sitting on a clock face reading sixty seconds. On the right, two stick figures typing at the same time with the words PANGRAM and PLUS 555 above them. Underneath, the words WORD RUSH.",
+      // --- LEFT: the honeycomb, centre letter picked out in yellow ---
+      label(62, 26, "SEVEN LETTERS", 9, PAL.navy) +
+      hex(38, 52, 18, PAL.silver) + hex(74, 52, 18, PAL.silver) +
+      hex(20, 84, 18, PAL.silver) + hex(92, 84, 18, PAL.silver) +
+      hex(38, 116, 18, PAL.silver) + hex(74, 116, 18, PAL.silver) +
+      hex(56, 84, 18, PAL.yellow) +
+      label(56, 90, "T", 16, PAL.black) +
+      label(56, 148, "USE THE MIDDLE", 8, PAL.maroon) +
+
+      // --- MIDDLE: the bomb, sitting on the clock instead of in a hand ---
+      '<circle cx="160" cy="112" r="26" ' + fill(PAL.white) + "/>" +
+      // clock hands, both straight up: the whole minute still to burn
+      '<path d="M160 112 l0 -18 M160 112 l12 6" ' + INK + "/>" +
+      label(160, 152, "0:60", 13, PAL.black) +
+      bomb(160, 60, 18, true) +
+
+      // --- RIGHT: two people typing AT THE SAME TIME ---
+      guy(226, 66, PAL.blue) +
+      guy(280, 66, PAL.green) +
+      // their keyboards, side by side, because nobody is waiting for a turn
+      '<rect x="206" y="118" width="40" height="14" ' + fill(PAL.silver) + "/>" +
+      '<rect x="260" y="118" width="40" height="14" ' + fill(PAL.silver) + "/>" +
+      label(252, 30, "PANGRAM!", 13, PAL.red) +
+      label(252, 44, "+555", 11, PAL.green) +
+
+      label(160, 174, "WORD RUSH", 15, PAL.purple)
+    ),
+
     /* ---- 9.0 : SpellBomb is a Discord activity ----
        The whole update is one idea — two different doors, one room behind
        them — so the drawing is that and nothing else. A voice channel on the

@@ -161,6 +161,13 @@
     if (s.dailyActive) return "daily";
     switch (s.screen) {
       case "over": return s.meWon ? "victory" : "results";
+      /* WORD RUSH. The mode has one escalation and it is the clock, so the
+         music escalates on the clock too: the body of the minute runs on the
+         tension bed and the last ten seconds hand over to the finals track —
+         the same cue Passed Bomb saves for its final two players, because
+         this is the same feeling. */
+      case "rush": return s.rushFinal ? "finals" : "tension";
+      case "rush-over": return s.meWon ? "victory" : "results";
       case "lobby": return "lobby";
       case "game": {
         const r = s.room;

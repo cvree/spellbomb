@@ -1,0 +1,916 @@
+"use strict";
+/* =====================================================================
+   WORD RUSH — the client.
+
+   Sixty seconds. Seven letters. Everybody typing at once. This file owns the
+   two screens that make that feel like an event: the live board, and the show
+   the explosion turns into.
+
+   WHAT IT DOES NOT OWN, on purpose: the clock, the dictionary, the score, the
+   rankings, the awards, the wall. All of that arrives from the server (see the
+   Word Rush section of server.js). This file's entire job is to make the
+   arriving truth land HARD — which means it is allowed to be a firework
+   factory, as long as it never invents a fact.
+
+   THE FEEL, and the specific machinery behind each part of it:
+
+     · every valid word answers in under 100ms — chip in, score pop, sound,
+       heat bump. Nothing waits for the next server tick to acknowledge you.
+     · the score you see is your own optimistic count, corrected by the
+       server's number on the same event. They cannot disagree, because the
+       server sends the total with every word.
+     · the rank rail physically SWAPS when somebody overtakes you: GSAP Flip
+       measures the rows before and after a re-sort and animates the delta, so
+       a lead change is a thing you SEE happen, not a list that changed while
+       you blinked.
+     · the last ten seconds are a different screen — red, loud, counting.
+     · at 0:00 the bomb goes off, input dies, and the results become theatre:
+       counting scores, reordering rows, a podium that slams, a winner
+       celebration wearing their own cosmetics, and awards nobody escapes.
+
+   Reduced motion is honoured throughout: every animation here is decoration
+   over a state change that has already happened, so skipping it costs
+   information nowhere.
+   ===================================================================== */
+(() => {
+  const RUSH = {};
+  const el = id => document.getElementById(id);
+  const reduced = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const G = () => window.gsap || null;
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* Cosmetics come from the SAME registries the rest of the game uses, so a
+     player's avatar and equipped frame look identical on a rush scoreboard and
+     in a Passed Bomb lobby. `frameClass` is game.js's; it is a plain function
+     declaration, so it is on `window` — the avatar registry is a top-level
+     const in game.js and is NOT, which is why this reaches for the registry
+     itself rather than game.js's alias for it. */
+  const AVA = window.SBAvatars || null;
+  function avatarHtml(row, className) {
+    if (!AVA || !row) return "";
+    return AVA.avatarMarkup({
+      avatarId: row.avatar, className,
+      frameClass: typeof window.frameClass === "function" ? window.frameClass(row.frame) : "",
+      decorative: true
+    });
+  }
+
+  /* ---------------- live match state ----------------
+     Everything here is a MIRROR of a server payload, never a source. The only
+     genuinely local values are the typed letters and the shuffled petal order:
+     the two things the server has no opinion about. */
+  const S = {
+    active: false,
+    board: null,             // {id, center, outer[], totalWords, totalPangrams, perfectScore}
+    petals: [],              // local shuffle order — cosmetic only
+    round: 1, rounds: 3,
+    endsAt: 0, startsAt: 0, roundMs: 60000,
+    skew: 0,                 // serverNow - Date.now(), so the clock is the ROOM's clock
+    phase: "idle",           // idle | intro | live | locked | recap | over
+    rules: null,
+    score: 0, roundScore: 0, chain: 0, words: [],
+    standings: [], place: 0,
+    lastTickAt: 0,
+    tickHandle: null,
+    finalCalled: false, tenseCalled: false, lastSecondSpoken: null,
+    callTimer: null, overlayTimer: null, recapTimer: null,
+    showTimers: []
+  };
+  function serverNow() { return Date.now() + S.skew; }
+  function noteNow(t) { if (Number.isFinite(t)) S.skew = t - Date.now(); }
+  function msLeft() { return Math.max(0, S.endsAt - serverNow()); }
+
+  function clearShowTimers() { S.showTimers.forEach(clearTimeout); S.showTimers = []; }
+  function later(fn, ms) { const h = setTimeout(fn, ms); S.showTimers.push(h); return h; }
+
+  /* =====================================================================
+     THE BOARD
+     ===================================================================== */
+  /* The petals are shuffled locally and re-shuffled on demand, because staring
+     at the same six letters in the same six places is how a player stops
+     seeing them. The centre never moves — it is the rule of the mode, and a
+     rule that moves is a rule people forget. */
+  function shuffleLetters() {
+    const a = S.petals.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    S.petals = a;
+    paintComb();
+    if (window.AudioFX) AudioFX.play("ui_click_hi", { vol: .22 });
+    const comb = el("rushComb");
+    if (comb && G() && !reduced()) {
+      G().fromTo(comb.querySelectorAll(".rush-hex:not(.center)"),
+        { scale: .82, rotation: -8 }, { scale: 1, rotation: 0, duration: .34, ease: "back.out(2)", stagger: .03 });
+    }
+  }
+
+  function paintComb() {
+    const comb = el("rushComb");
+    if (!comb || !S.board) return;
+    // Layout is CSS (see .rush-comb) — this only decides which letter sits in
+    // which slot, so a shuffle is a repaint and never a relayout.
+    const cells = [
+      { k: S.petals[0], cls: "p0" }, { k: S.petals[1], cls: "p1" }, { k: S.petals[2], cls: "p2" },
+      { k: S.board.center, cls: "center" },
+      { k: S.petals[3], cls: "p3" }, { k: S.petals[4], cls: "p4" }, { k: S.petals[5], cls: "p5" }
+    ];
+    comb.innerHTML = cells.map(c =>
+      `<button type="button" class="rush-hex ${c.cls}" data-letter="${esc(c.k)}" aria-label="Letter ${esc((c.k || "").toUpperCase())}${c.cls === "center" ? ", required in every word" : ""}"><span>${esc((c.k || "").toUpperCase())}</span></button>`
+    ).join("");
+  }
+
+  function typeLetter(ch) {
+    const input = el("rushInput");
+    if (!input || S.phase !== "live") return;
+    input.value = (input.value + ch).slice(0, 24);
+    paintTyped();
+    if (window.AudioFX) AudioFX.key ? AudioFX.key() : AudioFX.play("type_tick", { vol: .16 });
+  }
+  function backspace() {
+    const input = el("rushInput");
+    if (!input) return;
+    input.value = input.value.slice(0, -1);
+    paintTyped();
+  }
+  /* Live letter feedback while typing: a letter that is not on the board, or a
+     word still missing the centre, is visible BEFORE you press enter. This is
+     the single biggest quality-of-life difference between a fun minute and a
+     minute of "why was that rejected". */
+  function paintTyped() {
+    const input = el("rushInput");
+    const comb = el("rushComb");
+    if (!input || !S.board) return;
+    const raw = input.value.toLowerCase().replace(/[^a-z]/g, "");
+    if (input.value !== raw) input.value = raw;
+    const board = new Set([S.board.center].concat(S.petals));
+    const bad = raw.split("").some(c => !board.has(c));
+    const hasCenter = raw.includes(S.board.center);
+    input.classList.toggle("off-board", bad);
+    input.classList.toggle("no-center", !bad && raw.length >= 2 && !hasCenter);
+    if (comb) {
+      const used = new Set(raw.split(""));
+      comb.querySelectorAll(".rush-hex").forEach(h => h.classList.toggle("used", used.has(h.dataset.letter)));
+    }
+  }
+
+  function submit() {
+    const input = el("rushInput");
+    if (!input || S.phase !== "live") return;
+    const text = input.value.trim();
+    input.value = "";
+    paintTyped();
+    if (!text) return;
+    socket.emit("rush_submit", { text });
+  }
+
+  /* =====================================================================
+     FEEDBACK — the part that has to land instantly
+     ===================================================================== */
+  const REASON_COPY = {
+    short: "too short — four letters minimum",
+    "no-center": "must use the centre letter!",
+    "off-board": "that letter isn't on the board",
+    unknown: "not in this puzzle's word list",
+    duplicate: "already found it"
+  };
+
+  function onWord(res) {
+    if (!res) return;
+    const input = el("rushInput");
+    if (!res.ok) {
+      const reason = el("rushReason");
+      if (reason) {
+        reason.textContent = `“${(res.word || "").toUpperCase()}” — ${REASON_COPY[res.reason] || "nope"}`;
+        reason.className = "rush-reason show " + (res.reason === "duplicate" ? "dupe" : "bad");
+        clearTimeout(onWord._reasonT);
+        onWord._reasonT = setTimeout(() => { reason.className = "rush-reason"; }, 1600);
+      }
+      if (window.AudioFX) res.reason === "duplicate" ? AudioFX.play("ui_click_lo", { vol: .2 }) : AudioFX.deny();
+      if (input && G() && !reduced()) G().fromTo(input, { x: -7 }, { x: 0, duration: .34, ease: "elastic.out(1.6,0.4)" });
+      return;
+    }
+    /* A valid word. Six things fire at once, and they are all local — the
+       server has already told us everything they need. */
+    S.score = res.score; S.roundScore = res.roundScore; S.chain = res.chain;
+    S.words.unshift({ word: res.word, points: res.points, pangram: !!res.pangram, mult: res.mult });
+    paintFound();
+    paintMine(res.ladder);
+    scorePop(res);
+    bumpHeat(res.chain, res.mult);
+    if (res.pangram) pangramMoment(res);
+    else if (window.AudioFX) AudioFX.correct(Math.min(8, res.chain));
+    if (window.FXE && !reduced()) FXE.sparkBurst && FXE.sparkBurst(el("rushInput"));
+  }
+
+  /* The number that flies. Size and colour scale with the points, so a
+     four-letter word and a nine-letter word do not look the same for a second
+     and a half — the pop IS the reward curve, made visible. */
+  function scorePop(res) {
+    const host = el("screen-rush");
+    if (!host) return;
+    const pop = document.createElement("div");
+    const big = res.points >= 120 || res.pangram;
+    pop.className = "rush-pop" + (big ? " big" : "") + (res.pangram ? " pangram" : "");
+    pop.innerHTML = `+${res.points}${res.mult > 1 ? `<i>×${res.mult}</i>` : ""}`;
+    const anchor = el("rushInput");
+    const r = anchor ? anchor.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 2, width: 0 };
+    pop.style.left = (r.left + r.width / 2) + "px";
+    pop.style.top = r.top + "px";
+    host.appendChild(pop);
+    const g = G();
+    if (g && !reduced()) {
+      g.fromTo(pop, { y: 0, scale: .6, opacity: 0 },
+        { y: -86, scale: big ? 1.5 : 1.1, opacity: 1, duration: .34, ease: "back.out(2.4)" });
+      g.to(pop, { y: -150, opacity: 0, duration: .5, delay: .34, ease: "power2.in", onComplete: () => pop.remove() });
+    } else setTimeout(() => pop.remove(), 700);
+    const score = el("rushScore");
+    if (score) {
+      score.textContent = String(S.score);
+      score.classList.remove("bump"); void score.offsetWidth; score.classList.add("bump");
+    }
+  }
+
+  function bumpHeat(chain, mult) {
+    const fill = el("rushHeatFill"), label = el("rushHeatLabel"), wrap = el("rushHeat");
+    if (!wrap) return;
+    const ladder = (S.rules && S.rules.heatLadder) || [1, 1, 1, 1.25, 1.5, 2, 2.5, 3];
+    const frac = Math.min(1, chain / (ladder.length - 1));
+    if (fill) fill.style.width = (frac * 100).toFixed(1) + "%";
+    if (label) label.textContent = mult > 1 ? `🔥 HEAT ×${mult}` : (chain > 1 ? `${chain} in a row` : "");
+    wrap.classList.toggle("hot", mult >= 1.5);
+    wrap.classList.toggle("blazing", mult >= 2.5);
+    if (mult > 1 && G() && !reduced()) G().fromTo(wrap, { scale: 1.06 }, { scale: 1, duration: .3, ease: "back.out(2)" });
+    clearTimeout(bumpHeat._decay);
+    // The chain dies on the clock, so the meter has to die on the clock too —
+    // otherwise the bar keeps promising a multiplier the server already took
+    // away. One timer, re-armed on every find.
+    const windowMs = (S.rules && S.rules.heatWindowMs) || 6500;
+    bumpHeat._decay = setTimeout(() => {
+      S.chain = 0;
+      if (fill) fill.style.width = "0%";
+      if (label) label.textContent = "";
+      wrap.classList.remove("hot", "blazing");
+    }, windowMs);
+  }
+
+  /* The jackpot. This is the loudest thing in the mode and it is meant to be
+     visible from across a room. */
+  function pangramMoment(res) {
+    const host = el("screen-rush");
+    if (host) {
+      const flash = document.createElement("div");
+      flash.className = "rush-pangram-flash";
+      flash.innerHTML = `<b>PANGRAM!</b><span>${esc((res.word || "").toUpperCase())}</span><i>+${res.points}</i>`;
+      host.appendChild(flash);
+      setTimeout(() => flash.remove(), 2000);
+      if (!reduced()) {
+        host.classList.add("shake");
+        setTimeout(() => host.classList.remove("shake"), 700);
+      }
+    }
+    if (window.FXE) FXE.confetti && FXE.confetti();
+    if (window.AudioFX) {
+      AudioFX.play("rare_unlock", { vol: .5 }) || AudioFX.correct(8);
+      AudioFX.coinCascade && AudioFX.coinCascade(8);
+    }
+  }
+
+  function paintFound() {
+    const list = el("rushFound"), count = el("rushFoundCount");
+    if (count) count.textContent = `${S.words.length} word${S.words.length === 1 ? "" : "s"}`;
+    if (!list) return;
+    list.innerHTML = S.words.slice(0, 40).map((w, i) =>
+      `<span class="rush-chip${w.pangram ? " pangram" : ""}${i === 0 ? " fresh" : ""}">${esc(w.word.toUpperCase())}<b>+${w.points}</b></span>`).join("");
+    const fresh = list.querySelector(".fresh");
+    if (fresh && G() && !reduced()) G().fromTo(fresh, { scale: .5, opacity: 0 }, { scale: 1, opacity: 1, duration: .3, ease: "back.out(2.6)" });
+  }
+
+  function paintMine(ladder) {
+    const score = el("rushScore");
+    if (score) score.textContent = String(S.score);
+    const lab = el("rushLadderLabel");
+    if (lab && ladder) {
+      const was = lab.dataset.key;
+      lab.textContent = ladder.label;
+      lab.dataset.key = ladder.key;
+      // Climbing a rung is its own small event, even for a player who is
+      // losing the race — see the ladder in lib/word-rush.js.
+      if (was && was !== ladder.key) {
+        lab.classList.remove("pop"); void lab.offsetWidth; lab.classList.add("pop");
+        if (window.AudioFX) AudioFX.play("personal_best", { vol: .3 });
+        showCall({ tone: "good", text: `${ladder.label}!`, key: "ladder" }, { local: true });
+      }
+    }
+  }
+
+  /* =====================================================================
+     THE RANK RAIL — where friends overtake each other, visibly
+     ===================================================================== */
+  function paintRanks(standings) {
+    const rail = el("rushRanks");
+    if (!rail || !standings) return;
+    S.standings = standings;
+    const mine = standings.findIndex(r => r.id === ME) + 1;
+    S.place = mine;
+    const place = el("rushPlace");
+    if (place) place.textContent = mine ? `#${mine}` : "👀";
+
+    const Flip = window.Flip;
+    const state = (Flip && !reduced() && rail.children.length) ? Flip.getState(rail.querySelectorAll(".rush-rank")) : null;
+
+    // Rows are keyed by player id and REUSED, not rebuilt — Flip can only
+    // animate an element it can still find after the change, and a fresh
+    // innerHTML would hand it seven strangers.
+    const seen = new Set();
+    standings.forEach((r, i) => {
+      seen.add(r.id);
+      let row = rail.querySelector(`[data-rid="${cssEscape(r.id)}"]`);
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "rush-rank";
+        row.dataset.rid = r.id;
+        row.innerHTML = `<span class="rr-place"></span>
+          ${avatarHtml(r, "rr-av")}
+          <span class="rr-name"></span><span class="rr-words"></span><b class="rr-score"></b>`;
+        rail.appendChild(row);
+      }
+      row.querySelector(".rr-place").textContent = String(i + 1);
+      row.querySelector(".rr-name").textContent = r.name;
+      row.querySelector(".rr-words").textContent = `${r.words || 0}w${r.pangrams ? ` · ${r.pangrams}🐝` : ""}`;
+      row.querySelector(".rr-score").textContent = String(r.score || 0);
+      row.classList.toggle("me", r.id === ME);
+      row.classList.toggle("leader", i === 0 && (r.score || 0) > 0);
+      row.classList.toggle("bot", !!r.bot);
+      row.classList.toggle("gone", r.connected === false);
+      row.style.order = String(i);
+    });
+    rail.querySelectorAll(".rush-rank").forEach(row => { if (!seen.has(row.dataset.rid)) row.remove(); });
+
+    if (state && window.Flip) {
+      Flip.from(state, { duration: .5, ease: "power3.inOut", absolute: true });
+    }
+  }
+  // CSS.escape is not everywhere, and a socket id is safe anyway — this is
+  // belt-and-braces so a future id format cannot break the selector.
+  function cssEscape(v) { return String(v).replace(/["\\]/g, "\\$&"); }
+
+  /* =====================================================================
+     THE CLOCK — escalation, and the last ten seconds
+     ===================================================================== */
+  function startClock() {
+    stopClock();
+    S.tickHandle = setInterval(paintClock, 100);
+    paintClock();
+  }
+  function stopClock() { if (S.tickHandle) clearInterval(S.tickHandle); S.tickHandle = null; }
+  function paintClock() {
+    const left = msLeft();
+    const clock = el("rushClock"), fill = el("rushFuseFill"), screen = el("screen-rush");
+    const secs = Math.ceil(left / 1000);
+    if (clock) clock.textContent = secs >= 60 ? "1:00" : `0:${String(Math.max(0, secs)).padStart(2, "0")}`;
+    if (fill) fill.style.width = (Math.max(0, left) / S.roundMs * 100).toFixed(2) + "%";
+    const finalMs = (S.rules && S.rules.finalCountdownMs) || 10000;
+    if (screen) {
+      screen.classList.toggle("tense", left <= 20000 && left > finalMs);
+      screen.classList.toggle("final", left <= finalMs && left > 0);
+    }
+    if (left <= 20000 && !S.tenseCalled) { S.tenseCalled = true; if (window.AudioFX) AudioFX.play("bomb_low", { vol: .3 }); }
+    // Crossing into the last ten seconds hands the soundtrack over to the
+    // finals track. updateMusic re-reads this same state, so the music change
+    // and the red screen are one event, not two that have to be kept in step.
+    if (left <= finalMs && !S.finalCalled) {
+      S.finalCalled = true;
+      if (typeof updateMusic === "function") { try { updateMusic(); } catch (e) {} }
+    }
+    if (left <= finalMs && left > 0) {
+      const s = Math.ceil(left / 1000);
+      if (s !== S.lastSecondSpoken) {
+        S.lastSecondSpoken = s;
+        bigCount(s);
+        if (window.AudioFX) { AudioFX.play("fuse_tick_hi", { vol: .34, rate: 1 + (10 - s) * .04 }) || AudioFX.heartbeat(); }
+      }
+    }
+    if (left <= 0) stopClock();
+  }
+  /* The last ten numbers, one per second, straight across the middle of the
+     screen. Deliberately NOT inside the overlay: the overlay is hidden during
+     a live round (it belongs to the intro, the bang and the recap), so a
+     countdown parked in it would have been a number nobody could see. */
+  function bigCount(n) {
+    const host = el("screen-rush");
+    if (!host) return;
+    const d = document.createElement("div");
+    d.className = "rush-bigcount";
+    d.setAttribute("aria-hidden", "true");
+    d.textContent = String(n);
+    host.appendChild(d);
+    const g = G();
+    if (g && !reduced()) {
+      g.fromTo(d, { scale: 2.2, opacity: 0 }, { scale: 1, opacity: .95, duration: .22, ease: "power3.out" });
+      g.to(d, { scale: .7, opacity: 0, duration: .5, delay: .3, ease: "power2.in", onComplete: () => d.remove() });
+    } else setTimeout(() => d.remove(), 800);
+  }
+
+  /* =====================================================================
+     ANNOUNCEMENTS
+     ===================================================================== */
+  const CALL_SFX = { jackpot: "rare_unlock", big: "streak_bonus", hot: "streak_bonus", danger: "bomb_critical", tense: "hard_word", good: "leaderboard_row" };
+  function showCall(call, { local = false } = {}) {
+    const bar = el("rushCall");
+    if (!bar || !call) return;
+    bar.textContent = call.text;
+    bar.className = "rush-call show tone-" + (call.tone || "good");
+    clearTimeout(S.callTimer);
+    S.callTimer = setTimeout(() => { bar.className = "rush-call"; }, 2100);
+    if (!local && window.AudioFX) AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
+    const g = G();
+    if (g && !reduced()) g.fromTo(bar, { y: -18, scale: .94, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .3, ease: "back.out(2)" });
+  }
+
+  /* =====================================================================
+     OVERLAYS — the 3·2·1, the bang, the between-round recap
+     ===================================================================== */
+  function overlay(html, { cls = "", ms = 0 } = {}) {
+    const o = el("rushOverlay");
+    if (!o) return;
+    clearTimeout(S.overlayTimer);
+    o.className = "rush-overlay show " + cls;
+    o.innerHTML = html;
+    if (ms) S.overlayTimer = setTimeout(clearOverlay, ms);
+  }
+  function clearOverlay() {
+    const o = el("rushOverlay");
+    if (!o) return;
+    clearTimeout(S.overlayTimer);
+    o.className = "rush-overlay";
+    o.innerHTML = "";
+  }
+
+  function runIntro(startsAt) {
+    const tickIn = () => {
+      const left = startsAt - serverNow();
+      if (left <= 0) { clearOverlay(); return; }
+      const n = Math.ceil(left / 1000);
+      overlay(`<div class="rush-intro">
+          <div class="ri-round">ROUND ${S.round} <small>of ${S.rounds}</small></div>
+          <div class="ri-count">${n <= 3 ? n : "GET READY"}</div>
+          <div class="ri-hint">${S.board ? `${S.board.totalWords} words are hiding in here` : ""}</div>
+        </div>`, { cls: "intro" });
+      if (n <= 3 && n !== runIntro._last && window.AudioFX) { AudioFX.play("countdown_" + Math.min(3, n), { vol: .4 }) || AudioFX.pop(); }
+      runIntro._last = n;
+      if (S.phase === "intro") requestAnimationFrame(() => setTimeout(tickIn, 120));
+    };
+    tickIn();
+  }
+
+  /* =====================================================================
+     SOCKET — every fact this file draws arrives here
+     ===================================================================== */
+  /* Screens are only ever TAKEN from the places a player is waiting in — the
+     lobby, the home screen, or the previous match's results. Somebody reading
+     the shop when a round starts is not dragged out of it, exactly as a
+     Passed Bomb turn does not drag them out of it. */
+  const WAITING_SCREENS = ["lobby", "home", "rush-over", "over", null];
+  function goRushScreen() {
+    if (typeof showScreen !== "function") return;
+    if (CURRENT_SCREEN === "rush") return;
+    if (!WAITING_SCREENS.includes(CURRENT_SCREEN)) return;
+    showScreen("rush");
+  }
+
+  socket.on("rush_match_start", ({ rounds, roundMs, rules } = {}) => {
+    S.active = true;
+    S.rounds = rounds || 3; S.roundMs = roundMs || 60000; S.rules = rules || null;
+    S.words = []; S.score = 0; S.roundScore = 0; S.chain = 0;
+    clearShowTimers();
+    goRushScreen();
+  });
+
+  socket.on("rush_round_intro", ({ round, rounds, board, startsAt, now, standings } = {}) => {
+    noteNow(now);
+    S.phase = "intro"; S.active = true;
+    S.round = round; S.rounds = rounds; S.board = board; S.startsAt = startsAt;
+    S.petals = (board && board.outer ? board.outer.slice() : []);
+    S.words = []; S.roundScore = 0; S.chain = 0;
+    S.finalCalled = false; S.tenseCalled = false; S.lastSecondSpoken = null;
+    const screen = el("screen-rush");
+    if (screen) screen.classList.remove("tense", "final", "locked");
+    paintComb(); paintFound(); bumpHeat(0, 1);
+    if (standings) paintRanks(standings);
+    const pill = el("rushRoundPill");
+    if (pill) pill.innerHTML = `ROUND ${round}<small>/${rounds}</small>`;
+    const clock = el("rushClock"); if (clock) clock.textContent = "1:00";
+    const fill = el("rushFuseFill"); if (fill) fill.style.width = "100%";
+    const tip = el("rushTip");
+    if (tip) tip.innerHTML = `<b>${esc((board.center || "").toUpperCase())}</b> must appear in every word · 4 letters minimum · all seven letters = <b>PANGRAM</b>`;
+    setInput(false);
+    goRushScreen();
+    runIntro(startsAt);
+  });
+
+  socket.on("rush_go", ({ endsAt, now, roundMs, board, round, rounds } = {}) => {
+    noteNow(now);
+    S.phase = "live"; S.endsAt = endsAt; S.roundMs = roundMs || S.roundMs;
+    if (board) { S.board = board; if (!S.petals.length) S.petals = board.outer.slice(); paintComb(); }
+    if (round) S.round = round; if (rounds) S.rounds = rounds;
+    clearOverlay();
+    overlay(`<div class="rush-go">GO!</div>`, { cls: "go", ms: 700 });
+    setInput(true);
+    startClock();
+    if (window.AudioFX) AudioFX.play("game_start", { vol: .4 });
+  });
+
+  socket.on("rush_tick", ({ msLeft: left, now, endsAt, standings } = {}) => {
+    noteNow(now);
+    if (Number.isFinite(endsAt)) S.endsAt = endsAt;
+    paintRanks(standings);
+  });
+
+  socket.on("rush_word", onWord);
+  socket.on("rush_call", call => { if (S.phase === "live") showCall(call); });
+
+  socket.on("rush_lock", () => {
+    S.phase = "locked";
+    stopClock();
+    setInput(false);
+    const screen = el("screen-rush");
+    if (screen) {
+      screen.classList.remove("tense", "final");
+      screen.classList.add("locked");
+      if (!reduced()) { screen.classList.add("shake"); setTimeout(() => screen.classList.remove("shake"), 900); }
+    }
+    const clock = el("rushClock"); if (clock) clock.textContent = "0:00";
+    const fill = el("rushFuseFill"); if (fill) fill.style.width = "0%";
+    overlay(`<div class="rush-boom">💥<span>TIME!</span><small>pencils down</small></div>`, { cls: "boom" });
+    if (window.AudioFX) AudioFX.play("bomb_explosion", { vol: .55 });
+    if (window.FXE) FXE.explosion && FXE.explosion();
+  });
+
+  socket.on("rush_round_result", data => {
+    S.phase = "recap";
+    if (!data) return;
+    if (data.last) { clearOverlay(); return; }   // the match show takes it from here
+    showRoundRecap(data);
+  });
+
+  socket.on("rush_match_over", data => {
+    S.phase = "over";
+    stopClock();
+    clearOverlay();
+    runTheShow(data);
+  });
+
+  /* Reconnect / spectate catch-up. The board, the true remaining time, the
+     scoreboard — and, for a returning player, their own words back. */
+  socket.on("rush_resync", data => {
+    if (!data) return;
+    noteNow(data.now);
+    S.active = true;
+    S.board = data.board; S.petals = data.board.outer.slice();
+    S.round = data.round; S.rounds = data.rounds; S.rules = data.rules || S.rules;
+    S.endsAt = data.endsAt; S.roundMs = data.roundMs || S.roundMs;
+    S.phase = data.phase === "live" ? "live" : data.phase;
+    S.words = [];
+    if (data.you) {
+      S.score = data.you.score; S.roundScore = data.you.roundScore; S.chain = data.you.chain;
+      // Points per word are not re-sent (the server has no reason to keep
+      // them), so the chips come back without their individual values. The
+      // totals are the server's and are exact.
+      S.words = (data.you.words || []).slice().reverse().map(w => ({ word: w, points: 0, pangram: false, mult: 1 }));
+    } else { S.score = 0; S.roundScore = 0; S.chain = 0; }
+    const pill = el("rushRoundPill");
+    if (pill) pill.innerHTML = `ROUND ${S.round}<small>/${S.rounds}</small>`;
+    paintComb(); paintFound(); paintMine(data.you ? data.you.ladder : null);
+    paintRanks(data.standings);
+    const tip = el("rushTip");
+    if (tip) tip.innerHTML = `<b>${esc((S.board.center || "").toUpperCase())}</b> must appear in every word · 4 letters minimum · all seven letters = <b>PANGRAM</b>`;
+    if (typeof showScreen === "function") showScreen("rush");
+    if (S.phase === "live") { setInput(!data.spectator && !!data.you); startClock(); clearOverlay(); }
+    else setInput(false);
+  });
+
+  /* The room walking back to the lobby ends the mode, whatever state it was
+     in — including a match abandoned mid-round because everybody left. Without
+     this the clock interval would keep ticking into a screen nobody is on. */
+  socket.on("back_to_lobby", () => { RUSH.reset(); });
+
+  function setInput(on) {
+    const input = el("rushInput"), enter = el("rushEnterBtn"), del = el("rushDeleteBtn");
+    // A spectator watches; they never type. IS_SPECTATOR is game.js's, and it
+    // is the same flag every other screen honours.
+    const allowed = on && !(typeof IS_SPECTATOR !== "undefined" && IS_SPECTATOR);
+    [input, enter, del].forEach(n => { if (n) n.disabled = !allowed; });
+    const comb = el("rushComb");
+    if (comb) comb.classList.toggle("dead", !allowed);
+    if (allowed && input && !(window.IS_MOBILE)) setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);
+  }
+
+  /* =====================================================================
+     BETWEEN ROUNDS
+     ===================================================================== */
+  function showRoundRecap(data) {
+    const me = (data.rows || []).find(r => r.id === ME);
+    const top = (data.roundStandings || [])[0];
+    const best = (data.wall && data.wall.longest && data.wall.longest[0]) || null;
+    const missed = (data.wall && data.wall.missed || []).slice(0, 4);
+    const rows = (data.standings || []).map((r, i) =>
+      `<div class="rr-line ${r.id === ME ? "me" : ""}"><span>${i + 1}</span><b>${esc(r.name)}</b><i>${r.score}</i></div>`).join("");
+    overlay(`<div class="rush-recap">
+        <div class="rcap-head">ROUND ${data.round} DONE</div>
+        ${top ? `<div class="rcap-top">🏁 ${esc(top.name)} took the round with <b>${top.score}</b></div>` : ""}
+        ${me ? `<div class="rcap-mine">You: <b>${me.roundScore}</b> from ${me.words.length} word${me.words.length === 1 ? "" : "s"}${me.pangrams.length ? ` · 🐝 ${me.pangrams.length} pangram${me.pangrams.length === 1 ? "" : "s"}` : ""}</div>` : ""}
+        ${best ? `<div class="rcap-best">Word of the round: <b>${esc(best.word.toUpperCase())}</b> <small>(${esc(best.by.join(", "))})</small></div>` : ""}
+        ${missed.length ? `<div class="rcap-missed">Nobody found: ${missed.map(w => `<span>${esc(w.toUpperCase())}</span>`).join("")}</div>` : ""}
+        <div class="rcap-board">${rows}</div>
+        <div class="rcap-next" id="rushNextIn"></div>
+      </div>`, { cls: "recap" });
+    if (window.AudioFX) AudioFX.play("round_over", { vol: .4 });
+    let left = Math.round((data.nextInMs || 9000) / 1000);
+    const paint = () => {
+      const n = el("rushNextIn");
+      if (!n) return;
+      n.textContent = left > 0 ? `Round ${data.round + 1} in ${left}…` : "Here we go…";
+      left--;
+      if (left >= -1) S.recapTimer = setTimeout(paint, 1000);
+    };
+    clearTimeout(S.recapTimer);
+    paint();
+  }
+
+  /* =====================================================================
+     THE SHOW — what 0:00 turns into
+     ===================================================================== */
+  function runTheShow(data) {
+    clearShowTimers();
+    if (typeof showScreen === "function") showScreen("rush-over");
+    const standings = (data && data.standings) || [];
+    const winner = standings[0] || null;
+    const myPlace = standings.findIndex(s => s.id === ME) + 1;
+    if (typeof LAST_GAME_WON !== "undefined") { try { LAST_GAME_WON = !!(winner && winner.id === ME); } catch (e) {} }
+    window.RUSH_LAST = data;
+
+    // Beat 1 — everybody on the board at zero, in the order the round ended.
+    const board = el("rushFinalBoard");
+    if (board) {
+      board.innerHTML = standings.map(r => `
+        <div class="rf-row" data-rid="${cssEscape(r.id)}" style="order:${r.place}">
+          <span class="rf-place">${r.place}</span>
+          ${avatarHtml(r, "rf-av")}
+          <span class="rf-name">${esc(r.name)}${r.bot ? ' <i class="rf-bot">BOT</i>' : ""}</span>
+          <span class="rf-meta">${r.words} words${r.pangrams ? ` · 🐝${r.pangrams}` : ""}${r.longestWord ? ` · ${esc(r.longestWord.toUpperCase())}` : ""}</span>
+          <b class="rf-score">0</b>
+        </div>`).join("");
+    }
+    const podium = el("rushPodium"); if (podium) podium.innerHTML = "";
+    const winEl = el("rushWinner"); if (winEl) { winEl.innerHTML = ""; winEl.className = "rush-winner"; }
+    const awards = el("rushAwards"); if (awards) awards.innerHTML = "";
+    const wall = el("rushWall"); if (wall) wall.innerHTML = "";
+
+    // Beat 2 — the count-up, with the rows physically re-sorting under it.
+    later(() => countUpBoard(standings), 500);
+
+    // Beat 3 — the podium slams into place.
+    later(() => slamPodium(standings), 3100);
+
+    // Beat 4 — the winner's celebration, wearing their own cosmetics.
+    later(() => celebrate(winner, myPlace), 3900);
+
+    // Beat 5 — awards, dealt one at a time.
+    later(() => dealAwards((data && data.awards) || []), 5200);
+
+    // Beat 6 — the wall opens, and the arguing starts.
+    later(() => openWall((data && data.wall) || null, data), 6400 + Math.min(6, ((data && data.awards) || []).length) * 260);
+
+    // The room walks back to the lobby together — the same clock the server
+    // is actually running (lobbyReturnMs), never a second copy of the number.
+    const note = el("rushCountdownNote");
+    let left = Math.max(1, Math.round((Number(data && data.lobbyReturnMs) || 21000) / 1000));
+    const tick = () => {
+      if (!note) return;
+      note.textContent = left > 0 ? `Everyone returns to the lobby in ${left}s…` : "";
+      if (left-- > 0) S.showTimers.push(setTimeout(tick, 1000));
+    };
+    tick();
+    const again = el("rushAgainBtn");
+    if (again) again.style.display = (typeof IS_HOST !== "undefined" && IS_HOST) ? "" : "none";
+  }
+
+  /* Scores climbing while places swap. The re-sort runs on a handful of
+     checkpoints rather than every frame: a list that reorders sixty times a
+     second is noise, and a list that reorders six times is a race. */
+  function countUpBoard(standings) {
+    const board = el("rushFinalBoard");
+    if (!board) return;
+    const rows = standings.map(r => ({ r, node: board.querySelector(`[data-rid="${cssEscape(r.id)}"]`) })).filter(x => x.node);
+    /* Driven by ELAPSED TIME, not by a step counter. A count-up paced by
+       `setTimeout(65)` finishes late by however much the browser throttled it
+       — on a busy phone that is seconds — and "the scores are still climbing"
+       is a bad thing for the results screen to be doing when the podium
+       arrives. This lands on the real numbers at 2200ms, always. */
+    const DURATION = 2200;
+    const t0 = (window.performance && performance.now) ? performance.now() : Date.now();
+    let lastSort = 0, beat = 0;
+    if (window.AudioFX) AudioFX.play("leaderboard_row", { vol: .25 });
+    const frame = () => {
+      const now = (window.performance && performance.now) ? performance.now() : Date.now();
+      const t = Math.min(1, (now - t0) / DURATION);
+      const eased = 1 - Math.pow(1 - t, 3);
+      rows.forEach(({ r, node }) => {
+        const v = Math.round((r.score || 0) * eased);
+        const b = node.querySelector(".rf-score");
+        if (b) b.textContent = String(v);
+        node.dataset.live = String(v);
+      });
+      // Re-sort on a handful of checkpoints, so a player who finishes higher
+      // visibly climbs past the people they beat — a list that re-sorts every
+      // frame is noise, one that re-sorts six times is a race.
+      if (t - lastSort >= .16 || t === 1) { lastSort = t; resortBoard(board); }
+      if (window.AudioFX && t * 8 > beat) { beat = Math.floor(t * 8) + 1; AudioFX.play("coin", { vol: .1, rate: .9 + t * .5 }); }
+      if (t < 1) requestAnimationFrame(frame);
+      else if (window.AudioFX) AudioFX.play("personal_best", { vol: .3 });
+    };
+    if (reduced()) {
+      // No animation: the numbers are simply correct, immediately.
+      rows.forEach(({ r, node }) => {
+        const b = node.querySelector(".rf-score");
+        if (b) b.textContent = String(r.score || 0);
+        node.dataset.live = String(r.score || 0);
+      });
+      resortBoard(board);
+    } else frame();
+  }
+  function resortBoard(board) {
+    const Flip = window.Flip;
+    const nodes = [...board.querySelectorAll(".rf-row")];
+    const state = (Flip && !reduced()) ? Flip.getState(nodes) : null;
+    nodes.sort((a, b) => Number(b.dataset.live || 0) - Number(a.dataset.live || 0));
+    nodes.forEach((n, i) => {
+      n.style.order = String(i);
+      const p = n.querySelector(".rf-place");
+      if (p) p.textContent = String(i + 1);
+      n.classList.toggle("top", i === 0);
+    });
+    if (state && Flip) Flip.from(state, { duration: .45, ease: "power3.inOut", absolute: true });
+  }
+
+  function slamPodium(standings) {
+    const podium = el("rushPodium");
+    if (!podium) return;
+    const top = standings.slice(0, 3);
+    const order = [1, 0, 2];   // silver, gold, bronze — the shape of a real podium
+    podium.innerHTML = order.filter(i => top[i]).map(i => {
+      const r = top[i];
+      return `<div class="rp-col place-${i + 1}">
+        <div class="rp-card">
+          ${avatarHtml(r, "rp-av")}
+          <div class="rp-name">${esc(r.name)}</div>
+          <div class="rp-score">${r.score}</div>
+        </div>
+        <div class="rp-step"><span>${["🥇", "🥈", "🥉"][i]}</span></div>
+      </div>`;
+    }).join("");
+    const g = G();
+    if (g && !reduced()) {
+      g.fromTo(podium.querySelectorAll(".rp-col"),
+        { y: -120, opacity: 0, scale: .8 },
+        { y: 0, opacity: 1, scale: 1, duration: .55, ease: "back.out(1.9)", stagger: .14,
+          onStart: () => { if (window.AudioFX) AudioFX.play("ui_click_lo", { vol: .3 }); } });
+    }
+    if (window.AudioFX) AudioFX.play("win_sting", { vol: .4 });
+  }
+
+  function celebrate(winner, myPlace) {
+    const winEl = el("rushWinner");
+    if (winEl && winner) {
+      winEl.className = "rush-winner show";
+      winEl.innerHTML = `
+        <div class="rwin-art">${avatarHtml(winner, "rwin-av")}</div>
+        <div class="rwin-text">
+          <div class="rwin-name">${typeof prizeNameHtml === "function" ? prizeNameHtml(winner, { name: winner.name }) : esc(winner.name)}</div>
+          <div class="rwin-line">wins the rush with <b>${winner.score}</b> points</div>
+          <div class="rwin-sub">${winner.words} words${winner.pangrams ? ` · ${winner.pangrams} pangram${winner.pangrams === 1 ? "" : "s"}` : ""}${winner.longestWord ? ` · longest: ${esc(winner.longestWord.toUpperCase())}` : ""}</div>
+        </div>`;
+      const g = G();
+      if (g && !reduced()) g.fromTo(winEl, { scale: .8, opacity: 0 }, { scale: 1, opacity: 1, duration: .6, ease: "back.out(1.8)" });
+    }
+    if (window.FXE) FXE.confetti && FXE.confetti();
+    // The winner's own victory cosmetic, on everybody's screen — the same
+    // flourish Passed Bomb plays, from the same helper.
+    if (typeof playVictoryFlourish === "function" && winner) { try { playVictoryFlourish(winner); } catch (e) {} }
+    if (window.AudioFX) AudioFX.victoryFanfare(myPlace || 0);
+  }
+
+  function dealAwards(list) {
+    const host = el("rushAwards");
+    if (!host) return;
+    if (!list.length) { host.innerHTML = ""; return; }
+    host.innerHTML = `<h3 class="rush-sec-head">🏅 AWARDS</h3><div class="ra-grid"></div>`;
+    const grid = host.querySelector(".ra-grid");
+    list.forEach((a, i) => {
+      later(() => {
+        const card = document.createElement("div");
+        card.className = "ra-card" + (a.playerId === ME ? " mine" : "");
+        card.innerHTML = `<span class="ra-emoji">${a.emoji}</span>
+          <span class="ra-label">${esc(a.label)}</span>
+          <span class="ra-who">${esc(a.name)}</span>
+          <span class="ra-blurb">${esc(a.detail || a.blurb)}</span>`;
+        grid.appendChild(card);
+        const g = G();
+        if (g && !reduced()) g.fromTo(card, { y: 24, opacity: 0, rotation: i % 2 ? 3 : -3 }, { y: 0, opacity: 1, rotation: 0, duration: .4, ease: "back.out(2)" });
+        if (window.AudioFX) AudioFX.play("leaderboard_row" + (i % 3 === 1 ? "_hi" : i % 3 === 2 ? "_lo" : ""), { vol: .3 });
+      }, i * 260);
+    });
+  }
+
+  /* The wall. Four questions, in the order people actually ask them. */
+  function openWall(wall, data) {
+    const host = el("rushWall");
+    if (!host || !wall) return;
+    const chips = ws => ws.map(w => `<span class="wall-chip">${esc(String(w).toUpperCase())}</span>`).join("");
+    const mine = (wall.uniques || []).find(u => u.id === ME);
+    const boards = (data && data.roundBoards) || [];
+    host.innerHTML = `
+      <h3 class="rush-sec-head">📖 THE WORD WALL</h3>
+      <div class="wall-grid">
+        ${wall.pangrams && wall.pangrams.length ? `<div class="wall-card pangrams">
+          <h4>🐝 Pangrams</h4>
+          ${wall.pangrams.map(p => `<div class="wall-pang ${p.found ? "got" : "lost"}"><b>${esc(p.word.toUpperCase())}</b>${p.found ? `<span>found by ${esc(p.by.join(", "))}</span>` : "<span>nobody found it</span>"}</div>`).join("")}
+        </div>` : ""}
+        ${wall.longest && wall.longest.length ? `<div class="wall-card">
+          <h4>📏 Biggest words in the room</h4>
+          ${wall.longest.map(l => `<div class="wall-long"><b>${esc(l.word.toUpperCase())}</b><span>${esc(l.by.join(", "))}</span></div>`).join("")}
+        </div>` : ""}
+        ${mine && mine.words.length ? `<div class="wall-card mine">
+          <h4>💎 Only you found</h4><div class="wall-chips">${chips(mine.words.slice(0, 18))}</div>
+        </div>` : ""}
+        ${wall.everyone && wall.everyone.length ? `<div class="wall-card">
+          <h4>🤝 Everybody got these</h4><div class="wall-chips">${chips(wall.everyone.slice(0, 18))}</div>
+        </div>` : ""}
+        ${wall.missed && wall.missed.length ? `<div class="wall-card missed">
+          <h4>😱 Great words you ALL walked past</h4><div class="wall-chips">${chips(wall.missed)}</div>
+        </div>` : ""}
+        ${boards.length ? `<div class="wall-card boards">
+          <h4>🍯 The boards</h4>
+          ${boards.map((b, i) => `<div class="wall-board"><span class="wall-bletters"><i>${esc((b.center || "").toUpperCase())}</i>${(b.outer || []).map(c => `<em>${esc(c.toUpperCase())}</em>`).join("")}</span><small>round ${i + 1} · ${b.totalWords} words</small></div>`).join("")}
+        </div>` : ""}
+      </div>`;
+    const g = G();
+    if (g && !reduced()) g.fromTo(host.querySelectorAll(".wall-card"), { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: .4, ease: "power3.out", stagger: .07 });
+    if (window.AudioFX) AudioFX.play("ui_page_open", { vol: .25 });
+  }
+
+  /* =====================================================================
+     WIRING
+     ===================================================================== */
+  function wire() {
+    const comb = el("rushComb");
+    if (comb) comb.addEventListener("click", e => {
+      const hex = e.target.closest && e.target.closest(".rush-hex");
+      if (!hex || comb.classList.contains("dead")) return;
+      typeLetter(hex.dataset.letter);
+      const input = el("rushInput");
+      if (input && !window.IS_MOBILE) { try { input.focus(); } catch (err) {} }
+      if (G() && !reduced()) G().fromTo(hex, { scale: .86 }, { scale: 1, duration: .28, ease: "back.out(3)" });
+    });
+    const input = el("rushInput");
+    if (input) {
+      input.addEventListener("input", paintTyped);
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); submit(); }
+        // Space is a submit too: under time pressure people hammer the biggest
+        // key on the board, and punishing that costs a word for no reason.
+        else if (e.key === " ") { e.preventDefault(); submit(); }
+      });
+    }
+    const enter = el("rushEnterBtn"); if (enter) enter.addEventListener("click", submit);
+    const del = el("rushDeleteBtn"); if (del) del.addEventListener("click", () => { backspace(); const i = el("rushInput"); if (i && !window.IS_MOBILE) { try { i.focus(); } catch (e) {} } });
+    const sh = el("rushShuffleBtn"); if (sh) sh.addEventListener("click", shuffleLetters);
+
+    const again = el("rushAgainBtn");
+    if (again) again.addEventListener("click", () => { socket.emit("play_again"); clearShowTimers(); if (typeof showScreen === "function") showScreen("lobby"); });
+    const lobby = el("rushLobbyBtn");
+    if (lobby) lobby.addEventListener("click", () => { clearShowTimers(); if (typeof showScreen === "function") showScreen("lobby"); });
+    const challenge = el("rushChallengeBtn");
+    if (challenge) challenge.addEventListener("click", () => {
+      if (!ROOM) return;
+      const link = `${location.origin}${location.pathname}?room=${ROOM.code}`;
+      const winner = (window.RUSH_LAST && window.RUSH_LAST.standings || [])[0];
+      const won = !!(winner && winner.id === ME);
+      const text = (won ? `🐝 I just won a SpellBomb Word Rush with ${winner.score} points — think you can beat that?`
+                        : `🐝 We're playing SpellBomb Word Rush — 60 seconds, one honeycomb. Jump in!`) + `\n${link}`;
+      const fallback = () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("📋 Copied — send it!")).catch(() => toast("Copy this: " + link));
+        else toast("Copy this: " + link);
+      };
+      if (navigator.share) navigator.share({ text }).catch(err => { if (!err || err.name !== "AbortError") fallback(); });
+      else fallback();
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+
+  /* A tiny public surface, for game.js (screen routing) and for tests. */
+  RUSH.state = S;
+  RUSH.isActive = () => S.active;
+  RUSH.reset = () => { S.active = false; S.phase = "idle"; stopClock(); clearShowTimers(); clearOverlay(); };
+  window.WordRush = RUSH;
+})();

@@ -1675,27 +1675,38 @@ $("backHomeBtn").addEventListener("click",()=>{
    "category" keeps its own hand-ordered list (normal/mix promoted to the front,
    a deliberate UI choice) and is validated server-side against WORDS. */
 const SETTING_LABELS = {
+  mode:      { bomb: "💣 Spell Bomb", rush: "🐝 Word Rush" },
+  rushRounds:{ "1": "1 round (quick)", "3": "3 rounds" },
   turnStyle: { passed: "Passed Bomb", everyone: "Everyone Spells" },
   growth:    { slow: "Slow", normal: "Normal", fast: "Fast", evil: "Evil" },
   startTier: { easy: "Easy", medium: "Medium", hard: "Hard", evil: "Evil" },
   chaos:     { off: "Off", on: "On" }
 };
 const segOpts = key => SBSettings.ENUM_VALUES[key].map(v => [v, SETTING_LABELS[key][v]]);
+/* `mode` has no `modes` of its own — it is the switch, so it shows in both.
+   Every other row declares which mode(s) it belongs to, because a settings
+   panel offering Hearts to a game with no hearts in it is worse than one with
+   fewer options. */
 const SETTING_DEFS = [
-  {key:"hearts", label:"Hearts", type:"stepper", min:SBSettings.HEARTS_MIN, max:SBSettings.HEARTS_MAX},
-  {key:"turnStyle", label:"Turn style", type:"seg", opts:segOpts("turnStyle")},
-  {key:"startTier", label:"Starting level", type:"seg", opts:segOpts("startTier")},
-  {key:"growth", label:"Difficulty growth", type:"seg", opts:segOpts("growth")},
-  {key:"chaos", label:"Chaos events", type:"seg", opts:segOpts("chaos")},
-  {key:"category", label:"Word category", type:"seg", opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
+  {key:"mode", label:"Game mode", type:"seg", opts:segOpts("mode")},
+  {key:"rushRounds", label:"Match length", type:"seg", opts:segOpts("rushRounds"), modes:["rush"]},
+  {key:"hearts", label:"Hearts", type:"stepper", min:SBSettings.HEARTS_MIN, max:SBSettings.HEARTS_MAX, modes:["bomb"]},
+  {key:"turnStyle", label:"Turn style", type:"seg", opts:segOpts("turnStyle"), modes:["bomb"]},
+  {key:"startTier", label:"Starting level", type:"seg", opts:segOpts("startTier"), modes:["bomb"]},
+  {key:"growth", label:"Difficulty growth", type:"seg", opts:segOpts("growth"), modes:["bomb"]},
+  {key:"chaos", label:"Chaos events", type:"seg", opts:segOpts("chaos"), modes:["bomb"]},
+  {key:"category", label:"Word category", type:"seg", modes:["bomb"], opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
 ];
 function renderSettings(settings){
-  $("settingsPanel").innerHTML = SETTING_DEFS.map(def=>{
+  const mode = (settings && settings.mode) || "bomb";
+  $("settingsPanel").innerHTML = SETTING_DEFS.filter(def=>!def.modes || def.modes.includes(mode)).map(def=>{
     let ctrl="";
     if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1">＋</button></div>`;
     else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
     return `<div class="setting"><label>${def.label}</label>${ctrl}</div>`;
-  }).join("") + `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`;
+  }).join("") + (mode==="rush"
+    ? `<div class="setting static-rule"><label>How it works</label><span>60s · 7 letters · centre letter required · longer = more · all 7 = PANGRAM</span></div>`
+    : `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`);
   if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
   $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
     const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
@@ -1705,30 +1716,6 @@ function renderSettings(settings){
   $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
     const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
     socket.emit("update_settings",{[key]:v});
-  }));
-}
-/* Quick presets: bulk-apply a bundle of existing, already-validated settings
-   in one update_settings emit instead of clicking through each one by one.
-   No new server support needed — sanitizeSettings already accepts (and
-   clamps/validates) a multi-key patch; a preset is just a bigger patch. */
-const SETTING_PRESETS=[
-  // Classic matches the room's own defaults — chaos included — so "Classic"
-  // and "what a fresh room already is" never disagree.
-  {key:"classic", label:"⚖️ Classic", settings:{hearts:3,turnStyle:"passed",startTier:"easy",growth:"normal",chaos:"off",category:"normal"}},
-  {key:"casual",  label:"🌤️ Casual",  settings:{hearts:5,turnStyle:"passed",startTier:"easy",growth:"slow",chaos:"off",category:"normal"}},
-  {key:"sweat",   label:"🔥 Sweat",   settings:{hearts:1,turnStyle:"passed",startTier:"hard",growth:"fast",chaos:"on",category:"mix"}},
-  {key:"party",   label:"🎉 Party",   settings:{hearts:3,turnStyle:"everyone",startTier:"easy",growth:"normal",chaos:"on",category:"mix"}},
-];
-function renderPresetRow(){
-  const row=$("presetRow"); if(!row) return;
-  if(!IS_HOST){ row.innerHTML=""; return; }
-  row.innerHTML = `<div class="preset-hint">Quick presets (still tweakable below):</div>`+
-    SETTING_PRESETS.map(p=>`<button type="button" data-preset="${p.key}">${p.label}</button>`).join("");
-  row.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click",()=>{
-    const preset=SETTING_PRESETS.find(p=>p.key===b.dataset.preset); if(!preset) return;
-    socket.emit("update_settings",preset.settings);
-    AudioFX.play("ui_success",{vol:.4});
-    toast(`${preset.label} preset applied`);
   }));
 }
 $("startBtn").addEventListener("click",()=>socket.emit("start_game"));
@@ -1797,7 +1784,11 @@ socket.on("room_update", state=>{
   // stranded on the lobby screen if anything below hiccups.
   {
     const active=document.querySelector(".screen.active");
-    if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen("game");
+    // Word Rush is its own screen (public/js/word-rush.js paints it) — the
+    // arena, the bomb and the turn zone have nothing to say about a mode with
+    // no turns in it. Everything else about a running room is identical.
+    const liveScreen = (state.settings && state.settings.mode==="rush") ? "rush" : "game";
+    if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen(liveScreen);
   }
   soundDiff(prev,state);
   paintLobby(state);
@@ -1816,8 +1807,8 @@ socket.on("room_update", state=>{
    unconditionally meant that during every live game the client was rebuilding
    the player list (a full innerHTML parse, with an inline avatar SVG per
    player), the host settings panel (innerHTML plus a fresh click listener on
-   every button), the preset row and the spectator row — many times a second,
-   into a screen that is display:none.
+   every button) and the spectator row — many times a second, into a screen
+   that is display:none.
 
    So it paints when the lobby is the screen you're looking at, and otherwise
    marks itself dirty and paints once on the way in. The state it draws from is
@@ -1848,7 +1839,11 @@ function paintLobby(state=ROOM){
   if(window.FXE && window._lobbyN!==state.players.length) FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
   renderSettings(state.settings);
-  renderPresetRow();
+  // The house rules follow the mode the host has actually picked.
+  { const rush = !!(state.settings && state.settings.mode==="rush");
+    const b=$("lobbyRulesBomb"), r=$("lobbyRulesRush");
+    if(b) b.style.display = rush ? "none" : "";
+    if(r) r.style.display = rush ? "" : "none"; }
   updateSpectatorUI(state);
 }
 
@@ -3414,6 +3409,11 @@ function updateMusic(){
   const name=active.id.replace("screen-","");
   Music.set(SBAudioCore.pickMusicKey({
     screen:name,
+    // The last ten seconds of a Word Rush round get the finals track. The flag
+    // is read off the live mode state rather than recomputed here, so the
+    // music and the red screen are driven by the same number.
+    rushFinal: !!(window.WordRush && WordRush.state && WordRush.state.phase==="live"
+      && WordRush.state.endsAt - (Date.now()+WordRush.state.skew) <= 10000),
     dailyActive: typeof dailyState!=="undefined" && !!dailyState,
     room: ROOM ? {running:!!ROOM.running, tier:ROOM.tier, alive:ROOM.players.filter(p=>p.alive).length, total:ROOM.players.length} : null,
     meWon: LAST_GAME_WON,

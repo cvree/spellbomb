@@ -54,6 +54,12 @@ const ECON = require("./lib/economy");
    wiring (routes, the two socket events, the instance -> room map). Unset
    credentials mean DISCORD.ENABLED is false and none of it does anything. */
 const DISCORD = require("./lib/discord");
+/* WORD RUSH — the 60-second honeycomb race. The rules (scoring, heat, the
+   announcer, the awards, the word wall) are a pure module; the puzzle book is
+   generated offline by scripts/build-rush-puzzles.js and shipped as data, so
+   nothing on a request path ever searches a dictionary. */
+const RUSH = require("./lib/word-rush");
+const RUSH_PUZZLES = require("./lib/rush-puzzles");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
@@ -2031,7 +2037,7 @@ function newRoom(code) {
     // word, a fuse, a pass — before the rules start changing under it. The
     // host turns it on deliberately (and that switch is also what unlocks the
     // live difficulty override, see set_tier).
-    settings: { hearts: 3, turnStyle: "passed", bombTimer: "mostly",
+    settings: { mode: "bomb", rushRounds: "3", hearts: 3, turnStyle: "passed", bombTimer: "mostly",
       growth: "normal", startTier: "easy", chaos: "off", category: "normal", ghosts: false, streamerMode: false },
     // Match identity + play-proof counters. matchId is stamped fresh by
     // start_game and is the idempotency key for every reward this match pays
@@ -2048,6 +2054,12 @@ function newRoom(code) {
     recentWords: [],                                // FIFO anti-repeat ring, survives rematches
     turn: null,             // {playerId,words,wordIdx,totalMs,deadline,started,repeatUsed,chaos} — THE single bomb timer
     es: null,               // Everyone Spells round: {word,answers:Map,deadline}
+    // WORD RUSH. `rush` is the whole live match state for that mode (see the
+    // Word Rush section); `rushRecent` is the room's puzzle memory and
+    // deliberately OUTLIVES a match, so a lobby that hits "run it back" four
+    // times gets four different honeycombs.
+    rush: null,
+    rushRecent: [],
     spectators: [],         // {id,name} — watch-only sockets that joined after the game started
     eliminationOrder: [],
     duelAnnounced: false,
@@ -2846,6 +2858,606 @@ function resolveEveryoneRound(room) {
   setTimeout(() => startEveryoneRound(room), 2600);
 }
 
+/* =====================================================================
+   WORD RUSH — sixty seconds, one honeycomb, everybody racing at once.
+
+   This is a full SpellBomb game mode, not a side minigame: it runs in the
+   same rooms, with the same players, spectators, reconnects, cosmetics,
+   bots, chests and leaderboards as Passed Bomb. What changes is the shape of
+   a "turn" — there isn't one. Everybody types at the same time for sixty
+   seconds and the scoreboard moves under them the whole way.
+
+   THE SERVER IS THE ONLY AUTHORITY, and deliberately so, because every single
+   thing that matters in this mode is contestable:
+
+     · the CLOCK — one deadline, stamped here, broadcast with the server's own
+       `now` so eight devices with eight wrong clocks still stop together
+     · VALIDATION — the client never holds an answer list. It cannot, or the
+       whole board would be one devtools console away
+     · SCORING — heat multipliers are time-based, and the time is this
+       process's time
+     · RANKINGS and RESULTS — computed here, in lib/word-rush.js, from state
+       that never left this process
+
+   WHAT THE CLIENT IS TOLD, AND WHEN, is the other half of the design. During
+   a live round the room sees scores, word COUNTS and pangram counts — never a
+   single letter of anybody else's answer. The words are revealed all at once,
+   for everybody, when the round locks. That is not a privacy feature; it is
+   the mode: reading a friend's answers off the scoreboard would end it in one
+   round.
+   ===================================================================== */
+
+const RUSH_INTRO_MS = 4600;        // 3 · 2 · 1 · GO — long enough to read the board
+const RUSH_LOCK_MS = 3600;         // the bang, and the beat of silence after it
+const RUSH_TICK_MS = 400;          // scoreboard heartbeat (and the announcer's pulse)
+const RUSH_CALL_GAP_MS = 950;      // never two announcements on top of each other
+const RUSH_CALL_REPEAT_MS = 5000;  // the same call cannot re-fire inside this
+const RUSH_RECENT_PUZZLES = 60;    // per-room memory, so a lobby doesn't re-play a board
+const RUSH_MAX_SUBMIT_LEN = 24;
+
+/* One player's slate. Lives on the player object, which means it survives a
+   reconnect for free — resumeSeat re-points `p.id` and everything below rides
+   along, so a dropped phone comes back to its own score and its own words. */
+function rushSlate(p) {
+  if (!p.rush) p.rush = {
+    cumulative: 0,          // points banked from completed rounds
+    roundScores: [],        // one entry per completed round
+    rounds: [],             // {puzzleId, words[], score, pangrams, misses}
+    /* live round */
+    score: 0, found: [], chain: 0, bestChain: 0,
+    lastFindAt: 0, misses: 0, firstFindMs: null, pangrams: 0,
+    /* match totals */
+    totalMisses: 0, matchBestChain: 0,
+    // When this player's very first word of the match landed, measured from
+    // the start of round one. Recorded once, live, because the Fast Starter
+    // award cannot be reconstructed later from state that no longer exists.
+    matchFirstFindMs: null
+  };
+  return p.rush;
+}
+function resetRushRound(p) {
+  const r = rushSlate(p);
+  r.score = 0; r.found = []; r.chain = 0; r.bestChain = 0;
+  r.lastFindAt = 0; r.misses = 0; r.firstFindMs = null; r.pangrams = 0;
+}
+function rushPlayers(room) {
+  // Everybody seated is in the race. There are no hearts and no elimination in
+  // Word Rush — losing a round is a score, not a death — so a player who is
+  // mid-reconnect keeps their seat, their slate and their place on the board.
+  return room.players;
+}
+
+/* Pick a board this lobby has not just played. The book is 260 puzzles deep,
+   so the memory can be generous without ever running out of choices. */
+function pickRushPuzzle(room) {
+  // Test seam: a staged match needs to KNOW the answer list to submit against
+  // it, so the integration suite can pin the board. Never set in a real room.
+  if (room.rushForce && RUSH_PUZZLES.BY_ID.has(room.rushForce)) return RUSH_PUZZLES.BY_ID.get(room.rushForce);
+  const recent = room.rushRecent || (room.rushRecent = []);
+  const pool = RUSH_PUZZLES.PUZZLES.filter(p => !recent.includes(p.id));
+  const puzzle = rand(pool.length ? pool : RUSH_PUZZLES.PUZZLES);
+  recent.push(puzzle.id);
+  while (recent.length > RUSH_RECENT_PUZZLES) recent.shift();
+  return puzzle;
+}
+
+/* The board as the client is allowed to see it: seven letters and the count of
+   what is findable. Never the answers — those are the game. */
+function rushBoardPayload(puzzle) {
+  return {
+    id: puzzle.id, center: puzzle.center, outer: puzzle.outer.split(""),
+    totalWords: puzzle.words.length, totalPangrams: puzzle.pangrams.length,
+    perfectScore: puzzle.perfectScore
+  };
+}
+
+/* The live scoreboard. Cumulative match score FIRST (that is what people are
+   actually racing), with the round's own score riding alongside so the round
+   still reads as its own contest. Words and pangrams are COUNTS. */
+function rushStandings(room) {
+  const rows = rushPlayers(room).map(p => {
+    const r = rushSlate(p);
+    return {
+      id: p.id, name: p.name, avatar: p.avatar, color: p.color,
+      bot: !!p.bot, connected: p.connected !== false,
+      frame: p.frame || "none", background: p.background || "none",
+      ...(p.prizes || defaultPrizeLook()),
+      score: r.cumulative + r.score,
+      roundScore: r.score,
+      words: r.found.length,
+      totalWords: r.rounds.reduce((n, x) => n + x.words.length, 0) + r.found.length,
+      pangrams: r.pangrams,
+      chain: r.chain,
+      longest: r.found.reduce((best, w) => (w.length > best ? w.length : best), 0)
+    };
+  });
+  return RUSH.standings(rows);
+}
+
+/* ---------------- the announcer ----------------
+   Calls are queued rather than emitted, for one reason: three things
+   happening in the same 400ms tick is normal in this mode, and three banners
+   stacking on top of each other reads as a bug. The queue drains one call per
+   RUSH_CALL_GAP_MS, newest-loudest first, and a repeated key is dropped. */
+const CALL_PRIORITY = { jackpot: 5, big: 4, danger: 4, hot: 3, tense: 3, good: 2 };
+function pushRushCall(room, call) {
+  const rs = room.rush; if (!rs) return;
+  const last = rs.callSeen.get(call.key) || 0;
+  if (now() - last < RUSH_CALL_REPEAT_MS) return;
+  rs.callSeen.set(call.key, now());
+  rs.callQueue.push(call);
+}
+function drainRushCalls(room) {
+  const rs = room.rush; if (!rs || !rs.callQueue.length) return;
+  if (now() - rs.lastCallAt < RUSH_CALL_GAP_MS) return;
+  rs.callQueue.sort((a, b) => (CALL_PRIORITY[b.tone] || 1) - (CALL_PRIORITY[a.tone] || 1));
+  const call = rs.callQueue.shift();
+  // A stale queue is worse than a quiet one: if the announcer has fallen more
+  // than a couple of calls behind, drop the rest rather than narrating the
+  // past. The scoreboard is already telling the true story.
+  if (rs.callQueue.length > 3) rs.callQueue.length = 3;
+  rs.lastCallAt = now();
+  io.to(room.code).emit("rush_call", call);
+}
+
+/* ---------------- match + round lifecycle ---------------- */
+function startRushMatch(room) {
+  clearRushTimers(room);
+  const rounds = RUSH.sanitizeRounds(Number(room.settings.rushRounds));
+  room.rush = {
+    rounds, roundIdx: 0, phase: "intro",
+    puzzle: null, endsAt: 0, startedAt: 0, startsAt: 0,
+    puzzles: [],                    // every board this match has played
+    callSeen: new Map(), callQueue: [], lastCallAt: 0,
+    lastSnapshot: [],
+    tickHandle: null, timers: []
+  };
+  room.players.forEach(p => { p.rush = null; rushSlate(p); });
+  io.to(room.code).emit("rush_match_start", {
+    rounds, roundMs: RUSH.ROUND_MS,
+    // The rules, sent rather than hardcoded on the client, so a tuning change
+    // here can never leave the on-screen explanation lying.
+    rules: {
+      minLen: RUSH.MIN_WORD_LEN, letters: RUSH.LETTERS,
+      pangramBonus: RUSH.PANGRAM_BONUS, heatLadder: RUSH.HEAT_LADDER,
+      heatWindowMs: RUSH.HEAT_WINDOW_MS, baseByLen: RUSH.BASE_BY_LEN,
+      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS
+    }
+  });
+  startRushRound(room);
+}
+
+function startRushRound(room) {
+  const rs = room.rush; if (!rs || !room.running) return;
+  clearRushTimers(room, { keepTick: false });
+  const puzzle = pickRushPuzzle(room);
+  rs.puzzle = puzzle; rs.puzzles.push(puzzle);
+  rs.phase = "intro";
+  rs.callSeen.clear(); rs.callQueue.length = 0; rs.lastSnapshot = [];
+  room.round = rs.roundIdx + 1;
+  room.players.forEach(resetRushRound);
+  const startsAt = now() + RUSH_INTRO_MS;
+  rs.startsAt = startsAt;
+  io.to(room.code).emit("rush_round_intro", {
+    round: rs.roundIdx + 1, rounds: rs.rounds,
+    board: rushBoardPayload(puzzle),
+    startsAt, now: now(),
+    standings: rushStandings(room)
+  });
+  sys(room, `🍯 Round ${rs.roundIdx + 1} of ${rs.rounds} — ${puzzle.words.length} words are hiding in there.`, "boom");
+  broadcastRoom(room);
+  rs.timers.push(setTimeout(() => goRushRound(room), RUSH_INTRO_MS));
+}
+
+function goRushRound(room) {
+  const rs = room.rush; if (!rs || !room.running || rs.phase !== "intro") return;
+  rs.phase = "live";
+  rs.startedAt = now();
+  rs.endsAt = now() + RUSH.ROUND_MS;
+  io.to(room.code).emit("rush_go", {
+    round: rs.roundIdx + 1, rounds: rs.rounds,
+    endsAt: rs.endsAt, now: now(), roundMs: RUSH.ROUND_MS,
+    board: rushBoardPayload(rs.puzzle)
+  });
+  io.to(room.code).emit("sfx", { name: "roundStart" });
+  scheduleRushBots(room);
+  startRushTicker(room);
+  // The one authoritative end of the round. Everything else — the client
+  // countdown, the fuse, the music — is decoration on top of this timeout.
+  rs.timers.push(setTimeout(() => lockRushRound(room), RUSH.ROUND_MS + 40));
+}
+
+function startRushTicker(room) {
+  const rs = room.rush; if (!rs) return;
+  if (rs.tickHandle) clearInterval(rs.tickHandle);
+  rs.tickHandle = setInterval(() => {
+    const r = rooms.get(room.code);
+    if (!r || r.rush !== rs) { clearInterval(rs.tickHandle); rs.tickHandle = null; return; }
+    if (rs.phase !== "live") { drainRushCalls(room); return; }
+    const msLeft = Math.max(0, rs.endsAt - now());
+    const snapshot = rushStandings(room);
+    /* The announcer runs off the SAME snapshot the scoreboard is drawn from,
+       diffed against the previous tick — so a banner can never disagree with
+       the numbers underneath it. */
+    for (const call of RUSH.raceCalls(rs.lastSnapshot, snapshot, { msLeft })) pushRushCall(room, call);
+    rs.lastSnapshot = snapshot;
+    io.to(room.code).emit("rush_tick", {
+      msLeft, now: now(), endsAt: rs.endsAt,
+      round: rs.roundIdx + 1, rounds: rs.rounds,
+      standings: snapshot
+    });
+    drainRushCalls(room);
+  }, RUSH_TICK_MS);
+}
+function stopRushTicker(room) {
+  const rs = room.rush; if (!rs || !rs.tickHandle) return;
+  clearInterval(rs.tickHandle); rs.tickHandle = null;
+}
+function clearRushTimers(room, { keepTick = false } = {}) {
+  const rs = room.rush; if (!rs) return;
+  rs.timers.forEach(t => clearTimeout(t));
+  rs.timers = [];
+  room.players.forEach(p => { if (p.rushBotTimers) { p.rushBotTimers.forEach(t => clearTimeout(t)); p.rushBotTimers = []; } });
+  if (!keepTick) stopRushTicker(room);
+}
+
+/* ---------------- submissions ---------------- */
+function rushSubmit(room, socketId, text) {
+  const rs = room.rush;
+  if (!rs || rs.phase !== "live") return;
+  if (now() > rs.endsAt) return;                     // the bomb has already gone off
+  const p = playerById(room, socketId); if (!p) return;
+  applyRushGuess(room, p, text);
+}
+
+/* The one scoring path — humans and bots alike. Returns the verdict so a
+   caller can decide whether to bother telling anybody. */
+function applyRushGuess(room, p, text) {
+  const rs = room.rush; if (!rs || !rs.puzzle) return null;
+  const slate = rushSlate(p);
+  const at = now();
+  const verdict = RUSH.judge(rs.puzzle, String(text || "").slice(0, RUSH_MAX_SUBMIT_LEN), slate, at);
+  if (!verdict.ok) {
+    // A duplicate is not a mistake — everybody re-types a word they already
+    // have when they are moving fast, and counting it against them would make
+    // Perfect Run a lottery. Only genuinely wrong words are misses.
+    if (verdict.reason !== RUSH.REJECT.DUPLICATE && verdict.word.length >= RUSH.MIN_WORD_LEN) {
+      slate.misses++; slate.totalMisses++;
+    }
+    if (!p.bot) {
+      io.to(p.id).emit("rush_word", {
+        ok: false, word: verdict.word, reason: verdict.reason,
+        score: slate.cumulative + slate.score, roundScore: slate.score,
+        found: slate.found.length, chain: slate.chain
+      });
+    }
+    return verdict;
+  }
+  slate.found.push(verdict.word);
+  slate.score += verdict.points;
+  slate.chain = verdict.chain;
+  slate.bestChain = Math.max(slate.bestChain, verdict.chain);
+  slate.matchBestChain = Math.max(slate.matchBestChain, verdict.chain);
+  slate.lastFindAt = at;
+  if (verdict.pangram) slate.pangrams++;
+  if (slate.firstFindMs == null) {
+    slate.firstFindMs = Math.max(0, at - rs.startedAt);
+    // Fast Starter is about the opening of the MATCH, so only round one can
+    // set it — otherwise a player who sat out round one and opened round two
+    // quickly would out-"start" everyone who actually started.
+    if (rs.roundIdx === 0) slate.matchFirstFindMs = slate.firstFindMs;
+  }
+  // Proof-of-play, in the currency the reward system already counts. A found
+  // word is this mode's resolved turn, which is what lets Word Rush pay
+  // chests through exactly the same anti-farm gate every other match uses.
+  p.turnsTaken = (p.turnsTaken || 0) + 1;
+  p.correct = (p.correct || 0) + 1;
+  p.best = Math.max(p.best || 0, verdict.chain);
+  room.turnsResolved = (room.turnsResolved || 0) + 1;
+
+  const ladder = RUSH.ladderRank(slate.score, rs.puzzle.perfectScore);
+  if (!p.bot) {
+    io.to(p.id).emit("rush_word", {
+      ok: true, word: verdict.word, points: verdict.points,
+      base: verdict.base, bonus: verdict.bonus, mult: verdict.mult,
+      chain: verdict.chain, pangram: verdict.pangram,
+      score: slate.cumulative + slate.score, roundScore: slate.score,
+      found: slate.found.length, ladder,
+      msLeft: Math.max(0, rs.endsAt - at)
+    });
+  }
+  /* A pangram is the only in-round event loud enough to interrupt the room,
+     and it is announced by NAME with no letters attached — everybody learns
+     that Mia found one, nobody learns what it was. */
+  if (verdict.pangram) {
+    io.to(room.code).emit("sfx", { name: "rare_unlock" });
+  }
+  return verdict;
+}
+
+/* ---------------- bots ----------------
+   A rush bot plays a schedule drawn once, at the top of the round, from the
+   real answer list. Every find goes through applyRushGuess, so a bot's points,
+   heat and pangrams are computed by exactly the same code a human's are —
+   there is no separate bot scoring path that could drift. */
+function scheduleRushBots(room) {
+  const rs = room.rush; if (!rs) return;
+  room.players.filter(p => p.bot).forEach(bot => {
+    bot.rushBotTimers = bot.rushBotTimers || [];
+    const plan = RUSH.botFindPlan(rs.puzzle, bot.botLevel, RUSH.ROUND_MS, botRng);
+    for (const step of plan) {
+      bot.rushBotTimers.push(setTimeout(() => {
+        const r = rooms.get(room.code);
+        if (!r || r.rush !== rs || rs.phase !== "live") return;
+        applyRushGuess(room, bot, step.word);
+      }, step.atMs));
+    }
+  });
+}
+
+/* ---------------- the bang ---------------- */
+function lockRushRound(room) {
+  const rs = room.rush; if (!rs || rs.phase !== "live") return;
+  rs.phase = "locked";
+  rs.endsAt = now();
+  clearRushTimers(room, { keepTick: true });
+  // Every answer is dead the instant this lands — the client stops accepting
+  // input on the same event, but the server is what actually enforces it (see
+  // the phase check in rushSubmit).
+  io.to(room.code).emit("rush_lock", { round: rs.roundIdx + 1, rounds: rs.rounds, now: now() });
+  io.to(room.code).emit("sfx", { name: "bomb_explosion" });
+  rs.timers.push(setTimeout(() => finishRushRound(room), RUSH_LOCK_MS));
+}
+
+function finishRushRound(room) {
+  const rs = room.rush; if (!rs || rs.phase !== "locked") return;
+  stopRushTicker(room);
+  rs.phase = "recap";
+  const puzzle = rs.puzzle;
+  // Bank the round. From here the round's score is history and the cumulative
+  // total is what the next round races against.
+  const rows = rushPlayers(room).map(p => {
+    const r = rushSlate(p);
+    r.rounds.push({ puzzleId: puzzle.id, words: r.found.slice(), score: r.score, pangrams: r.pangrams, misses: r.misses });
+    r.roundScores.push(r.score);
+    r.cumulative += r.score;
+    const row = {
+      id: p.id, name: p.name, avatar: p.avatar, color: p.color, bot: !!p.bot,
+      frame: p.frame || "none", background: p.background || "none",
+      ...(p.prizes || defaultPrizeLook()),
+      roundScore: r.score, score: r.cumulative,
+      words: r.found.slice().sort((a, b) => b.length - a.length || a.localeCompare(b)),
+      pangrams: r.found.filter(w => RUSH.isPangram(w)),
+      misses: r.misses, bestChain: r.bestChain,
+      ladder: RUSH.ladderRank(r.score, puzzle.perfectScore)
+    };
+    /* Bank and CLEAR in the same breath. The live-round fields are what
+       rushStandings adds on top of `cumulative`, so leaving them populated
+       through the intermission would show everybody their round-one score
+       twice — once banked and once still "live". */
+    resetRushRound(p);
+    return row;
+  });
+  const roundStandings = RUSH.standings(rows.map(r => ({
+    id: r.id, name: r.name, score: r.roundScore, words: r.words.length,
+    longest: r.words.length ? r.words[0].length : 0
+  })));
+  const cumulative = RUSH.standings(rows.map(r => ({
+    id: r.id, name: r.name, avatar: r.avatar, color: r.color, bot: r.bot,
+    frame: r.frame, background: r.background,
+    score: r.score, words: r.words.length,
+    longest: r.words.length ? r.words[0].length : 0
+  })));
+  // The round's own little word wall. The FULL wall — every board, every
+  // unique, everything missed — is saved for the end of the match.
+  const wall = RUSH.wordWall([puzzle], rows.map(r => ({ id: r.id, name: r.name, words: r.words })));
+  const last = rs.roundIdx + 1 >= rs.rounds;
+  io.to(room.code).emit("rush_round_result", {
+    round: rs.roundIdx + 1, rounds: rs.rounds, last,
+    board: { ...rushBoardPayload(puzzle), pangrams: puzzle.pangrams },
+    rows, roundStandings, standings: cumulative, wall,
+    nextInMs: last ? 0 : RUSH.INTERMISSION_MS
+  });
+  const top = roundStandings[0];
+  if (top && top.score > 0) sys(room, `🏁 Round ${rs.roundIdx + 1}: ${top.name} takes it with ${top.score} points.`, "good");
+  rs.roundIdx++;
+  if (last) {
+    rs.timers.push(setTimeout(() => rushMatchOver(room), 2600));
+  } else {
+    rs.timers.push(setTimeout(() => startRushRound(room), RUSH.INTERMISSION_MS));
+  }
+}
+
+/* ---------------- the show ---------------- */
+function rushMatchOver(room) {
+  const rs = room.rush; if (!rs) return;
+  clearRushTimers(room);
+  rs.phase = "over";
+  room.running = false; room.roundEndedAt = Date.now();
+  analytics.gamesCompleted++;
+
+  const perPlayer = rushPlayers(room).map(p => {
+    const r = rushSlate(p);
+    const words = r.rounds.reduce((all, x) => all.concat(x.words), []);
+    return { id: p.id, name: p.name, words };
+  });
+  const wall = RUSH.wordWall(rs.puzzles, perPlayer);
+  const uniqueBy = new Map(wall.uniques.map(u => [u.id, u.words]));
+
+  const rows = rushPlayers(room).map(p => {
+    const r = rushSlate(p);
+    const words = r.rounds.reduce((all, x) => all.concat(x.words), []);
+    const longest = words.reduce((best, w) => (w.length > best.length ? w : best), "");
+    return {
+      id: p.id, name: p.name, avatar: p.avatar, color: p.color, bot: !!p.bot,
+      botLevel: p.botLevel || null,
+      frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic", background: p.background || "none",
+      score: r.cumulative, roundScores: r.roundScores.slice(),
+      words, pangrams: words.filter(w => RUSH.isPangram(w)).length,
+      misses: r.totalMisses, bestChain: r.matchBestChain,
+      longest, uniques: uniqueBy.get(p.id) || [],
+      firstFindMs: Number.isFinite(r.matchFirstFindMs) ? r.matchFirstFindMs : null,
+      prizes: p.prizes || defaultPrizeLook()
+    };
+  });
+
+  /* The standings the results show is built from. Worn cosmetics ride along
+     (spread from the prize object, so adding a broadcast slot reaches the
+     podium with no edit here) — the winner's celebration is drawn from THIS
+     payload, never read back off a live room that a disconnect could empty. */
+  const finalStandings = RUSH.standings(rows.map(r => ({
+    id: r.id, name: r.name, avatar: r.avatar, color: r.color, bot: r.bot,
+    botLevel: r.botLevel, frame: r.frame, arrowSkin: r.arrowSkin, background: r.background,
+    ...r.prizes,
+    score: r.score, roundScores: r.roundScores,
+    words: r.words.length, pangrams: r.pangrams,
+    longest: r.longest ? r.longest.length : 0, longestWord: r.longest,
+    bestChain: r.bestChain, misses: r.misses,
+    uniques: (r.uniques || []).length
+  })));
+  const awards = RUSH.awardsFor(rows);
+  const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
+
+  io.to(room.code).emit("rush_match_over", {
+    standings: finalStandings, awards, wall,
+    rounds: rs.rounds, roundBoards: rs.puzzles.map(p => ({ ...rushBoardPayload(p), pangrams: p.pangrams })),
+    matchDurationMs, lobbyReturnMs: LOBBY_RETURN_MS
+  });
+  grantRushRewards(room, finalStandings);
+  promoteSpectators(room);
+  broadcastRoom(room);
+  clearTimeout(room.lobbyTimer);
+  room.lobbyTimer = setTimeout(() => {
+    const r = rooms.get(room.code);
+    if (!r || r.running) return;
+    io.to(r.code).emit("back_to_lobby");
+  }, LOBBY_RETURN_MS);
+}
+
+/* ---------------- rewards ----------------
+   Word Rush pays through the SAME economy as every other match: the same
+   placement table, the same chest ladder, the same anti-farm gate, the same
+   idempotent ledger key. What differs is only what counts as "playing" —
+   words found instead of turns survived — and that mapping is done once, in
+   applyRushGuess, by writing to the counters the rest of the server already
+   reads. Nothing here invents an economy number. */
+function grantRushRewards(room, finalStandings) {
+  const humansN = room.players.filter(p => !p.bot).length;
+  const multi = humansN >= 2;
+  const humanOrder = finalStandings.filter(s => !s.bot).map(s => s.id);
+  const matchId = room.matchId || ("r" + room.code + (room.roundStartedAt || 0));
+  const topHumanId = humanOrder[0] || null;
+  room.players.forEach(p => {
+    if (p.bot) return;
+    const prof = p.profileId ? profiles.get(p.profileId) : null;
+    if (!prof) return;
+    const slate = rushSlate(p);
+    const place = humanOrder.indexOf(p.id);
+    const isWin = multi && place === 0;
+    const wordsFound = slate.rounds.reduce((n, r) => n + r.words.length, 0);
+    const roundsPlayed = Math.min(GOLD.maxRoundsPaid, slate.rounds.length);
+    const lp = multi ? (place >= 0 && place < LP_BY_PLACE.length ? LP_BY_PLACE[place] : LP_PARTICIPATION) : LP_SOLO_FINISH;
+    const correctCoins = wordsFound * GOLD.perCorrectWord;
+    const survivalCoins = roundsPlayed * GOLD.perRoundSurvived;
+    const winCoins = isWin ? GOLD.winBonus : 0;
+    const placeCoins = multi
+      ? (place >= 0 && place < GOLD.placement.length ? GOLD.placement[place] : GOLD.participation)
+      : (topHumanId === p.id ? GOLD.soloFinish : 0);
+    const coins = correctCoins + survivalCoins + winCoins + placeCoins;
+
+    const isLastAlive = topHumanId === p.id;   // "beat the room" — the rush equivalent
+    let { chest, blocked, vsBots } = matchChestReason(room, p, { multi, humansN, place, isLastAlive });
+    let chestNote = null;
+    if (chest && vsBots) {
+      const budget = botChestBudget(prof);
+      if (chest === "ultra") {
+        if (budget.ultra >= ECON.ANTI_FARM.ultraChestsPerDay) {
+          chest = "golden";
+          chestNote = `Daily Ultra Chest limit reached (${ECON.ANTI_FARM.ultraChestsPerDay}/day) — here's a Golden Chest instead.`;
+        } else budget.ultra++;
+      } else if (budget.bronze >= ECON.ANTI_FARM.botChestsPerDay) {
+        chest = null;
+        chestNote = `Daily bot-chest limit reached (${ECON.ANTI_FARM.botChestsPerDay}/day). Gold still counts — play a friend for more chests!`;
+      } else budget.bronze++;
+    }
+    const payoutDq = matchDisqualification(room, p);
+    const rankedLpBlocked = multi && !!blocked;
+    const lpAwarded = rankedLpBlocked ? 0 : lp;
+    const fresh = claimOnce(prof, matchId + ":" + p.profileId) && !payoutDq;
+    if (fresh) {
+      prof.gamesPlayed++;
+      if (isWin) prof.wins++;
+      if (chest) grantChest(prof, chest, 1);
+    } else { chest = null; chestNote = null; }
+    if (fresh) {
+      // Word Rush has no elimination, so "survival" is winning the room.
+      if (isLastAlive) prof.survivals = (prof.survivals || 0) + 1;
+      else prof.eliminations = (prof.eliminations || 0) + 1;
+      prof.lastPlayed = Date.now();
+      prof.bestStreak = Math.max(prof.bestStreak || 0, slate.matchBestChain || 0);
+      prof.totalCorrect = (prof.totalCorrect || 0) + wordsFound;
+      if (isLastAlive) {
+        if (!prof.botWins || typeof prof.botWins !== "object") prof.botWins = { easy: 0, medium: 0, hard: 0 };
+        const levelsBeaten = new Set(room.players.filter(b => b.bot).map(b => b.botLevel));
+        for (const lvl of levelsBeaten) prof.botWins[lvl] = (prof.botWins[lvl] || 0) + 1;
+      }
+      prof.lp += lpAwarded; prof.coins += coins;
+      prof.goldEarned = (prof.goldEarned || 0) + coins;
+      RANK.accrue(prof, { lp: lpAwarded, win: isWin, correct: wordsFound, games: 1 }, periodIds(), Date.now());
+      foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner: isLastAlive ? p : null, wasEliminated: !isLastAlive });
+      const mintedNow = settleRewards(prof);
+      invalidateBoards();
+      if (mintedNow.length) io.to(p.id).emit("rewards_minted", { grants: mintedNow.map(LEDGER.publicGrant) });
+    }
+    io.to(p.id).emit("rewards", {
+      lp: fresh ? lpAwarded : 0, coins: fresh ? coins : 0,
+      place: place >= 0 ? place + 1 : null, isWin, multi, humans: humansN,
+      chest, chestNote, chestBlocked: blocked || null,
+      chestInfo: chest ? ECON.chestInfo(chest) : null,
+      breakdown: {
+        correctWords: wordsFound, correctCoins,
+        roundsSurvived: roundsPlayed, survivalCoins,
+        winCoins, placeCoins
+      },
+      profile: publicProfile(prof)
+    });
+  });
+  invalidateLpBoard();
+  saveProfiles();
+}
+
+/* ---------------- catch-up ----------------
+   Everything a socket needs to draw a live Word Rush, whether it is a player
+   whose phone just came back or a spectator who arrived thirty seconds in.
+   Both get the same payload: the board, the true remaining time (never a
+   fresh sixty seconds), the scoreboard, and — for a returning PLAYER only —
+   their own words back. */
+function rushResync(socket, room, { player = null } = {}) {
+  const rs = room.rush; if (!rs || !rs.puzzle) return;
+  const payload = {
+    phase: rs.phase, round: rs.roundIdx + 1, rounds: rs.rounds,
+    board: rushBoardPayload(rs.puzzle),
+    endsAt: rs.endsAt, startsAt: rs.startsAt, now: now(), roundMs: RUSH.ROUND_MS,
+    standings: rushStandings(room),
+    rules: {
+      minLen: RUSH.MIN_WORD_LEN, letters: RUSH.LETTERS,
+      pangramBonus: RUSH.PANGRAM_BONUS, heatLadder: RUSH.HEAT_LADDER,
+      heatWindowMs: RUSH.HEAT_WINDOW_MS, baseByLen: RUSH.BASE_BY_LEN,
+      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS
+    },
+    you: null
+  };
+  if (player) {
+    const r = rushSlate(player);
+    payload.you = {
+      score: r.cumulative + r.score, roundScore: r.score,
+      words: r.found.slice(), chain: r.chain,
+      ladder: RUSH.ladderRank(r.score, rs.puzzle.perfectScore)
+    };
+  }
+  socket.emit("rush_resync", payload);
+}
+
 /* ---------------- server tick: bomb-timer pressure + the one explosion trigger ---------------- */
 function startTicker(room) {
   stopTicker(room);
@@ -2882,6 +3494,7 @@ function removePlayerNow(room, p) {
   if (humanCount(room) === 0) {
     room.running = false;
     stopTicker(room); clearTimeout(room.lobbyTimer); clearBotTimers(room);
+    clearRushTimers(room); room.rush = null;   // a Word Rush round is a pile of timers — none may outlive the room
     room.players.forEach(pl => clearTimeout(pl.dcTimer));
     rooms.delete(room.code);
     // A Discord instance must not outlive its room, or the next person to
@@ -2896,7 +3509,10 @@ function removePlayerNow(room, p) {
   }
   if (room.running && room.turn && room.turn.playerId === p.id) passBomb(room);
   // gameOver() broadcasts its own room_update — don't double-emit one here.
-  if (room.running && p.alive && alivePlayers(room).length <= 1) { gameOver(room); return; }
+  // Word Rush is exempt: nobody is eliminated in it, so "one player left" means
+  // the others walked out, and the person still typing gets to finish their
+  // minute rather than having the match yanked out from under them.
+  if (room.running && !room.rush && p.alive && alivePlayers(room).length <= 1) { gameOver(room); return; }
   broadcastRoom(room);
 }
 
@@ -3291,6 +3907,10 @@ io.on("connection", socket => {
       // Let them hear the word that's currently in play (audio only — no letters stored).
       if (t.started) socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true });
     }
+    /* A spectator arriving thirty seconds into a Word Rush round sees thirty
+       seconds left, the same board and the same live scoreboard everyone else
+       is looking at — and, since `player` is not passed, nobody's words. */
+    if (room.running && room.rush) rushResync(socket, room);
     if (room.running && room.es) {
       socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
       socket.emit("word_hint", { length: room.es.word.length, part: 0 });
@@ -3366,6 +3986,12 @@ io.on("connection", socket => {
         });
       }
     }
+    /* WORD RUSH catch-up. There is no turn to rejoin — the round is running
+       with or without you — so this hands back the board, the REAL remaining
+       time, the live scoreboard and, uniquely to a returning player, the words
+       they had already found. Dropping mid-round costs you the seconds you
+       were gone and nothing else. */
+    if (room.running && room.rush) rushResync(socket, room, { player: p });
     // If the whole lobby had dropped and the game paused, this player restarts it.
     if (room.running && room.resumePending) {
       room.resumePending = false;
@@ -3434,6 +4060,16 @@ io.on("connection", socket => {
     room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
     room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
     room.roundStartedAt = Date.now(); room.roundEndedAt = null; // round clock: 00:00, resumes live for everyone
+    /* WORD RUSH takes the whole match from here. It shares the match id, the
+       proof-of-play counters and the reward path with Passed Bomb — it just
+       does not have turns, a bomb timer or hearts, so none of the machinery
+       below (the tick loop, the fuse, the turn scheduler) is started for it. */
+    if (room.settings.mode === "rush") {
+      room.turn = null; room.es = null;
+      startRushMatch(room);
+      return;
+    }
+    room.rush = null;
     startTicker(room);
     io.to(room.code).emit("sfx", { name: "roundStart" });
     if (room.settings.turnStyle === "everyone") {
@@ -3474,8 +4110,20 @@ io.on("connection", socket => {
   socket.on("submit_answer", ({ text }) => {
     if (tooFast("submit_answer", 120)) return;  // a human cannot submit faster; a script shouldn't
     const room = rooms.get(roomCodeRef); if (!room || !room.running) return;
+    if (room.rush) return rushSubmit(room, socket.id, text);
     if (room.settings.turnStyle === "everyone") esSubmit(room, socket.id, text);
     else submitAnswer(room, socket.id, text);
+  });
+
+  /* WORD RUSH submissions have their own event, and a faster floor than a
+     Passed Bomb answer: in this mode a good player really does land a word
+     every second or two, and 120ms of dead time between them is felt. It is
+     still a floor — nothing human types eleven distinct words a second, and
+     the server-side judge is the thing that actually decides what scores. */
+  socket.on("rush_submit", ({ text } = {}) => {
+    if (tooFast("rush_submit", 90)) return;
+    const room = rooms.get(roomCodeRef); if (!room || !room.running || !room.rush) return;
+    rushSubmit(room, socket.id, text);
   });
 
   socket.on("typing_preview", ({ text }) => {
@@ -3581,6 +4229,10 @@ io.on("connection", socket => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id) return;
     clearTimeout(room.lobbyTimer);
     room.running = false;
+    // "Run it back" during a Word Rush results show cuts the show short, so
+    // its timers have to go with it or the next lobby would be interrupted by
+    // the previous match's intermission firing.
+    clearRushTimers(room); room.rush = null;
     promoteSpectators(room); // anyone still watching gets seated before the rematch
     broadcastRoom(room);
     io.to(room.code).emit("back_to_lobby");
@@ -4315,6 +4967,20 @@ if (process.env.SPELLBOMB_TEST === "1") {
     pickBossWord,
     trickyPool,
     resetBotRng() { botRng = Math.random; },
+    /* ---- Word Rush, drivable without waiting out a real minute ----
+       The mode's whole contract is a sixty-second server clock, which is
+       exactly the thing a test cannot sit through. These reach the REAL
+       lifecycle functions: a test pins the board, starts the match, then ends
+       the round early and asserts on the results the live code produced. */
+    rush: {
+      RUSH, PUZZLES: RUSH_PUZZLES,
+      pinPuzzle(room, id) { room.rushForce = id; },
+      goNow(room) { goRushRound(room); },
+      lockNow(room) { lockRushRound(room); },
+      finishNow(room) { finishRushRound(room); },
+      standings(room) { return rushStandings(room); },
+      slate(player) { return rushSlate(player); }
+    },
     // Real persistence proof, not a mock: flush the debounced write NOW, then
     // read the actual profiles.json back off disk into a fresh Map — this is
     // the same code path a server restart takes (initStorage's JSON branch).

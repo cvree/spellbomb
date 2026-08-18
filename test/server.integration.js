@@ -2535,6 +2535,208 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(p.equipped.avatar, "av_ninja", "and the legacy emoji resolved onto it");
   });
 
+  /* ================= WORD RUSH =================
+     The mode's contract is a sixty-second SERVER clock, which is the one thing
+     a test cannot sit through — so these pin the board, start the round, and
+     then end it early through the real lifecycle functions. Everything
+     asserted below is produced by the code that runs in production. */
+  console.log("\n— Word Rush: the sixty-second honeycomb race —");
+  const RUSHSEAM = global.__spellbombTest.rush;
+  const RUSHLIB = RUSHSEAM.RUSH;
+
+  // The server floors submissions at 90ms apart (see the rush_submit handler),
+  // so a test that fires faster than a human can type reads a stale reply.
+  const RUSH_SUBMIT_GAP = 120;
+
+  // One board, used by every test in this section, so the answers are known.
+  const RUSH_BOARD = RUSHSEAM.PUZZLES.PUZZLES[0];
+
+  async function stageRush(prefix, { rounds = "1", bots = 0 } = {}) {
+    const host = fakeSocket(prefix + "-host");
+    host.fire("profile_hello", { pid: prefix + "-pid-a", name: "Rusher" });
+    await sleep(120);
+    host.fire("create_room", { name: "Rusher", avatar: "av_bomb_bob", pid: prefix + "-pid-a" });
+    await sleep(60);
+    const code = host.last("joined").code;
+    const guest = fakeSocket(prefix + "-guest");
+    guest.fire("profile_hello", { pid: prefix + "-pid-b", name: "Chaser" });
+    await sleep(120);
+    guest.fire("join_room", { code, name: "Chaser", avatar: "av_ninja", pid: prefix + "-pid-b" });
+    await sleep(60);
+    for (let i = 0; i < bots; i++) { host.fire("add_bot", { level: "easy" }); await sleep(60); }
+    host.fire("update_settings", { mode: "rush", rushRounds: rounds });
+    await sleep(40);
+    const room = global.__spellbombTest.rooms.get(code);
+    RUSHSEAM.pinPuzzle(room, RUSH_BOARD.id);
+    host.fire("start_game");
+    await sleep(40);
+    RUSHSEAM.goNow(room);           // skip the 3-2-1 intro
+    await sleep(40);
+    return { host, guest, room, code };
+  }
+
+  await t("a rush match deals the same board to everybody, and never the answers", async () => {
+    const { host, guest, room } = await stageRush("rush1");
+    const go = host.last("rush_go");
+    assert.ok(go, "the round started");
+    assert.strictEqual(go.board.id, RUSH_BOARD.id, "the pinned board was dealt");
+    assert.strictEqual(guest.last("rush_go").board.id, RUSH_BOARD.id, "…to both players");
+    assert.strictEqual(go.board.center, RUSH_BOARD.center);
+    assert.strictEqual(go.board.outer.length, 6, "six petals around the centre");
+    const serialized = JSON.stringify(go);
+    for (const w of RUSH_BOARD.words.slice(0, 12)) {
+      assert.ok(!serialized.includes(`"${w}"`), `the answer "${w}" did not ride along in the payload`);
+    }
+    assert.strictEqual(room.rush.phase, "live");
+  });
+
+  await t("valid words score, and the scoring is the pure module's", async () => {
+    const { host, room } = await stageRush("rush2");
+    const word = RUSH_BOARD.words.find(w => w.length === 4) || RUSH_BOARD.words[0];
+    host.fire("rush_submit", { text: word.toUpperCase() + "  " });
+    await sleep(RUSH_SUBMIT_GAP);
+    const res = host.last("rush_word");
+    assert.ok(res.ok, "the word was accepted (and case/whitespace folded)");
+    assert.strictEqual(res.word, word);
+    assert.strictEqual(res.points, RUSHLIB.scoreFor(word, { pangram: RUSHLIB.isPangram(word), chain: 1 }).points);
+    assert.strictEqual(RUSHSEAM.slate(room.players[0]).score, res.points);
+  });
+
+  await t("every way of being wrong has its own answer, and only real misses count as misses", async () => {
+    const { host, room } = await stageRush("rush3");
+    const board = new Set(RUSH_BOARD.letters);
+    const offBoard = "abcdefghijklmnopqrstuvwxyz".split("").find(c => !board.has(c));
+    const good = RUSH_BOARD.words[0];
+    const cases = [
+      [RUSH_BOARD.center + RUSH_BOARD.center, RUSHLIB.REJECT.SHORT],
+      [RUSH_BOARD.outer.slice(0, 4), RUSHLIB.REJECT.NO_CENTER],
+      [RUSH_BOARD.center + offBoard.repeat(3), RUSHLIB.REJECT.OFF_BOARD]
+    ];
+    for (const [text, reason] of cases) {
+      host.fire("rush_submit", { text });
+      await sleep(RUSH_SUBMIT_GAP);
+      assert.strictEqual(host.last("rush_word").reason, reason, `"${text}" → ${reason}`);
+    }
+    host.fire("rush_submit", { text: good }); await sleep(RUSH_SUBMIT_GAP);
+    host.fire("rush_submit", { text: good }); await sleep(RUSH_SUBMIT_GAP);
+    assert.strictEqual(host.last("rush_word").reason, RUSHLIB.REJECT.DUPLICATE, "a re-typed word is a duplicate");
+    const slate = RUSHSEAM.slate(room.players[0]);
+    assert.strictEqual(slate.found.length, 1, "the duplicate did not score twice");
+    assert.strictEqual(slate.misses, 2, "the duplicate is NOT a miss; the two real rejects are");
+  });
+
+  await t("nobody can score after the bomb goes off", async () => {
+    const { host, room } = await stageRush("rush4");
+    RUSHSEAM.lockNow(room);
+    await sleep(RUSH_SUBMIT_GAP);
+    assert.ok(host.last("rush_lock"), "the room was told the round is locked");
+    const before = RUSHSEAM.slate(room.players[0]).score;
+    host.fire("rush_submit", { text: RUSH_BOARD.words[0] });
+    await sleep(RUSH_SUBMIT_GAP);
+    assert.strictEqual(RUSHSEAM.slate(room.players[0]).score, before, "a post-lock submission scored nothing");
+  });
+
+  await t("the live scoreboard carries scores and counts — never a single letter", async () => {
+    const { host, guest, room } = await stageRush("rush5");
+    host.fire("rush_submit", { text: RUSH_BOARD.words[0] });
+    await sleep(500);   // one scoreboard tick
+    const tick = guest.last("rush_tick");
+    assert.ok(tick, "the scoreboard ticks");
+    const mine = tick.standings.find(r => r.id === room.players[0].id);
+    assert.ok(mine.score > 0 && mine.words === 1, "the opponent sees a score and a count");
+    assert.ok(!JSON.stringify(tick).includes(RUSH_BOARD.words[0]), "and not the word itself");
+  });
+
+  await t("the round result reveals every word, and the match show hands out awards and a wall", async () => {
+    const { host, guest, room } = await stageRush("rush6");
+    const short = RUSH_BOARD.words.find(w => w.length === 4);
+    const long = RUSH_BOARD.words.slice().sort((a, b) => b.length - a.length)[0];
+    host.fire("rush_submit", { text: short }); await sleep(RUSH_SUBMIT_GAP);
+    host.fire("rush_submit", { text: long }); await sleep(RUSH_SUBMIT_GAP);
+    guest.fire("rush_submit", { text: short }); await sleep(RUSH_SUBMIT_GAP);
+    RUSHSEAM.lockNow(room);
+    RUSHSEAM.finishNow(room);
+    await sleep(RUSH_SUBMIT_GAP);
+    const recap = guest.last("rush_round_result");
+    assert.ok(recap, "the recap landed");
+    const hostRow = recap.rows.find(r => r.id === room.players[0].id);
+    assert.ok(hostRow.words.includes(long), "the words are revealed once the round is over");
+    assert.strictEqual(recap.standings[0].id, room.players[0].id, "the bigger word won the round");
+    assert.ok(recap.wall.everyone.includes(short), "the shared word is on the 'everyone found it' wall");
+    await sleep(2700);   // the match-over beat
+    const over = host.last("rush_match_over");
+    assert.ok(over, "the results show fired");
+    assert.strictEqual(over.standings[0].name, "Rusher");
+    assert.ok(over.awards.length > 0, "awards were handed out");
+    assert.ok(over.awards.some(a => a.id === "longest_word" && a.playerId === room.players[0].id), "Longest Word went to the long word");
+    assert.ok(over.wall.uniques.some(u => u.words.includes(long)), "a word only one player found is a unique");
+    assert.ok(over.wall.missed.length > 0, "and the room is shown what it walked past");
+    assert.strictEqual(room.running, false, "the match is over");
+  });
+
+  await t("a rush match pays out through the normal economy, once", async () => {
+    const pidA = "rush7-pid-a";
+    const { host, room } = await stageRush("rush7");
+    const coinsBefore = profileCoins(pidA);
+    for (const w of RUSH_BOARD.words.slice(0, 4)) { host.fire("rush_submit", { text: w }); await sleep(RUSH_SUBMIT_GAP); }
+    RUSHSEAM.lockNow(room); RUSHSEAM.finishNow(room);
+    await sleep(2800);
+    const paid = host.last("rewards");
+    assert.ok(paid, "a rewards payload arrived");
+    assert.strictEqual(paid.breakdown.correctWords, 4, "words found are what gold is paid on");
+    assert.ok(profileCoins(pidA) > coinsBefore, "gold landed on the profile");
+    const afterFirst = profileCoins(pidA);
+    global.__spellbombTest.rush.finishNow(room);   // a replayed finish must pay nothing
+    await sleep(RUSH_SUBMIT_GAP);
+    assert.strictEqual(profileCoins(pidA), afterFirst, "a duplicated match end paid nothing twice");
+  });
+
+  await t("a three-round match keeps a cumulative score across different boards", async () => {
+    const { host, room } = await stageRush("rush8", { rounds: "3" });
+    host.fire("rush_submit", { text: RUSH_BOARD.words[0] });
+    await sleep(RUSH_SUBMIT_GAP);
+    const firstRoundScore = RUSHSEAM.slate(room.players[0]).score;
+    assert.ok(firstRoundScore > 0);
+    RUSHSEAM.lockNow(room); RUSHSEAM.finishNow(room);
+    await sleep(RUSH_SUBMIT_GAP);
+    const recap = host.last("rush_round_result");
+    assert.strictEqual(recap.last, false, "there are rounds left");
+    assert.strictEqual(recap.rounds, 3);
+    const slate = RUSHSEAM.slate(room.players[0]);
+    assert.strictEqual(slate.cumulative, firstRoundScore, "round one is banked");
+    assert.strictEqual(slate.score, 0, "and the live round score is reset for the next board");
+  });
+
+  await t("a reconnecting player gets the real clock and their own words back", async () => {
+    const { host, room, code } = await stageRush("rush9");
+    host.fire("rush_submit", { text: RUSH_BOARD.words[0] });
+    await sleep(RUSH_SUBMIT_GAP);
+    host.disconnect();
+    await sleep(RUSH_SUBMIT_GAP);
+    const back = fakeSocket("rush9-back");
+    back.fire("rejoin_room", { code, pid: "rush9-pid-a" });
+    await sleep(40);
+    const sync = back.last("rush_resync");
+    assert.ok(sync, "the returning player was caught up");
+    assert.strictEqual(sync.board.id, RUSH_BOARD.id);
+    assert.ok(sync.endsAt - Date.now() < RUSHLIB.ROUND_MS, "with the REAL remaining time, not a fresh minute");
+    assert.deepStrictEqual(sync.you.words, [RUSH_BOARD.words[0]], "and their own words handed back");
+  });
+
+  await t("a spectator sees the live race but none of the words", async () => {
+    const { host, room, code } = await stageRush("rush10");
+    host.fire("rush_submit", { text: RUSH_BOARD.words[0] });
+    await sleep(RUSH_SUBMIT_GAP);
+    const spec = fakeSocket("rush10-spec");
+    spec.fire("join_room", { code, name: "Watcher", avatar: "av_ninja", pid: "rush10-pid-spec" });
+    await sleep(60);
+    const sync = spec.last("rush_resync");
+    assert.ok(sync, "the spectator was caught up");
+    assert.strictEqual(sync.you, null, "with no slate of their own");
+    assert.ok(sync.standings.some(r => r.score > 0), "they can see the race");
+    assert.ok(!JSON.stringify(sync).includes(RUSH_BOARD.words[0]), "but not what anyone typed");
+  });
+
   console.log(`\n${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();

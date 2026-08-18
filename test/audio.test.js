@@ -204,6 +204,20 @@ t("finals: two left from a bigger game outranks the tier", () => {
   assert.strictEqual(core.pickMusicKey({ screen: "game", room: room({ alive: 2, total: 2 }) }), "game");
 });
 
+t("Word Rush runs on the tension bed, and hands over to finals for the last ten seconds", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "rush" }), "tension");
+  assert.strictEqual(core.pickMusicKey({ screen: "rush", rushFinal: true }), "finals");
+});
+
+t("the Word Rush results show is scored like any other results screen", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "rush-over", meWon: true }), "victory");
+  assert.strictEqual(core.pickMusicKey({ screen: "rush-over", meWon: false }), "results");
+});
+
+t("an active Daily still outranks a rush screen", () => {
+  assert.strictEqual(core.pickMusicKey({ screen: "rush", dailyActive: true }), "daily");
+});
+
 t("game over: victory for the winner, upbeat results for everyone else", () => {
   assert.strictEqual(core.pickMusicKey({ screen: "over", meWon: true }), "victory");
   assert.strictEqual(core.pickMusicKey({ screen: "over", meWon: false }), "results");

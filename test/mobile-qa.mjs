@@ -634,8 +634,8 @@ if (section("14. Results screen: match stats, personal record, unlock celebratio
 }
 
 // ============================================================
-if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES reveal, copy fallback")) {
-  // Host sees quick presets; clicking one bulk-applies the whole bundle in one update_settings emit.
+if (section("15. Lobby polish: waiting-for-host note, stop-watching, ES reveal, copy fallback")) {
+  // The lobby still paints for the host with no quick presets in it.
   {
     const { page, errors } = await newGame();
     await server(page, "joined", { code: "ABCD", you: "me1", host: true });
@@ -646,17 +646,11 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
       players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }],
     });
     await sleep(60);
-    const presetButtons = await page.evaluate(() => document.querySelectorAll("#presetRow [data-preset]").length);
-    ok("host sees quick preset buttons in the lobby", presetButtons >= 4, "count=" + presetButtons);
-    await page.evaluate(() => document.querySelector('#presetRow [data-preset="sweat"]').click());
-    await sleep(30);
-    const presetEmit = (await emits(page)).filter((e) => e.ev === "update_settings").pop();
-    ok("clicking a preset sends the full settings bundle in one emit", presetEmit && presetEmit.payload.hearts === 1 && presetEmit.payload.category === "mix" && presetEmit.payload.startTier === "hard", JSON.stringify(presetEmit && presetEmit.payload));
-    ok("no fatal JS errors from presets", errors.length === 0, errors.slice(0, 3).join(" | "));
+    ok("no fatal JS errors painting the host lobby", errors.length === 0, errors.slice(0, 3).join(" | "));
     await page.context().close();
   }
 
-  // Non-host: no preset buttons, and a "waiting for host" note appears if the room is
+  // Non-host: a "waiting for host" note appears if the room is
   // still (technically) running once they're looking at the lobby screen.
   {
     const { page } = await newGame();
@@ -674,10 +668,8 @@ if (section("15. Lobby polish: presets, waiting-for-host note, stop-watching, ES
     await page.evaluate(() => { if (typeof showScreen === "function") showScreen("lobby"); });
     await sleep(30);
     const nonHostUI = await page.evaluate(() => ({
-      presetCount: document.querySelectorAll("#presetRow [data-preset]").length,
       waitingShown: document.getElementById("waitingHostNote").classList.contains("show"),
     }));
-    ok("non-host sees no preset buttons", nonHostUI.presetCount === 0);
     ok("non-host sees a waiting-for-host note while the room is still running", nonHostUI.waitingShown);
     await page.context().close();
   }
@@ -1178,14 +1170,29 @@ if (section("23. Long pages scroll all the way down — including a freshly-open
   await sleep(400);
   await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b) b.click(); });
 
+  /* Wheel until the page stops moving, rather than a fixed number of ticks.
+     A fixed count silently becomes "not far enough" the moment the page it is
+     scrolling grows — which is what a new patch note does every release, and
+     which would fail this as a scrolling bug when the only thing that changed
+     is that there is more to read. */
+  const readScroll = () => page.evaluate(() => ({
+    y: Math.round(Math.max(window.scrollY, document.scrollingElement.scrollTop)),
+    max: Math.round(document.documentElement.scrollHeight - window.innerHeight),
+  }));
   const wheelToBottom = async () => {
     await page.mouse.move(500, 400);
-    for (let i = 0; i < 26; i++) { await page.mouse.wheel(0, 400); await sleep(45); }
+    let last = -1;
+    for (let i = 0; i < 200; i++) {
+      await page.mouse.wheel(0, 400);
+      await sleep(45);
+      if (i % 6 !== 5) continue;                       // check every ~6 ticks, not every one
+      const now = await readScroll();
+      if (now.y >= now.max - 8) break;                 // arrived
+      if (now.y <= last) break;                        // stuck — that IS the bug this test hunts
+      last = now.y;
+    }
     await sleep(1200);
-    return page.evaluate(() => ({
-      y: Math.round(Math.max(window.scrollY, document.scrollingElement.scrollTop)),
-      max: Math.round(document.documentElement.scrollHeight - window.innerHeight),
-    }));
+    return readScroll();
   };
 
   ok("the root element is free to grow with its content", await page.evaluate(() =>
@@ -1270,10 +1277,9 @@ if (section("24. Hidden lobby panels are not rebuilt on every tick of a live gam
     rows: document.querySelectorAll("#lobbyList .lobby-item").length,
     names: [...document.querySelectorAll("#lobbyList .lobby-name")].map((n) => n.textContent.trim()),
     settings: document.querySelectorAll("#settingsPanel .setting").length,
-    presets: document.querySelectorAll("#presetRow [data-preset]").length,
     code: document.getElementById("roomCode").textContent,
   }));
-  ok("coming back to the lobby repaints it in full", after.rows === 2 && after.settings >= 5 && after.presets >= 1 && after.code === "ABCD", JSON.stringify(after));
+  ok("coming back to the lobby repaints it in full", after.rows === 2 && after.settings >= 5 && after.code === "ABCD", JSON.stringify(after));
   ok("…with the right players on it", after.names.join(",") === "Me,Bea", after.names.join(","));
   ok("no fatal JS errors across the lobby/game round trip", errors.length === 0, errors.slice(0, 3).join(" | "));
   await ctx.close();

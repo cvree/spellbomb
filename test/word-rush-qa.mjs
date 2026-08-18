@@ -1,0 +1,518 @@
+// Word Rush client QA. Drives the REAL served client (public/index.html +
+// public/js/word-rush.js) through Playwright against a stubbed socket
+// (test/qa-serve.js), on a phone profile, and asserts the things that decide
+// whether the mode is playable at all:
+//
+//   · the honeycomb renders seven letters with the centre marked
+//   · typing, tapping hexes, shuffling, deleting and submitting all work, and
+//     a submission leaves as ONE rush_submit emit
+//   · a valid word lands instantly: chip, score, heat
+//   · every rejection says something different and specific
+//   · the clock escalates on the SERVER's numbers, not the browser's
+//   · the round locks at 0:00 and the input dies with it
+//   · the results show reaches the podium, the awards and the word wall
+//   · a spectator can watch and cannot type
+//
+// Run:  npm run test:rush
+//   Requires Playwright + Chromium. QA_CHROMIUM overrides the binary,
+//   QA_PORT the port (default 8103).
+
+import { chromium, devices } from "playwright";
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const EXE = process.env.QA_CHROMIUM || (() => { try { return chromium.executablePath(); } catch { return undefined; } })();
+const PORT = process.env.QA_PORT || 8103;
+const BASE = "http://localhost:" + PORT;
+
+let pass = 0, fail = 0;
+const fails = [];
+function ok(name, cond, extra = "") {
+  if (cond) { pass++; console.log("  ✓ " + name); }
+  else { fail++; fails.push(name + (extra ? " — " + extra : "")); console.log("  ✗ " + name + (extra ? "  <<< " + extra : "")); }
+}
+function section(t) { console.log("\n── " + t + " ──"); }
+
+const srv = spawn("node", [new URL("./qa-serve.js", import.meta.url).pathname], { env: { ...process.env, QA_PORT: String(PORT) }, stdio: ["ignore", "pipe", "pipe"] });
+await new Promise(res => srv.stdout.once("data", res));
+await sleep(150);
+
+const browser = await chromium.launch({
+  executablePath: EXE, timeout: 25000,
+  args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
+    "--disable-component-update", "--disable-background-networking",
+    "--disable-features=Translate,OptimizationHints", "--disable-sync",
+    "--metrics-recording-only", "--mute-audio"],
+});
+const iPhone = devices["iPhone 13"];
+
+// The board every test plays. Mirrors the shape lib/rush-puzzles.js ships.
+const BOARD = { id: "qa1", center: "t", outer: ["a", "c", "i", "p", "n", "l"], totalWords: 40, totalPangrams: 1, perfectScore: 1500 };
+const RULES = { minLen: 4, letters: 7, pangramBonus: 150, heatLadder: [1, 1, 1, 1.25, 1.5, 2, 2.5, 3], heatWindowMs: 6500, baseByLen: { 4: 10, 5: 20, 6: 35, 7: 55, 8: 80, 9: 110 }, finalCountdownMs: 10000 };
+
+async function newClient() {
+  const ctx = await browser.newContext({ ...iPhone, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  page.on("console", m => {
+    if (m.type() !== "error") return;
+    const t = m.text();
+    if (!/Failed to load resource|net::ERR|status of 40|status of 50|fonts\.g/.test(t)) errors.push("console:" + t);
+  });
+  await page.goto(BASE + "/", { waitUntil: "load" });
+  await sleep(120);
+  await page.evaluate(() => { const b = document.getElementById("tutorSkip"); if (b && document.getElementById("tutorialGate")?.classList.contains("show")) b.click(); });
+  await page.evaluate(() => { const b = document.getElementById("soundGateBtn"); if (b && document.getElementById("soundGate")?.classList.contains("show")) b.click(); });
+  return { ctx, page, errors };
+}
+const server = (page, ev, payload) => page.evaluate(([e, p]) => window.__mock.server(e, p), [ev, payload]);
+const emits = page => page.evaluate(() => window.__mock.emits.map(x => ({ ev: x.ev, payload: x.payload })));
+
+/* Land in a live round, as a seated player, with the clock running. `left` is
+   how many ms of the minute remain — the client is told this by the SERVER,
+   which is the whole point of the test. */
+async function intoRound(page, { left = 60000, spectator = false } = {}) {
+  await server(page, "joined", { code: "QABC", you: "me1", host: true, spectator });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "3", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [
+      { id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false },
+      { id: "p2", name: "Bea", avatar: "av_ninja", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false }
+    ]
+  });
+  await server(page, "rush_match_start", { rounds: 3, roundMs: 60000, rules: RULES });
+  await server(page, "rush_round_intro", {
+    round: 1, rounds: 3, board: BOARD, startsAt: Date.now(), now: Date.now(),
+    standings: [{ id: "me1", name: "Me", score: 0, words: 0, place: 1 }, { id: "p2", name: "Bea", score: 0, words: 0, place: 2 }]
+  });
+  await server(page, "rush_go", { round: 1, rounds: 3, endsAt: Date.now() + left, now: Date.now(), roundMs: 60000, board: BOARD });
+  await sleep(120);
+}
+
+// ============================================================
+section("1. The board");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  const board = await page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    hexes: [...document.querySelectorAll("#rushComb .rush-hex")].map(h => h.dataset.letter),
+    center: document.querySelector("#rushComb .rush-hex.center")?.dataset.letter,
+    inputOn: !document.getElementById("rushInput").disabled,
+    clock: document.getElementById("rushClock").textContent
+  }));
+  ok("a rush round opens the Word Rush screen, not the arena", board.screen === "screen-rush", board.screen);
+  ok("seven hexes are on the board", board.hexes.length === 7, JSON.stringify(board.hexes));
+  ok("the centre letter is marked as the centre", board.center === "t", board.center);
+  ok("all seven letters are the server's letters", new Set(board.hexes).size === 7 && board.hexes.includes("t"), JSON.stringify(board.hexes));
+  ok("the input is live once the round starts", board.inputOn);
+  ok("the clock shows the round length", /0?1:00|0:5\d/.test(board.clock), board.clock);
+  ok("no fatal JS errors bringing up the board", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("2. Typing, tapping, shuffling");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await page.evaluate(() => { document.querySelectorAll("#rushComb .rush-hex").forEach((h, i) => { if (i < 2) h.click(); }); });
+  const afterTaps = await page.inputValue("#rushInput");
+  ok("tapping hexes types letters", afterTaps.length === 2, JSON.stringify(afterTaps));
+  await page.click("#rushDeleteBtn");
+  ok("delete removes one letter", (await page.inputValue("#rushInput")).length === 1);
+
+  const before = await page.evaluate(() => [...document.querySelectorAll("#rushComb .rush-hex:not(.center)")].map(h => h.dataset.letter).join(""));
+  let same = 0;
+  for (let i = 0; i < 6 && !same; i++) {
+    await page.click("#rushShuffleBtn"); await sleep(40);
+    const after = await page.evaluate(() => [...document.querySelectorAll("#rushComb .rush-hex:not(.center)")].map(h => h.dataset.letter).join(""));
+    if (after !== before) same = 1;
+  }
+  ok("shuffle actually moves the petals", same === 1);
+  const centreStill = await page.evaluate(() => document.querySelector("#rushComb .rush-hex.center")?.dataset.letter);
+  ok("…and never moves the centre", centreStill === "t", centreStill);
+
+  await page.fill("#rushInput", "tail");
+  await page.click("#rushEnterBtn");
+  await sleep(60);
+  const subs = (await emits(page)).filter(e => e.ev === "rush_submit");
+  ok("submitting sends exactly one rush_submit with the typed word", subs.length === 1 && subs[0].payload.text === "tail", JSON.stringify(subs));
+  ok("…and clears the box for the next word", (await page.inputValue("#rushInput")) === "");
+
+  await page.fill("#rushInput", "tail");
+  await page.press("#rushInput", "Enter");
+  await sleep(60);
+  ok("Enter submits too", (await emits(page)).filter(e => e.ev === "rush_submit").length === 2);
+  ok("no fatal JS errors while typing", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("3. A valid word lands instantly");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_word", {
+    ok: true, word: "captain", points: 55, base: 55, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 55, roundScore: 55, found: 1,
+    ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null }, msLeft: 40000
+  });
+  await sleep(80);
+  const after = await page.evaluate(() => ({
+    score: document.getElementById("rushScore").textContent,
+    chips: [...document.querySelectorAll("#rushFound .rush-chip")].map(c => c.textContent),
+    count: document.getElementById("rushFoundCount").textContent,
+    ladder: document.getElementById("rushLadderLabel").textContent
+  }));
+  ok("the score updates to the server's number", after.score === "55", after.score);
+  ok("the word appears in your own list", after.chips.length === 1 && /CAPTAIN/.test(after.chips[0]), JSON.stringify(after.chips));
+  ok("with its points on it", /\+55/.test(after.chips[0]), after.chips[0]);
+  ok("the word count updates", /1 word/.test(after.count), after.count);
+  ok("the progress ladder shows its rung", after.ladder === "Solid", after.ladder);
+
+  await server(page, "rush_word", { ok: true, word: "platinum", points: 240, base: 80, bonus: 0, mult: 3, chain: 6, pangram: false, score: 295, roundScore: 295, found: 2, ladder: { key: "hot", label: "On Fire", index: 3, frac: .2, next: null } });
+  await sleep(80);
+  const heat = await page.evaluate(() => ({
+    label: document.getElementById("rushHeatLabel").textContent,
+    width: document.getElementById("rushHeatFill").style.width,
+    blazing: document.getElementById("rushHeat").className
+  }));
+  ok("a heat multiplier is shown when one is earned", /HEAT ×3/.test(heat.label), heat.label);
+  ok("…and the meter fills with the streak", parseFloat(heat.width) > 50, heat.width);
+  ok("…and the meter marks a blazing streak", /blazing/.test(heat.blazing), heat.blazing);
+
+  await server(page, "rush_word", { ok: true, word: "catnip", points: 555, base: 35, bonus: 150, mult: 3, chain: 7, pangram: true, score: 850, roundScore: 850, found: 3, ladder: { key: "genius", label: "GENIUS", index: 5, frac: .5, next: null } });
+  await sleep(80);
+  const pang = await page.evaluate(() => ({
+    flash: !!document.querySelector(".rush-pangram-flash"),
+    chip: !!document.querySelector("#rushFound .rush-chip.pangram"),
+    score: document.getElementById("rushScore").textContent
+  }));
+  ok("a pangram fires the jackpot moment", pang.flash);
+  ok("…is marked in your word list", pang.chip);
+  ok("…and the total is the server's", pang.score === "850", pang.score);
+  ok("no fatal JS errors on a scoring word", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("4. Every rejection says something different");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  const cases = [
+    ["short", /four letters/i],
+    ["no-center", /centre letter/i],
+    ["off-board", /isn't on the board/i],
+    ["unknown", /word list/i],
+    ["duplicate", /already found/i]
+  ];
+  for (const [reason, re] of cases) {
+    await server(page, "rush_word", { ok: false, word: "zzzz", reason, score: 0, roundScore: 0, found: 0, chain: 0 });
+    await sleep(40);
+    const text = await page.textContent("#rushReason");
+    ok(`"${reason}" gets its own message`, re.test(text || ""), text);
+  }
+  const dupeClass = await page.getAttribute("#rushReason", "class");
+  ok("a duplicate reads as a duplicate, not as an error", /dupe/.test(dupeClass || ""), dupeClass);
+  ok("no fatal JS errors on rejections", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("5. Live rankings, announcements, and the clock");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_tick", {
+    msLeft: 40000, now: Date.now(), endsAt: Date.now() + 40000,
+    standings: [{ id: "p2", name: "Bea", score: 300, words: 5, pangrams: 1, place: 1 }, { id: "me1", name: "Me", score: 120, words: 3, pangrams: 0, place: 2 }]
+  });
+  await sleep(80);
+  const ranks = await page.evaluate(() => ({
+    rows: [...document.querySelectorAll("#rushRanks .rush-rank")].map(r => ({ id: r.dataset.rid, order: r.style.order, name: r.querySelector(".rr-name").textContent, score: r.querySelector(".rr-score").textContent })),
+    place: document.getElementById("rushPlace").textContent,
+    leaks: document.getElementById("rushRanks").textContent
+  }));
+  ok("the rank rail shows everybody", ranks.rows.length === 2, JSON.stringify(ranks.rows));
+  ok("in the server's order", ranks.rows.find(r => r.id === "p2").order === "0", JSON.stringify(ranks.rows));
+  ok("with their scores", ranks.rows.find(r => r.id === "p2").score === "300");
+  ok("and your own place called out", ranks.place === "#2", ranks.place);
+
+  // The overtake: the same rows, re-ordered. Nodes must be REUSED, or Flip has
+  // nothing to animate and the swap is invisible.
+  const idsBefore = await page.evaluate(() => [...document.querySelectorAll("#rushRanks .rush-rank")].map(r => r.dataset.rid).join(","));
+  await server(page, "rush_tick", {
+    msLeft: 30000, now: Date.now(), endsAt: Date.now() + 30000,
+    standings: [{ id: "me1", name: "Me", score: 900, words: 8, pangrams: 1, place: 1 }, { id: "p2", name: "Bea", score: 300, words: 5, pangrams: 1, place: 2 }]
+  });
+  await sleep(80);
+  const swapped = await page.evaluate(() => [...document.querySelectorAll("#rushRanks .rush-rank")].map(r => ({ id: r.dataset.rid, order: r.style.order })));
+  const idsAfter = swapped.map(r => r.id).join(",");
+  ok("an overtake re-orders the rail", swapped.find(r => r.id === "me1").order === "0", JSON.stringify(swapped));
+  ok("…by moving the same rows, not rebuilding them", idsAfter === idsBefore, idsAfter + " vs " + idsBefore);
+
+  await server(page, "rush_call", { key: "lead", tone: "big", text: "YOU TOOK THE LEAD!" });
+  await sleep(60);
+  const call = await page.evaluate(() => ({ text: document.getElementById("rushCall").textContent, cls: document.getElementById("rushCall").className }));
+  ok("an announcement is shown", /TOOK THE LEAD/.test(call.text), call.text);
+  ok("…styled by its tone", /tone-big/.test(call.cls) && /show/.test(call.cls), call.cls);
+  ok("no fatal JS errors on the scoreboard", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("6. The last ten seconds, and the bang");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page, { left: 8000 });
+  await sleep(260);
+  const finalState = await page.evaluate(() => ({
+    cls: document.getElementById("screen-rush").className,
+    clock: document.getElementById("rushClock").textContent,
+    // Visibility, not existence: the countdown used to be appended into a
+    // hidden overlay, which is a number nobody can see.
+    counting: (() => { const n = document.querySelector(".rush-bigcount"); return !!n && n.getBoundingClientRect().height > 40; })()
+  }));
+  ok("the last ten seconds turn the screen", /final/.test(finalState.cls), finalState.cls);
+  ok("the clock reads the server's remaining time, not a fresh minute", /0:0[0-8]/.test(finalState.clock), finalState.clock);
+  ok("a big countdown number is shown", finalState.counting);
+
+  await server(page, "rush_lock", { round: 1, rounds: 3, now: Date.now() });
+  await sleep(120);
+  const locked = await page.evaluate(() => ({
+    cls: document.getElementById("screen-rush").className,
+    clock: document.getElementById("rushClock").textContent,
+    inputDead: document.getElementById("rushInput").disabled,
+    enterDead: document.getElementById("rushEnterBtn").disabled,
+    combDead: document.getElementById("rushComb").classList.contains("dead"),
+    boom: !!document.querySelector(".rush-boom")
+  }));
+  ok("0:00 explodes", locked.boom);
+  ok("…the clock stops at zero", locked.clock === "0:00", locked.clock);
+  ok("…and every way of answering dies with it", locked.inputDead && locked.enterDead && locked.combDead, JSON.stringify(locked));
+  ok("no fatal JS errors through the explosion", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("7. Between rounds");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_lock", { round: 1, rounds: 3, now: Date.now() });
+  await server(page, "rush_round_result", {
+    round: 1, rounds: 3, last: false,
+    board: { ...BOARD, pangrams: ["catnip"] },
+    rows: [
+      { id: "me1", name: "Me", roundScore: 320, score: 320, words: ["captain", "plant", "tail"], pangrams: [], misses: 1, bestChain: 3 },
+      { id: "p2", name: "Bea", roundScore: 500, score: 500, words: ["catnip", "plantain"], pangrams: ["catnip"], misses: 0, bestChain: 2 }
+    ],
+    roundStandings: [{ id: "p2", name: "Bea", score: 500, place: 1 }, { id: "me1", name: "Me", score: 320, place: 2 }],
+    standings: [{ id: "p2", name: "Bea", score: 500, place: 1 }, { id: "me1", name: "Me", score: 320, place: 2 }],
+    wall: { everyone: [], uniques: [], longest: [{ word: "plantain", by: ["Bea"] }], pangrams: [{ word: "catnip", found: true, by: ["Bea"] }], missed: ["capital", "platinum"], foundTotal: 5 },
+    nextInMs: 9000
+  });
+  await sleep(120);
+  const recap = await page.evaluate(() => {
+    const o = document.getElementById("rushOverlay");
+    return { shown: o.classList.contains("show"), text: o.textContent, lines: o.querySelectorAll(".rr-line").length, next: document.getElementById("rushNextIn")?.textContent };
+  });
+  ok("the between-rounds recap appears", recap.shown && /ROUND 1 DONE/.test(recap.text), recap.text.slice(0, 80));
+  ok("…names who took the round", /Bea took the round/i.test(recap.text), recap.text.slice(0, 160));
+  ok("…shows your own haul", /You: /.test(recap.text));
+  ok("…shows what the room missed", /capital/i.test(recap.text));
+  ok("…lists the cumulative standings", recap.lines === 2, String(recap.lines));
+  ok("…and counts down to the next round", /Round 2 in/.test(recap.next || ""), recap.next);
+  ok("no fatal JS errors in the recap", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("8. The show");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_lock", { round: 3, rounds: 3, now: Date.now() });
+  await server(page, "rush_match_over", {
+    rounds: 3,
+    standings: [
+      { id: "p2", name: "Bea", avatar: "av_ninja", color: "#3ddc97", bot: false, score: 1450, words: 22, pangrams: 2, longestWord: "plantain", place: 1 },
+      { id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", bot: false, score: 1290, words: 19, pangrams: 1, longestWord: "captain", place: 2 },
+      { id: "b1", name: "Bonk.exe", avatar: "av_bonk_bot", color: "#4cc9f0", bot: true, score: 400, words: 9, pangrams: 0, longestWord: "plant", place: 3 }
+    ],
+    awards: [
+      { id: "pangram_hunter", emoji: "🐝", label: "Pangram Hunter", blurb: "found the most pangrams", playerId: "p2", name: "Bea", detail: null },
+      { id: "word_machine", emoji: "⚙️", label: "Word Machine", blurb: "found the most words", playerId: "me1", name: "Me", detail: null },
+      { id: "longest_word", emoji: "📏", label: "Longest Word", blurb: "the biggest word", playerId: "p2", name: "Bea", detail: "PLANTAIN" }
+    ],
+    wall: {
+      everyone: ["tail", "plant"], uniques: [{ id: "me1", name: "Me", words: ["capital"] }],
+      longest: [{ word: "plantain", by: ["Bea"] }], pangrams: [{ word: "catnip", found: true, by: ["Bea"] }],
+      missed: ["platinum", "captain"], foundTotal: 30
+    },
+    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }],
+    matchDurationMs: 200000, lobbyReturnMs: 21000
+  });
+  await sleep(200);
+  const early = await page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    rows: document.querySelectorAll("#rushFinalBoard .rf-row").length,
+    firstScore: document.querySelector("#rushFinalBoard .rf-score")?.textContent
+  }));
+  ok("the explosion lands on the results show", early.screen === "screen-rush-over", early.screen);
+  ok("everybody is on the board", early.rows === 3, String(early.rows));
+  ok("…starting at zero, so the scores can climb", Number(early.firstScore) < 1450, early.firstScore);
+
+  await sleep(3400);   // the count-up runs 2.2s from a 0.5s start; a little slack for a busy CI box
+  const counted = await page.evaluate(() => [...document.querySelectorAll("#rushFinalBoard .rf-row")].map(r => ({ id: r.dataset.rid, order: r.style.order, score: r.querySelector(".rf-score").textContent })));
+  ok("the scores finish on the server's numbers", counted.find(r => r.id === "p2").score === "1450", JSON.stringify(counted));
+  ok("…and the rows end in the right order", counted.find(r => r.id === "p2").order === "0", JSON.stringify(counted));
+
+  await sleep(1500);
+  const podium = await page.evaluate(() => ({
+    cols: document.querySelectorAll("#rushPodium .rp-col").length,
+    winner: document.getElementById("rushWinner").textContent,
+    shown: document.getElementById("rushWinner").classList.contains("show")
+  }));
+  ok("the podium slams into place", podium.cols === 3, String(podium.cols));
+  ok("the winner gets their own celebration", podium.shown && /Bea/.test(podium.winner), podium.winner.slice(0, 80));
+  ok("…named with what they actually did", /1450/.test(podium.winner) && /22 words/.test(podium.winner), podium.winner.slice(0, 140));
+
+  await sleep(2200);
+  const end = await page.evaluate(() => ({
+    awards: [...document.querySelectorAll("#rushAwards .ra-card")].map(c => c.textContent),
+    wall: document.getElementById("rushWall").textContent,
+    mine: !!document.querySelector("#rushAwards .ra-card.mine"),
+    countdown: document.getElementById("rushCountdownNote").textContent
+  }));
+  ok("awards are dealt out", end.awards.length === 3, JSON.stringify(end.awards.length));
+  ok("…including one that is yours", end.mine);
+  ok("the word wall opens", /THE WORD WALL/.test(end.wall), end.wall.slice(0, 60));
+  ok("…with the pangram, by name", /CATNIP/.test(end.wall));
+  ok("…with words only you found", /CAPITAL/.test(end.wall));
+  ok("…and the great words everyone missed", /PLATINUM/.test(end.wall));
+  ok("the room is told when it walks back to the lobby", /returns to the lobby/.test(end.countdown), end.countdown);
+  ok("no fatal JS errors across the whole show", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("9. Reconnect and spectate");
+{
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: false });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "p2", running: true, round: 2, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "3", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_resync", {
+    phase: "live", round: 2, rounds: 3, board: BOARD,
+    endsAt: Date.now() + 24000, startsAt: Date.now() - 36000, now: Date.now(), roundMs: 60000,
+    standings: [{ id: "me1", name: "Me", score: 210, words: 4, pangrams: 0, place: 1 }],
+    rules: RULES,
+    you: { score: 210, roundScore: 210, words: ["tail", "plant", "captain", "capital"], chain: 2, ladder: { key: "sharp", label: "Sharp", index: 2, frac: .15, next: null } }
+  });
+  await sleep(200);
+  const back = await page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    round: document.getElementById("rushRoundPill").textContent,
+    clock: document.getElementById("rushClock").textContent,
+    chips: document.querySelectorAll("#rushFound .rush-chip").length,
+    score: document.getElementById("rushScore").textContent,
+    canType: !document.getElementById("rushInput").disabled
+  }));
+  ok("a reconnect lands straight back on the live board", back.screen === "screen-rush", back.screen);
+  ok("…on the right round", /ROUND 2/.test(back.round), back.round);
+  ok("…with the real remaining time, not a fresh minute", /0:2[0-4]/.test(back.clock), back.clock);
+  ok("…their own words back", back.chips === 4, String(back.chips));
+  ok("…their score back", back.score === "210", back.score);
+  ok("…and able to keep playing", back.canType);
+  await ctx.close();
+
+  const spec = await newClient();
+  await server(spec.page, "joined", { code: "QABC", you: "spec1", spectator: true, host: false });
+  await server(spec.page, "room_update", {
+    code: "QABC", hostId: "p2", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "3", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 1, spectators: [{ name: "Watcher" }],
+    players: [{ id: "p2", name: "Bea", avatar: "av_ninja", color: "#3ddc97", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(spec.page, "rush_resync", {
+    phase: "live", round: 1, rounds: 3, board: BOARD,
+    endsAt: Date.now() + 30000, startsAt: Date.now() - 30000, now: Date.now(), roundMs: 60000,
+    standings: [{ id: "p2", name: "Bea", score: 400, words: 7, pangrams: 1, place: 1 }],
+    rules: RULES, you: null
+  });
+  await sleep(160);
+  const watching = await spec.page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    ranks: document.querySelectorAll("#rushRanks .rush-rank").length,
+    canType: !document.getElementById("rushInput").disabled,
+    chips: document.querySelectorAll("#rushFound .rush-chip").length
+  }));
+  ok("a spectator sees the live race", watching.screen === "screen-rush" && watching.ranks === 1, JSON.stringify(watching));
+  ok("…and cannot type into it", watching.canType === false);
+  ok("…and is handed nobody's words", watching.chips === 0, String(watching.chips));
+  ok("no fatal JS errors on catch-up", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await spec.ctx.close();
+}
+
+// ============================================================
+section("10. The lobby knows about the mode");
+{
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  const lobbyState = mode => ({
+    code: "QABC", hostId: "me1", running: false, round: 1, tier: "Easy", holder: -1,
+    settings: { mode, rushRounds: "3", hearts: 3, turnStyle: "passed", startTier: "easy", growth: "normal", chaos: "off", category: "normal" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "room_update", lobbyState("bomb"));
+  await sleep(80);
+  const bombPanel = await page.evaluate(() => [...document.querySelectorAll("#settingsPanel .setting label")].map(l => l.textContent));
+  ok("the host can pick a game mode", bombPanel.includes("Game mode"), JSON.stringify(bombPanel));
+  ok("bomb mode shows the bomb settings", bombPanel.includes("Hearts") && bombPanel.includes("Turn style"), JSON.stringify(bombPanel));
+  ok("…and not the rush ones", !bombPanel.includes("Match length"), JSON.stringify(bombPanel));
+
+  await server(page, "room_update", lobbyState("rush"));
+  await sleep(80);
+  const rushPanel = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll("#settingsPanel .setting label")].map(l => l.textContent),
+    rule: document.querySelector("#settingsPanel .static-rule span")?.textContent
+  }));
+  ok("rush mode offers a match length", rushPanel.labels.includes("Match length"), JSON.stringify(rushPanel.labels));
+  ok("…and hides settings that mean nothing in it", !rushPanel.labels.includes("Hearts") && !rushPanel.labels.includes("Chaos events"), JSON.stringify(rushPanel.labels));
+  ok("…and explains the mode instead of the bomb's rule", /PANGRAM/.test(rushPanel.rule || ""), rushPanel.rule);
+
+  const rules = await page.evaluate(() => ({
+    bomb: getComputedStyle(document.getElementById("lobbyRulesBomb")).display,
+    rush: getComputedStyle(document.getElementById("lobbyRulesRush")).display,
+    text: document.getElementById("lobbyRulesRush").textContent
+  }));
+  ok("the lobby's house rules follow the mode", rules.bomb === "none" && rules.rush !== "none", JSON.stringify(rules).slice(0, 80));
+  ok("…and describe the honeycomb, not the bomb", /middle letter/.test(rules.text) && /Heat/.test(rules.text));
+
+  await page.evaluate(() => {
+    const seg = [...document.querySelectorAll("#settingsPanel .seg")].find(s => s.dataset.k === "rushRounds");
+    seg.querySelector('[data-v="1"]').click();
+  });
+  await sleep(40);
+  const emitted = (await emits(page)).filter(e => e.ev === "update_settings").pop();
+  ok("picking a quick match sends it to the server", emitted && emitted.payload.rushRounds === "1", JSON.stringify(emitted));
+  ok("no fatal JS errors in the lobby", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fails.length) console.log("failures:\n  - " + fails.join("\n  - "));
+await browser.close();
+srv.kill();
+process.exit(fail ? 1 : 0);

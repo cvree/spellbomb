@@ -85,7 +85,11 @@ window.FXE = (() => {
     // The shop reads as a vault, not a party: cooler, slower and deeper than
     // every other screen, so the cards are the brightest thing on it.
     shop:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x1a1330, speed: 0.6, zoom: 1.05 },
-    page:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x241a3e, speed: 0.9, zoom: 0.9 }
+    page:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x241a3e, speed: 0.9, zoom: 0.9 },
+    // Word Rush is honey and heat: warmer and faster than the arena, because
+    // the whole mode is sixty seconds of accelerating pressure.
+    rush:      { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x2a1b0d, speed: 2.6, zoom: 1.0 },
+    "rush-over": { highlightColor: 0xffd166, midtoneColor: 0x7c5cff, lowlightColor: 0x3a2b10, speed: 2.2, zoom: 0.85 }
   };
   const moodFor = n => MOODS[n] || MOODS.page;
 
@@ -369,14 +373,16 @@ window.FXE = (() => {
 
   /* ---------------- screen transitions ---------------- */
   function screenChange(name) {
-    setMood(["home", "lobby", "game", "over", "daily", "shop"].includes(name) ? name : "page");
+    setMood(["home", "lobby", "game", "over", "daily", "shop", "rush", "rush-over"].includes(name) ? name : "page");
     if (lenis) lenis.scrollTo(0, { immediate: true });
     else scrollTo(0, 0);
     if (!G || REDUCED) return;
     const sec = document.getElementById("screen-" + name);
     if (!sec) return;
-    if (name === "game") {
-      // arena math measures live rects — transform-free fade only, never move it
+    if (name === "game" || name === "rush") {
+      // arena math measures live rects — transform-free fade only, never move
+      // it. Word Rush joins it: its rank rail is animated with Flip, which
+      // measures live rects for exactly the same reason.
       G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
       return;
     }
@@ -387,6 +393,8 @@ window.FXE = (() => {
       { opacity: 0, y: 16 },
       { opacity: 1, y: 0, duration: 0.42, ease: "power3.out", stagger: 0.045, overwrite: "auto", clearProps: "opacity,transform" });
     if (name === "over") setTimeout(() => { confetti(); standingsReveal(); }, 60);
+    // rush-over runs its own beat-by-beat show (see public/js/word-rush.js) —
+    // it fires its own confetti at the winner reveal, not on arrival.
   }
 
   /* ---------------- flying bomb pass (GSAP arc between player cards) ---------------- */

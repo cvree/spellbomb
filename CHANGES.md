@@ -1,3 +1,186 @@
+# SpellBomb V11.5 — Word Rush, and a lobby with one fewer thing in it
+
+_Shipped 2026-08-18. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Two changes. One is a whole second game mode; the other is a deletion.
+
+> **Word Rush is a SpellBomb game mode, not a minigame bolted to the side.**
+> It runs in the same rooms, with the same players, spectators, reconnects,
+> cosmetics, bots, chests, ranks and audio as Passed Bomb. What it does not
+> share is the shape of a turn — because it does not have one.
+
+## 0. The deletion: quick presets are gone
+
+The lobby's four preset buttons (Classic / Casual / Sweat / Party) bulk-applied
+a bundle of settings in one emit. They were removed outright — markup, the
+`SETTING_PRESETS` table, `renderPresetRow`, the CSS, and the QA assertions that
+covered them. Nothing replaced them: the settings panel is short enough to read,
+and a row of buttons whose only job is to press other buttons for you is a row
+of buttons that has to be kept in step with the buttons it presses. Adding the
+game-mode switch below is exactly the kind of change that would have quietly
+made "Party" mean something wrong.
+
+## 1. Word Rush, and the one thing that decides whether it is fun
+
+Seven letters, one required centre letter, sixty seconds, everybody typing at
+once. The design target was blunt: **every few seconds something should make a
+player say "oh shit" out loud** — and every mechanic below exists because of a
+specific way a race like this stops being one.
+
+**The scoring curve is steep on purpose.** 4 letters = 10, 5 = 20, 6 = 35,
+7 = 55, 8 = 80, 9 = 110, +40 for each letter past nine. If long words were
+worth only a little more, the optimal play would be spamming four-letter words
+and the mode would be a typing-speed test with a dictionary attached.
+
+**A pangram is a flat +150**, more than any single word on any board is worth.
+
+**HEAT is the comeback lever.** Finds within 6.5s of each other chain, and the
+chain drives a multiplier up to ×3 — applied to *the pangram bonus as well as
+the base*. That single decision is what makes a player who is 300 points down
+still dangerous, and it is the reason the last twenty seconds are worth
+watching. The chain decays on the **clock, not on accuracy**: a wrong guess
+already costs time, and stacking a scoring penalty on top of it is what would
+make people stop typing, which is the one failure mode the mode cannot survive.
+
+**Nobody sees anybody's words while the clock runs.** The live scoreboard
+carries scores, word *counts* and pangram *counts*. This is not a privacy
+feature; it is load-bearing. One round of reading a friend's answers off the
+scoreboard, retyping them, and the mode is over forever. It is enforced by
+payload *shape* rather than by discipline — `rushStandings` has no field that
+could hold a word — and asserted directly in the integration suite, which
+JSON-stringifies the live payloads and greps them for the board's answers.
+
+**The announcer.** `raceCalls` diffs two scoreboard snapshots and returns what
+is worth yelling about: first blood, an overtake, a pangram, a heat streak, a
+points milestone, a closing gap, the ten-second mark. Every line names a
+person, because you are not racing a number, you are racing Bob. Calls are
+queued rather than emitted — three things landing in the same 400ms tick is
+normal here, and three banners stacking reads as a bug — and drained one per
+950ms, loudest first, with a repeated key suppressed for five seconds.
+
+## 2. Where the authority lives, and why the puzzles are pre-generated
+
+The server owns the clock, validation, scoring, rankings, results and rewards.
+The client owns the fireworks and none of the facts. Every payload the client
+draws from carries the server's own `now`, so eight devices with eight wrong
+clocks still stop together.
+
+The client cannot hold the dictionary — the whole board would be one devtools
+console away — so validation is server-side by construction. What is less
+obvious is why the *server* does not hold one either.
+
+`lib/rush-puzzles.js` ships **260 pre-generated honeycombs, each carrying its
+complete answer list**. That is a build-time decision with three runtime
+consequences:
+
+- validation is a `Set.has` on a list of ~47 words, not a scan of 27,000
+- "great words everybody missed" is a set difference, not a search
+- the quality bar is enforced once, offline, where it can be *checked*, rather
+  than hoped for at request time
+
+`scripts/build-rush-puzzles.js` is the generator and the documentation. The
+dictionary is SCOWL levels 10/20/35 (English + American, via the
+`wordlist-english` devDependency — level 35 is the standard "an educated adult
+knows this" cutoff, and 40+ is where the archaic and technical tail starts)
+unioned with SpellBomb's own hand-curated bank **minus its proper-noun packs
+and its Spanish pack**. A honeycomb whose answer list quietly contains `angela`
+and `kyoto` reads as broken: "is it a word or isn't it" has to have exactly one
+answer.
+
+Two house rules are borrowed from the genre and both are load-bearing:
+
+- **no S on any board.** With an S present every noun on the board is also a
+  word and the mode collapses into typing plurals.
+- **four letters minimum.** Three-letter words turn the opening ten seconds
+  into an alphabet crawl.
+
+Every board is seeded from a real seven-distinct-letter word (which guarantees
+a pangram exists), then held to: 22–58 answers, 1–3 pangrams, at least five
+words of 6+ letters, at least one word of 8+, and 2–3 vowels. The generator is
+seeded (mulberry32), so re-running it without changing the inputs reproduces
+the book byte for byte rather than churning a committed file.
+
+## 3. The minute, as the client draws it
+
+- **Instant feedback.** A valid word answers in under 100ms — chip, score pop,
+  sound, heat bump — because the server sends the running total *with the
+  word*. The optimistic count and the authoritative one cannot disagree.
+- **Live letter feedback.** An off-board letter or a word still missing the
+  centre is visible *before* you press enter. This is the single largest
+  quality-of-life difference between a fun minute and a minute of "why was that
+  rejected".
+- **The rank rail physically swaps.** Rows are keyed by player id and *reused*;
+  only their `order` changes, which is the one arrangement GSAP Flip can
+  measure a delta across. A rebuild via `innerHTML` would hand Flip seven
+  strangers and the overtake would be invisible.
+- **Escalation is three class flips** on `#screen-rush`, all driven off the
+  server's clock: the minute, `.tense` under twenty seconds, `.final` for the
+  last ten — red vignette, per-second countdown numbers across the screen, and
+  the music handing over to the finals track (the same cue Passed Bomb saves
+  for its final two, because it is the same feeling). Nothing in the escalation
+  moves any layout: a screen that turns red must never reflow under a player
+  mid-word.
+- **0:00 is a show, not a screen.** The bomb explodes, input dies (enforced
+  server-side by the round's phase, not by a disabled attribute), and then:
+  scores count up on a *time-driven* curve while the rows re-sort underneath
+  them, the podium slams in, the winner is celebrated wearing their own
+  cosmetics via the same `playVictoryFlourish` Passed Bomb uses, awards deal
+  out one at a time, and the word wall opens last.
+
+The count-up is driven by elapsed time rather than a step counter for a
+specific reason: a `setTimeout(65)` ladder finishes however late the browser
+throttled it, and "the scores are still climbing" is a bad thing for the
+results screen to be doing when the podium arrives.
+
+## 4. What it reuses rather than reinvents
+
+- **Rewards.** The same placement table, chest ladder, anti-farm gate and
+  idempotent ledger key as any other match. Only the definition of "playing"
+  differs — words found instead of turns survived — and that mapping happens
+  once, in `applyRushGuess`, by writing to the counters the rest of the server
+  already reads (`p.turnsTaken`, `p.correct`, `room.turnsResolved`). No second
+  economy exists to drift.
+- **Reconnect.** A player's slate lives on the player object, so `resumeSeat`
+  re-pointing `p.id` carries their score and their words for free. They get the
+  board back, the *real* remaining time, and their own words — dropping
+  mid-round costs the seconds you were gone and nothing else.
+- **Spectators.** The same catch-up payload minus the `you` block: the live
+  race, and nobody's letters.
+- **Bots.** A rush bot plays a schedule drawn once from the real answer list,
+  and every find goes through `applyRushGuess` — so a bot's points, heat and
+  pangrams are computed by the same code a human's are. There is no second
+  scoring path that could drift. They are deliberately weighted toward short
+  words: a human's big word should always be the biggest thing on the board.
+- **Settings.** `mode` and `rushRounds` go through the same
+  `settings-schema.js` → `sanitizeSettings` pipeline as every other setting, so
+  a hostile payload is a no-op by the same code that already made
+  `hearts: "banana"` one. The lobby panel filters rows by mode, and the house
+  rules on the lobby swap with it: a lobby explaining how to pass a bomb while
+  everybody is about to play Word Rush is worse than one explaining nothing.
+
+## 5. Tests
+
+- `test/word-rush.test.js` — the pure rules (curve, heat, judging, standings
+  order, the announcer's actual sentences, awards, the wall, bot plans) **and**
+  a full re-validation of the 260 shipped boards. Generated data rots silently;
+  it is now checked in the same run as the code that reads it.
+- the Word Rush section of `test/server.integration.js` — the real lifecycle,
+  driven through a test seam that pins the board and ends the round early
+  rather than sitting through sixty seconds. Asserts scoring, every rejection
+  reason, that a duplicate is not a miss, that nothing scores after the lock,
+  that the live payloads contain no words, the recap, the awards, the wall, the
+  cumulative three-round score, reconnect, spectate, and that the payout is
+  idempotent.
+- `test/word-rush-qa.mjs` (`npm run test:rush`) — the real client in a real
+  browser on a phone profile: the honeycomb, tapping/typing/shuffling, instant
+  feedback, each rejection message, the rank swap reusing its rows, the last
+  ten seconds, the lock killing every input, the recap, the whole show, the
+  reconnect and spectator screens, and the lobby's mode switch.
+
+---
+
 # SpellBomb V11.4 — the game becomes a Discord activity, without becoming a second game
 
 _Shipped 2026-08-16. Player-facing notes live in the Updates section of the

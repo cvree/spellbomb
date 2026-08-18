@@ -189,12 +189,24 @@
     <input id="shareLink" readonly>
     <button class="btn ghosty" id="copyBtn">Copy</button>
   </div>
-  <div class="lobby-rules" aria-label="Basic rules">
+  <!-- Two sets of house rules, one per mode. The lobby shows whichever mode
+       the host has picked (see paintLobby) — a lobby that explains passing a
+       bomb while everybody is about to play Word Rush is worse than one that
+       explains nothing. -->
+  <div class="lobby-rules" id="lobbyRulesBomb" aria-label="Basic rules">
     <div class="rule-chip"><b>Spell</b><span>Listen, type the word, hit GO.</span></div>
     <div class="rule-chip"><b>Pass</b><span>Correct spelling throws the bomb to the next player.</span></div>
     <div class="rule-chip"><b>Boom</b><span>Wrong answer or timeout explodes for -1 heart.</span></div>
     <div class="rule-chip"><b>👑 Boss Words</b><span>Spell cleanly and fast, and the game serves a rare boss word — slay it for +1 heart. Missing it is just a normal boom.</span></div>
     <div class="rule-chip"><b>Watch</b><span>Friends can join a running game as spectators.</span></div>
+  </div>
+  <div class="lobby-rules" id="lobbyRulesRush" aria-label="Word Rush rules" style="display:none">
+    <div class="rule-chip"><b>🐝 Rush</b><span>Everyone gets the same 7 letters. 60 seconds. Find as many words as you can.</span></div>
+    <div class="rule-chip"><b>Centre</b><span>Every word must use the middle letter, and be at least 4 letters long. Letters can repeat.</span></div>
+    <div class="rule-chip"><b>Longer = more</b><span>A 4-letter word is a heartbeat. A 9-letter word is an event.</span></div>
+    <div class="rule-chip"><b>👑 Pangram</b><span>Use all seven letters in one word for a jackpot big enough to steal the match.</span></div>
+    <div class="rule-chip"><b>🔥 Heat</b><span>Words back-to-back build a multiplier, up to ×3. It fades on the clock, never on a mistake.</span></div>
+    <div class="rule-chip"><b>Secrets</b><span>Nobody sees anybody's words until the bomb goes off. Then everybody sees everything.</span></div>
   </div>
   <div class="lobby-grid" style="margin-top:14px">
     <div class="card">
@@ -220,7 +232,6 @@
     </div>
     <div class="card">
       <h2>Host settings <span id="notHostNote" class="hint" style="margin:0"></span></h2>
-      <div class="preset-row" id="presetRow"></div>
       <div id="settingsPanel"></div>
     </div>
   </div>
@@ -355,6 +366,75 @@
     <div class="hint" id="lobbyCountdown" style="margin-top:10px;text-align:center"></div>
   </div>
   <canvas id="resultCardCanvas" width="1200" height="630" style="display:none" aria-hidden="true"></canvas>
+</section>
+
+<!-- WORD RUSH — the sixty-second honeycomb race.
+     Everything here is painted by public/js/word-rush.js from server payloads;
+     the markup is only the rig. Two screens: the live board, and the results
+     show that the round explodes into. -->
+<section class="screen" id="screen-rush">
+  <div class="rush-hud">
+    <div class="rush-round" id="rushRoundPill">ROUND 1<small>/3</small></div>
+    <div class="rush-clock-wrap">
+      <div class="rush-clock" id="rushClock">1:00</div>
+      <div class="rush-fuse"><i id="rushFuseFill"></i></div>
+    </div>
+    <div class="rush-mine">
+      <div class="rush-score" id="rushScore">0</div>
+      <div class="rush-place" id="rushPlace">—</div>
+    </div>
+  </div>
+  <!-- The announcer. One line at a time, loudest first — see the call queue in
+       the server's Word Rush section. -->
+  <div class="rush-call" id="rushCall" aria-live="polite"></div>
+  <div class="rush-layout">
+    <div class="rush-main">
+      <div class="rush-heat" id="rushHeat" aria-hidden="true"><i class="rush-heat-fill" id="rushHeatFill"></i><span class="rush-heat-label" id="rushHeatLabel"></span></div>
+      <!-- Seven hexes. The centre one is required in every word, and it is the
+           only element on this screen with its own colour for that reason. -->
+      <div class="rush-comb" id="rushComb"></div>
+      <div class="rush-entry">
+        <input id="rushInput" aria-label="Type a word using the honeycomb letters" placeholder="type…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" maxlength="24">
+        <div class="rush-keys">
+          <button class="btn ghosty" id="rushDeleteBtn" type="button">⌫</button>
+          <button class="btn ghosty" id="rushShuffleBtn" type="button">🔀 Shuffle</button>
+          <button class="btn good" id="rushEnterBtn" type="button">ENTER</button>
+        </div>
+        <div class="rush-reason" id="rushReason" role="status" aria-live="polite"></div>
+      </div>
+      <div class="rush-found-wrap">
+        <div class="rush-found-head"><span id="rushFoundCount">0 words</span><span id="rushLadderLabel" class="rush-ladder-label"></span></div>
+        <div class="rush-found" id="rushFound"></div>
+      </div>
+    </div>
+    <aside class="rush-side">
+      <h3 class="rush-side-head">LIVE</h3>
+      <div class="rush-ranks" id="rushRanks"></div>
+      <div class="rush-tip" id="rushTip"></div>
+    </aside>
+  </div>
+  <!-- One overlay does the 3·2·1, the bang, and the between-round recap. -->
+  <div class="rush-overlay" id="rushOverlay" aria-live="polite"></div>
+</section>
+
+<!-- WORD RUSH RESULTS — the show. Built in beats by word-rush.js: scores count
+     up while the rows physically reorder, the podium slams in, the winner gets
+     their celebration, awards deal out, and the word wall opens last. -->
+<section class="screen" id="screen-rush-over">
+  <div class="rush-show">
+    <div class="rush-podium" id="rushPodium" aria-hidden="true"></div>
+    <div class="rush-winner" id="rushWinner"></div>
+    <div class="rush-final-board" id="rushFinalBoard"></div>
+    <div class="card rewards-card" id="rushRewardsCard" style="display:none"></div>
+    <div class="rush-awards" id="rushAwards"></div>
+    <div class="rush-wall" id="rushWall"></div>
+    <div class="start-bar rush-show-bar">
+      <button class="btn primary" id="rushAgainBtn">🔁 RUN IT BACK</button>
+      <button class="btn good" id="rushChallengeBtn">📣 Challenge friends</button>
+      <button class="btn" id="rushLobbyBtn">⚙️ Back to lobby</button>
+    </div>
+    <div class="hint" id="rushCountdownNote" style="margin-top:10px;text-align:center"></div>
+  </div>
 </section>
 
 <!-- DAILY CHALLENGE -->
@@ -788,5 +868,11 @@
      the Discord SDK is only ever fetched from inside Discord's iframe. -->
 <script src="/js/discord.js"></script>
 <script src="/js/game.js"></script>
+<!-- WORD RUSH. Loads AFTER game.js and deliberately so: it reads game.js's
+     socket, screen switcher, audio and cosmetic helpers rather than owning a
+     second copy of any of them. The mode is a first-class SpellBomb game mode
+     that happens to live in its own file, because 900 lines of honeycomb does
+     not belong in an 8,000-line module. -->
+<script src="/js/word-rush.js"></script>
 </body>
 </html>

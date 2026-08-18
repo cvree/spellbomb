@@ -29,6 +29,15 @@
      "category" enum is intentionally NOT listed: it's derived from WORDS on
      the server and the client owns its promoted normal/mix ordering. */
   const ENUM_VALUES = {
+    // The game mode. "bomb" is the original — a fuse, a word, a pass. "rush"
+    // is Word Rush: one honeycomb, sixty seconds, everybody racing. They are
+    // separate modes rather than a turn style because almost nothing is shared
+    // between them at the room level (no hearts, no bomb, no turn order), and
+    // pretending otherwise is how a settings panel starts lying to a host.
+    mode:      ["bomb", "rush"],
+    // Word Rush match length. Strings, because every other enum here is one
+    // and a mixed-type enum list is a validator bug waiting to be written.
+    rushRounds: ["1", "3"],
     turnStyle: ["passed", "everyone"],
     growth:    ["slow", "normal", "fast", "evil"],
     startTier: ["easy", "medium", "hard", "evil"],

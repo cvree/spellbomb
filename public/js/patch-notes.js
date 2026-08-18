@@ -27,6 +27,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.1",
+      title: "Word Rush — sixty seconds, seven letters, everybody at once",
+      at: "2026-08-18T21:00:00Z",
+      intro: "There is a second way to play SpellBomb now, and it is loud. Everyone gets the SAME seven letters with one required centre letter, and for sixty frantic seconds you all race to find as many words as you can at the same time — no turns, no waiting, no watching someone else's fuse burn. Longer words are worth far more, a word that uses all seven letters is a PANGRAM and pays like a jackpot, and finding words back-to-back builds HEAT that multiplies everything. Nobody sees anybody else's words while the clock is running — only the scoreboard, which moves the entire minute. At 0:00 the bomb goes off, every answer locks, and the whole thing turns into a results show: scores counting up, players overtaking each other on screen, a podium, awards, and the shared word wall where you finally find out what everyone missed.",
+      notes: [
+        { ico: "\ud83d\udc1d", head: "One honeycomb, sixty seconds, everybody typing.",
+          text: "Seven letters, one of them required in every word, four letters minimum. There are no turns and nobody is eliminated — you are racing the clock and each other at the same time, which means nobody in the room is ever sitting there doing nothing." },
+        { ico: "\ud83c\udfaf", head: "Long words swing it, and a pangram can steal the match.",
+          text: "A four-letter word is a heartbeat and a nine-letter word is an event. Find all seven letters in one word and it pays more than any single word can — and if you are on a hot streak when you land it, the multiplier applies to that too. Somebody who is 300 points down is never actually out of it." },
+        { ico: "\ud83d\udd25", head: "Words back-to-back build HEAT.",
+          text: "Keep finding words within a few seconds of each other and the multiplier climbs to \u00d73. It decays on the clock and not on mistakes, so typing fast and being wrong never costs you the streak — only stopping does." },
+        { ico: "\ud83d\udce2", head: "The scoreboard shouts.",
+          text: "\u201cBOB TOOK THE LEAD!\u201d \u201cMIA FOUND A PANGRAM!\u201d \u201c2 POINTS SEPARATE THE TOP TWO!\u201d Every overtake, every jackpot and every closing gap is called out by name while the ranks physically swap places on screen. What is never shown is anybody's actual words \u2014 that would end the mode in one round." },
+        { ico: "\ud83d\udca5", head: "0:00 is a show, not a screen.",
+          text: "The bomb explodes, everything locks, and then the scores count up while the players reorder underneath them, the podium slams into place, the winner gets a celebration wearing their own cosmetics, and everybody collects an award \u2014 Pangram Hunter, Word Machine, Longest Word, Rare Find, Perfect Run, and a couple you would rather not be handed." },
+        { ico: "\ud83d\udcd6", head: "Then the word wall opens and the arguing starts.",
+          text: "Words everybody found, words only YOU found, the biggest words in the room, whether anyone got the pangram, and the beautiful long words the entire room walked straight past. This is the part that starts the next match." },
+        { ico: "\ud83c\udfc6", head: "Best of three, with real comeback potential.",
+          text: "A match is three rounds on three different honeycombs with cumulative scores, so round three is genuinely winnable from behind. In a hurry? A one-round quick match is a setting away." }
+      ]
+    },
+    {
       version: "9.0",
       title: "SpellBomb is a Discord activity now",
       at: "2026-08-16T18:30:00Z",

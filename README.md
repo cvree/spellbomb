@@ -4,6 +4,15 @@ Real-time party spelling game. One person hosts a room, everyone else joins
 from their own phone/laptop with a link or a 4-letter code, and the server
 keeps everyone's bomb, hearts, and timers in sync.
 
+Two game modes share those rooms, those players, and everything around them
+(reconnects, spectators, cosmetics, chests, the leaderboard):
+
+- **💣 Spell Bomb** — the original. A word, a fuse, and a bomb that gets
+  passed. Spell it or it goes off. Play it as *Passed Bomb* (one player at a
+  time) or *Everyone Spells* (the same word, secret answers, one big reveal).
+- **🐝 Word Rush** — sixty seconds, one seven-letter honeycomb, everybody
+  racing at once. See [Word Rush](#word-rush) below.
+
 **Pass grace period:** whenever the bomb lands on someone (a fresh round or a
 pass), the server guarantees at least **3 seconds** before it can explode —
 see `MIN_TURN_MS` in `server.js`. No more "I got the bomb and it just went off."
@@ -141,7 +150,20 @@ npm run test:mobile
 npm run test:arena    # Playwright: the top-center exclusion corridor, every player count
 npm run test:board    # Playwright: fuse anchoring, and the board at 90/100/110% zoom
 npm run test:timer    # Playwright: the Everyone Spells countdown, against the real server
+npm run test:rush     # Playwright: the Word Rush board, the escalation, and the results show
 ```
+
+`npm test` covers Word Rush twice over: `test/word-rush.test.js` pins the pure
+rules (the scoring curve, the heat ladder, the announcer's lines, the awards,
+the wall) *and* re-validates all 260 shipped honeycombs against the rules they
+claim to obey — seven distinct letters, no S, a real pangram, every answer
+actually playable on its own board. Generated data is exactly the kind that
+rots silently, so it is checked in the same run as the code that reads it. The
+Word Rush section of `test/server.integration.js` then drives the real
+lifecycle: it pins a board, plays a round, ends it early through the same
+functions the timer would have called, and asserts on what the live code
+produced — including that no payload sent to the room during a live round
+contains anybody's word.
 
 `test:board` is the regression guard for two bugs that were the same bug twice:
 a value measured once against a fixed-size layout, then left behind when that
@@ -274,6 +296,64 @@ that still plays beats a blank iframe.
 `test/discord.test.js` boots the real server twice (with and without
 credentials) and puts a Discord player and a website player in one lobby.
 
+## Word Rush
+
+Everyone gets the **same seven letters** with one required centre letter, and
+for **sixty seconds** the whole room races to find as many words as they can at
+the same time. No turns, no elimination, nobody watching somebody else's fuse.
+
+**The rules**
+
+- every word must use the centre letter, and be at least **4 letters** long
+- letters may repeat as often as you like
+- longer words are worth much more: 4 letters is 10 points, 9 is 110, and it
+  keeps climbing from there
+- a word using **all seven letters is a PANGRAM** — a flat +150 on top, which
+  is more than any single word is worth
+- finding words back-to-back builds **HEAT**, a multiplier up to ×3 that
+  applies to the pangram bonus too. It decays on the clock, never on a wrong
+  guess, so typing fast and missing costs you nothing but time
+- a match is **3 rounds × 60s** on three different honeycombs with cumulative
+  scores (a 1-round quick match is a setting away). Because every round is
+  worth full points, round three is genuinely winnable from behind
+
+**What the room can see, and when.** During a live round everybody sees scores,
+word *counts* and pangram *counts* — never a letter of anyone's actual answer.
+The announcer calls the race by name ("BOB TOOK THE LEAD!", "MIA FOUND A
+PANGRAM!", "2 POINTS SEPARATE THE TOP TWO!") while the ranks physically swap
+places. At 0:00 the bomb goes off, every answer locks, and the results become a
+show: scores counting up while players reorder underneath them, a podium, the
+winner's celebration in their own cosmetics, awards for everybody (Pangram
+Hunter, Word Machine, Longest Word, Rare Find, Perfect Run — and a couple you
+would rather not be handed), and finally the shared **word wall**: what
+everyone found, what only you found, the biggest words in the room, whether
+anybody got the pangram, and the great words the whole room walked past.
+
+**Where it lives**
+
+- `lib/word-rush.js` — the rules engine. Pure: scoring, heat, the announcer,
+  the awards, the word wall, the bot schedules. Nothing in it can reach a
+  socket, which is why "who won" is a unit test rather than an argument.
+- `lib/rush-puzzles.js` — **generated data**, 260 pre-built honeycombs, each
+  carrying its complete answer list. Do not edit by hand.
+- `scripts/build-rush-puzzles.js` — the generator. Documents the dictionary
+  (SCOWL levels 10/20/35 via the `wordlist-english` devDependency, unioned with
+  SpellBomb's own bank minus its proper nouns), the quality bar every board has
+  to clear, and the two house rules borrowed from the genre: no **S** on any
+  board, and a four-letter minimum. Deterministic — re-running it without
+  changing the inputs reproduces the same book. `node scripts/build-rush-puzzles.js`
+- the Word Rush section of `server.js` — the authority: the clock, validation,
+  scoring, rankings, results, rewards, reconnect and spectator catch-up.
+- `public/js/word-rush.js` + the `#screen-rush` / `#screen-rush-over` screens —
+  the client. It owns the fireworks and none of the facts.
+
+**Rewards.** A rush match pays through exactly the same economy as any other:
+the same placement table, the same chest ladder, the same anti-farm gate, the
+same idempotent ledger key. Only the definition of "playing" differs — words
+found instead of turns survived — and that mapping happens once, in
+`applyRushGuess`, by writing to the counters the rest of the server already
+reads.
+
 ## How multiplayer works
 
 - `server.js` is authoritative: it owns rounds, hearts, the fuse timer, and
@@ -357,6 +437,11 @@ real server to prove erasure erases. If a change makes the policy untrue, the
 suite fails and both get fixed in the same commit.
 
 ## Settings (host-only, in the lobby)
+
+**Game mode** comes first, and it decides which of the rest are even shown:
+picking 🐝 Word Rush leaves one setting (Match length: 1 or 3 rounds) because
+none of the others mean anything in it — there are no hearts, no turns and no
+difficulty ladder in a race against a clock. Everything below is 💣 Spell Bomb.
 
 Hearts (1–5) · Turn Style (Passed Bomb / Everyone Spells) · Starting Level
 (Easy/Medium/Hard/Evil — where the tier ladder begins) · Difficulty
@@ -502,6 +587,11 @@ tool/dependency and a maintained baseline-image set).
   turn flow, the fuse ticker, socket wiring, profiles/rewards).
 - `lib/rules.js` — pure, zero-dependency game logic shared with the test suite
   (name filter, settings validation, bots, leaderboard, emotes, daily clock).
+- `lib/word-rush.js` — the Word Rush rules engine (pure: scoring, heat,
+  announcements, awards, the word wall, bot schedules).
+- `lib/rush-puzzles.js` — the generated Word Rush puzzle book (260 honeycombs
+  with their complete answer lists). Rebuild with
+  `node scripts/build-rush-puzzles.js`; never edit it by hand.
 - `lib/daily-words.js` — seeded daily-challenge word generator (pure).
 - `lib/economy.js` — the shop economy (prices, chests, odds, pity, duplicates).
 - `lib/reward-catalog.js`, `lib/reward-ledger.js`, `lib/ranking.js`,
@@ -511,6 +601,9 @@ tool/dependency and a maintained baseline-image set).
 - `words.js` — the word pool, keyed by category and obscurity shelf.
 - `public/index.html` — client UI, neon bomb visuals, Web Audio SFX, browser TTS.
 - `public/js/game.js` — the client app (rendering, socket handlers, screens).
+- `public/js/word-rush.js` — the Word Rush client: the honeycomb, the live
+  scoreboard, the last-ten-seconds escalation and the results show. Loads after
+  `game.js` and borrows its socket, screens and cosmetic helpers.
 - `public/js/audio-core.js` — the audio mix model (shared with the audio tests).
 - `public/js/settings-schema.js` — the single source of truth for host-editable
   setting values, shared by the client's `SETTING_DEFS` and the server validator.

@@ -727,7 +727,7 @@ body.spectating .turn-zone{display:none}body.spectating .ghost-bar{display:none}
 
 /* ---- .sb-scroll: the house scrollbar ----
    Everywhere else in the app a scroll container HIDES its scrollbar
-   (.hscroll-track, .shop-rail, .id-card, .cs-inner, .vs-card all do
+   (.hscroll-track, .shop-case, .id-card, .cs-inner, .vs-card all do
    scrollbar-width:none) because the scrolling is either horizontal and
    drag-driven or the panel is short enough that a bar would just be noise.
    The avatar picker is the exception: 29 avatars never fit, so the bar is
@@ -1310,35 +1310,39 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .hscroll-wrap.hide-fade-r::after,.hscroll-wrap:not(.hscroll-scrollable)::after{opacity:0}
 @media(prefers-reduced-motion:reduce){.hscroll-track{scroll-behavior:auto !important}.hscroll-arrow{transition:none}}
 @media(max-width:520px){.hscroll-arrow{width:26px;height:26px;font-size:1rem}.hscroll-wrap::before{left:32px}.hscroll-wrap::after{right:32px}}
-/* ---- editorial grid ----
-   A 12-column bed rather than uniform auto-fill, so a card can claim a role
-   (hero / wide / default) and the Featured tab reads as an edited page instead
-   of a spreadsheet. NOTE: #shopGrid is reused by the Collection tab, whose
-   children are full-width panels — hence the `> *` span-12 default, with
-   .shop-item opting into narrower spans. Getting that backwards shreds the
-   Collection layout. */
-.shop-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;align-items:start}
-.shop-grid > *{grid-column:span 12}
-.shop-grid > .shop-item{grid-column:span 3}
-.shop-grid > .shop-item[data-feature="wide"]{grid-column:span 4}
-.shop-grid > .shop-item[data-feature="hero"]{grid-column:span 6}
-@media(max-width:1240px){
-  .shop-grid > .shop-item{grid-column:span 4}
-  .shop-grid > .shop-item[data-feature="hero"]{grid-column:span 8}
-  .shop-grid > .shop-item[data-feature="wide"]{grid-column:span 4}
+/* ---- the shelf ----
+   The grid used to be a fixed 12-column bed with cards spanning 3 (or 4, or 6,
+   by breakpoint). That is the right instinct for an editorial page and the
+   wrong one for a storefront on a fixed-height screen: a span is a FRACTION, so
+   a card's size was decided by how wide the window happened to be, and the same
+   card was 200px on a laptop and 330px on a monitor. Two tabs side by side
+   never looked like they belonged to the same shop.
+
+   So the card has a size, and the grid has however many columns fit at that
+   size. fitShopColumns() in game.js writes the real template inline, measured
+   off the grid's REAL width — the only place that number is honestly known —
+   and it balances the last row while it is there, so eight frames land as 4+4
+   rather than 6+2. The template below is the pre-measurement fallback: auto-fill
+   gets the first paint close before a single line of script runs.
+
+   NOTE: #shopGrid is reused by the Collection tab, whose children are
+   full-width panels — hence the `> *` full-row default, with .shop-item opting
+   back into a single cell. Getting that backwards shreds the Collection
+   layout. */
+.shop-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(var(--shop-card,212px),100%),1fr));
+  gap:var(--shop-gutter,12px);
+  align-items:start;
 }
-@media(max-width:760px){
-  .shop-grid > .shop-item,
-  .shop-grid > .shop-item[data-feature]{grid-column:span 6}
-}
-/* Phones keep TWO columns: the old auto-fill grid fitted two cards at 390px
-   and dropping to one halves how much of the catalog is visible per screen,
-   which is a real browsing regression dressed up as "responsive". Only the
-   hero card goes full width. */
-@media(max-width:430px){
-  .shop-grid > .shop-item,
-  .shop-grid > .shop-item[data-feature="wide"]{grid-column:span 6}
-  .shop-grid > .shop-item[data-feature="hero"]{grid-column:span 12}
+.shop-grid > *{grid-column:1/-1}
+.shop-grid > .shop-item{grid-column:auto}
+/* Phones keep TWO columns: dropping to one halves how much of the catalog is
+   visible per screen, which is a real browsing regression dressed up as
+   "responsive". The floor is set here rather than in script so it holds even
+   before the first measurement. */
+@media(max-width:520px){
+  .shop-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 /* The hero card earns its extra room: bigger preview, room to breathe. */
 .shop-item[data-feature="hero"] .si-preview{height:112px;font-size:3.4rem}
@@ -1527,9 +1531,8 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
   .currency-pill{padding:5px 8px;font-size:.72rem}
   .screen{padding-top:62px}
   .audio-control{top:58px}
-  /* Keep the 12-column bed on phones — overriding it with auto-fill here
-     produced a 6-track grid that the span-6 cards then overflowed (394px
-     cards inside a 370px grid). Only the gutter tightens. */
+  /* The column count is settled by the rule at "the shelf"; only the gutter
+     tightens here. */
   .shop-grid{gap:8px}
   .shop-item .si-preview{height:48px;font-size:1.7rem}
   .page-head h1{font-size:1.25rem}
@@ -1888,16 +1891,21 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    ============================================================ */
 
 /* parallax backdrop: two emoji drift layers behind everything on the shop page */
-/* The shop is the one page that earns more than the shared 720px column: it
-   has to hold a card grid AND a 360px preview rail side by side. Widened only
-   here, and only once there is room for it. */
+/* The shop is the one page that earns more than the shared 720px column: it is
+   a storefront, and a storefront that leaves 300px of empty room down each side
+   of a wide monitor reads as a page that failed to load rather than one that was
+   designed. The width is a single fluid rule at every size — no breakpoint, no
+   second answer — and the card grid divides whatever it produces into a whole
+   number of ~212px cards (see "the shelf" below), so the goods reach the edges
+   on a phone, a laptop and a 27" monitor alike. */
 #screen-shop{position:relative;overflow:hidden}
-@media(min-width:1100px){
-  #screen-shop.page{max-width:1320px;padding-inline:clamp(16px,3vw,40px)}
-}
+#screen-shop.page{max-width:1560px;padding-inline:var(--shop-pad)}
 /* The shop's depth now comes from the living Vanta backdrop with its own
    "shop" mood (see fx.js MOODS), not from a layer of drifting emoji. */
-#screen-shop>*{position:relative;z-index:1}
+/* :not(.shop-case) is load-bearing — this rule is an ID selector and would
+   otherwise beat .shop-case's own position:fixed, dropping the display case
+   back into the shop's flex column as a 100px empty block under the goods. */
+#screen-shop>*:not(.shop-case){position:relative;z-index:1}
 
 /* cards: 3D-ready, springy */
 /* --stagger-y is the editorial rhythm offset (set per-column below); the tilt
@@ -2372,6 +2380,52 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   color:var(--text);font-weight:800;font-size:.8rem;font-family:var(--font-body);cursor:pointer}
 .shop-filters{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:12px;
   display:flex;flex-direction:column;gap:10px}
+/* ---- the context bar ----
+   The catalog toolbar (search / filters / sort) belongs to the tabs that have
+   something to search. Featured, Chests and Collection have eight curated
+   offers, five chests and a progress report respectively — a filter control
+   over any of those is a control with nothing to do.
+
+   But hiding a row is a layout decision as much as an editorial one: with the
+   toolbar simply gone, the goods started 51px higher on three tabs out of nine
+   and the shop's proportions changed as you browsed it. So the row stays and
+   its CONTENT changes — the same height, the same rhythm, carrying the one or
+   two facts that tab is actually about. Same shape, same weight, different
+   sentence; see renderShopContext() in game.js. */
+.shop-context{
+  display:flex;align-items:center;gap:clamp(8px,1.2vw,16px);flex-wrap:wrap;
+  min-height:42px;
+  padding:8px clamp(12px,1.4vw,18px);border-radius:16px;
+  background:linear-gradient(100deg,rgba(124,92,255,.10),rgba(255,255,255,.028));
+  border:1px solid rgba(255,255,255,.07);
+}
+.shop-context[hidden]{display:none}
+.sx-lead{display:flex;align-items:center;gap:8px;min-width:0}
+.sx-ico{font-size:.95rem;line-height:1;flex:none}
+.sx-label{font-size:.68rem;letter-spacing:.13em;text-transform:uppercase;font-weight:1000;color:var(--text);white-space:nowrap}
+.sx-sub{font-size:.72rem;font-weight:700;color:var(--dim);line-height:1.3;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sx-spacer{flex:1 1 20px;min-width:0}
+/* the facts on the right: a value over its label, tabular so a countdown
+   ticking down never shifts the row */
+.sx-stat{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:none;line-height:1.1}
+.sx-stat b{font-size:.86rem;font-weight:1000;color:var(--text);font-variant-numeric:tabular-nums}
+.sx-stat b.coin{color:var(--coin)}
+.sx-stat small{font-size:.54rem;letter-spacing:.11em;text-transform:uppercase;color:var(--dim);font-weight:900}
+/* the collection meter — the one number the old empty display case was
+   holding, now on the tab that is actually about it */
+.sx-meter{flex:0 1 clamp(120px,18vw,260px);display:flex;flex-direction:column;gap:4px;min-width:100px}
+.sx-meter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+  font-size:.54rem;letter-spacing:.11em;text-transform:uppercase;font-weight:900;color:var(--dim)}
+.sx-meter-head b{font-size:.78rem;letter-spacing:0;color:var(--coin);font-variant-numeric:tabular-nums}
+.sx-meter-track{height:6px;border-radius:999px;background:rgba(255,255,255,.09);overflow:hidden}
+.sx-meter-track i{display:block;height:100%;width:var(--p,0%);border-radius:999px;
+  background:linear-gradient(90deg,var(--cool),var(--sky));transition:width .5s cubic-bezier(.16,1,.3,1)}
+@media(max-width:640px){
+  .shop-context{min-height:38px;padding:6px 11px;gap:8px}
+  .sx-sub{display:none}
+  .sx-meter{flex:1 1 90px}
+}
 .sf-group{display:flex;flex-direction:column;gap:6px}
 .sf-label{font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:900}
 .sf-chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -2413,12 +2467,15 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .shop-item .si-info:hover{background:var(--cool);border-color:transparent}
 
 /* ---- Featured tab: today's rotating sale ---- */
+/* The plain (pre-countdown) state of the banner, on the shop's context-row
+   metrics so the chrome never changes height between it and the real one. */
 .featured-head{
-  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
-  margin-bottom:2px;padding:10px 16px;border-radius:14px;
+  display:flex;align-items:center;gap:10px;
+  min-height:42px;margin:0;padding:7px 16px;border-radius:16px;
   background:linear-gradient(90deg,rgba(255,77,109,.16),rgba(255,183,3,.1));
   border:1px solid rgba(255,183,3,.3);
 }
+.featured-head[hidden]{display:none}
 .featured-head .fh-title{font-weight:1000;font-size:.86rem;display:flex;align-items:center;gap:6px}
 .featured-head .fh-reset{margin-left:auto;font-size:.66rem;font-weight:800;color:var(--dim)}
 .shop-item.on-sale{border-color:rgba(255,77,109,.5)}
@@ -2596,120 +2653,150 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .delta-chip.gain{background:linear-gradient(160deg,#ffd166,#f0a30a);color:#231600}
 @media(prefers-reduced-motion:reduce){.delta-chip{display:none}}
 
-/* ================= THE DISPLAY CASE (live preview rail) =================
-   Desktop: the shelf and the case share one stage; the case is a full-height
-   column beside the grid. Touch: it leaves the flow entirely and becomes a
-   bottom sheet, so the grid keeps the full width and stays browsable behind
-   it. One component, two genuinely different layouts — not a squeezed column.
+/* =========================================================================
+   THE DISPLAY CASE
+   =========================================================================
+   The case used to be a 360px column bolted to the side of the shelf, standing
+   empty for as long as nobody had picked anything — a third of the widest part
+   of the widest screen in the game, permanently reserved for a question mark.
+   It cost the goods their width on every tab and it made the shop's proportions
+   change depending on whether something happened to be selected.
 
-   The case is a FLEX COLUMN with one flexible member. Four bands hold their
-   natural height — crest, name, value, action — and the stage takes everything
-   left over, so the art is as big as the window allows and the panel has no
-   dead space at any height. (It used to be a content-height card sitting at the
-   top of a full-height box, which on a 900px screen meant ~300px of empty
-   gloss under every preview.) */
-.shop-stage{display:block}
-@media(min-width:1100px){
-  /* Named areas, not implicit placement: #shopGrid, .shop-empty and .shop-rail
-     are three children of a two-column grid, so leaving them to auto-flow puts
-     the empty note in the rail's column and pushes the rail onto a second row. */
-  .shop-stage{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) 360px;
-    grid-template-areas:"head head" "grid rail" "empty rail";
-    gap:22px;align-items:start
-  }
-  .shop-stage > .featured-head{grid-area:head}
-  .shop-stage > #shopGrid{grid-area:grid;min-width:0}
-  .shop-stage > .shop-empty{grid-area:empty}
-  .shop-stage > .shop-rail{grid-area:rail}
-}
-.shop-rail{
+   So it is a MAGNIFICATION now, and it has no presence at all until it is
+   asked for. Pick something off the shelf and the case opens over the shop:
+   the item is lifted out of a 200px card and stood up at ten times the size on
+   a lit plinth, in light the colour of its own rarity, with the shelf still
+   visible (dimmed, never hidden) behind it. Everything the old column showed
+   is still here and reads better at this size — kind, rarity, the price
+   against the pile you actually have, one primary action.
+
+   WHY IT IS NOT A NUISANCE, which is the whole design problem with a modal:
+     · it never appears on its own — only a deliberate pick opens it
+     · the veil, ✕ and Escape all close it — three ways out, no hunting
+     · ‹ / › and the arrow keys walk the shelf INSIDE the case, so browsing at
+       full size is faster than browsing the grid, not slower
+     · the card it came from stays lit behind it, so closing lands you exactly
+       where you were
+     · nothing under it moves: the shop never scrolls, so there is no scroll
+       position to lose and nothing to restore
+
+   Layout: a two-column stage on any screen wide enough (the piece on the left
+   at whatever size the window can afford, the facts on the right in a fixed
+   ladder), and one column below that. */
+.shop-case{
   --rar:var(--cool);
   --tier:var(--cool);
-  position:sticky;top:88px;align-self:start;
-  max-height:calc(100dvh - 110px);overflow-y:auto;overscroll-behavior:contain;
-  scrollbar-width:none;
-  background:linear-gradient(168deg,#1b1033,#120a24 62%,#0d0719);
-  border:1px solid var(--line);border-radius:24px;padding:14px;
-  box-shadow:0 24px 60px rgba(0,0,0,.45);
+  position:fixed;inset:0;z-index:120;
+  display:grid;place-items:center;
+  padding:clamp(14px,3.2vh,40px) clamp(14px,3.2vw,48px);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .22s ease,visibility 0s linear .22s;
 }
-.shop-rail::-webkit-scrollbar{display:none}
-/* The frame takes on the colour of whatever is standing in it — the whole
-   column reads as "a Legendary is on show" from the far side of the screen. */
-.shop-rail.open{
-  border-color:color-mix(in srgb,var(--tier) 42%,var(--line));
-  box-shadow:0 24px 60px rgba(0,0,0,.5), 0 0 0 1px color-mix(in srgb,var(--tier) 18%,transparent),
-    inset 0 1px 0 rgba(255,255,255,.05);
+.shop-case.open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .22s ease}
+/* The veil takes the item's colour: an Ultra fills the room with violet light
+   before you have read a single word of the panel. */
+.sc-veil{
+  position:absolute;inset:0;
+  background:
+    radial-gradient(90% 70% at 50% 42%,color-mix(in srgb,var(--tier) 16%,transparent),transparent 72%),
+    rgba(4,2,10,.8);
+  backdrop-filter:blur(9px) saturate(.85);
+  -webkit-backdrop-filter:blur(9px) saturate(.85);
 }
-/* z-index matters: .sr-close precedes .sr-inner in the DOM, so without it the
-   preview stage paints over the button and swallows the click. */
-.sr-close{position:absolute;top:10px;right:10px;z-index:3;width:30px;height:30px;border-radius:50%;
-  border:1px solid var(--line);background:#180f2c;color:var(--text);font-weight:1000;cursor:pointer;
-  opacity:0;pointer-events:none;transition:opacity .18s}
-.shop-rail.open .sr-close{opacity:1;pointer-events:auto}
+/* The shell is the box; .sr-card inside it is the content, so a swap of the
+   content never re-animates the frame. */
+.sc-shell{
+  position:relative;z-index:1;
+  width:min(1180px,100%);max-height:100%;
+  border-radius:28px;
+  padding:clamp(16px,2.4vh,26px) clamp(16px,2.4vw,30px);
+  background:linear-gradient(168deg,#1c1136 0%,#140b28 58%,#0c0618 100%);
+  border:1px solid color-mix(in srgb,var(--tier) 34%,var(--line));
+  box-shadow:
+    0 40px 120px rgba(0,0,0,.62),
+    0 0 0 1px color-mix(in srgb,var(--tier) 16%,transparent),
+    0 0 90px -30px color-mix(in srgb,var(--tier) 70%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.06);
+  transform-origin:var(--sc-ox,50%) var(--sc-oy,50%);
+  overflow:hidden;
+}
+/* A single slow band of light travelling across the top edge — the only
+   ornament on the frame itself, and the thing that makes the case read as lit
+   rather than printed. */
+.sc-shell::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:1px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--tier) 85%,#fff),transparent);
+  opacity:.8;
+}
+.sr-close{
+  position:absolute;top:12px;right:12px;z-index:4;width:34px;height:34px;border-radius:50%;
+  border:1px solid var(--line);background:rgba(10,5,22,.72);color:var(--text);
+  font-weight:1000;font-size:.85rem;line-height:1;cursor:pointer;
+  transition:border-color .16s,background-color .16s,transform .16s;
+}
+.sr-close:hover{border-color:color-mix(in srgb,var(--tier) 60%,var(--line));background:rgba(124,92,255,.2);transform:rotate(90deg)}
 .sr-close:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
-.sr-inner{height:100%;min-height:0}
+.sr-inner{min-height:0}
 
-/* ---- the case with nothing in it ----
-   A column the height of the screen is the most expensive space in the shop,
-   so the empty state pays rent: the player's own gold, their unopened chests
-   and how far the collection has got. */
-.sr-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
-  height:100%;min-height:200px;text-align:center;color:var(--dim);font-weight:800;font-size:.82rem;line-height:1.5}
-.se-case{position:relative;width:100%;flex:0 0 auto;height:clamp(104px,19dvh,180px);
-  display:flex;align-items:center;justify-content:center}
-.se-beam{position:absolute;inset:0;border-radius:20px;
-  background:radial-gradient(60% 46% at 50% 46%,rgba(124,92,255,.24),transparent 72%);
-  animation:seBreathe 4.6s ease-in-out infinite}
-.se-glyph{position:relative;font-family:var(--font-display);font-size:2.6rem;font-weight:1000;
-  color:rgba(255,255,255,.5);text-shadow:0 0 26px rgba(124,92,255,.6);animation:srBob 3.6s ease-in-out infinite}
-.se-plinth{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);width:52%;height:14px;border-radius:50%;
-  background:radial-gradient(ellipse at center,rgba(124,92,255,.55),transparent 70%);filter:blur(2px)}
-.se-title{font-family:var(--font-display);font-size:1.05rem;font-weight:1000;color:var(--text);letter-spacing:.01em}
-.se-sub{margin:0;font-size:.74rem;font-weight:700;line-height:1.5;max-width:30ch}
-.se-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
-.se-stat{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;padding:9px 6px;
-  display:flex;flex-direction:column;gap:2px}
-.se-stat b{font-size:.86rem;font-weight:1000;color:var(--text);font-variant-numeric:tabular-nums}
-.se-stat small{font-size:.56rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);font-weight:900}
-.se-prog{width:100%;display:flex;flex-direction:column;gap:5px}
-.se-prog-head{display:flex;align-items:baseline;justify-content:space-between;font-size:.6rem;
-  letter-spacing:.12em;text-transform:uppercase;font-weight:900}
-.se-prog-head b{font-size:.82rem;color:var(--coin);letter-spacing:0}
-.se-prog-track{height:7px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
-.se-prog-track i{display:block;height:100%;width:var(--p,0%);border-radius:999px;
-  background:linear-gradient(90deg,var(--cool),var(--sky))}
-.se-prog small{font-size:.62rem;font-weight:700;line-height:1.4;color:var(--dim)}
-@keyframes seBreathe{0%,100%{opacity:.55;transform:scale(.97)}50%{opacity:1;transform:scale(1.03)}}
+/* ---- walking the shelf from inside the case ----
+   Parked outside the shell on a wide screen (the case is a lightbox and these
+   are its page turns), tucked against its edges when there is no room beside
+   it. Hidden entirely when the shelf holds only the one thing. */
+.sc-nav{
+  position:absolute;top:50%;z-index:2;transform:translateY(-50%);
+  width:clamp(38px,4.4vw,52px);height:clamp(38px,4.4vw,52px);border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-size:1.5rem;font-weight:1000;line-height:1;
+  background:rgba(16,9,32,.82);border:1px solid var(--line);color:var(--text);
+  box-shadow:0 12px 30px rgba(0,0,0,.45);cursor:pointer;
+  transition:background-color .16s,border-color .16s,transform .16s,opacity .16s;
+}
+.sc-nav:hover{background:color-mix(in srgb,var(--tier) 38%,rgba(16,9,32,.9));border-color:transparent;transform:translateY(-50%) scale(1.08)}
+.sc-nav:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
+.sc-prev{left:clamp(8px,2vw,30px)}
+.sc-next{right:clamp(8px,2vw,30px)}
+.shop-case:not(.has-siblings) .sc-nav{display:none}
 
-/* ---- the case with something in it ---- */
+/* ---- the case with something in it ----
+   Two columns: the piece, then the ladder of facts. The piece column is the
+   flexible one — it takes whatever the facts do not need, at any window size,
+   which is what makes "life size" mean something on a 27" monitor and still
+   fit a laptop. */
 .sr-card{
-  display:flex;flex-direction:column;gap:10px;
-  height:100%;min-height:0;text-align:center;
+  position:relative;
+  display:grid;
+  grid-template-columns:minmax(0,1.05fr) minmax(300px,.95fr);
+  gap:clamp(14px,2vw,28px);
+  align-items:stretch;
+  min-height:0;
 }
-.sr-crest{
-  display:flex;align-items:center;gap:8px;flex:none;
-  padding:0 34px 8px 2px;                       /* 34px keeps clear of the close button */
-  border-bottom:1px solid rgba(255,255,255,.06);
+@media(max-width:860px){
+  .sr-card{grid-template-columns:minmax(0,1fr);gap:12px}
 }
-.sr-kind{font-size:.58rem;letter-spacing:.11em;text-transform:uppercase;font-weight:900;color:var(--dim);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sr-rarity{margin-left:auto;font-size:.62rem;letter-spacing:.16em;text-transform:uppercase;font-weight:1000;
-  color:var(--rar);white-space:nowrap;text-shadow:0 0 14px color-mix(in srgb,var(--rar) 45%,transparent)}
-.sr-pips{display:flex;gap:3px;flex:none}
-.sr-pips i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.16)}
-.sr-pips i.on{background:var(--rar);box-shadow:0 0 7px color-mix(in srgb,var(--rar) 70%,transparent)}
 
-/* the stage: the one member that grows */
+/* ---- the stage: the piece, lit ---- */
 .sr-stage{
   position:relative;display:flex;align-items:center;justify-content:center;
-  flex:1 1 auto;width:100%;min-height:clamp(104px,17dvh,150px);
-  border-radius:20px;overflow:hidden;
+  min-height:clamp(180px,44dvh,460px);
+  border-radius:22px;overflow:hidden;
   background:
-    radial-gradient(72% 56% at 50% 42%,color-mix(in srgb,var(--rar) 24%,transparent) 0%,transparent 70%),
-    linear-gradient(180deg,rgba(255,255,255,.035),rgba(0,0,0,.28));
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.05), inset 0 -28px 40px -30px color-mix(in srgb,var(--rar) 60%,transparent);
+    radial-gradient(70% 54% at 50% 40%,color-mix(in srgb,var(--rar) 26%,transparent) 0%,transparent 72%),
+    linear-gradient(180deg,rgba(255,255,255,.04),rgba(0,0,0,.42));
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.05),
+    inset 0 -60px 80px -60px color-mix(in srgb,var(--rar) 75%,transparent);
+}
+/* The spotlight: a cone of light falling from above onto the plinth. Drawn as
+   a clipped trapezoid rather than a gradient blob so the beam has EDGES, which
+   is the difference between "a lamp is pointed at this" and "this area is
+   slightly brighter". */
+.sc-beam{
+  position:absolute;left:50%;top:-14%;width:78%;height:104%;transform:translateX(-50%);
+  pointer-events:none;z-index:0;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--rar) 34%,transparent),transparent 82%);
+  clip-path:polygon(38% 0,62% 0,100% 100%,0 100%);
+  filter:blur(10px);opacity:.55;
+  animation:scBeam 6.5s ease-in-out infinite;
 }
 /* light: a slow rotating fan behind the piece (rare and up — a Common that
    throws light is a Common pretending), and a breathing halo under it. */
@@ -2721,73 +2808,112 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   animation:srRays 26s linear infinite;
 }
 .sr-card[data-rarity="rare"] .sr-rays{opacity:.26}
-.sr-card[data-rarity="epic"] .sr-rays{opacity:.36}
-.sr-card[data-rarity="legendary"] .sr-rays{opacity:.46}
+.sr-card[data-rarity="epic"] .sr-rays{opacity:.38}
+.sr-card[data-rarity="legendary"] .sr-rays{opacity:.5}
 .sr-card[data-tier="prestige"] .sr-rays,
-.sr-card[data-tier="ultra"] .sr-rays{opacity:.58;animation-duration:18s}
+.sr-card[data-tier="ultra"] .sr-rays{opacity:.62;animation-duration:18s}
 .sr-halo{
-  position:absolute;left:50%;top:46%;width:64%;aspect-ratio:1;transform:translate(-50%,-50%);
+  position:absolute;left:50%;top:44%;width:62%;aspect-ratio:1;transform:translate(-50%,-50%);
   border-radius:50%;pointer-events:none;
-  background:radial-gradient(circle,color-mix(in srgb,var(--rar) 34%,transparent),transparent 68%);
+  background:radial-gradient(circle,color-mix(in srgb,var(--rar) 36%,transparent),transparent 68%);
   animation:srHalo 4.2s ease-in-out infinite;
 }
-.sr-piece{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;
-  width:100%;height:100%;animation:srBob 3.4s ease-in-out infinite}
+.sr-piece{
+  position:relative;z-index:1;display:flex;align-items:center;justify-content:center;
+  width:100%;height:100%;animation:srBob 3.4s ease-in-out infinite;
+}
+/* The floor reflection is the same markup again, flipped and faded out — which
+   is why railHtml() renders the art twice. It costs nothing (no image, no
+   canvas) and it is the single detail that makes the thing read as standing IN
+   a case rather than pasted onto one. It bobs with the piece, in the opposite
+   direction: a still reflection under a moving object is worse than none. */
+.sr-reflect{
+  position:absolute;left:0;right:0;bottom:2%;height:34%;z-index:0;
+  transform:scaleY(-1);transform-origin:bottom;
+  opacity:.2;filter:blur(1.5px);pointer-events:none;
+  -webkit-mask:linear-gradient(to top,rgba(0,0,0,.85),transparent 78%);
+  mask:linear-gradient(to top,rgba(0,0,0,.85),transparent 78%);
+  animation:srBobFlip 3.4s ease-in-out infinite;
+}
 .sr-plinth{
-  position:absolute;left:50%;bottom:9%;transform:translateX(-50%);width:58%;height:15px;border-radius:50%;
-  background:radial-gradient(ellipse at center,color-mix(in srgb,var(--rar) 78%,transparent),transparent 72%);
-  filter:blur(2px);animation:srPlinth 3.4s ease-in-out infinite;pointer-events:none;
+  position:absolute;left:50%;bottom:8%;transform:translateX(-50%);width:56%;height:20px;border-radius:50%;
+  background:radial-gradient(ellipse at center,color-mix(in srgb,var(--rar) 82%,transparent),transparent 72%);
+  filter:blur(3px);animation:srPlinth 3.4s ease-in-out infinite;pointer-events:none;
 }
 /* the one-word state, top-left of the case */
 .sr-flag{
-  position:absolute;top:9px;left:9px;z-index:2;
-  padding:4px 9px;border-radius:999px;font-size:.58rem;font-weight:1000;letter-spacing:.06em;
+  position:absolute;top:12px;left:12px;z-index:2;
+  padding:5px 11px;border-radius:999px;font-size:.62rem;font-weight:1000;letter-spacing:.06em;
   text-transform:uppercase;background:rgba(6,3,14,.66);border:1px solid color-mix(in srgb,var(--rar) 45%,transparent);
   color:var(--rar);backdrop-filter:blur(3px)
 }
 .sr-flag.is-equipped,.sr-flag.is-owned{color:var(--good);border-color:rgba(61,220,151,.5)}
 .sr-flag.is-deal{background:linear-gradient(90deg,var(--hot),var(--fuse));color:#1a0c22;border-color:transparent}
 
-.sr-info{flex:none;display:flex;flex-direction:column;gap:3px}
-.sr-name{font-family:var(--font-display);font-size:clamp(1.1rem,2.6dvh,1.4rem);font-weight:1000;line-height:1.12}
+/* ---- the facts, as a ladder ----
+   Fixed bands with the name at the top and the action pinned to the bottom, so
+   the eye lands in the same place for every item in the game. */
+.sr-body{
+  display:flex;flex-direction:column;gap:clamp(8px,1.4vh,14px);
+  min-width:0;min-height:0;
+  padding-right:36px;                            /* keeps clear of the close button */
+}
+.sr-crest{
+  display:flex;align-items:center;gap:10px;flex:none;
+  padding-bottom:10px;
+  border-bottom:1px solid rgba(255,255,255,.07);
+}
+.sr-kind{font-size:.62rem;letter-spacing:.11em;text-transform:uppercase;font-weight:900;color:var(--dim);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-rarity{margin-left:auto;font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;font-weight:1000;
+  color:var(--rar);white-space:nowrap;text-shadow:0 0 14px color-mix(in srgb,var(--rar) 45%,transparent)}
+.sr-pips{display:flex;gap:4px;flex:none}
+.sr-pips i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.16)}
+.sr-pips i.on{background:var(--rar);box-shadow:0 0 8px color-mix(in srgb,var(--rar) 70%,transparent)}
+
+/* The facts sit as one centred block between the crest and the action, rather
+   than piling up under the crest with the leftover as a hole above the button.
+   Auto margins, so a long value band simply eats the slack. */
+.sr-info{flex:none;display:flex;flex-direction:column;gap:5px;margin-top:auto}
+.sr-name{font-family:var(--font-display);font-size:clamp(1.5rem,3.6dvh,2.3rem);font-weight:1000;line-height:1.08}
 /* Two lines, always: the source sentence for a chest exclusive runs long, and
-   a band that grows by a line steals it from the stage above. */
-.sr-how{font-size:.72rem;color:var(--dim);font-weight:700;line-height:1.4;margin:0;
+   a band that grows by a line steals it from the stage beside it. */
+.sr-how{font-size:.82rem;color:var(--dim);font-weight:700;line-height:1.45;margin:0;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.sr-note{font-size:.74rem;color:var(--dim);font-weight:800;line-height:1.45}
+.sr-note{font-size:.8rem;color:var(--dim);font-weight:800;line-height:1.45}
 
 /* ---- the value band: a price against the pile you actually have ---- */
 .sr-value{
-  flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;
-  padding:9px 10px;border-radius:16px;
-  background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);
+  flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:auto;
+  padding:12px 14px;border-radius:18px;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);
 }
-.sv-price{display:flex;align-items:baseline;justify-content:center;gap:8px;flex-wrap:wrap}
-.sv-now{font-family:var(--font-display);font-size:clamp(1.05rem,2.4dvh,1.3rem);font-weight:1000;color:var(--coin);
+.sv-price{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.sv-now{font-family:var(--font-display);font-size:clamp(1.3rem,3dvh,1.75rem);font-weight:1000;color:var(--coin);
   font-variant-numeric:tabular-nums;text-shadow:0 0 18px rgba(255,183,3,.3)}
-.sv-was{font-size:.76rem;font-weight:800;color:var(--dim);text-decoration:line-through;opacity:.75}
-.sv-off{font-size:.62rem;font-weight:1000;letter-spacing:.05em;padding:2px 7px;border-radius:999px;
+.sv-was{font-size:.86rem;font-weight:800;color:var(--dim);text-decoration:line-through;opacity:.75}
+.sv-off{font-size:.68rem;font-weight:1000;letter-spacing:.05em;padding:3px 9px;border-radius:999px;
   background:linear-gradient(90deg,var(--hot),var(--fuse));color:#1a0c22}
-.sv-keep{font-size:.66rem;font-weight:900;color:#ffb3c6}
-.sv-meter{width:100%;height:6px;border-radius:999px;background:rgba(255,255,255,.09);overflow:hidden}
+.sv-keep{font-size:.72rem;font-weight:900;color:#ffb3c6}
+.sv-meter{width:100%;height:7px;border-radius:999px;background:rgba(255,255,255,.09);overflow:hidden}
 .sv-meter i{display:block;height:100%;width:var(--p,0%);border-radius:999px;
   background:linear-gradient(90deg,#ffb703,#ffd166);transition:width .45s cubic-bezier(.16,1,.3,1)}
 .sr-value.cant-afford .sv-meter i{background:linear-gradient(90deg,#7c5cff,#4cc9f0)}
-.sv-note{font-size:.64rem;font-weight:800;color:var(--dim);line-height:1.35}
+.sv-note{font-size:.72rem;font-weight:800;color:var(--dim);line-height:1.35}
 .sv-note b{color:var(--text)}
 .sr-value.can-afford .sv-note b{color:var(--coin)}
 .sr-value.is-owned{background:rgba(61,220,151,.08);border-color:rgba(61,220,151,.28)}
-.sv-owned{font-size:.8rem;font-weight:1000;color:var(--good)}
-.sv-sub{font-size:.66rem;font-weight:700;color:var(--dim);line-height:1.4}
-.sv-label{font-size:.56rem;letter-spacing:.12em;text-transform:uppercase;font-weight:900;color:var(--dim)}
-.sv-chests{display:flex;flex-wrap:wrap;gap:5px;justify-content:center}
-.sv-chest{font-size:.62rem;font-weight:900;padding:3px 8px;border-radius:999px;
+.sv-owned{font-size:.92rem;font-weight:1000;color:var(--good)}
+.sv-sub{font-size:.74rem;font-weight:700;color:var(--dim);line-height:1.4}
+.sv-label{font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;font-weight:900;color:var(--dim)}
+.sv-chests{display:flex;flex-wrap:wrap;gap:6px}
+.sv-chest{font-size:.68rem;font-weight:900;padding:4px 10px;border-radius:999px;
   background:rgba(0,0,0,.35);border:1px solid color-mix(in srgb,var(--ct,var(--rar)) 45%,transparent);
   color:color-mix(in srgb,var(--ct,var(--rar)) 78%,#fff)}
 
-.sr-actions{flex:none;display:flex;flex-direction:column;gap:7px;width:100%}
-.sr-actions .btn{width:100%;padding:11px 14px;font-size:.86rem}
-.sr-more{opacity:.85;padding:8px 14px !important;font-size:.76rem !important}
+.sr-actions{flex:none;display:flex;flex-direction:column;gap:8px;width:100%}
+.sr-actions .btn{width:100%;padding:13px 16px;font-size:.92rem}
+.sr-more{opacity:.85;padding:9px 14px !important;font-size:.8rem !important}
 /* the primary button sweeps once every few seconds — the case's one piece of
    motion that is asking for a decision rather than describing an object */
 .sr-act{position:relative;overflow:hidden}
@@ -2798,27 +2924,54 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 }
 
 /* oversized previews — same primitives the cards use, just bigger. Sized off
-   the viewport's HEIGHT as well as the panel's width, because the stage is now
-   whatever the window has left over. */
-.sr-stage .sr-avatar{width:clamp(92px,23dvh,180px);height:clamp(92px,23dvh,180px);font-size:clamp(2.8rem,7dvh,5rem)}
-.sr-stage .sr-bomb{transform:scale(var(--sr-bomb,3));transform-origin:center}
-.sr-stage .sr-arrow{width:88%;height:clamp(38px,8dvh,62px)}
-.sr-stage .sr-arrow .arrow-swatch{font-size:clamp(1.9rem,5dvh,3rem)}
+   the viewport's HEIGHT as well as the case's width, because the stage is a
+   share of whatever the window has. */
+.sr-stage .sr-avatar{width:clamp(120px,30dvh,270px);height:clamp(120px,30dvh,270px);font-size:clamp(3.4rem,9dvh,7rem)}
+.sr-stage .sr-bomb{transform:scale(var(--sr-bomb,4.4));transform-origin:center}
+.sr-stage .sr-arrow{width:84%;height:clamp(52px,11dvh,92px)}
+.sr-stage .sr-arrow .arrow-swatch{font-size:clamp(2.4rem,6.5dvh,4rem)}
 .sr-stage .sr-arrow .arrow-preview{width:100%;height:100%}
-.sr-stage .sr-bg{width:min(94%,320px);height:clamp(84px,19dvh,178px);border-radius:18px;
-  display:flex;align-items:flex-end;padding:12px}
-.sr-bg-name{font-family:var(--font-display);font-size:1.05rem;font-weight:1000;
+.sr-stage .sr-bg{width:min(88%,420px);height:clamp(120px,26dvh,260px);border-radius:20px;
+  display:flex;align-items:flex-end;padding:16px}
+.sr-bg-name{font-family:var(--font-display);font-size:1.25rem;font-weight:1000;
   text-shadow:0 2px 10px rgba(0,0,0,.75);color:#fff}
-.sr-stage .sr-emote{font-size:clamp(3rem,8dvh,5.4rem)}
+.sr-stage .sr-emote{font-size:clamp(4rem,12dvh,8rem)}
 .sr-stage .sr-emote.em-locked{filter:grayscale(1) brightness(.6)}
-@media(max-height:860px){.sr-card{--sr-bomb:2.4}}
-@media(max-height:720px){.sr-card{--sr-bomb:1.9}}
+@media(max-height:860px){.sr-card{--sr-bomb:3.6}}
+@media(max-height:720px){.sr-card{--sr-bomb:3}}
+@media(max-height:600px){.sr-card{--sr-bomb:2.4}}
+
+/* --- short and narrow: one column, and the stage gives up its floor first --- */
+@media(max-width:860px){
+  .sc-shell{width:100%;padding:14px;border-radius:24px}
+  .sr-stage{min-height:clamp(150px,28dvh,260px)}
+  .sr-body{padding-right:30px}
+  .sr-name{font-size:clamp(1.25rem,3dvh,1.7rem)}
+  .sr-card{--sr-bomb:2.6}
+  /* Over the stage, not over the words: at the viewport's midpoint on a phone
+     these land squarely on the item's name. */
+  .sc-nav{top:clamp(120px,26dvh,240px)}
+  .sc-prev{left:6px}
+  .sc-next{right:6px}
+}
+@media(max-height:560px){
+  .sr-card{grid-template-columns:minmax(0,1fr) minmax(260px,1fr)}
+  .sr-stage{min-height:120px}
+  .sr-how{-webkit-line-clamp:1}
+  .sr-value{padding:8px 11px;gap:5px}
+  .sr-actions .btn{padding:9px 12px;font-size:.82rem}
+  .sr-more{display:none}
+}
 /* An equip row now offers up to 78 arrows. It scrolls rather than pushing
    the rest of the profile off the bottom of the screen. */
 .equip-row{max-height:236px;overflow-y:auto;padding-right:2px}
 .equip-swatch .arrow-preview{width:100%;height:100%}
 
 @keyframes srBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+/* The reflection's flip lives in the keyframes, not in a static transform: an
+   animated `transform` replaces the declared one outright, so a scaleY(-1) in
+   the rule would simply be dropped for the duration of the animation. */
+@keyframes srBobFlip{0%,100%{transform:scaleY(-1) translateY(0)}50%{transform:scaleY(-1) translateY(-9px)}}
 @keyframes srHalo{0%,100%{opacity:.55;transform:translate(-50%,-50%) scale(.94)}50%{opacity:1;transform:translate(-50%,-50%) scale(1.06)}}
 @keyframes srPlinth{0%,100%{opacity:.55;transform:translateX(-50%) scaleX(1)}50%{opacity:.9;transform:translateX(-50%) scaleX(1.1)}}
 @keyframes srRays{to{transform:rotate(360deg)}}
@@ -2827,33 +2980,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 /* selected card echo in the grid — a ring, never a colour-only change */
 .shop-item.selected{border-color:var(--rar-sel,var(--sky));box-shadow:0 0 0 2px color-mix(in srgb,var(--sky) 45%,transparent),0 14px 34px rgba(0,0,0,.4)}
 
-/* --- touch / narrow: bottom sheet --- */
-@media(max-width:1099px){
-  .shop-rail{
-    position:fixed;left:0;right:0;bottom:0;top:auto;z-index:90;
-    max-height:min(72dvh,560px);border-radius:24px 24px 0 0;
-    padding:18px 14px calc(14px + env(safe-area-inset-bottom,0px));
-    transform:translateY(101%);            /* 101% clears the shadow too */
-    transition:transform .28s cubic-bezier(.16,1,.3,1);
-    box-shadow:0 -18px 50px rgba(0,0,0,.55)
-  }
-  .shop-rail.open{transform:translateY(0)}
-  .shop-rail::before{content:"";position:absolute;top:8px;left:50%;transform:translateX(-50%);
-    width:38px;height:4px;border-radius:999px;background:rgba(255,255,255,.25);z-index:3}
-  /* The sheet is not a full column, so the case sizes to its content here and
-     the stage keeps a floor of its own rather than growing into nothing. */
-  .sr-inner{height:auto}
-  .sr-card{height:auto;gap:9px}
-  .sr-stage{min-height:150px;flex:0 0 auto;height:clamp(150px,26dvh,210px)}
-  .sr-stage .sr-avatar{width:104px;height:104px;font-size:3.2rem}
-  .sr-card{--sr-bomb:2}
-  .se-case{min-height:120px}
-}
+/* --- reduced motion: the case still opens, it just stops breathing --- */
 @media(prefers-reduced-motion:reduce){
-  .shop-rail{transition:none}
-  .sr-piece,.sr-halo,.sr-plinth,.sr-rays,.se-beam,.se-glyph{animation:none}
+  .shop-case{transition:none}
+  .sr-piece,.sr-halo,.sr-plinth,.sr-rays,.sc-beam{animation:none}
   .sr-act.primary::after,.sr-act.si-sale::after{display:none}
 }
+@keyframes scBeam{0%,100%{opacity:.42}50%{opacity:.68}}
 
 /* ---- chest artwork rig (shared silhouette, see /img/chests.svg) ---- */
 .chest-art{display:block;overflow:visible;filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}
@@ -2880,7 +3013,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 @keyframes chestStreakDraw{0%,100%{stroke-dashoffset:34}50%{stroke-dashoffset:0}}
 
 /* ---- chest cards ---- */
-.chest-tab-note{font-size:.74rem;font-weight:800;color:var(--dim);margin:0 0 12px;line-height:1.4}
+/* The chest tab's own root. It has to be a COLUMN with the shelf as its
+   flexible member, not a plain block: fillShopRows() centres the shelf inside
+   the room the page left over, and align-content on a grid whose height is
+   `auto` distributes nothing at all — which is how five chests ended up parked
+   against the top of a 1068px stage with 270px of nothing under them. */
+#shopGrid.chest-tab{display:flex;flex-direction:column;min-height:0}
+#shopGrid.chest-tab > .chest-grid{flex:1 1 auto;min-height:0;align-content:start}
 .chest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-items:stretch}
 @media(max-width:520px){.chest-grid{grid-template-columns:1fr}}
 /* cursor:pointer because the whole card opens its details, not only the
@@ -2928,7 +3067,10 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .coll-hero .ch-text{flex:1;min-width:170px}
 .coll-hero .ch-text h3{font-size:1.05rem;font-weight:1000;margin-bottom:3px}
 .coll-hero .ch-text p{font-size:.76rem;color:var(--dim);font-weight:800;line-height:1.45}
-.coll-bars{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+/* auto-FIT, not auto-fill: five category bars in a 1472px row left the last
+   third of the panel empty, because auto-fill keeps the empty tracks it made
+   room for. auto-fit collapses them and the five bars share the whole width. */
+.coll-bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
 .coll-bar{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px}
 .coll-bar b{display:block;font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:1000;margin-bottom:6px}
 .coll-bar .cb-track{height:7px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
@@ -3149,10 +3291,10 @@ body[data-rarity-veil="ultra"]::after{
 @keyframes ultraBloom{
   0%{background-position:0% 0%,100% 0%,50% 100%}
   100%{background-position:30% 20%,70% 18%,50% 70%}}
-/* the rail card echoes the same atmosphere so the item and the room agree */
-.shop-rail[data-atmo="ultra"] .sr-card{box-shadow:0 0 0 1px rgba(255,46,136,.5),0 0 42px rgba(255,46,136,.3),0 0 90px rgba(0,229,255,.2)}
-.shop-rail[data-atmo="prestige"] .sr-card{box-shadow:0 0 0 1px rgba(255,93,177,.45),0 0 38px rgba(124,92,255,.3)}
-.shop-rail[data-atmo="legendary"] .sr-card{box-shadow:0 0 0 1px rgba(255,183,3,.45),0 0 38px rgba(255,183,3,.28)}
+/* the case echoes the same atmosphere so the item and the room agree */
+.shop-case[data-atmo="ultra"] .sc-shell{box-shadow:0 40px 120px rgba(0,0,0,.62),0 0 0 1px rgba(255,46,136,.5),0 0 62px rgba(255,46,136,.3),0 0 130px rgba(0,229,255,.22)}
+.shop-case[data-atmo="prestige"] .sc-shell{box-shadow:0 40px 120px rgba(0,0,0,.62),0 0 0 1px rgba(255,93,177,.45),0 0 58px rgba(124,92,255,.32)}
+.shop-case[data-atmo="legendary"] .sc-shell{box-shadow:0 40px 120px rgba(0,0,0,.62),0 0 0 1px rgba(255,183,3,.45),0 0 58px rgba(255,183,3,.3)}
 @media(prefers-reduced-motion:reduce){
   body::after{transition:opacity .2s linear}
   body[data-rarity-veil="ultra"]::after{animation:none}
@@ -3185,18 +3327,28 @@ body[data-rarity-veil="ultra"]::after{
 @keyframes legendBreathe{
   from{box-shadow:0 0 0 1px rgba(255,183,3,.4),0 0 22px rgba(255,183,3,.18)}
   to{box-shadow:0 0 0 1px rgba(255,183,3,.75),0 0 46px rgba(255,183,3,.42)}}
-/* the rail's hero card gets the full treatment: a rotating conic rim */
-.sr-card[data-rarity="epic"],.sr-card[data-rarity="legendary"]{position:relative;isolation:isolate}
-.sr-card[data-rarity="epic"]::before,.sr-card[data-rarity="legendary"]::before{
-  content:"";position:absolute;inset:-2px;z-index:-1;border-radius:inherit;
+/* The display case's stage gets the full treatment: a rotating conic rim.
+   It goes on the STAGE, not on .sr-card. The card is a transparent two-column
+   layout inside the case's own shell, so a conic gradient behind it is not a
+   rim at all — it is a 1400px-wide wheel of light shining out through the
+   card, across the facts and off the side of the panel. Masked to its own
+   2px edge here, so what is drawn is the ring and nothing else. */
+.sr-card[data-rarity="epic"] .sr-stage,
+.sr-card[data-rarity="legendary"] .sr-stage{isolation:isolate}
+.sr-card[data-rarity="epic"] .sr-stage::after,
+.sr-card[data-rarity="legendary"] .sr-stage::after{
+  content:"";position:absolute;inset:0;z-index:3;border-radius:inherit;pointer-events:none;padding:2px;
   background:conic-gradient(from var(--spin,0deg),transparent 0deg,var(--rar) 40deg,transparent 120deg,transparent 240deg,var(--rar) 300deg,transparent 360deg);
-  opacity:.55;animation:rimSpin 6s linear infinite}
-.sr-card[data-rarity="legendary"]::before{opacity:.75;animation-duration:4.5s}
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  opacity:.6;animation:rimSpin 6s linear infinite}
+.sr-card[data-rarity="legendary"] .sr-stage::after{opacity:.8;animation-duration:4.5s}
 @property --spin{syntax:"<angle>";inherits:false;initial-value:0deg}
 @keyframes rimSpin{to{--spin:360deg}}
 @media(prefers-reduced-motion:reduce){
   .shop-item[data-rarity="epic"]::before,.shop-item[data-rarity="legendary"]::before,
-  .sr-card[data-rarity="epic"]::before,.sr-card[data-rarity="legendary"]::before,
+  .sr-card[data-rarity="epic"] .sr-stage::after,.sr-card[data-rarity="legendary"] .sr-stage::after,
   .shop-item.legendary-card{animation:none}
 }
 
@@ -4721,22 +4873,27 @@ body:not(.kb-open) #screen-game.active .arena{
   container-type:inline-size;
   container-name:featured;
   display:grid;
-  gap:clamp(16px, 2.2cqi, 30px);
+  gap:clamp(13px, 1.7cqi, 22px);
   align-items:start;
 }
 
-/* ---- the banner: what this is, and how long it lasts ---- */
+/* ---- the banner: what this is, and how long it lasts ----
+   It occupies the shop's shared context row (see .shop-context), so it is
+   built to that row's proportions: one line, the same height, the same
+   rhythm — the title and the countdown side by side rather than stacked into
+   a 130px block that the goods underneath were paying for. */
 .featured-head.feat-banner{
   position:relative;overflow:hidden;
-  display:flex;align-items:center;gap:clamp(12px,2vw,26px);flex-wrap:wrap;
-  padding:clamp(14px,2vw,22px) clamp(16px,2.4vw,26px);
-  border-radius:22px;
+  display:flex;align-items:center;gap:clamp(10px,1.6vw,22px);
+  min-height:42px;
+  padding:7px clamp(12px,1.6vw,20px);
+  border-radius:16px;
   background:
-    radial-gradient(120% 180% at 12% 0%, rgba(124,92,255,.30), transparent 62%),
-    radial-gradient(110% 200% at 88% 100%, rgba(255,77,109,.24), transparent 60%),
+    radial-gradient(120% 260% at 12% 0%, rgba(124,92,255,.30), transparent 62%),
+    radial-gradient(110% 260% at 88% 100%, rgba(255,77,109,.24), transparent 60%),
     linear-gradient(140deg,#241640,#170e2c);
   border:1px solid rgba(255,183,3,.34);
-  box-shadow:0 18px 48px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.07);
+  box-shadow:0 10px 30px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.07);
 }
 /* A slow specular sweep across the banner. One element, transform-only, so it
    composites and never reflows the header it lives in. */
@@ -4748,33 +4905,40 @@ body:not(.kb-open) #screen-game.active .arena{
   pointer-events:none;
 }
 @keyframes fbSweep{0%,72%{transform:translateX(0) rotate(14deg)}100%{transform:translateX(360%) rotate(14deg)}}
-.feat-banner .fb-lead{position:relative;z-index:1;min-width:0;flex:1 1 320px}
+.feat-banner .fb-lead{position:relative;z-index:1;min-width:0;flex:1 1 auto;
+  display:flex;align-items:baseline;gap:clamp(8px,1.2vw,16px)}
 .feat-banner .fb-kicker{
-  display:block;font-size:.64rem;font-weight:1000;letter-spacing:var(--ls-caps);
-  text-transform:uppercase;color:var(--fuse);margin-bottom:4px;
+  flex:none;font-size:.62rem;font-weight:1000;letter-spacing:var(--ls-caps);
+  text-transform:uppercase;color:var(--fuse);
 }
 .feat-banner .fb-title{
-  font-family:var(--font-display);font-size:clamp(1.25rem,2.4cqi,1.75rem);
-  font-weight:1000;line-height:1.05;letter-spacing:.005em;color:#fff;
-  text-shadow:0 0 26px rgba(255,183,3,.32);
+  flex:none;font-family:var(--font-display);font-size:clamp(.92rem,1.5vw,1.12rem);
+  font-weight:1000;line-height:1.1;letter-spacing:.005em;color:#fff;
+  text-shadow:0 0 22px rgba(255,183,3,.32);white-space:nowrap;
 }
-.feat-banner .fb-sub{margin-top:5px;font-size:.82rem;font-weight:650;line-height:1.4;color:#c3b2e8;max-width:52ch}
-/* The countdown is the reason to come back tomorrow, so it is a real object on
-   the page rather than a grey caption in the corner. */
+.feat-banner .fb-sub{margin:0;min-width:0;font-size:.72rem;font-weight:700;line-height:1.3;color:#c3b2e8;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The countdown is the reason to come back tomorrow, so it stays a real object
+   on the row rather than a grey caption in the corner — it just lies down. */
 .feat-banner .fb-timer{
-  position:relative;z-index:1;flex:none;text-align:center;
-  padding:10px 18px;border-radius:16px;min-width:132px;
+  position:relative;z-index:1;flex:none;
+  display:flex;align-items:baseline;gap:7px;
+  padding:5px 12px;border-radius:999px;
   background:rgba(6,3,14,.55);border:1px solid rgba(255,183,3,.3);
   box-shadow:inset 0 0 26px rgba(255,183,3,.10);
 }
 .feat-banner .fb-timer small{
-  display:block;font-size:.56rem;font-weight:1000;letter-spacing:var(--ls-caps);
-  text-transform:uppercase;color:var(--dim);margin-bottom:3px;
+  font-size:.54rem;font-weight:1000;letter-spacing:var(--ls-caps);
+  text-transform:uppercase;color:var(--dim);
 }
 .feat-banner .fb-timer b{
-  display:block;font-family:var(--font-mono);font-size:1.4rem;font-weight:900;
-  letter-spacing:.06em;color:var(--coin);font-variant-numeric:tabular-nums;
+  font-family:var(--font-mono);font-size:.95rem;font-weight:900;
+  letter-spacing:.05em;color:var(--coin);font-variant-numeric:tabular-nums;
   text-shadow:0 0 18px rgba(255,210,83,.45);
+}
+@media(max-width:760px){
+  .feat-banner .fb-sub{display:none}
+  .feat-banner .fb-title{font-size:.9rem}
 }
 /* Inside the last hour the clock counts seconds and turns urgent — the one
    moment the timer is genuinely news rather than background. */
@@ -5629,12 +5793,43 @@ body.scr-rush{--rush-accent:var(--fuse)}
   padding-bottom:max(12px, env(safe-area-inset-bottom, 0px));
   overflow:hidden;
 }
+/* ---- the shop's measuring stick ----
+   Four numbers, and everything in the shop is built out of them. Before this,
+   padding and gaps were spelled out ad hoc at a dozen call sites, which is
+   exactly why no two tabs had the same margins: nothing was WRONG anywhere,
+   there was simply no single answer to "how far apart do two things sit in the
+   shop?". Now there is one, it scales with the window rather than stepping at
+   breakpoints, and every rule below reads from it. */
+#screen-shop{
+  --shop-gap:clamp(7px,1.5vh,17px);            /* between rows of chrome, and inside the stage */
+  --shop-gutter:clamp(10px,0.85vw,18px);       /* between cards */
+  --shop-pad:clamp(14px,2.4vw,44px);           /* page edge */
+  --shop-card:212px;                           /* what a card WANTS to be; the grid rounds to it */
+}
 /* Every direct child holds its natural height and the stage absorbs the rest.
    min-height:0 on the stage is the load-bearing half: without it a flex item
    refuses to shrink below its content, which is exactly how a "fixed" column
    ends up taller than the screen it was measured against. */
 #screen-shop.active > *{flex:none}
 #screen-shop.active > .shop-stage{flex:1 1 auto;min-height:0}
+/* ONE rhythm, set once. Every row of chrome used to carry its own margin-bottom
+   (12px under the tabs, 10px under the toolbar, 14px inside the stage, 12px
+   under the wallet), so the distance between two things depended on which two
+   things they were — and because different tabs show different rows, the goods
+   started at a different height on every tab. The column owns the spacing now
+   and the rows own none of it, which is the whole reason the shop reads as one
+   designed screen rather than six pages that happen to share a header. */
+#screen-shop.active{gap:var(--shop-gap)}
+#screen-shop.active > .shop-topbar,
+#screen-shop.active > .shop-earn-note,
+#screen-shop.active > .hscroll-wrap,
+#screen-shop.active > .shop-toolbar,
+#screen-shop.active > .shop-context,
+#screen-shop.active > .featured-head,
+#screen-shop.active > .shop-filters,
+#screen-shop.active .shop-tabs,
+#screen-shop.active .shop-balance{margin:0}
+#screen-shop.active > *[hidden]{display:none}
 
 /* ---- the chrome, compacted ---- */
 .shop-topbar{
@@ -5647,7 +5842,7 @@ body.scr-rush{--rush-accent:var(--fuse)}
    at the end of this section — every tier in one place, in order. */
 
 /* ---- the stage: head, goods, pager, and the preview beside them ---- */
-.shop-stage{display:flex;flex-direction:column;gap:14px;min-height:0}
+.shop-stage{display:flex;flex-direction:column;gap:var(--shop-gap);min-height:0}
 .shop-stage > .featured-head,
 .shop-stage > .shop-empty,
 .shop-stage > .shop-pager{flex:none}
@@ -5677,28 +5872,13 @@ body.scr-rush{--rush-accent:var(--fuse)}
   align-content:start;
   grid-auto-rows:max-content;
 }
-@media(min-width:1100px){
-  .shop-stage{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) 360px;
-    grid-template-areas:"head head" "grid rail" "empty rail" "pager rail";
-    grid-template-rows:auto minmax(0,1fr) auto auto;
-    gap:18px 22px;
-    align-items:stretch;
-  }
-  .shop-stage > .shop-pager{grid-area:pager}
-  /* The rail was sticky because the page under it moved. Nothing moves now, so
-     it is simply a full-height column — which is what "live preview" wanted to
-     be in the first place. It keeps its own overflow as a safety valve for the
-     tallest item panels; the shop around it still never scrolls. */
-  .shop-stage > .shop-rail{
-    position:static;align-self:stretch;
-    max-height:100%;height:100%;
-  }
-}
-/* Nothing scrolls, so there is nothing for a sticky rail to stick to and no
-   scroll position for its stuck styling to describe. */
-#shopTabsWrap{position:static}
+/* Nothing scrolls, so there is nothing for a sticky bar to stick to and no
+   scroll position for its stuck styling to describe. `top` has to be reset
+   with `position`, not instead of it: the sticky rule's top:56px goes on
+   applying to a relatively-positioned box and shunts the whole tab rail 56px
+   down the page, straight through the toolbar underneath it. Specificity here
+   is deliberate — #screen-shop>* (1,0,1) beats a bare #shopTabsWrap. */
+#screen-shop.active #shopTabsWrap{position:static;top:auto}
 
 /* ---- the pager ---- */
 .shop-pager{
@@ -5728,14 +5908,21 @@ body.scr-rush{--rush-accent:var(--fuse)}
    pushing the back shelf off the bottom. Each one now takes the SMALLER of its
    width-based size and a height-based one, so the composition shrinks on a
    short screen instead of overflowing it. */
-#screen-shop.active .fo-hero{--stage-h:clamp(110px, min(21cqi, 30dvh), 260px)}
+/* The hero's art is capped a little under what the room could give it, on
+   purpose: every pixel above this cap is one the BACK SHELF does not get, and
+   an eight-offer shelf that all fits on one page beats a marginally larger
+   avatar with three of the day's offers hidden behind a pager. */
+#screen-shop.active .fo-hero{--stage-h:clamp(110px, min(17cqi, 23dvh), 200px)}
+/* Three of these stacked (plus the sealed crate) are the column that decides
+   the whole composition's height — so this cap, not the hero's, is what
+   actually buys the back shelf its place on page one. */
 #screen-shop.active .fo-major{
-  --stage-h:clamp(58px, min(9cqi, 11dvh), 112px);
-  min-height:clamp(80px, min(13cqi, 15dvh), 152px);
+  --stage-h:clamp(58px, min(8cqi, 10dvh), 96px);
+  min-height:clamp(80px, min(11cqi, 13dvh), 130px);
 }
 #screen-shop.active .fo-minor{
-  --stage-h:clamp(52px, 10dvh, 78px);
-  min-height:clamp(124px, 21dvh, 170px);
+  --stage-h:clamp(48px, 8dvh, 64px);
+  min-height:clamp(104px, 16dvh, 132px);
 }
 /* --si-grow is the remainder the pager could not use, handed back to the cards
    by fillShopRows() so the last row lands on the floor instead of leaving a
@@ -5747,14 +5934,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
 #screen-shop.active .shop-item .si-preview{height:calc(clamp(40px, 5.5dvh, 48px) + var(--si-grow,0px));margin-top:clamp(8px,2dvh,18px)}
 #screen-shop.active .shop-item[data-feature="hero"] .si-preview{height:calc(clamp(72px, 15dvh, 112px) + var(--si-grow,0px))}
 #screen-shop.active .shop-item[data-feature="wide"] .si-preview{height:calc(clamp(56px, 11dvh, 78px) + var(--si-grow,0px))}
-/* The case's stage is the flexible member of its own column (see THE DISPLAY
-   CASE), so it is not given a height here — it takes whatever the crest, the
-   name, the value band and the button leave behind. Only its FLOOR shrinks on
-   a short screen, and only far enough that the four fixed bands still fit. */
-@media(min-width:1100px){
-  #screen-shop.active .sr-stage{min-height:clamp(92px, 15dvh, 150px)}
-  #screen-shop.active .sr-empty{min-height:0}
-}
 
 /* ---- Featured: one composition, filling the stage ----
    A flex column rather than a grid so the billing block can claim whatever the
@@ -5788,6 +5967,27 @@ body.scr-rush{--rush-accent:var(--fuse)}
      stand side by side; below it the shop stage is a single column anyway. */
   #screen-shop.active #shopGrid.feat-showcase{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
   #screen-shop.active .feat-shelf{grid-column:1/-1}
+  /* ---- the back shelf lies down ----
+     Four portrait cards under the composition wanted 271px, and the billing
+     row wanted 537 in a 723px stage: with both standing up the shelf could
+     only ever be page two, which meant a "curated shelf of eight" showing five
+     of them. It is the SECONDARY block on this tab — art left, facts right, at
+     roughly half the height — and all eight of the day's offers land on one
+     page. Same information, same cards, laid down instead of stood up. */
+  #screen-shop.active .fo-minor{
+    display:grid;grid-template-columns:auto minmax(0,1fr);
+    align-content:center;justify-items:start;text-align:left;
+    gap:0 12px;padding:10px 12px;min-height:0;
+  }
+  #screen-shop.active .fo-minor .fo-stage{
+    grid-column:1;grid-row:1/span 4;align-self:center;
+    flex:none;width:clamp(56px,5cqi,74px);height:clamp(56px,5cqi,74px);min-height:0;
+    font-size:clamp(1.4rem,2.4cqi,1.9rem);
+  }
+  #screen-shop.active .fo-minor .fo-body{grid-column:2;min-width:0;width:100%}
+  #screen-shop.active .fo-minor .fo-cut{top:8px;right:8px}
+  #screen-shop.active .fo-minor .fo-source{-webkit-line-clamp:1}
+  #screen-shop.active .fo-minor .fo-act{margin-top:6px;padding:6px 12px;font-size:.74rem}
 }
 /* A long name is the one piece of shelf content that can push a card onto a
    second line and the whole composition onto a second page. */
@@ -5869,8 +6069,7 @@ body.scr-rush{--rush-accent:var(--fuse)}
 
 /* --- under a desktop's height: the marketing copy --- */
 @media(max-height:960px){
-  /* Two lines under the shelf's title, and forty pixels of banner is most of a
-     support card. */
+  /* The banner is one row now (see .feat-banner), so only its sentence goes. */
   #screen-shop.active .feat-banner .fb-sub{display:none}
   /* What it is and what it costs stay; the "you keep" arithmetic goes. */
   #screen-shop.active .fo-hero .fo-save{display:none}
@@ -5890,10 +6089,22 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .page-sub{display:none}
   #screen-shop.active .page-head h1{font-size:1.5rem}
 }
+/* --- a laptop panel and below: the context row itself --- */
 @media(max-height:700px){
-  /* A title, a blurb and a countdown. On a screen this short the offers
-     themselves are the announcement. */
-  #screen-shop.active .featured-head{display:none}
+  /* The shared context row is the shop's consistency device (see
+     .shop-context): one row, same height, on every tab. It is worth 42px of a
+     900px screen and it is worth nothing at all on a 390px one, where those
+     42px are most of a card. So below a laptop's height the row goes — all
+     three of its occupants together, so the tabs stay the same height as each
+     other on the way down. The toolbar is the exception and stays: search is
+     how you steer 78 arrows, at any height. */
+  #screen-shop.active > .shop-context,
+  #screen-shop.active > .featured-head{display:none}
+  /* A chest card is the tallest card in the shop, and at this height the art
+     is the part of it that can afford to give way — the same trade the ladder
+     makes one tier down, brought forward so the shelf still fits whole. */
+  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:calc(76px + var(--si-grow,0px));height:calc(76px + var(--si-grow,0px))}
+  #screen-shop.active .chest-card .cc-blurb{min-height:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 }
 
 /* --- shorter still: the chest artwork --- */
@@ -5958,7 +6169,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
   /* Sentences about things that are not on screen: the wallet's label, the
      pity line above the chests, the collection's sub-line. */
   #screen-shop.active .shop-balance .bal small{display:none}
-  #screen-shop.active .chest-tab-note{display:none}
   #screen-shop.active .coll-ring{width:56px;height:56px}
   #screen-shop.active .coll-ring b{font-size:.95rem}
   #screen-shop.active .coll-hero{padding:10px 12px;gap:12px}
@@ -5981,6 +6191,8 @@ body.scr-rush{--rush-accent:var(--fuse)}
 @media(max-height:520px){
   #screen-shop.active .page-head{display:none}
   #screen-shop.active .shop-topbar{justify-content:flex-end}
+  /* The page's own top margin is the last thing left that is not goods. */
+  #screen-shop.active{padding-top:10px}
 }
 
 /* --- the floor: a chest becomes a row --- */

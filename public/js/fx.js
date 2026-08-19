@@ -516,7 +516,7 @@ window.FXE = (() => {
     if (!G || REDUCED || !FINE_POINTER) return;
     document.addEventListener("pointermove", e => {
       const mt = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
-      const b = /** @type {HTMLButtonElement|null} */ (mt && mt.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn, .shop-rail .btn.primary, .chest-card .cc-primary"));
+      const b = /** @type {HTMLButtonElement|null} */ (mt && mt.closest(".home-actions .btn, .start-bar .btn.primary, #dailyStartBtn, .shop-case .btn.primary, .chest-card .cc-primary"));
       document.querySelectorAll(".magnet-on").forEach(el => {
         if (el !== b) { el.classList.remove("magnet-on"); G.to(el, { x: 0, y: 0, duration: 0.45, ease: "elastic.out(1,0.4)" }); }
       });

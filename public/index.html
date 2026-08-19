@@ -611,8 +611,18 @@
     </div></div>
     <button type="button" class="btn ghosty sf-reset" id="shopFilterReset">Reset filters</button>
   </div>
+  <!-- The context bar stands in the SAME row as the catalog toolbar on the tabs
+       that have no search or filters (Featured, Chests, Collection). Exactly
+       one of the two is ever in the layout, so the goods start at the same
+       height on every tab — see renderShopContext() in game.js. -->
+  <div class="shop-context" id="shopContext" hidden></div>
+  <!-- Featured's rotation banner is the THIRD occupant of that same chrome row,
+       not an extra one above the goods: the shelf's title and its countdown are
+       exactly the kind of thing the context bar carries, and leaving the banner
+       inside the stage cost the composition ~130px on every screen and pushed
+       the back shelf onto page two. -->
+  <div class="featured-head" id="featuredHead" hidden></div>
   <div class="shop-stage" id="shopStage">
-    <div class="featured-head" id="featuredHead" hidden></div>
     <div class="shop-grid" id="shopGrid"></div>
     <div class="empty-note shop-empty" id="shopEmpty" hidden>Nothing matches those filters.</div>
     <!-- The shop never scrolls, so a tab holding more than one screenful pages
@@ -624,26 +634,22 @@
       <span class="sp-label" id="shopPageLabel" aria-live="polite">1 / 1</span>
       <button type="button" class="sp-btn" id="shopPageNext" aria-label="Next page">›</button>
     </nav>
-    <!-- The display case: a full-height column beside the shelf on desktop, a
-         dismissible bottom sheet on touch. Never a modal — browsing must
-         continue underneath it. This empty state is the pre-data one; the
-         moment a profile lands, railEmptyHtml() fills it with the player's own
-         gold, chests and collection numbers. -->
-    <aside class="shop-rail" id="shopRail" aria-label="Selected item preview" data-lenis-prevent>
-      <button type="button" class="sr-close" id="shopRailClose" aria-label="Close preview">✕</button>
-      <div class="sr-inner" id="shopRailInner" aria-live="polite">
-        <div class="sr-empty" id="shopRailEmpty">
-          <div class="se-case" aria-hidden="true">
-            <i class="se-beam"></i>
-            <span class="se-glyph">?</span>
-            <i class="se-plinth"></i>
-          </div>
-          <b class="se-title">The display case</b>
-          <p class="se-sub">Tap anything on the shelf and it stands up in here — life size, in your own colours.</p>
-        </div>
-      </div>
-    </aside>
   </div>
+  <!-- THE DISPLAY CASE — a magnification, not a column.
+       It has no presence at all until a player picks something off the shelf;
+       then the item is lifted out of its card and stood up under a spotlight
+       at ten times the size, in the case's own rarity-coloured light. Closes
+       on the veil, on ✕ and on Escape, and ‹ / › walk the shelf without ever
+       leaving the case. See "THE DISPLAY CASE" in game.js and style.css. -->
+  <aside class="shop-case" id="shopRail" data-lenis-prevent>
+    <div class="sc-veil" id="shopCaseVeil"></div>
+    <div class="sc-shell" id="shopCaseShell" role="dialog" aria-modal="true" aria-label="Display case" tabindex="-1">
+      <button type="button" class="sr-close" id="shopRailClose" aria-label="Close the display case">✕</button>
+      <div class="sr-inner" id="shopRailInner" aria-live="polite"></div>
+    </div>
+    <button type="button" class="sc-nav sc-prev" id="shopCasePrev" aria-label="Previous item">‹</button>
+    <button type="button" class="sc-nav sc-next" id="shopCaseNext" aria-label="Next item">›</button>
+  </aside>
 </section>
 
 <!-- ITEM DETAIL (shop + collection) -->

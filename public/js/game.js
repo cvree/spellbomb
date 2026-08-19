@@ -3702,6 +3702,10 @@ let shopTabSwitching=false;
 function setShopTab(tab){
   if(shopTabSwitching || tab===shopTab){ if(tab!==shopTab) shopTab=tab; else return; }
   shopTabSwitching=true;
+  // The case shows one thing off one shelf. Leaving it open across a tab
+  // change would leave a bomb standing in the middle of the emote page with
+  // nothing behind it lit, and ‹ / › walking a list it is not part of.
+  closeRail();
   shopTab=tab;
   shopPage=0;   // a new tab always opens on its first page
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
@@ -4200,6 +4204,59 @@ function updateFeaturedHead(){
       <b id="featClock">${time}</b>
     </div>`;
 }
+/* ---- the context row ----
+   ONE row of chrome sits between the tabs and the goods, on every tab, at the
+   same height. Which of its three occupants is in it depends on the tab:
+
+     search / filters / sort  — the catalog tabs, where there is enough stock
+                                for finding to be a real problem
+     the rotation banner      — Featured (see updateFeaturedHead)
+     this bar                 — Chests and Collection, which have neither
+
+   Before this the row was simply absent on three tabs out of nine, so the
+   goods started 51px higher on those and the shop's proportions changed as you
+   browsed it. Reserving an empty row would have been worse — a gap is not a
+   design — so the row carries the one or two facts that tab is actually about
+   instead: what is waiting to be opened, how close the collection is. Those
+   are the numbers the old empty display case was holding, on the tab where
+   they mean something. */
+function shopContextHtml(){
+  const coins=(PROFILE&&PROFILE.coins)||0;
+  if(shopTab==="chests"){
+    const n=totalChests();
+    const pity=(PROFILE&&PROFILE.pityStatus)||null;
+    // The more urgent of the two guarantees, exactly as the tab's own note used
+    // to pick it — one sentence, so it fits the row at any width.
+    const sub=pity ? "\u{1F6E1}\uFE0F "+(pity.sinceEpic>=pity.sinceNew?pity.epicText:pity.newText)
+      : "Chests come from placing 1st\u20133rd, beating bots, and the Daily Challenge.";
+    return `<span class="sx-lead"><span class="sx-ico" aria-hidden="true">\u{1F381}</span>
+        <b class="sx-label">Chests</b></span>
+      <span class="sx-sub">${escapeHtml(sub)}</span>
+      <span class="sx-spacer"></span>
+      <span class="sx-stat"><b>${n}</b><small>waiting</small></span>
+      <span class="sx-stat"><b class="coin">${gold(coins)}</b><small>to spend</small></span>`;
+  }
+  if(shopTab==="collection"){
+    const c=(PROFILE&&PROFILE.collection)||null;
+    const pct=c?Math.max(0,Math.min(100,Number(c.pct)||0)):0;
+    return `<span class="sx-lead"><span class="sx-ico" aria-hidden="true">\u{1F4D6}</span>
+        <b class="sx-label">Collection</b></span>
+      ${c?`<span class="sx-sub">${c.owned} of ${c.total} cosmetics \u2014 every one of them is in here somewhere.</span>`:""}
+      <span class="sx-spacer"></span>
+      <span class="sx-meter">
+        <span class="sx-meter-head"><span>Complete</span><b>${pct}%</b></span>
+        <span class="sx-meter-track" style="--p:${pct}%"><i></i></span>
+      </span>`;
+  }
+  return "";
+}
+function renderShopContext(showToolbar){
+  const bar=$("shopContext"); if(!bar) return;
+  const html=showToolbar ? "" : shopContextHtml();
+  bar.hidden=!html;
+  if(html) bar.innerHTML=html;
+}
+
 /* Ticks every second, but only paints while the player is actually looking at
    the Featured tab — a countdown nobody can see is just a timer burning wakeups. */
 setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeaturedHead(); }, 1000);
@@ -4245,6 +4302,69 @@ function shopPageUnits(){
   return out;
 }
 
+/* ---- how many columns the shelf has ----
+   A card now has a SIZE, and the grid has however many columns fit at that
+   size. The old bed was 12 columns with cards spanning 3 (or 4, or 6, by
+   breakpoint), which meant a card was a fraction of the window: 200px on a
+   laptop and 330px on a monitor, and no two window widths produced the same
+   shop. Measured off the grid's real width, one card size holds everywhere.
+
+   The second half is the part CSS cannot do at all: BALANCING. Eight frames in
+   a six-column bed is a row of six and a row of two, which looks like the shop
+   ran out rather than like a page that was laid out. When the whole tab fits in
+   one screenful, the columns are re-cut so the rows come out even — eight land
+   as 4+4, at a bigger card size, filling the same room. Tabs too big for one
+   page are already full by definition and keep the width-driven count. */
+const SHOP_CARD_TARGET=212;   // what a card wants to be
+const SHOP_CARD_MIN=148;      // below this it stops being a card
+const SHOP_CARD_MAX=392;      // above this it stops being a shelf
+const SHOP_MIN_COLS=2;        // phones keep two, always
+function fitShopColumns(){
+  const grid=$("shopGrid"); if(!grid) return;
+  const clear=()=>{ grid.style.removeProperty("grid-template-columns");
+    grid.style.removeProperty("max-width"); grid.style.removeProperty("margin-inline"); };
+  // Chests bring their own grid; anything that is not the card shelf keeps its.
+  if(!grid.classList.contains("shop-grid")){ clear(); return; }
+  const items=[...grid.querySelectorAll(".shop-item")];
+  const n=items.length;
+  const w=grid.parentElement ? grid.parentElement.clientWidth : grid.clientWidth;
+  if(!n || w<80){ clear(); return; }
+  const cs=getComputedStyle(grid);
+  const gap=parseFloat(cs.columnGap)||12, gapY=parseFloat(cs.rowGap)||gap;
+  const widthAt=c=>(w-gap*(c-1))/c;
+
+  let cols=Math.max(SHOP_MIN_COLS,Math.round((w+gap)/(SHOP_CARD_TARGET+gap)));
+  while(cols>SHOP_MIN_COLS && widthAt(cols)<SHOP_CARD_MIN) cols--;
+  if(n<cols) cols=Math.max(SHOP_MIN_COLS,n);      // never more columns than goods
+  else{
+    /* Balancing, and only when it is honest to do it: a tab that overflows the
+       screen fills every row it has anyway, and the Collection tab's full-width
+       panels mean its rows are not all made of cards. */
+    const mixed=!!grid.querySelector(".coll-sec, .empty-note");
+    if(!mixed){
+      const h=items[0].offsetHeight||0, gh=grid.clientHeight;
+      const rowsFit=h>8 ? Math.max(1,Math.floor((gh+gapY)/(h+gapY))) : 1;
+      if(n<=cols*rowsFit){
+        const rows=Math.max(1,Math.ceil(n/cols));
+        const bal=Math.ceil(n/rows);
+        if(bal>=SHOP_MIN_COLS && bal<cols && widthAt(bal)<=SHOP_CARD_MAX) cols=bal;
+      }
+    }
+  }
+  grid.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+  /* The only time the shelf does not run edge to edge: so few cards left (a
+     filter down to three, a nearly-complete category) that filling the width
+     would blow each one up to half a metre. The shelf keeps the card size and
+     centres itself instead, which reads as composed rather than as stretched. */
+  /* margin-inline is set WITH the cap and cleared with it: the grid is a flex
+     item in a column, where an auto cross-axis margin stops it stretching — so
+     an unconditional `margin-inline:auto` in the stylesheet silently shrinks
+     the shelf to its content width on every tab. */
+  const cap=cols*SHOP_CARD_MAX+gap*(cols-1);
+  if(cap<w){ grid.style.maxWidth=cap+"px"; grid.style.marginInline="auto"; }
+  else{ grid.style.removeProperty("max-width"); grid.style.removeProperty("margin-inline"); }
+}
+
 /* The pager is a chicken-and-egg: showing it takes a row off the very region
    whose height decided to show it, which used to push the last row of cards
    back out of view. Settling it is a two-line fixed point — measure, apply, and
@@ -4268,6 +4388,10 @@ function fitShopPagesOnce(){
   // them to the floor once the page is settled, and measuring stretched cards
   // would page the shop against a layout it invented.
   clearShopRowFill(grid);
+  // Columns before rows, and AFTER the fill has been undone: how many cards sit
+  // on a row decides how many rows there are, and a card measured at its grown
+  // height would report a row count the shelf does not have.
+  fitShopColumns();
   shopPageCount=1; shopPageSize=kids.length;
   // A hidden screen measures as zero and would "fit" nothing at all, which is
   // how you get a one-card-per-page shop the first time the tab is painted.
@@ -4290,7 +4414,17 @@ function fitShopPagesOnce(){
      straight back to the cards by fillShopRows(). */
   for(const k of kids){ if(k.offsetTop+k.offsetHeight<=floor-2) fits++; else break; }
 
-  if(fits>=kids.length){ pager.hidden=true; shopPage=0; fillShopRows(); return; }
+  /* The pager's buttons are disabled along with it, not just hidden. A hidden
+     control that still reports itself as enabled is a lie to everything that
+     asks — assistive tech, automation, and the next person to read the state —
+     and the day the Featured tab first fitted on one page it was the reason a
+     "next page" click waited forever on a button nobody could see. */
+  if(fits>=kids.length){
+    pager.hidden=true; shopPage=0;
+    $("shopPagePrev").disabled=true; $("shopPageNext").disabled=true;
+    $("shopPageLabel").textContent="1 / 1";
+    fillShopRows(); return;
+  }
   shopPageSize=Math.max(1,fits);
   shopPageCount=Math.ceil(kids.length/shopPageSize);
   shopPage=Math.min(shopPage,shopPageCount-1);
@@ -4320,12 +4454,28 @@ const SHOP_FILL_CARD=".shop-item, .chest-card";
 function fillShopRows(){
   const grid=$("shopGrid"), host=shopPageHost(); if(!grid||!host) return;
   clearShopRowFill(grid);
-  // Card grids only. Featured is a composition that already stretches into
-  // whatever the stage gives it (see "Featured: one composition, filling the
-  // stage" in style.css) — handing it a remainder as well would fight it.
-  if(!grid.classList.contains("shop-grid") && !grid.classList.contains("chest-tab")) return;
   const floor=grid.clientHeight;
   if(floor<40) return;
+  /* The Featured composition is not a card grid and cannot take the remainder
+     the same way — but it must not leave it lying on the floor either, which
+     is exactly what it did the day the back shelf moved to page two: a hero, a
+     support column, and then 190px of nothing under both. Its rows are
+     max-content (they have to be, or the pager measures a layout nobody is
+     looking at), so the remainder is handed back by letting them STRETCH once
+     the page is settled — the hero's art claims it, since the stage is the
+     flexible member of its own column. Undone before the next measurement by
+     clearShopRowFill, so it can never feed back into what fits. */
+  if(grid.classList.contains("feat-showcase")){
+    let bottom=0;
+    for(const k of shopPageUnits()){
+      if(!(k instanceof HTMLElement) || k.style.display==="none") continue;
+      bottom=Math.max(bottom,k.offsetTop+k.offsetHeight);
+    }
+    if(bottom>40 && floor-bottom>24){ grid.style.alignContent="stretch"; grid.style.gridAutoRows="minmax(0,auto)"; }
+    return;
+  }
+  // Card grids only from here.
+  if(!grid.classList.contains("shop-grid") && !grid.classList.contains("chest-tab")) return;
   // Rows, by the top edge the browser actually laid them out on. Only rows
   // made ENTIRELY of cards can grow — the Collection tab's panels are their
   // own size and stretching them would just push the cards off the bottom.
@@ -4375,6 +4525,8 @@ function fillShopRows(){
 function clearShopRowFill(grid){
   grid.style.removeProperty("--si-grow");
   grid.style.removeProperty("--si-grow-n");
+  grid.style.removeProperty("align-content");
+  grid.style.removeProperty("grid-auto-rows");
   const host=shopPageHost();
   if(host){ host.style.removeProperty("row-gap"); host.style.removeProperty("align-content"); }
 }
@@ -4448,10 +4600,8 @@ function renderShopBody(){
   const showToolbar = !["chests","collection","featured"].includes(shopTab);
   $("shopToolbar").style.display=showToolbar?"":"none";
   if(!showToolbar) $("shopFilters").hidden=true;
+  renderShopContext(showToolbar);
   if(empty) empty.hidden=true;
-  // The case keeps the player's own numbers while nothing is selected, so they
-  // stay true across a purchase, a chest opening or a tab switch.
-  renderRailEmpty();
 
   if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
   if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
@@ -5052,24 +5202,22 @@ const Vault=(()=>{
 })();
 $("shopVaultPill")?.addEventListener("click",()=>{ Vault.open(); });
 
-/* ================= THE DISPLAY CASE (live preview rail) =================
-   The shop's centrepiece: one large, animated render of whatever is selected,
-   standing on a lit plinth in a case that fills its whole column. Desktop
-   parks it beside the grid; touch turns it into a bottom sheet that slides
-   over the grid without blocking it (browsing must continue underneath — it
-   is deliberately not a modal).
+/* ================= THE DISPLAY CASE =================
+   Pick something off the shelf and it is lifted out of its 200px card and
+   stood up under a spotlight at ten times the size, in light the colour of its
+   own rarity, with the shelf still visible behind it.
 
-   It is a COLUMN, not a card floating at the top of one. The panel used to be
-   a content-height card inside a full-height box, so two thirds of the tallest
-   thing on the screen was empty gloss — the single worst-looking region of the
-   shop. Now the case is a flex column of four fixed-height members (crest,
-   name, value, action) around ONE flexible member (the stage), so the art
-   claims every pixel the rest of the panel does not need, at any window
-   height, with nothing left over.
+   It used to be a permanent 360px column bolted to the side of the grid, empty
+   until something was selected — a third of the widest part of the widest
+   screen in the game, reserved for a question mark, taken off the goods on
+   every tab whether or not anybody had picked anything. So it is a
+   MAGNIFICATION now, summoned rather than parked: no presence in the layout at
+   all until it is asked for, and the whole width goes to the shelf.
 
-   The four bands, top to bottom, and why each earns its room:
+   The bands, and why each earns its room:
+     stage  — the thing itself, as big as the window can afford, lit, bobbing
+              on a plinth over its own reflection
      crest  — what KIND of thing this is and how rare, in words and in pips
-     stage  — the thing itself, life size, lit, bobbing on a plinth
      name   — its name and the one sentence on how you get it
      value  — what it costs against what you HAVE: the wallet meter is the
               band that turns a price tag into a decision
@@ -5077,8 +5225,15 @@ $("shopVaultPill")?.addEventListener("click",()=>{ Vault.open(); });
 
    Everything it shows is derived from the SAME helpers the cards use
    (findShopItem / econOf / ownsItem / isEquipped / rarityLabel / featTierOf),
-   so the case can never disagree with the card it was opened from. */
+   so the case can never disagree with the card it was opened from.
+
+   The reason a modal is the right shape here and is not a nuisance: it never
+   opens on its own, three separate gestures close it (veil, ✕, Escape), ‹ / ›
+   and the arrow keys walk the shelf WITHOUT leaving it — browsing at full size
+   is faster than browsing the grid, not slower — and because the shop never
+   scrolls there is no position to lose underneath it. */
 let RAIL_ID = null;                 // currently previewed cosmetic id
+let CASE_ORIGIN = null;             // rect of the card it was opened from, for the zoom
 const railEl = () => $("shopRail");
 
 /* Oversized, animated version of shopPreview(). Same CSS primitives the small
@@ -5179,7 +5334,10 @@ function railHtml(it){
   const tier=featTierOf(it);
   // Exactly ONE primary action, chosen by state — never a row of competing CTAs.
   let action;
-  if(it.type==="emote")      action=`<span class="sr-note">${owned?"Unlocked — equip it from the Emotes tab.":escapeHtml((it.unlock&&it.unlock.label)||"Unlocked by playing.")}</span>`;
+  // Deliberately NOT the unlock sentence again: the value band above already
+  // carries it, and at this size the same line three times over reads as a
+  // rendering bug rather than as emphasis.
+  if(it.type==="emote")      action=`<span class="sr-note">${owned?"✓ Unlocked — equip it from the Emotes tab.":"🔒 Earned by playing — emotes are never for sale."}</span>`;
   else if(equipped)          action=`<span class="btn ghosty sr-act" aria-disabled="true">✓ Equipped</span>`;
   else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip it</button>`;
   else if(deal)              action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act si-sale" data-rail-buy="${it.id}">🔥 Buy · ${gold(price)} <s class="si-was">${gold(deal.originalPrice)}</s></button>`;
@@ -5192,63 +5350,45 @@ function railHtml(it){
   const flag = equipped ? `<span class="sr-flag is-equipped">✓ Equipped</span>`
     : owned ? `<span class="sr-flag is-owned">Owned</span>`
     : deal ? `<span class="sr-flag is-deal">🔥 ${deal.discountPct}% off today</span>` : "";
+  /* The art is rendered TWICE on purpose: once standing, once flipped and
+     faded under it as a floor reflection. It is the one detail that makes the
+     piece read as standing in a case rather than pasted onto one, and it costs
+     nothing — no image, no canvas, the same markup a second time. */
+  const art=railStageHtml(it);
+  /* The value band and the line under the name can legitimately end up saying
+     the same thing (a milestone unlock has exactly one sentence to its name).
+     The band is the labelled, more prominent of the two, so the loose line is
+     the one that goes — checked against what was actually rendered rather than
+     re-deriving the branch it came from. */
+  const valueHtml=railValueHtml(it,{e,owned,equipped,deal,price});
+  const howHtml=(how && !valueHtml.includes(escapeHtml(how))) ? `<p class="sr-how">${escapeHtml(how)}</p>` : "";
   return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" data-tier="${tier}"
       data-type="${it.type}" style="--rar:${rarityColor(rar)};--tier:${featTierColor(tier)}">
-    <div class="sr-crest">
-      <span class="sr-kind">${RAIL_KIND[it.type]||"Cosmetic"}</span>
-      <b class="sr-rarity">${rarityLabel(rar)}</b>
-      ${railPipsHtml(rar)}
-    </div>
     <div class="sr-stage" data-type="${it.type}">
+      <i class="sc-beam" aria-hidden="true"></i>
       <i class="sr-rays" aria-hidden="true"></i>
       <i class="sr-halo" aria-hidden="true"></i>
-      <span class="sr-piece">${railStageHtml(it)}</span>
+      <span class="sr-piece">${art}</span>
+      <span class="sr-piece sr-reflect" aria-hidden="true">${art}</span>
       <i class="sr-plinth" aria-hidden="true"></i>
       ${flag}
     </div>
-    <div class="sr-info">
-      <div class="sr-name">${escapeHtml(it.name)}</div>
-      <p class="sr-how">${escapeHtml(how)}</p>
-    </div>
-    ${railValueHtml(it,{e,owned,equipped,deal,price})}
-    <div class="sr-actions">${action}
-      <button class="btn ghosty sr-more" data-rail-detail="${it.id}">Full details</button>
+    <div class="sr-body">
+      <div class="sr-crest">
+        <span class="sr-kind">${RAIL_KIND[it.type]||"Cosmetic"}</span>
+        <b class="sr-rarity">${rarityLabel(rar)}</b>
+        ${railPipsHtml(rar)}
+      </div>
+      <div class="sr-info">
+        <div class="sr-name">${escapeHtml(it.name)}</div>
+        ${howHtml}
+      </div>
+      ${valueHtml}
+      <div class="sr-actions">${action}
+        <button class="btn ghosty sr-more" data-rail-detail="${it.id}">Full details</button>
+      </div>
     </div>
   </div>`;
-}
-
-/* ---- the case with nothing in it ----
-   An empty column the height of the screen is the most expensive space in the
-   shop, and "Pick anything to preview it here" was paying nothing for it. It
-   holds the player's own numbers instead: what they can spend, what is waiting
-   to be opened, and how much of the collection is theirs. */
-function railEmptyHtml(){
-  const c=(PROFILE&&PROFILE.collection)||null;
-  const pct=c?Math.max(0,Math.min(100,Number(c.pct)||0)):0;
-  const chests=totalChests();
-  return `<div class="sr-empty" id="shopRailEmpty">
-    <div class="se-case" aria-hidden="true">
-      <i class="se-beam"></i>
-      <span class="se-glyph">?</span>
-      <i class="se-plinth"></i>
-    </div>
-    <b class="se-title">The display case</b>
-    <p class="se-sub">Tap anything on the shelf and it stands up in here — life size, in your own colours.</p>
-    <div class="se-stats">
-      <div class="se-stat"><b>${gold((PROFILE&&PROFILE.coins)||0)}</b><small>to spend</small></div>
-      <div class="se-stat"><b>🎁 ${chests}</b><small>chest${chests===1?"":"s"} waiting</small></div>
-    </div>
-    ${c?`<div class="se-prog">
-      <div class="se-prog-head"><span>Collection</span><b>${pct}%</b></div>
-      <div class="se-prog-track" style="--p:${pct}%"><i></i></div>
-      <small>${c.owned} of ${c.total} cosmetics — every one of them is in here somewhere.</small>
-    </div>`:""}
-  </div>`;
-}
-function renderRailEmpty(){
-  const box=$("shopRailInner"); if(!box) return;
-  if(railEl() && railEl().classList.contains("open")) return;  // something is on show
-  box.innerHTML=railEmptyHtml();
 }
 
 /* Cross-fade rather than a hard innerHTML cut (Framer Motion AnimatePresence,
@@ -5266,13 +5406,24 @@ function swapRail(html){
 
 function selectForPreview(id){
   const it=findShopItem(id); if(!it) return;
-  if(RAIL_ID===id && railEl() && railEl().classList.contains("open")) return; // already showing it
-  RAIL_ID=id;
   const rail=railEl(); if(!rail) return;
-  rail.classList.add("open");
+  const wasOpen=rail.classList.contains("open");
+  if(RAIL_ID===id && wasOpen) return;                      // already showing it
+  RAIL_ID=id;
   rail.dataset.rarity=it.rarity||rarityOf(it.id)||"common";
+  rail.style.setProperty("--rar",rarityColor(rail.dataset.rarity));
+  rail.style.setProperty("--tier",featTierColor(featTierOf(it)));
   document.querySelectorAll("#shopGrid .selected").forEach(c=>c.classList.remove("selected"));
-  $("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"], .feat-offer[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
+  const card=$("shopGrid").querySelector(`.shop-item[data-id="${CSS.escape(id)}"], .feat-offer[data-id="${CSS.escape(id)}"]`);
+  card?.classList.add("selected");
+  if(!wasOpen){
+    // Where the zoom comes FROM. Captured off the card that was clicked, so
+    // the case grows out of the thing you picked rather than appearing from
+    // the middle of the screen with no connection to the gesture.
+    CASE_ORIGIN=CASE_ORIGIN || (card && card.getBoundingClientRect());
+    openCase();
+  }
+  markCaseSiblings();
   swapRail(railHtml(it));
   AudioFX.play("ui_click_hi",{vol:.12});
   // The living backdrop takes on the item's atmosphere and HOLDS it for as
@@ -5283,6 +5434,66 @@ function selectForPreview(id){
   if(window.FXE && FXE.rarityHold){ if(atmo) FXE.rarityHold(atmo); else FXE.rarityRelease(); }
   if(atmo==="ultra") AudioFX.play("rare_unlock",{vol:.16});
   railLanding(it);
+}
+
+/* ---- opening: the case grows out of the card that was picked ----
+   transform-origin is set from the clicked card's centre, so the zoom reads as
+   that card being magnified rather than as a dialog arriving. Origins are
+   clamped: a card at the far edge of a wide shelf would otherwise pull the
+   whole animation off the side of the shell. */
+let CASE_RETURN=null;                // what to hand focus back to on close
+function openCase(){
+  const rail=railEl(), shell=$("shopCaseShell"); if(!rail||!shell) return;
+  CASE_RETURN=document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  rail.classList.add("open");
+  const b=shell.getBoundingClientRect();
+  const o=CASE_ORIGIN;
+  if(o && b.width && b.height){
+    const clamp=(v)=>Math.max(-25,Math.min(125,v));
+    shell.style.setProperty("--sc-ox",clamp((o.left+o.width/2-b.left)/b.width*100)+"%");
+    shell.style.setProperty("--sc-oy",clamp((o.top+o.height/2-b.top)/b.height*100)+"%");
+  }else{
+    shell.style.setProperty("--sc-ox","50%");
+    shell.style.setProperty("--sc-oy","50%");
+  }
+  CASE_ORIGIN=null;
+  const M=window.FXE && FXE.MOTION;
+  if(window.gsap && M && !(window.FXE && FXE.reduced())){
+    gsap.killTweensOf(shell);
+    gsap.fromTo(shell,{scale:.82,opacity:0,y:12},
+      {scale:1,opacity:1,y:0,duration:.44,ease:"expo.out",clearProps:"transform,opacity"});
+  }
+  // Focus moves into the case so Escape, Tab and the arrow keys all land here
+  // rather than on whatever card happened to be focused behind it.
+  requestAnimationFrame(()=>{ try{ shell.focus({preventScroll:true}); }catch(e){} });
+}
+
+/* ---- walking the shelf from inside the case ----
+   The point of the whole redesign: at full size, ‹ / › is a better way to go
+   through a tab than clicking cards, because the thing you are judging is
+   already the size you are judging it at. It walks off the end of a page onto
+   the next one rather than stopping dead at the edge. */
+function caseSiblings(){
+  const grid=$("shopGrid"); if(!grid) return [];
+  return [...grid.querySelectorAll(".shop-item[data-id], .feat-offer[data-id]")]
+    .filter(el=>el.offsetParent!==null && findShopItem(el.dataset.id));
+}
+function markCaseSiblings(){
+  const rail=railEl(); if(!rail) return;
+  rail.classList.toggle("has-siblings", caseSiblings().length>1 || shopPageCount>1);
+}
+function stepCase(dir){
+  if(!RAIL_ID) return;
+  const sibs=caseSiblings(); if(!sibs.length) return;
+  const i=sibs.findIndex(el=>el.dataset.id===RAIL_ID);
+  const n=i+dir;
+  if(i>=0 && n>=0 && n<sibs.length){ selectForPreview(sibs[n].dataset.id); return; }
+  // Past the edge of this page: turn it, then land on the near end of the next.
+  const target=shopPage+dir;
+  if(target<0 || target>=shopPageCount) return;
+  goShopPage(target);
+  const next=caseSiblings(); if(!next.length) return;
+  selectForPreview((dir>0?next[0]:next[next.length-1]).dataset.id);
 }
 /* The thing arriving in the case is a small event, and it is scaled to what
    arrived: a Common lands quietly, an Epic throws sparks in its own colour.
@@ -5312,13 +5523,29 @@ function rarityAtmosphereFor(it){
   return "legendary";
 }
 function closeRail(){
-  RAIL_ID=null;
+  const wasOpen=RAIL_ID!==null;
+  RAIL_ID=null; CASE_ORIGIN=null;
   if(window.FXE && FXE.rarityRelease) FXE.rarityRelease();
   const rail=railEl(); if(!rail) return;
-  rail.classList.remove("open");
+  rail.classList.remove("open","has-siblings");
   rail.dataset.atmo="";
   document.querySelectorAll("#shopGrid .selected").forEach(c=>c.classList.remove("selected"));
-  $("shopRailInner").innerHTML=railEmptyHtml();
+  const box=$("shopRailInner");
+  if(box){
+    // Emptied a beat after the veil has faded, so the case does not blink to
+    // nothing on its way out. The class is already off, so nothing is visible
+    // during the wait and a second open in the meantime simply overwrites it.
+    if(window.gsap) gsap.killTweensOf(box);
+    box.style.opacity=""; box.style.transform="";
+    clearTimeout(closeRail._t);
+    closeRail._t=setTimeout(()=>{ if(!RAIL_ID) box.innerHTML=""; },240);
+  }
+  // Back where they were: the card they opened is still under the pointer and
+  // still lit, so closing is a step back rather than a place to get lost.
+  if(wasOpen && CASE_RETURN && document.contains(CASE_RETURN)){
+    try{ CASE_RETURN.focus({preventScroll:true}); }catch(e){}
+  }
+  CASE_RETURN=null;
 }
 function wireRail(){
   const box=$("shopRailInner"); if(!box) return;
@@ -5331,11 +5558,38 @@ function wireRail(){
   box.querySelector("[data-rail-detail]")?.addEventListener("click",e=>openItemDetail(e.currentTarget.dataset.railDetail));
 }
 $("shopRailClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); });
-/* Keep the case truthful after a buy/equip changes ownership state — and keep
-   the empty panel's numbers (gold, chests, collection) current too. */
+$("shopCaseVeil")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); });
+$("shopCasePrev")?.addEventListener("click",()=>stepCase(-1));
+$("shopCaseNext")?.addEventListener("click",()=>stepCase(1));
+/* Escape closes, the arrows walk the shelf. Bound on the document rather than
+   the case because focus can legitimately be on a button inside it, and
+   captured only while the case is actually open so the shop's own keyboard
+   shortcuts are untouched the rest of the time. */
+addEventListener("keydown",e=>{
+  const rail=railEl();
+  if(!rail || !rail.classList.contains("open")) return;
+  if(e.key==="Escape"){ e.preventDefault(); AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); return; }
+  if(e.key==="ArrowLeft"){ e.preventDefault(); stepCase(-1); return; }
+  if(e.key==="ArrowRight"){ e.preventDefault(); stepCase(1); return; }
+  /* A light focus trap. aria-modal tells a screen reader the rest of the page
+     is gone; Tab has to agree with it, or the third press lands on a card the
+     case is covering. Deliberately not `inert` on everything else — the shop
+     underneath stays a live, visible page, and only the keyboard is fenced. */
+  if(e.key==="Tab"){
+    const f=[...rail.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")]
+      .filter(el=>!el.disabled && el.offsetParent!==null);
+    if(!f.length) return;
+    const first=f[0], last=f[f.length-1];
+    if(e.shiftKey && (document.activeElement===first || !rail.contains(document.activeElement))){
+      e.preventDefault(); last.focus();
+    }else if(!e.shiftKey && (document.activeElement===last || !rail.contains(document.activeElement))){
+      e.preventDefault(); first.focus();
+    }
+  }
+});
+/* Keep the case truthful after a buy/equip changes ownership state. */
 function refreshRail(){
-  if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swapRail(railHtml(it)); return; }
-  renderRailEmpty();
+  if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swapRail(railHtml(it)); }
 }
 
 /* ---- card wiring ----
@@ -5356,9 +5610,9 @@ function wireItemCards(sel=".shop-item", root=$("shopGrid")){
     if(eqb) eqb.addEventListener("click",e=>{ e.stopPropagation(); doEquipItem(it); });
     if(emEq) emEq.addEventListener("click",e=>{ e.stopPropagation(); toggleEmoteEquip(it,card); });
     card.querySelectorAll("[data-detail]").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); openItemDetail(it.id); }));
-    card.addEventListener("click",()=>{ AudioFX.ensure(); selectForPreview(it.id); });
+    card.addEventListener("click",()=>{ AudioFX.ensure(); CASE_ORIGIN=card.getBoundingClientRect(); selectForPreview(it.id); });
     card.addEventListener("keydown",e=>{
-      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); selectForPreview(it.id); }
+      if(e.key==="Enter"||e.key===" "){ e.preventDefault(); CASE_ORIGIN=card.getBoundingClientRect(); selectForPreview(it.id); }
     });
     card.addEventListener("mouseenter",()=>{
       const now=Date.now();
@@ -5430,7 +5684,10 @@ function chestsTabHtml(){
   const pity=(PROFILE&&PROFILE.pityStatus)||null;
   // One honest sentence, not a two-bar panel — the full pity breakdown lives
   // in each chest's "View contents" drawer now.
-  const pityNote = pity ? `<p class="chest-tab-note">🛡️ ${escapeHtml(pity.sinceEpic>=pity.sinceNew?pity.epicText:pity.newText)}</p>` : "";
+  /* The pity line used to sit here as a paragraph above the shelf. It says
+     exactly what the context row now says (see shopContextHtml), and one
+     sentence twice on one screen is a rendering bug with a rationale — so this
+     tab is nothing but its chests, and the row above carries the words. */
   const cards=(ECONOMY.chests||[]).map(c=>{
     const have=owned[c.id]||0;
     const buyable=(ECONOMY.buyableChests||[]).includes(c.id);
@@ -5466,8 +5723,8 @@ function chestsTabHtml(){
       </div>
     </div>`;
   }).join("");
-  // .shop-paged: the chest CARDS are what pages, not the note above them.
-  return pityNote + `<div class="chest-grid shop-paged">${cards}</div>`;
+  // .shop-paged: the chest CARDS are what pages.
+  return `<div class="chest-grid shop-paged">${cards}</div>`;
 }
 function ownsCosmeticId(id){
   if(!PROFILE||!PROFILE.owned) return false;

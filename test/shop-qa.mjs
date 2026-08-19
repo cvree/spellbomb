@@ -497,8 +497,19 @@ section("0a. Editorial layout: a composed storefront on Featured, uniformity els
   ok("…and get their toolbar back", await page.$eval("#shopToolbar", e => e.style.display !== "none"));
   ok("…with no storefront cards in them",
     (await page.$$eval("#shopGrid .feat-offer", n => n.length)) === 0);
-  ok("the catalog grid is still a real 12-column bed",
-    (await page.$eval("#shopGrid", e => getComputedStyle(e).gridTemplateColumns.split(" ").length)) === 12);
+  /* The bed is no longer 12 fixed columns with cards spanning 3 of them: a
+     span is a fraction, so the same card came out 200px on a laptop and 330px
+     on a monitor and no two window widths produced the same shop. The grid now
+     has however many EQUAL columns fit at the card's own size, measured off
+     the real width by fitShopColumns(). What is pinned here is that contract:
+     equal tracks, a sane count, and every one of them inside the card band. */
+  const bed = await page.$eval("#shopGrid", e => {
+    const tracks = getComputedStyle(e).gridTemplateColumns.split(" ").map(parseFloat);
+    return { n: tracks.length, min: Math.min(...tracks), max: Math.max(...tracks) };
+  });
+  ok("the catalog grid is a whole number of equal, card-sized columns",
+    bed.n >= 2 && bed.n <= 9 && bed.max - bed.min <= 1 && bed.min >= 140 && bed.max <= 400,
+    JSON.stringify(bed));
   await page.click('#shopTabs [data-tab="featured"]'); await sleep(320);
   ok("returning to Featured still has exactly one hero (no catalog mutation)",
     (await page.$$eval("#shopGrid .fo-hero", n => n.length)) === 1);
@@ -822,7 +833,10 @@ section("1. Shop boots, tabs render, nothing throws");
   ok("card shows one reward highlight, not a full odds table", !/Common.*Uncommon.*Rare.*Epic.*Legendary/s.test(goldenCardTxt));
   ok("card has a real chest illustration, not an emoji glyph", await page.$eval('.chest-card[data-chest="golden"] .cc-art-wrap', e => !!e.querySelector("svg.chest-art, .chest-art-fallback")));
   ok("card offers exactly one primary action plus View contents", await page.$eval('.chest-card[data-chest="golden"] .cc-actions', e => e.querySelectorAll(".btn").length === 2));
-  const pityNoteTxt = await page.textContent(".chest-tab-note");
+  // The summary moved from a paragraph of the tab's own into the shop's shared
+  // context row (see .shop-context) — same sentence, same place on the screen,
+  // and now the same row height every other tab has.
+  const pityNoteTxt = await page.textContent("#shopContext");
   ok("a one-line bad-luck-protection summary sits above the grid", /guaranteed/i.test(pityNoteTxt), pityNoteTxt);
 
   section("8. Chest contents drawer: full odds, guarantees, pity, sources");

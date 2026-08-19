@@ -1973,21 +1973,18 @@ function feed(text,cls){
   const t=document.createElement("span"); t.className="msg-text"; t.textContent=text;
   d.append(b,t);
   const f=$("feed"), shell=$("feedShell"); if(!f) return;
-  /* The list is column-reverse, so the NEWEST moment sits at the bottom and
-     "following along" means scrolled to the end. Two behaviors fall out of
-     that, and both matter once there are twenty moments to walk back through:
-       · following  → stay stuck to the newest line, as a chat log does.
-       · reading back → do not move them. Neither the arriving moment (added
-         below their viewport) nor the oldest one falling off the top (measured
-         and subtracted) is allowed to shift the line they are reading. */
-  const following = f.scrollHeight - f.scrollTop - f.clientHeight <= 8;
+  /* Newest first, at the top (see .feed in style.css). Two behaviours fall out
+     of that, and both matter once there are twenty moments to walk back:
+       · following  → stay stuck to the newest line, which is scrollTop 0.
+       · reading back → do not move them. The arriving moment is inserted ABOVE
+         everything they are looking at, so their line would slide down by
+         exactly its height unless that height is added back to the scroll. */
+  const following = f.scrollTop <= 4;
+  const before = f.scrollHeight;
   f.prepend(d);
-  while(f.children.length>FEED_MAX){
-    const before=f.scrollHeight;
-    f.removeChild(f.lastChild);
-    if(!following) f.scrollTop-=(before-f.scrollHeight);
-  }
-  if(following) f.scrollTop=f.scrollHeight;
+  while(f.children.length>FEED_MAX) f.removeChild(f.lastChild);   // the oldest, below the fold
+  if(following) f.scrollTop = 0;
+  else f.scrollTop += Math.max(0, f.scrollHeight - before);
   setFeedCount();
   if(shell){ shell.classList.add("has-new"); clearTimeout(feed._h); feed._h=setTimeout(()=>shell.classList.remove("has-new"),900); }
 }
@@ -1999,7 +1996,7 @@ $("feedToggle")?.addEventListener("click",()=>{
   $("feedToggle").setAttribute("aria-expanded",open?"true":"false");
   // Opening reveals the scrollback, and it should open ON the newest moment —
   // the one that made them look — not on whatever was oldest in memory.
-  if(open){ const f=$("feed"); if(f) f.scrollTop=f.scrollHeight; }
+  if(open){ const f=$("feed"); if(f) f.scrollTop=0; }
 });
 
 /* ---- player cards ----

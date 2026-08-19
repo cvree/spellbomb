@@ -20,7 +20,8 @@
     "test:featured": "node test/featured-qa.mjs",
     "test:cosmetics": "node test/cosmetic-visual.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test:fit": "node test/shop-fit.mjs"
+    "test:fit": "node test/shop-fit.mjs",
+    "test:feed": "node test/feed-scroll.mjs"
   },
   "engines": {
     "node": ">=18"

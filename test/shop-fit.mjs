@@ -201,6 +201,68 @@ for (const vp of VIEWPORTS) {
   await ctx.close();
 }
 
+/* ---- the shelf changes every day, and so does its height ----
+   Featured is the one tab whose content is not fixed: a two-line name, a
+   wordier source line or a background swatch as the billing item all change how
+   tall the composition wants to be. A layout calibrated to whatever is on the
+   shelf today is a layout that breaks tomorrow — so this walks a spread of
+   pinned days through the two viewports where the fit is tightest. */
+section("Featured: every day's shelf, not just today's");
+{
+  const DAYS = [20200, 20207, 20214, 20221, 20228, 20235, 20242, 20249, 20256, 20263, 20270, 20277];
+  for (const vp of [{ name: "laptop 1440x900", w: 1440, h: 900 }, { name: "phone 390x844", w: 390, h: 844 }]) {
+    let worst = null, bad = 0;
+    for (const day of DAYS) {
+      const featured = E.dailyFeaturedDeals(day * 86400000);
+      const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
+      const page = await ctx.newPage();
+      await ctx.addInitScript((d) => {
+        try {
+          localStorage.setItem("spellbomb_tutorial_seen", "1");
+          localStorage.setItem("spellbomb_sound_armed", "1");
+          localStorage.setItem("spellbomb_featured_reveal", String(d));   // crate already opened
+        } catch (e) {}
+      }, featured.day);
+      await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => !!window.__mock && !!window.__mock.socket, null, { timeout: 8000 });
+      await page.evaluate(() => {
+        for (const id of ["tutorialGate", "soundGate", "reconnectOverlay"]) {
+          const el = document.getElementById(id);
+          if (el) { el.classList.remove("show"); el.style.display = "none"; }
+        }
+      });
+      await page.evaluate(({ profile, catalog, economy }) => {
+        window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
+          daily: { date: "2026-07-24", completedToday: false, streak: 3, total: 9, inProgress: false, progressCount: 0, resetInMs: 3600000 },
+          quickResponses: [] });
+      }, { profile: PROFILE, catalog: CATALOG, economy: { ...ECONOMY, featured } });
+      await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
+      await page.waitForSelector("#screen-shop.active", { timeout: 5000 });
+      await sleep(700);
+      await settle(page);
+      const m = await page.evaluate(() => {
+        const grid = document.getElementById("shopGrid");
+        const gr = grid.getBoundingClientRect();
+        const units = [];
+        for (const k of grid.children) {
+          if (getComputedStyle(k).display === "contents") units.push(...k.children);
+          else units.push(k);
+        }
+        const shown = units.filter(k => getComputedStyle(k).display !== "none");
+        const over = shown.map(k => Math.round(k.getBoundingClientRect().bottom - gr.bottom))
+          .filter(px => px > 1);
+        return {
+          over, shown: shown.length,
+          scroll: document.documentElement.scrollHeight - document.documentElement.clientHeight
+        };
+      });
+      if (m.over.length || m.scroll > 1) { bad++; worst = `day ${day}: over by ${m.over.join(",")}px, scroll ${m.scroll}`; }
+      await ctx.close();
+    }
+    ok(`${vp.name}: all ${DAYS.length} pinned shelves fit their screen`, bad === 0, `${bad} bad — ${worst}`);
+  }
+}
+
 await browser.close();
 srv.kill();
 console.log(`\n${pass} passed, ${fail} failed`);

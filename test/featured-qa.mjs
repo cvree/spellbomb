@@ -146,13 +146,44 @@ const hiddenIdOf = (page) => page.evaluate(() => {
 });
 
 /* ================================================================== */
+/* The shop is one screenful and pages what does not fit, so the back shelf is
+   routinely on page two. Anything that needs to LOOK AT or CLICK a shelf card
+   has to turn to its page first — a card on another page is in the DOM but
+   display:none, which reads as "exists" to a query and times out on a click. */
+async function pageToShelf(page) {
+  for (let i = 0; i < 6; i++) {
+    const onPage = await page.evaluate(() =>
+      !!document.querySelector("#shopGrid .feat-shelf .fo-minor")?.offsetParent);
+    if (onPage) return true;
+    const next = await page.$("#shopPageNext");
+    if (!next || await next.isDisabled()) return false;
+    await next.click(); await sleep(220);
+  }
+  return false;
+}
+
 section("1. The composition: an edited storefront, not a grid");
 {
   const { ctx, page, featured, errors } = await openFeatured({ revealed: true });
+  /* The shop is one screenful and pages what does not fit, so the back shelf
+     may be on page two. Measure the hero against a shelf card that is actually
+     laid out — comparing against a display:none card's zero area would make the
+     hierarchy assertion below pass without testing anything. */
+  const heroBox = await page.evaluate(() => {
+    const r = document.querySelector("#shopGrid .fo-hero").getBoundingClientRect();
+    return Math.round(r.width * r.height);
+  });
+  await pageToShelf(page);
+  const minorBox = await page.evaluate(() => {
+    const el = document.querySelector("#shopGrid .feat-shelf .fo-minor");
+    if (!el || !el.offsetParent) return 0;
+    const r = el.getBoundingClientRect();
+    return Math.round(r.width * r.height);
+  });
+  await page.evaluate(() => { const p = document.getElementById("shopPagePrev"); while (p && !p.disabled) p.click(); });
+  await sleep(260);
   const shape = await page.evaluate(() => {
     const g = document.getElementById("shopGrid");
-    const area = (el) => { const r = el.getBoundingClientRect(); return Math.round(r.width * r.height); };
-    const hero = g.querySelector(".fo-hero");
     const minors = [...g.querySelectorAll(".feat-shelf .fo-minor")];
     return {
       root: g.className,
@@ -160,8 +191,6 @@ section("1. The composition: an edited storefront, not a grid");
       major: g.querySelectorAll(".fo-major").length,
       minor: minors.length,
       offers: g.querySelectorAll(".feat-offer").length,
-      heroArea: area(hero),
-      minorArea: minors.length ? area(minors[0]) : 0,
       banner: !!document.querySelector(".featured-head.feat-banner"),
       clock: (document.getElementById("featClock") || {}).textContent || "",
       eyebrow: !!g.querySelector(".feat-eyebrow"),
@@ -174,8 +203,8 @@ section("1. The composition: an edited storefront, not a grid");
   ok("a back shelf under it", shape.minor >= 1);
   ok("every one of the day's eight deals is on the page", shape.offers === featured.items.length,
     `${shape.offers} of ${featured.items.length}`);
-  ok("the hero commands far more area than a back-shelf card", shape.heroArea > shape.minorArea * 2.2,
-    `hero=${shape.heroArea} minor=${shape.minorArea}`);
+  ok("the hero commands far more area than a back-shelf card", minorBox > 0 && heroBox > minorBox * 2.2,
+    `hero=${heroBox} minor=${minorBox}`);
   ok("the sections are labelled, so the hierarchy is stated as well as shown",
     shape.eyebrow && shape.shelfHead);
   ok("the shelf carries its own rotation banner", shape.banner);
@@ -407,8 +436,9 @@ section("3. The reveal is a mini-event, and it sticks");
   }
   // …and no card ANYWHERE on the shelf fires twice either.
   await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await pageToShelf(page);
   const otherBuy = await page.$("#shopGrid .feat-shelf [data-buy]");
-  if (otherBuy) {
+  if (otherBuy && await otherBuy.isVisible()) {
     await otherBuy.click(); await sleep(200);
     const n = await page.evaluate(() => window.__mock.emits.filter((e) => e.ev === "shop_buy").length);
     ok("a back-shelf card still buys exactly once after a reveal", n === 1, "emits=" + n);
@@ -498,23 +528,40 @@ section("6. Responsive: composed, centred and on-screen at every width");
                     { width: 1366, height: 800, name: "1366" }, { width: 1024, height: 900, name: "1024" },
                     { width: 768, height: 900, name: "768" }, { width: 390, height: 844, name: "390" }]) {
     const { ctx, page } = await openFeatured({ viewport: { width: vp.width, height: vp.height }, revealed: true });
+    /* Cards arrive under an entrance stagger that translates and scales them.
+       A rect read mid-flight is a claim about where a card is travelling, not
+       about the layout — run every tween to its end (which is also what applies
+       GSAP's clearProps) and measure the settled page. */
+    await page.evaluate(() => {
+      if (window.gsap) gsap.globalTimeline.getChildren(true, true, true).forEach((t) => { try { t.progress(1); } catch (e) {} });
+    });
+    await sleep(120);
     const m = await page.evaluate(() => {
       const d = document.documentElement;
       const g = document.getElementById("shopGrid");
       // A revealed crate contains a real .feat-offer, so offers alone is the
       // honest count of "how many of today's eight are laid out".
-      const cards = [...g.querySelectorAll(".feat-offer")].map((c) => c.getBoundingClientRect());
+      const all = [...g.querySelectorAll(".feat-offer")];
+      // The shop is one screenful and pages what does not fit, so an offer may
+      // be laid out but on another page. Geometry is asserted about the page on
+      // screen; the count is asserted about the shelf as a whole.
+      const cards = all.filter((c) => c.offsetParent !== null).map((c) => c.getBoundingClientRect());
       const gr = g.getBoundingClientRect();
       return {
         overflow: d.scrollWidth - d.clientWidth,
         inside: cards.every((r) => r.left >= gr.left - 1 && r.right <= gr.right + 1),
+        out: all.filter((c) => c.offsetParent !== null).map((c) => ({ cls: c.className, r: c.getBoundingClientRect() }))
+          .filter((o) => !(o.r.left >= gr.left - 1 && o.r.right <= gr.right + 1))
+          .map((o) => `${o.cls.trim().split(/\s+/).slice(0, 3).join(".")} L${Math.round(o.r.left)} R${Math.round(o.r.right)} vs L${Math.round(gr.left)} R${Math.round(gr.right)}`),
         widest: Math.max(...cards.map((r) => Math.round(r.width))),
         narrowest: Math.min(...cards.map((r) => Math.round(r.width))),
-        count: cards.length,
+        onPage: cards.length,
+        count: all.length,
       };
     });
     ok(`${vp.name}: no horizontal overflow`, m.overflow <= 1, "over by " + m.overflow);
-    ok(`${vp.name}: every card stays inside the showcase`, m.inside);
+    ok(`${vp.name}: every card on the page stays inside the showcase`, m.inside,
+      `${m.onPage} on page of ${m.count} :: ${m.out.join(" | ")}`);
     ok(`${vp.name}: all eight offers are laid out`, m.count === 8, "count=" + m.count);
     await page.locator("#shopStage").screenshot({ path: path.join(SHOT_DIR, `featured-${vp.name}.png`) }).catch(() => {});
     await ctx.close();

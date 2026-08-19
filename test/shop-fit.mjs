@@ -136,7 +136,16 @@ for (const vp of VIEWPORTS) {
       const pager = document.getElementById("shopPager");
       const gr = grid.getBoundingClientRect();
       const host = grid.querySelector(".shop-paged") || grid;
-      const kids = [...host.children].filter(k => getComputedStyle(k).display !== "none");
+      // Same flattening the shop itself does (shopPageUnits): a display:contents
+      // wrapper has no box, and measuring one reports an empty rect that
+      // "fits" whatever it is compared against — which is exactly how a
+      // clipped page passes a clipping test.
+      const units = [];
+      for (const k of host.children) {
+        if (getComputedStyle(k).display === "contents") units.push(...k.children);
+        else units.push(k);
+      }
+      const kids = units.filter(k => getComputedStyle(k).display !== "none");
       const overflow = kids.filter(k => k.getBoundingClientRect().bottom > gr.bottom + 1.5).length;
       return {
         pageScrollY: doc.scrollHeight - doc.clientHeight,
@@ -174,7 +183,12 @@ for (const vp of VIEWPORTS) {
       pages++;
       const grid = document.getElementById("shopGrid");
       const gr = grid.getBoundingClientRect();
-      const kids = [...grid.children].filter(k => getComputedStyle(k).display !== "none");
+      const units = [];
+      for (const k of grid.children) {
+        if (getComputedStyle(k).display === "contents") units.push(...k.children);
+        else units.push(k);
+      }
+      const kids = units.filter(k => getComputedStyle(k).display !== "none");
       if (kids.some(k => k.getBoundingClientRect().bottom > gr.bottom + 1.5)) bad++;
       if (document.documentElement.scrollHeight - document.documentElement.clientHeight > 1) bad++;
     }

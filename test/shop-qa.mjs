@@ -116,6 +116,36 @@ async function newPage(opts = {}) {
   });
   return { ctx, page };
 }
+/* The shop is one screenful now and pages what does not fit (see
+   "THE SHOP IS ONE SCREENFUL" in style.css), so a card addressed by id may be
+   in the DOM but on another page — which reads as "found" to a locator and
+   then times out on the click. This turns to its page first, the way a player
+   would. Returns false if the card is not in this tab at all. */
+async function onPage(page, selector) {
+  // Always walk forward from page one: the target may be BEHIND wherever the
+  // previous step left the pager.
+  await page.evaluate(() => {
+    const prev = document.getElementById("shopPagePrev");
+    for (let i = 0; prev && !prev.disabled && i < 40; i++) prev.click();
+  });
+  await sleep(180);
+  for (let i = 0; i < 40; i++) {
+    const state = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return "missing";
+      return el.offsetParent === null ? "offpage" : "onpage";
+    }, selector);
+    if (state === "onpage") return true;
+    if (state === "missing") return false;
+    const next = await page.$("#shopPageNext");
+    if (!next || await next.isDisabled()) return false;
+    await next.click();
+    await sleep(180);
+  }
+  return false;
+}
+const showCard = (page, id) => onPage(page, `#shopGrid [data-id="${id}"]`);
+
 async function bootShop(page, profile = makeProfile()) {
   await page.evaluate(({ profile, catalog, economy }) => {
     window.__mock.server("profile_data", { profile, catalog, economy, freeAvatars: ["av_bomb_bob", "av_fuse_fiend"],
@@ -175,22 +205,42 @@ section("0i. Scroll choreography: sticky rail, one drift trigger, no leaks");
 {
   const { ctx, page } = await newPage({ viewport: { width: 1280, height: 700 } });
   await bootShop(page);
-  ok("the category rail is sticky",
-    (await page.$eval("#shopTabsWrap", e => getComputedStyle(e).position)) === "sticky");
-  ok("…and carries no chrome until it is actually stuck",
-    !(await page.$eval("#shopTabsWrap", e => e.classList.contains("stuck"))));
+  /* The shop is one screenful now (see "THE SHOP IS ONE SCREENFUL" in
+     style.css): the screen is a fixed column exactly one viewport tall and the
+     page does not scroll at all. A sticky rail and scroll-scrubbed card drift
+     were both answers to a scrolling document, and there no longer is one — so
+     what is pinned here is the absence of the scroll, plus the pager that
+     replaced it. */
+  ok("the shop screen is exactly one viewport tall", await page.evaluate(() => {
+    const r = document.getElementById("screen-shop").getBoundingClientRect();
+    return Math.abs(r.height - window.innerHeight) <= 1.5;
+  }));
+  ok("…and the page has nothing to scroll", await page.evaluate(() =>
+    document.documentElement.scrollHeight - document.documentElement.clientHeight <= 1));
+  ok("the category rail no longer sticks, because nothing moves under it",
+    (await page.$eval("#shopTabsWrap", e => getComputedStyle(e).position)) === "static");
   await page.evaluate(() => window.scrollTo(0, 600));
-  await sleep(400);
-  ok("scrolling sticks the rail and fades its border in",
-    await page.$eval("#shopTabsWrap", e => e.classList.contains("stuck")));
-  ok("card art drifts with scroll", await page.evaluate(() => {
-    const v = getComputedStyle(document.getElementById("shopGrid")).getPropertyValue("--drift").trim();
-    return !!v && v !== "0px";
-  }));
-  ok("…by no more than the 8px budget", await page.evaluate(() => {
-    const v = parseFloat(getComputedStyle(document.getElementById("shopGrid")).getPropertyValue("--drift"));
-    return Math.abs(v) <= 8.1;
-  }));
+  await sleep(200);
+  ok("…and a scroll gesture cannot move the page off its one screen",
+    await page.evaluate(() => window.scrollY === 0));
+  // A tab with more cards than fit hands the overflow to the pager instead of
+  // to a scrollbar.
+  await page.click('#shopTabs [data-tab="arrows"]'); await sleep(600);
+  const paged = await page.evaluate(() => {
+    const grid = document.getElementById("shopGrid");
+    const floor = grid.getBoundingClientRect().bottom;
+    const shown = [...grid.children].filter(k => getComputedStyle(k).display !== "none");
+    return {
+      pagerShown: !document.getElementById("shopPager").hidden,
+      label: document.getElementById("shopPageLabel").textContent,
+      clipped: shown.filter(k => k.getBoundingClientRect().bottom > floor + 1.5).length,
+      total: grid.children.length, shown: shown.length
+    };
+  });
+  ok("a tab that overflows one screen is paged, not scrolled", paged.pagerShown && paged.shown < paged.total,
+    JSON.stringify(paged));
+  ok("…and every card on the page is fully on screen", paged.clipped === 0, JSON.stringify(paged));
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(500);
   // The grid rebuilds on every filter keystroke; triggers must not accumulate.
   const before = await page.evaluate(() => ScrollTrigger.getAll().length);
   for (const t of ["bombs", "avatars", "frames", "bombs"]) {
@@ -219,7 +269,10 @@ section("0h. Atmosphere: no emoji parallax, shop has its own backdrop mood");
   // the shop must ask for its OWN mood, not fall through to the generic page one
   const src = await (await fetch(BASE + "/js/fx.js")).text();
   ok("fx.js defines a dedicated shop mood", /shop:\s*\{[^}]*speed:/.test(src));
-  ok("…and screenChange routes the shop to it", /"daily",\s*"shop"\]/.test(src));
+  // The mood list has grown since (rush, rush-over); what matters is that the
+  // shop is IN it rather than where it sits, so match the entry, not the end
+  // of the array.
+  ok("…and screenChange routes the shop to it", /setMood\(\[[^\]]*"shop"[^\]]*\]/.test(src));
   await ctx.close();
 }
 
@@ -513,6 +566,7 @@ section("0a2. Featured deals: a deal is the ONE thing that buys an exclusive");
     await page.$eval(`${card} .fo-source`, e => e.textContent.trim().length > 4).catch(() => false));
 
   await page.evaluate(() => { window.__mock.emits.length = 0; });
+  await onPage(page, card);
   await page.click(`${card} [data-buy]`);
   await sleep(150);
   const buy = await page.evaluate(() => window.__mock.lastEmit("shop_buy"));
@@ -616,6 +670,7 @@ section("0b. Dynamic delta displays: odometer digits + spend chip");
     await page.$eval("#shopCoins .odo-sr", e => e.textContent));
   // a confirmed purchase flies a spend chip from the control to the balance
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
+  await showCard(page, "bs_bubble");
   await page.click('#shopGrid [data-id="bs_bubble"] [data-buy]');
   // The server always echoes back the price it actually charged (see
   // server.js shop_buy) — the client trusts THAT number for the spend chip
@@ -716,6 +771,7 @@ section("1. Shop boots, tabs render, nothing throws");
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   lastDialog = null;
   // A cheap item: no confirmation, straight through.
+  await showCard(page, "bs_bubble");
   await page.click('#shopGrid [data-id="bs_bubble"] [data-buy]');
   await sleep(150);
   const buy = await page.evaluate(() => window.__mock.lastEmit("shop_buy"));
@@ -725,6 +781,7 @@ section("1. Shop boots, tabs render, nothing throws");
   // An expensive one must confirm first, and must state the price and the balance left.
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   lastDialog = null;
+  await showCard(page, "bs_disco");
   await page.click('#shopGrid [data-id="bs_disco"] [data-buy]');
   await sleep(200);
   ok("a 100,000-gold purchase asks for confirmation", !!lastDialog && /100,000/.test(lastDialog), String(lastDialog));
@@ -769,6 +826,7 @@ section("1. Shop boots, tabs render, nothing throws");
   ok("a one-line bad-luck-protection summary sits above the grid", /guaranteed/i.test(pityNoteTxt), pityNoteTxt);
 
   section("8. Chest contents drawer: full odds, guarantees, pity, sources");
+  await onPage(page, '.chest-card[data-chest="golden"]');
   await page.click('.chest-card[data-chest="golden"] [data-chestinfo]'); await sleep(200);
   const goldenTxt = await page.textContent("#itemDetailCard");
   for (const r of ["Common", "Uncommon", "Rare", "Epic", "Legendary"])
@@ -780,11 +838,13 @@ section("1. Shop boots, tabs render, nothing throws");
   ok("drawer lists duplicate payouts", /dupe pays/i.test(goldenTxt));
   ok("drawer lists the gold range", /Gold, always/i.test(goldenTxt));
   await page.click("#idClose"); await sleep(100);
+  await onPage(page, '.chest-card[data-chest="ultra"]');
   await page.click('.chest-card[data-chest="ultra"] [data-chestinfo]'); await sleep(200);
   const ultraTxt = await page.textContent("#itemDetailCard");
   ok("Ultra Chest drawer names the Chad Bot as its source", /Chad Bot/i.test(ultraTxt));
   ok("Ultra Chest drawer promises something new", /something new/i.test(ultraTxt), ultraTxt.slice(0, 300));
   await page.click("#idClose"); await sleep(100);
+  await onPage(page, '.chest-card[data-chest="daily"]');
   await page.click('.chest-card[data-chest="daily"] [data-chestinfo]'); await sleep(200);
   const dailyTxt = await page.textContent("#itemDetailCard");
   ok("the Daily Chest is not for sale", /Earned by playing only/i.test(dailyTxt) || !/Buy ·/.test(dailyTxt));
@@ -799,10 +859,12 @@ section("1. Shop boots, tabs render, nothing throws");
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   const bronze = '.chest-card[data-chest="bronze"]';
   ok("owning zero shows Buy as the primary action", await page.$eval(`${bronze} [data-buychest]`, e => !!e));
+  await onPage(page, bronze);
   await page.click(`${bronze} [data-buychest]`); await sleep(150);
   const singleBuy = await page.evaluate(() => window.__mock.lastEmit("chest_buy"));
   ok("the card's primary Buy purchases exactly one, no stepper needed", singleBuy && singleBuy.chestId === "bronze" && singleBuy.qty === 1, JSON.stringify(singleBuy));
 
+  await onPage(page, bronze);
   await page.click(`${bronze} [data-chestinfo]`); await sleep(200);
   await page.click('#idQty [data-qty="1"]');
   await page.click('#idQty [data-qty="1"]');
@@ -827,6 +889,7 @@ section("10. The chest-opening cinematic: canonical state machine, no skip path"
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   ok("no Skip button, Quick Open checkbox or Reveal-all bypass exist anywhere in the DOM",
     await page.evaluate(() => !document.getElementById("chestSkip") && !document.getElementById("chestQuickOpen") && !document.getElementById("chestRevealAll")));
+  await onPage(page, '.chest-card[data-chest="golden"]');
   await page.click('.chest-card[data-chest="golden"] [data-open]');
   await sleep(120);
   const req = await page.evaluate(() => window.__mock.lastEmit("chest_open"));
@@ -898,7 +961,8 @@ section("15. Holding Space accelerates the SAME timeline (no separate fast path)
 
   async function openAndTimeCharging({ hold }) {
     const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(hold ? 12 : 11));
-    await page.click('.chest-card[data-chest="bronze"] [data-open]');
+    await onPage(page, '.chest-card[data-chest="bronze"]');
+  await page.click('.chest-card[data-chest="bronze"] [data-open]');
     await page.evaluate(({ roll }) => {
       window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 1,
         openings: [{ openId: "hold-" + Math.random(), chestId: "bronze", gold: roll.gold, rewards: roll.rewards, guarantees: [], collectionComplete: false }],
@@ -934,6 +998,7 @@ section("16. Consecutive openings: the queue advances without re-rolling or losi
   await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const rollA = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(21));
   const rollB = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(22));
+  await onPage(page, '.chest-card[data-chest="bronze"]');
   await page.click('.chest-card[data-chest="bronze"] [data-open]');
   await page.evaluate(({ rollA, rollB, profile }) => {
     window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 2,
@@ -973,7 +1038,9 @@ section("17. Duplicate-event / rapid-open protection");
   await page.evaluate(() => { window.__mock.emits.length = 0; });
   // Two rapid clicks on the same chest before any server reply — the client
   // must never fire a second chest_open while one is already in flight.
+  await onPage(page, '.chest-card[data-chest="bronze"]');
   await page.click('.chest-card[data-chest="bronze"] [data-open]');
+  await onPage(page, '.chest-card[data-chest="bronze"]');
   await page.click('.chest-card[data-chest="bronze"] [data-open]');
   await sleep(100);
   const opens = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "chest_open").length);
@@ -1049,6 +1116,7 @@ section("19. Every rarity: light/particles/audio pacing all key off the real rew
   await bootShop(page);
   await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const legendaryRoll = { chestId: "ultra", gold: 4000, rewards: [{ kind: "cosmetic", id: "av_trophy", name: "Trophy", type: "avatar", rarity: "legendary", duplicate: false }], guaranteesApplied: [] };
+  await onPage(page, '.chest-card[data-chest="ultra"]');
   await page.click('.chest-card[data-chest="ultra"] [data-open]').catch(() => {});
   await page.evaluate(({ roll, profile }) => {
     window.__mock.server("chest_opened", { ok: true, chestId: "ultra", opened: 1,
@@ -1214,6 +1282,7 @@ section("25. Performance budget: canvases, listeners, timelines, layers");
   // Opening the chest stage must not leave its canvas or timelines behind.
   await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
   const roll = E.openChest("bronze", { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } }, E.seededRng(77));
+  await onPage(page, '.chest-card[data-chest="bronze"]');
   await page.click('.chest-card[data-chest="bronze"] [data-open]');
   await page.evaluate(({ roll, profile }) => {
     window.__mock.server("chest_opened", { ok: true, chestId: "bronze", opened: 1,

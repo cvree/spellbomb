@@ -4209,6 +4209,21 @@ function shopPageHost(){
   const grid=$("shopGrid");
   return grid ? (grid.querySelector(".shop-paged") || grid) : null;
 }
+/* The things a page is made of. Usually just the host's children — but a
+   wrapper set to display:contents has no box of its own, so its children are
+   the real rows on the page and it is paged THROUGH rather than as a unit.
+   That is how the Featured composition holds together as one block on a screen
+   with room for it, and splits into billing / picks / shelf on one without. */
+function shopPageUnits(){
+  const host=shopPageHost();
+  if(!host) return [];
+  const out=[];
+  for(const k of host.children){
+    if(getComputedStyle(k).display==="contents") out.push(...k.children);
+    else out.push(k);
+  }
+  return out;
+}
 
 /* The pager is a chicken-and-egg: showing it takes a row off the very region
    whose height decided to show it, which used to push the last row of cards
@@ -4227,7 +4242,7 @@ function fitShopPages(){
 function fitShopPagesOnce(){
   const grid=$("shopGrid"), host=shopPageHost(), pager=$("shopPager");
   if(!grid||!host||!pager) return;
-  const kids=[...host.children];
+  const kids=shopPageUnits();
   for(const k of kids) k.style.removeProperty("display");
   shopPageCount=1; shopPageSize=kids.length;
   // A hidden screen measures as zero and would "fit" nothing at all, which is

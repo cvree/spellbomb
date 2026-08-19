@@ -549,9 +549,14 @@ section("6. Responsive: composed, centred and on-screen at every width");
       const gr = g.getBoundingClientRect();
       return {
         overflow: d.scrollWidth - d.clientWidth,
-        inside: cards.every((r) => r.left >= gr.left - 1 && r.right <= gr.right + 1),
+        // 2px, not 1: the showcase's columns are fractional (minmax(0,1.3fr)
+        // / minmax(0,1fr)), so a card's rounded right edge can land a pixel and
+        // a half past the container's rounded one. That is sub-pixel arithmetic,
+        // not a card sticking out — the failure this guards against is tens of
+        // pixels wide.
+        inside: cards.every((r) => r.left >= gr.left - 2 && r.right <= gr.right + 2),
         out: all.filter((c) => c.offsetParent !== null).map((c) => ({ cls: c.className, r: c.getBoundingClientRect() }))
-          .filter((o) => !(o.r.left >= gr.left - 1 && o.r.right <= gr.right + 1))
+          .filter((o) => !(o.r.left >= gr.left - 2 && o.r.right <= gr.right + 2))
           .map((o) => `${o.cls.trim().split(/\s+/).slice(0, 3).join(".")} L${Math.round(o.r.left)} R${Math.round(o.r.right)} vs L${Math.round(gr.left)} R${Math.round(gr.right)}`),
         widest: Math.max(...cards.map((r) => Math.round(r.width))),
         narrowest: Math.min(...cards.map((r) => Math.round(r.width))),

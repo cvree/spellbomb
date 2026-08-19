@@ -5447,15 +5447,8 @@ body.scr-rush{--rush-accent:var(--fuse)}
 }
 .shop-topbar > .page-head{margin:0;min-width:0}
 .shop-topbar > .shop-balance{margin:0;flex:none}
-/* Two height tiers, and they drop the two things that are read once and never
-   again — never a control, never a price. */
-@media(max-height:900px){
-  #screen-shop.active .shop-earn-note{display:none}
-}
-@media(max-height:760px){
-  #screen-shop.active .page-sub{display:none}
-  #screen-shop.active .page-head h1{font-size:1.5rem}
-}
+/* What the topbar gives up as the screen shortens is in THE HEIGHT LADDER,
+   at the end of this section — every tier in one place, in order. */
 
 /* ---- the stage: head, goods, pager, and the preview beside them ---- */
 .shop-stage{display:flex;flex-direction:column;gap:14px;min-height:0}
@@ -5616,54 +5609,97 @@ body.scr-rush{--rush-accent:var(--fuse)}
    A basis grows into spare room and never past it. */
 #screen-shop.active .fo-hero .fo-stage{flex:1 1 var(--stage-h);min-height:var(--stage-h)}
 
-/* ---- the tallest card in the catalogue still has to fit ----
-   Below this the two-column card grid is what a phone shows, and the pager
-   handles the rest. Kept as a floor rather than a scroll: a 44px tap target and
-   a legible name are the two things a card cannot give up. */
-@media(max-height:560px){
-  #screen-shop.active .shop-topbar{gap:8px}
-  #screen-shop.active .page-head h1{font-size:1.25rem}
-  .shop-stage{gap:10px}
-  .shop-pager{padding-top:0}
-  .sp-btn{width:30px;height:30px}
-}
-
 /* Collection panels are full-width children of the 12-column bed, one section
    each so the pager can deal them out (see renderCollectionTab). */
 .coll-sec{grid-column:1/-1;min-width:0}
 .coll-sec > h2{margin:0 0 8px}
 .coll-sec + .coll-sec{margin-top:2px}
 
-/* ---- the shortest screens the shop has to survive ----
-   A phone in landscape and a Discord panel are ~390px tall, of which the app
-   header takes 68. What is left is not enough for a title AND the goods, so the
-   title goes: the tab rail already says where you are, and the goods are the
-   only reason anyone opened this screen. */
-@media(max-height:520px){
-  #screen-shop.active .page-head{display:none}
-  #screen-shop.active .shop-topbar{justify-content:flex-end}
+/* ---- the Featured cards, trimmed at every height ----
+   The support card carried a full sales pitch — art, name, source, was-price,
+   now-price, a "you keep" line and a button — in a card whose height is then
+   multiplied by three, because the support column's rows are equal. So the
+   pitch is trimmed to the two things that decide a purchase: what it is and
+   what it costs. (The back shelf already made exactly this trade; see
+   .fo-minor .fo-save.) These are unconditional; the height ladder below tightens
+   them further, and has to come after them — media queries carry no specificity,
+   so a later plain rule beats an earlier one inside a query. */
+#screen-shop.active .fo-major{padding:10px 12px}
+#screen-shop.active .fo-major .fo-save{display:none}
+#screen-shop.active .fo-major .fo-body{gap:3px}
+#screen-shop.active .fo-major .fo-act{margin-top:4px;padding:6px 12px;font-size:.73rem}
+/* One line. The source line is a row of little source icons and a short phrase;
+   wrapped to two it silently adds its own height to three stacked cards. */
+#screen-shop.active .fo-major .fo-source{
+  display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;
 }
-/* Chest cards are the tallest thing in the shop — a 104px lid, a blurb and two
-   full-width buttons. On a short screen they trade the artwork down rather than
-   taking a whole page each. */
+/* The sealed crate is the tallest card in that column, so its copy sets the
+   height of all three cards beside it. */
+#screen-shop.active .fm-sub{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+@media(max-width:1099px){
+  #screen-shop.active #shopGrid.feat-showcase{gap:clamp(12px,1.8cqi,20px)}
+}
+
+/* =========================================================================
+   THE HEIGHT LADDER
+   =========================================================================
+   Six tiers, tallest first, each giving up the next least useful thing. The
+   order is the whole argument: a label before a control, an ornament before a
+   price, a paragraph before a card. Read top to bottom it is the answer to
+   "what does the shop drop next?", and because each tier comes after the one
+   above it, the shortest screen's answer wins.
+   ========================================================================= */
+
+/* --- the explainer paragraph, first out --- */
+@media(max-height:900px){
+  /* Where gold comes from: two sentences, read once, above the goods. */
+  #screen-shop.active .shop-earn-note{display:none}
+}
+
+/* --- under a desktop's height: the marketing copy --- */
+@media(max-height:960px){
+  /* Two lines under the shelf's title, and forty pixels of banner is most of a
+     support card. */
+  #screen-shop.active .feat-banner .fb-sub{display:none}
+  /* What it is and what it costs stay; the "you keep" arithmetic goes. */
+  #screen-shop.active .fo-hero .fo-save{display:none}
+  #screen-shop.active .fo-hero .fo-act{padding:10px 20px}
+  #screen-shop.active .fm-sub{-webkit-line-clamp:1}
+  #screen-shop.active .fm-seal{padding-top:10px;padding-bottom:10px}
+  /* Three support cards and the two gaps between them are the column that sets
+     the composition's height, so the last few pixels come out of them. */
+  #screen-shop.active .feat-support{gap:10px}
+  #screen-shop.active .fo-major{padding:9px 12px}
+  #screen-shop.active .fo-major .fo-body{gap:2px}
+  #screen-shop.active .fo-major .fo-act{margin-top:3px;padding:5px 11px}
+}
+
+/* --- a laptop or a panel: the shelf's banner --- */
+@media(max-height:760px){
+  #screen-shop.active .page-sub{display:none}
+  #screen-shop.active .page-head h1{font-size:1.5rem}
+}
+@media(max-height:700px){
+  /* A title, a blurb and a countdown. On a screen this short the offers
+     themselves are the announcement. */
+  #screen-shop.active .featured-head{display:none}
+}
+
+/* --- shorter still: the chest artwork --- */
 @media(max-height:640px){
   #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:64px;height:64px}
   #screen-shop.active .chest-card .cc-blurb{min-height:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   #screen-shop.active .chest-card .cc-actions .btn{padding:8px 10px;font-size:.76rem}
 }
-@media(max-height:480px){
-  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:44px;height:44px}
-  #screen-shop.active .chest-card .cc-blurb{display:none}
-  #screen-shop.active .chest-card .cc-view{display:none}
-}
 
-/* ---- compact mode: the shop on a short screen ----
-   A phone in landscape and a Discord panel are ~390-560px tall. Everything
-   above has already given up what it can; what is left is the card itself, and
-   a 210px portrait card in a 130px region is not a card, it is a crop. So the
-   card turns horizontal — art left, facts right — the same shape the Featured
-   support cards already use, at roughly half the height. Two or three rows of
-   real cards beats one clipped one. */
+/* --- compact mode: the cards turn horizontal ---
+   Everything above has given up what it can; what is left is the card itself,
+   and a 210px portrait card in a 130px region is not a card, it is a crop. So
+   the card turns horizontal — art left, facts right — the same shape the
+   Featured support cards already use, at roughly half the height. Two or three
+   rows of real cards beat one clipped one. */
 @media(max-height:560px){
   #screen-shop.active .shop-item{
     display:grid;
@@ -5687,97 +5723,8 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .shop-item .si-badge{
     position:static;justify-self:start;font-size:.5rem;padding:2px 5px;margin-bottom:1px;
   }
-  /* The banner explains the shelf; it is read once a day and it costs a whole
-     card row here. The countdown it carries also lives on the offers. */
-  #screen-shop.active .featured-head{display:none}
-  #screen-shop.active .shop-balance .bal small{display:none}
-  #screen-shop.active .shop-toolbar{gap:6px}
-  #screen-shop.active .shop-search input{padding-top:8px;padding-bottom:8px}
-}
-@media(max-height:960px){
-  /* Two lines of marketing under the shelf's title is the first thing a screen
-     with anything less than a full desktop's height can spare — and forty
-     pixels of banner is most of a support card. */
-  #screen-shop.active .feat-banner .fb-sub{display:none}
-  /* Same trade the support cards make: what it is and what it costs stay, the
-     "you keep" line goes. */
-  #screen-shop.active .fo-hero .fo-save{display:none}
-  #screen-shop.active .fo-hero .fo-act{padding:10px 20px}
-  /* Three support cards and the two gaps between them are the column that sets
-     the composition's height, so the last few pixels come out of them. */
-  #screen-shop.active .feat-support{gap:10px}
-}
-
-/* The last three things standing between a 390px-tall panel and a usable shop.
-   Each is a label or an ornament, and each costs a whole card row here. */
-@media(max-height:700px){
-  /* The shelf's banner: a title, a blurb and a countdown. On a screen this
-     short the offers themselves are the announcement. */
-  #screen-shop.active .featured-head{display:none}
-}
-@media(max-height:560px){
-  #screen-shop.active .coll-ring{width:56px;height:56px}
-  #screen-shop.active .coll-ring b{font-size:.95rem}
-  #screen-shop.active .coll-hero{padding:10px 12px;gap:12px}
-  #screen-shop.active .coll-hero .ch-text p{display:none}
-}
-@media(max-height:560px){
-  /* The pity line is a sentence about future chests, above the chests. */
-  #screen-shop.active .chest-tab-note{display:none}
-}
-/* Same trade the catalogue cards make one tier up: a chest turns horizontal
-   rather than being shown as the top third of a chest. */
-@media(max-height:480px){
-  #screen-shop.active .chest-card{
-    display:grid;grid-template-columns:auto minmax(0,1fr) auto;
-    align-items:center;gap:10px;padding:8px 10px;text-align:left;
-  }
-  #screen-shop.active .chest-card .cc-tier,
-  #screen-shop.active .chest-card .cc-highlight{display:none}
-  #screen-shop.active .chest-card .cc-art-wrap{padding:0}
-  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:38px;height:38px}
-  #screen-shop.active .chest-card .cc-body{gap:1px}
-  #screen-shop.active .chest-card .cc-name{font-size:.86rem}
-  #screen-shop.active .chest-card .cc-actions{margin:0;padding:0;width:auto;flex:none}
-  #screen-shop.active .chest-card .cc-actions .btn{width:auto;padding:7px 12px;font-size:.74rem;white-space:nowrap}
-}
-
-@media(max-width:1099px){
-  #screen-shop.active #shopGrid.feat-showcase{gap:clamp(12px,1.8cqi,20px)}
-}
-/* The support card carried a full sales pitch — art, name, source, was-price,
-   now-price, a "you keep" line and a button — in a card the height of three of
-   them plus a hero. Three of those are the whole right-hand column, so the
-   pitch is trimmed to the two lines that decide a purchase: what it is and
-   what it costs. (The back shelf already made exactly this trade; see
-   .fo-minor .fo-save.) */
-#screen-shop.active .fo-major .fo-save{display:none}
-#screen-shop.active .fo-major .fo-body{gap:3px}
-#screen-shop.active .fo-major .fo-act{margin-top:4px;padding:6px 12px;font-size:.73rem}
-#screen-shop.active .fo-major{padding:10px 12px}
-/* One line. The source line is a row of little source icons and a short phrase;
-   wrapped to two it silently adds its own height to three stacked cards. */
-#screen-shop.active .fo-major .fo-source{
-  display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;
-}
-
-/* The sealed crate is the tallest card in the support column, and because that
-   column's three rows are equal (repeat(3,1fr)) its height is the height of ALL
-   THREE — three lines of crate copy cost the composition sixty pixels. Trimmed
-   to two, the same way the offers beside it are trimmed. */
-#screen-shop.active .fm-sub{
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-}
-@media(max-height:960px){
-  #screen-shop.active .fm-sub{-webkit-line-clamp:1}
-  #screen-shop.active .fm-seal{padding-top:10px;padding-bottom:10px}
-}
-
-/* At this height the billing card gets the same treatment as everything else:
-   horizontal, art left, facts right. A 290px tall card in a 171px region is
-   not a billing card, and the alternative — one page holding nothing but the
-   top third of one offer — is worse than a smaller card. */
-@media(max-height:560px){
+  /* The billing card gets the same treatment: a 290px card in a 171px region
+     is worse than a smaller card. */
   #screen-shop.active .fo-hero{flex-direction:row;align-items:center;gap:12px}
   #screen-shop.active .fo-hero .fo-stage{
     flex:0 0 clamp(70px,22dvh,110px);
@@ -5791,22 +5738,56 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .fo-hero .fo-act{padding:7px 14px;font-size:.78rem}
   #screen-shop.active .fo-hero .fo-cut{min-width:48px;padding:5px 8px}
   #screen-shop.active .fo-hero .fo-cut b{font-size:.9rem}
+  /* Where it came from is the detail panel's job at this size; the name and
+     the price are what a glance needs. */
+  #screen-shop.active .fo-hero .fo-source{display:none}
   /* The section labels stay — they are what makes the shelf read as edited —
      but they stop reserving a line's worth of air above each block. */
   #screen-shop.active .feat-billing,
   #screen-shop.active .feat-picks{gap:4px}
   #screen-shop.active .feat-eyebrow{font-size:.54rem}
-  /* Where it came from is the detail panel's job at this size; the price and
-     the name are what a glance needs. */
-  #screen-shop.active .fo-hero .fo-source{display:none}
+  /* Sentences about things that are not on screen: the wallet's label, the
+     pity line above the chests, the collection's sub-line. */
+  #screen-shop.active .shop-balance .bal small{display:none}
+  #screen-shop.active .chest-tab-note{display:none}
+  #screen-shop.active .coll-ring{width:56px;height:56px}
+  #screen-shop.active .coll-ring b{font-size:.95rem}
+  #screen-shop.active .coll-hero{padding:10px 12px;gap:12px}
+  #screen-shop.active .coll-hero .ch-text p{display:none}
+  #screen-shop.active .shop-toolbar{gap:6px}
+  #screen-shop.active .shop-search input{padding-top:8px;padding-bottom:8px}
+  /* Layout breathing room, last of all. */
+  #screen-shop.active .shop-topbar{gap:8px}
+  #screen-shop.active .page-head h1{font-size:1.25rem}
+  .shop-stage{gap:10px}
+  .shop-pager{padding-top:0}
+  .sp-btn{width:30px;height:30px}
 }
 
-/* The support card's own last few pixels. Deliberately AFTER the general
-   .fo-major trim above rather than inside the height query up the file: media
-   queries carry no specificity, so a later plain rule beats an earlier one
-   inside a query, and these have to win. */
-@media(max-height:960px){
-  #screen-shop.active .fo-major .fo-body{gap:2px}
-  #screen-shop.active .fo-major .fo-act{margin-top:3px;padding:5px 11px}
-  #screen-shop.active .fo-major{padding:9px 12px}
+/* --- the title itself ---
+   A phone in landscape and a Discord panel are ~390px tall, of which the app
+   header takes 68. What is left is not enough for a title AND the goods, so the
+   title goes: the tab rail already says where you are, and the goods are the
+   only reason anyone opened this screen. */
+@media(max-height:520px){
+  #screen-shop.active .page-head{display:none}
+  #screen-shop.active .shop-topbar{justify-content:flex-end}
+}
+
+/* --- the floor: a chest becomes a row --- */
+@media(max-height:480px){
+  #screen-shop.active .chest-card{
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+    align-items:center;gap:10px;padding:8px 10px;text-align:left;
+  }
+  #screen-shop.active .chest-card .cc-tier,
+  #screen-shop.active .chest-card .cc-highlight,
+  #screen-shop.active .chest-card .cc-blurb,
+  #screen-shop.active .chest-card .cc-view{display:none}
+  #screen-shop.active .chest-card .cc-art-wrap{padding:0}
+  #screen-shop.active .chest-card .cc-art-wrap .chest-art{width:38px;height:38px}
+  #screen-shop.active .chest-card .cc-body{gap:1px}
+  #screen-shop.active .chest-card .cc-name{font-size:.86rem}
+  #screen-shop.active .chest-card .cc-actions{margin:0;padding:0;width:auto;flex:none}
+  #screen-shop.active .chest-card .cc-actions .btn{width:auto;padding:7px 12px;font-size:.74rem;white-space:nowrap}
 }

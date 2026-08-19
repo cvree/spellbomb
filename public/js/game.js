@@ -3940,17 +3940,40 @@ function passesFilters(it){
   }
   return true;
 }
+/* ---- the default order: the best things first, always ----
+   Every tab opens on the top of its own shelf and walks down — Legendary,
+   Epic, Rare, Uncommon, Common — because the first row is the only one some
+   players will ever see, and a shop that opens on whatever happened to sort
+   alphabetically is a shop that hides its own best stock. Rarity leads because
+   rarity is the word printed on the card; a grid whose first item says EPIC
+   above one that says LEGENDARY reads as broken however defensible the reason.
+
+   Inside one rarity the tie goes to the RARER SOURCE (featTierOf's ladder, the
+   same one the Featured shelf ranks by), so the Ultra-Chest Legendary heads the
+   Legendaries, and then to price — within eight Legendaries the 100,000-gold
+   one is the marquee piece. */
 function sortItems(list){
-  const rank=it=>RARITY_ORDER.indexOf(rarityOf(it.id));
+  const rank=it=>{ const e=econOf(it.id); return RARITY_ORDER.indexOf((e&&e.rarity)||it.rarity||"common"); };
+  const tier=it=>featTierRank(featTierOf(it));
+  const worth=it=>{ const e=econOf(it.id); return (e && typeof e.price==="number") ? e.price : (typeof it.price==="number" ? it.price : 0); };
+  const cost=it=>{ const p=worth(it); return p>0 ? p : Infinity; };   // priceless things sort last by price
   const byName=(a,b)=>String(a.name).localeCompare(String(b.name));
   const s=shopFilters.sort;
   return [...list].sort((a,b)=>{
-    if(s==="rarity") return (rank(b)-rank(a)) || byName(a,b);
-    if(s==="price")  return ((a.price==null?Infinity:a.price)-(b.price==null?Infinity:b.price)) || byName(a,b);
+    if(s==="rarity") return (rank(b)-rank(a)) || (tier(b)-tier(a)) || (worth(b)-worth(a)) || byName(a,b);
+    if(s==="price")  return (cost(a)-cost(b)) || byName(a,b);
     if(s==="owned")  return ((ownsItem(b)?1:0)-(ownsItem(a)?1:0)) || (rank(b)-rank(a)) || byName(a,b);
     if(s==="newest") return ((econOf(b.id)&&econOf(b.id).pool!=="core"?1:0)-(econOf(a.id)&&econOf(a.id).pool!=="core"?1:0)) || (rank(b)-rank(a)) || byName(a,b);
     return byName(a,b);
   });
+}
+
+/* Whether the player can pay for this right now. It is on the price button
+   itself so a whole shelf can be read in one pass — "these four are mine to
+   take, that one is the thing I'm saving for" — instead of card by card. */
+function afford(price){
+  if(!PROFILE || typeof price!=="number") return "";
+  return PROFILE.coins>=price ? "si-can" : "si-cant";
 }
 
 /* ---- one item card ---- */
@@ -3976,9 +3999,9 @@ function itemCardHtml(it){
   } else if(owned){
     action = '<button class="btn ghosty si-action" data-equip="1">Equip</button>';
   } else if(deal){
-    action = `<button class="btn si-action si-buy si-sale" data-buy="1"><span class="si-buy-label"><s class="si-was">${gold(deal.originalPrice)}</s>🛍️ ${gold(deal.price)}</span></button>`;
+    action = `<button class="btn si-action si-buy si-sale ${afford(deal.price)}" data-buy="1"><span class="si-buy-label"><s class="si-was">${gold(deal.originalPrice)}</s>🛍️ ${gold(deal.price)}</span></button>`;
   } else if(buyable){
-    action = `<button class="btn si-action si-buy" data-buy="1"><span class="si-buy-label">🛍️ ${gold(e.price)}</span></button>`;
+    action = `<button class="btn si-action si-buy ${afford(e.price)}" data-buy="1"><span class="si-buy-label">🛍️ ${gold(e.price)}</span></button>`;
   } else {
     action = '<button class="btn ghosty si-action" data-detail="1">🔒 How to get</button>';
   }
@@ -4241,6 +4264,10 @@ function fitShopPagesOnce(){
   if(!grid||!host||!pager) return;
   const kids=shopPageUnits();
   for(const k of kids) k.style.removeProperty("display");
+  // Always measure the cards at their natural height: the fill below stretches
+  // them to the floor once the page is settled, and measuring stretched cards
+  // would page the shop against a layout it invented.
+  clearShopRowFill(grid);
   shopPageCount=1; shopPageSize=kids.length;
   // A hidden screen measures as zero and would "fit" nothing at all, which is
   // how you get a one-card-per-page shop the first time the tab is painted.
@@ -4255,9 +4282,15 @@ function fitShopPagesOnce(){
   let fits=0;
   // DOM order follows row order, so the first child that overflows ends the
   // page — everything after it is either in that same overflowing row or below.
-  for(const k of kids){ if(k.offsetTop+k.offsetHeight<=floor+1) fits++; else break; }
+  /* Two pixels INSIDE the floor, not one past it. offsetTop/offsetHeight are
+     rounded to whole pixels while the layout they describe is fractional, so a
+     row that measures as landing exactly on the floor can really land a pixel
+     and a half beyond it — which is a clipped row, and the one thing this
+     screen promises never to have. The room the tolerance gives up is handed
+     straight back to the cards by fillShopRows(). */
+  for(const k of kids){ if(k.offsetTop+k.offsetHeight<=floor-2) fits++; else break; }
 
-  if(fits>=kids.length){ pager.hidden=true; shopPage=0; return; }
+  if(fits>=kids.length){ pager.hidden=true; shopPage=0; fillShopRows(); return; }
   shopPageSize=Math.max(1,fits);
   shopPageCount=Math.ceil(kids.length/shopPageSize);
   shopPage=Math.min(shopPage,shopPageCount-1);
@@ -4267,6 +4300,83 @@ function fitShopPagesOnce(){
   $("shopPageLabel").textContent=`${shopPage+1} / ${shopPageCount}`;
   $("shopPagePrev").disabled = shopPage===0;
   $("shopPageNext").disabled = shopPage>=shopPageCount-1;
+  fillShopRows();
+}
+/* ---- and then the page FILLS the room it was given ----
+   Pages come out of a measurement, and a measurement leaves a remainder: two
+   rows of 191px cards in a 380px region left 189px of nothing under the shelf,
+   which read as a shop that had run out of stock rather than one that had
+   turned the page. The remainder goes back into the cards — every visible card
+   grows by an equal share of it, so the last row lands on the floor and the art
+   inside every card is as big as the screen can afford.
+
+   It runs AFTER the page is decided and is undone before the next measurement
+   (see the top of fitShopPagesOnce), so nothing here can ever feed back into
+   how many cards fit. Uniform card grids only: the Collection tab's panels and
+   the Featured composition are different heights per row, and an equal share
+   of the remainder is only correct when the rows are equal. */
+const SHOP_ROW_FILL_MAX=120;      // one row must not become a billboard
+const SHOP_FILL_CARD=".shop-item, .chest-card";
+function fillShopRows(){
+  const grid=$("shopGrid"), host=shopPageHost(); if(!grid||!host) return;
+  clearShopRowFill(grid);
+  // Card grids only. Featured is a composition that already stretches into
+  // whatever the stage gives it (see "Featured: one composition, filling the
+  // stage" in style.css) — handing it a remainder as well would fight it.
+  if(!grid.classList.contains("shop-grid") && !grid.classList.contains("chest-tab")) return;
+  const floor=grid.clientHeight;
+  if(floor<40) return;
+  // Rows, by the top edge the browser actually laid them out on. Only rows
+  // made ENTIRELY of cards can grow — the Collection tab's panels are their
+  // own size and stretching them would just push the cards off the bottom.
+  // Everything else (a panel row, a lone section) is left alone and the
+  // remainder goes into the gaps between rows instead.
+  const rows=new Map(); let bottom=0;
+  for(const k of host.children){
+    if(!(k instanceof HTMLElement) || k.style.display==="none") continue;
+    const kb=k.offsetTop+k.offsetHeight;
+    if(kb>bottom) bottom=kb;
+    const row=rows.get(k.offsetTop) || {all:true};
+    if(!k.matches(SHOP_FILL_CARD)) row.all=false;
+    rows.set(k.offsetTop,row);
+  }
+  if(!rows.size) return;
+  // offsetTop is measured against #shopGrid (it is the positioned ancestor),
+  // so a host nested under a note inside the grid still measures against the
+  // same floor the pager used.
+  /* The slack is not superstition: offsetTop/offsetHeight are ROUNDED, so a
+     row of cards 186.6px tall measures as 187 and four of them can hide two
+     real pixels the grid does not have. The margin below (a fixed 6px plus one
+     per row) is what keeps "fills the room" from turning into "one row past
+     the fold" on a tall tablet. */
+  const spare=floor-bottom-6;
+  if(spare<10) return;
+  const growable=[...rows.values()].filter(r=>r.all).length;
+  if(growable){
+    const grow=Math.min(SHOP_ROW_FILL_MAX, Math.floor((spare-rows.size)/growable));
+    if(grow>=6){
+      grid.style.setProperty("--si-grow", grow+"px");
+      grid.style.setProperty("--si-grow-n", String(grow));  // unitless twin, for scaling the art itself
+      // Growth is capped so one row of chests cannot become a billboard. What
+      // the cap leaves over is split above and below instead, so the shelf sits
+      // in the middle of its room rather than hanging from the top of it.
+      if(spare-grow*growable>24) host.style.alignContent="center";
+      return;
+    }
+  }
+  // Nothing here can grow (the Collection tab's panels): open the rows out
+  // instead, so the page reads as laid out rather than as run out.
+  if(rows.size>1){
+    const base=parseFloat(getComputedStyle(host).rowGap)||0;
+    const gap=Math.min(30, Math.floor((spare-rows.size)/(rows.size-1)));
+    if(gap>=4) host.style.rowGap=(base+gap)+"px";
+  }
+}
+function clearShopRowFill(grid){
+  grid.style.removeProperty("--si-grow");
+  grid.style.removeProperty("--si-grow-n");
+  const host=shopPageHost();
+  if(host){ host.style.removeProperty("row-gap"); host.style.removeProperty("align-content"); }
 }
 /* Measured after the browser has actually laid the cards out — reading a box
    in the same frame you wrote the markup reads the PREVIOUS layout. */
@@ -4339,6 +4449,9 @@ function renderShopBody(){
   $("shopToolbar").style.display=showToolbar?"":"none";
   if(!showToolbar) $("shopFilters").hidden=true;
   if(empty) empty.hidden=true;
+  // The case keeps the player's own numbers while nothing is selected, so they
+  // stay true across a purchase, a chest opening or a tab switch.
+  renderRailEmpty();
 
   if(shopTab==="chests"){ grid.className="chest-tab"; grid.innerHTML=chestsTabHtml(); wireChestCards(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
   if(shopTab==="collection"){ grid.className="shop-grid"; renderCollectionTab(); shopTabsScroll?.updateEdges(); moveTabGlider(false); return; }
@@ -4407,7 +4520,10 @@ const FEAT_TIERS=["common","uncommon","rare","epic","legendary","prestige","ultr
 const FEAT_TIER_LABEL={prestige:"Prestige", ultra:"Ultra"};
 const FEAT_TIER_COLOR={prestige:"#ff5db1", ultra:"#00e5ff"};
 function featTierOf(it){
-  const e=econOf(it.id), rar=rarityOf(it.id);
+  // Emotes are the one catalog with no economy row of their own: their rarity
+  // lives on the item. Falling back to it keeps the Emotes tab ranked by
+  // rarity like every other tab, instead of flattening to Common.
+  const e=econOf(it.id), rar=(e && e.rarity) || it.rarity || "common";
   if(e && e.pool==="ultra") return "ultra";
   if(rar!=="legendary") return rar;
   return (e && (e.pool==="shop"||e.pool==="feat"||e.pool==="secret")) ? "prestige" : "legendary";
@@ -4936,15 +5052,32 @@ const Vault=(()=>{
 })();
 $("shopVaultPill")?.addEventListener("click",()=>{ Vault.open(); });
 
-/* ================= LIVE PREVIEW RAIL =================
-   The shop's centrepiece: one large, animated render of whatever is selected.
-   Desktop parks it as a sticky column beside the grid; touch turns it into a
-   bottom sheet that slides over the grid without blocking it (browsing must
-   continue underneath — it is deliberately not a modal).
+/* ================= THE DISPLAY CASE (live preview rail) =================
+   The shop's centrepiece: one large, animated render of whatever is selected,
+   standing on a lit plinth in a case that fills its whole column. Desktop
+   parks it beside the grid; touch turns it into a bottom sheet that slides
+   over the grid without blocking it (browsing must continue underneath — it
+   is deliberately not a modal).
+
+   It is a COLUMN, not a card floating at the top of one. The panel used to be
+   a content-height card inside a full-height box, so two thirds of the tallest
+   thing on the screen was empty gloss — the single worst-looking region of the
+   shop. Now the case is a flex column of four fixed-height members (crest,
+   name, value, action) around ONE flexible member (the stage), so the art
+   claims every pixel the rest of the panel does not need, at any window
+   height, with nothing left over.
+
+   The four bands, top to bottom, and why each earns its room:
+     crest  — what KIND of thing this is and how rare, in words and in pips
+     stage  — the thing itself, life size, lit, bobbing on a plinth
+     name   — its name and the one sentence on how you get it
+     value  — what it costs against what you HAVE: the wallet meter is the
+              band that turns a price tag into a decision
+     action — exactly one primary button, pinned to the bottom edge
 
    Everything it shows is derived from the SAME helpers the cards use
-   (findShopItem / econOf / ownsItem / isEquipped / rarityLabel), so the rail
-   can never disagree with the card it was opened from. */
+   (findShopItem / econOf / ownsItem / isEquipped / rarityLabel / featTierOf),
+   so the case can never disagree with the card it was opened from. */
 let RAIL_ID = null;                 // currently previewed cosmetic id
 const railEl = () => $("shopRail");
 
@@ -4971,6 +5104,66 @@ function railStageHtml(it){
   return `<span class="arrow-track sr-arrow">${arrowSwatchHtml(it.key,{w:210,h:56})}</span>`;
 }
 
+/* What the player would call this thing. "Legendary" alone never said whether
+   they were looking at a bomb, a trail or a face. */
+const RAIL_KIND={ avatar:"😀 Avatar", frame:"🖼️ Avatar frame", bomb:"💣 Bomb skin",
+  background:"🎨 Background", arrow:"➤ Arrow trail", emote:"💬 Emote" };
+
+/* Rarity as a shape, not just a word: five pips, lit up to this item's rank.
+   A Legendary reads as "five out of five" across the room, which is the whole
+   reason a ladder is worth drawing at all. */
+function railPipsHtml(rar){
+  const lit=Math.max(0,RARITY_ORDER.indexOf(rar))+1;
+  return `<span class="sr-pips" data-lit="${lit}" aria-hidden="true">${
+    RARITY_ORDER.map((_,i)=>`<i class="${i<lit?"on":""}"></i>`).join("")}</span>`;
+}
+
+/* ---- the value band ----
+   The one thing a price tag on its own never answers: can I afford it, and
+   what happens to my pile if I do. Owned items celebrate instead, and items
+   with no purchase path at all show where they actually come from — so this
+   band is never empty and never a wall of dashes. */
+function railValueHtml(it,{e,owned,equipped,deal,price}){
+  if(owned){
+    return `<div class="sr-value is-owned">
+      <b class="sv-owned">${equipped?"✓ Equipped right now":"✓ In your collection"}</b>
+      <span class="sv-sub">${equipped?"Every opponent sees this one in your matches.":"Equip it and take it into your next match."}</span>
+    </div>`;
+  }
+  if(typeof price==="number"){
+    const coins=(PROFILE&&PROFILE.coins)||0;
+    const can=coins>=price;
+    // The meter is how much of the price the player is already holding, so a
+    // nearly-affordable thing LOOKS nearly affordable.
+    const pct=price>0 ? Math.max(0,Math.min(100,Math.round(coins/price*100))) : 100;
+    const saved=deal?Math.max(0,deal.originalPrice-price):0;
+    return `<div class="sr-value ${can?"can-afford":"cant-afford"}">
+      <div class="sv-price">
+        ${deal?`<s class="sv-was">${gold(deal.originalPrice)}</s>`:""}
+        <b class="sv-now">${gold(price)}</b>
+        ${deal?`<span class="sv-off">-${deal.discountPct}%</span>`:""}
+      </div>
+      ${saved?`<span class="sv-keep">🔥 You keep ${gold(saved)} buying it today</span>`:""}
+      <div class="sv-meter" style="--p:${pct}%"><i></i></div>
+      <span class="sv-note">${can
+        ? `${gold(coins)} → <b>${gold(coins-price)}</b> left after this`
+        : `<b>${gold(price-coins)}</b> more to go — you have ${gold(coins)}`}</span>
+    </div>`;
+  }
+  const chests=((e&&e.chests)||[]).map(cid=>{
+    const c=chestInfoOf(cid);
+    return c?`<span class="sv-chest" data-tier="${cid}">${c.emoji} ${escapeHtml(c.name)}</span>`:"";
+  }).join("");
+  if(chests) return `<div class="sr-value is-locked">
+    <span class="sv-label">Comes out of</span>
+    <div class="sv-chests">${chests}</div>
+  </div>`;
+  return `<div class="sr-value is-locked">
+    <span class="sv-label">How you get it</span>
+    <span class="sv-sub">${escapeHtml((e&&e.label)||(it.unlock&&it.unlock.label)||"Keep playing — it turns up.")}</span>
+  </div>`;
+}
+
 function railHtml(it){
   const e=econOf(it.id), rar=it.rarity||rarityOf(it.id)||"common";
   const owned=ownsItem(it), equipped=isEquipped(it);
@@ -4981,13 +5174,14 @@ function railHtml(it){
   // showed "Unlock by playing" right next to a grid card offering to sell it.
   const deal=(!owned && it.type!=="emote") ? activeDealFor(it.id) : null;
   const buyable=!owned && (deal || (e && typeof e.price==="number" && (e.pool==="core"||e.pool==="shop")));
-  const price=deal?deal.price:(e?e.price:null);
+  const price=(deal?deal.price:(buyable&&e?e.price:null));
   const canAfford=PROFILE && typeof price==="number" && PROFILE.coins>=price;
+  const tier=featTierOf(it);
   // Exactly ONE primary action, chosen by state — never a row of competing CTAs.
   let action;
   if(it.type==="emote")      action=`<span class="sr-note">${owned?"Unlocked — equip it from the Emotes tab.":escapeHtml((it.unlock&&it.unlock.label)||"Unlocked by playing.")}</span>`;
   else if(equipped)          action=`<span class="btn ghosty sr-act" aria-disabled="true">✓ Equipped</span>`;
-  else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip</button>`;
+  else if(owned)             action=`<button class="btn good sr-act" data-rail-equip="${it.id}">Equip it</button>`;
   else if(deal)              action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act si-sale" data-rail-buy="${it.id}">🔥 Buy · ${gold(price)} <s class="si-was">${gold(deal.originalPrice)}</s></button>`;
   else if(buyable)           action=`<button class="btn ${canAfford?"primary":"ghosty"} sr-act" data-rail-buy="${it.id}">Buy · ${gold(price)}</button>`;
   else                       action=`<span class="btn ghosty sr-act" aria-disabled="true">🔒 Unlock by playing</span>`;
@@ -4995,15 +5189,66 @@ function railHtml(it){
   // live progress, and e.label alone would flatten "37 / 50" back to the rule.
   const how = owned ? "In your collection" : deal ? dealSourceLine(e)
     : (e ? (e.pool==="feat" ? shortSource(e,it.id) : (e.label||shortSource(e,it.id))) : ((it.unlock&&it.unlock.label)||""));
-  return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" style="--rar:${rarityColor(rar)}">
-    <div class="sr-stage" data-type="${it.type}">${railStageHtml(it)}</div>
-    <div class="sr-name">${escapeHtml(it.name)}</div>
-    <b class="sr-rarity">${rarityLabel(rar)}</b>
-    <p class="sr-how">${escapeHtml(how)}</p>
+  const flag = equipped ? `<span class="sr-flag is-equipped">✓ Equipped</span>`
+    : owned ? `<span class="sr-flag is-owned">Owned</span>`
+    : deal ? `<span class="sr-flag is-deal">🔥 ${deal.discountPct}% off today</span>` : "";
+  return `<div class="sr-card ${rar==="legendary"?"star-border":""}" data-rarity="${rar}" data-tier="${tier}"
+      data-type="${it.type}" style="--rar:${rarityColor(rar)};--tier:${featTierColor(tier)}">
+    <div class="sr-crest">
+      <span class="sr-kind">${RAIL_KIND[it.type]||"Cosmetic"}</span>
+      <b class="sr-rarity">${rarityLabel(rar)}</b>
+      ${railPipsHtml(rar)}
+    </div>
+    <div class="sr-stage" data-type="${it.type}">
+      <i class="sr-rays" aria-hidden="true"></i>
+      <i class="sr-halo" aria-hidden="true"></i>
+      <span class="sr-piece">${railStageHtml(it)}</span>
+      <i class="sr-plinth" aria-hidden="true"></i>
+      ${flag}
+    </div>
+    <div class="sr-info">
+      <div class="sr-name">${escapeHtml(it.name)}</div>
+      <p class="sr-how">${escapeHtml(how)}</p>
+    </div>
+    ${railValueHtml(it,{e,owned,equipped,deal,price})}
     <div class="sr-actions">${action}
       <button class="btn ghosty sr-more" data-rail-detail="${it.id}">Full details</button>
     </div>
   </div>`;
+}
+
+/* ---- the case with nothing in it ----
+   An empty column the height of the screen is the most expensive space in the
+   shop, and "Pick anything to preview it here" was paying nothing for it. It
+   holds the player's own numbers instead: what they can spend, what is waiting
+   to be opened, and how much of the collection is theirs. */
+function railEmptyHtml(){
+  const c=(PROFILE&&PROFILE.collection)||null;
+  const pct=c?Math.max(0,Math.min(100,Number(c.pct)||0)):0;
+  const chests=totalChests();
+  return `<div class="sr-empty" id="shopRailEmpty">
+    <div class="se-case" aria-hidden="true">
+      <i class="se-beam"></i>
+      <span class="se-glyph">?</span>
+      <i class="se-plinth"></i>
+    </div>
+    <b class="se-title">The display case</b>
+    <p class="se-sub">Tap anything on the shelf and it stands up in here — life size, in your own colours.</p>
+    <div class="se-stats">
+      <div class="se-stat"><b>${gold((PROFILE&&PROFILE.coins)||0)}</b><small>to spend</small></div>
+      <div class="se-stat"><b>🎁 ${chests}</b><small>chest${chests===1?"":"s"} waiting</small></div>
+    </div>
+    ${c?`<div class="se-prog">
+      <div class="se-prog-head"><span>Collection</span><b>${pct}%</b></div>
+      <div class="se-prog-track" style="--p:${pct}%"><i></i></div>
+      <small>${c.owned} of ${c.total} cosmetics — every one of them is in here somewhere.</small>
+    </div>`:""}
+  </div>`;
+}
+function renderRailEmpty(){
+  const box=$("shopRailInner"); if(!box) return;
+  if(railEl() && railEl().classList.contains("open")) return;  // something is on show
+  box.innerHTML=railEmptyHtml();
 }
 
 /* Cross-fade rather than a hard innerHTML cut (Framer Motion AnimatePresence,
@@ -5037,6 +5282,22 @@ function selectForPreview(id){
   rail.dataset.atmo=atmo||"";
   if(window.FXE && FXE.rarityHold){ if(atmo) FXE.rarityHold(atmo); else FXE.rarityRelease(); }
   if(atmo==="ultra") AudioFX.play("rare_unlock",{vol:.16});
+  railLanding(it);
+}
+/* The thing arriving in the case is a small event, and it is scaled to what
+   arrived: a Common lands quietly, an Epic throws sparks in its own colour.
+   Fired off the stage's own box so it reads as coming OUT of the case. */
+function railLanding(it){
+  const rar=it.rarity||rarityOf(it.id)||"common";
+  if(RARITY_ORDER.indexOf(rar)<3) return;                 // epic and up only
+  if(!window.FXE || !FXE.sparkBurst || (FXE.reduced && FXE.reduced())) return;
+  requestAnimationFrame(()=>{
+    const stage=$("shopRailInner")?.querySelector(".sr-stage");
+    if(!stage) return;
+    const b=stage.getBoundingClientRect();
+    if(!b.width) return;
+    FXE.sparkBurst(b.left+b.width/2, b.top+b.height/2, rar==="legendary"?14:10, featTierColor(featTierOf(it)));
+  });
 }
 /* Which backdrop atmosphere an item is worth, in descending order of rarity
    of the SOURCE rather than of the item: an Ultra-Chest legendary is a much
@@ -5057,8 +5318,7 @@ function closeRail(){
   rail.classList.remove("open");
   rail.dataset.atmo="";
   document.querySelectorAll("#shopGrid .selected").forEach(c=>c.classList.remove("selected"));
-  $("shopRailInner").innerHTML=`<div class="sr-empty" id="shopRailEmpty">
-    <span class="sr-empty-ico" aria-hidden="true">👀</span><p>Pick anything to preview it here.</p></div>`;
+  $("shopRailInner").innerHTML=railEmptyHtml();
 }
 function wireRail(){
   const box=$("shopRailInner"); if(!box) return;
@@ -5071,8 +5331,12 @@ function wireRail(){
   box.querySelector("[data-rail-detail]")?.addEventListener("click",e=>openItemDetail(e.currentTarget.dataset.railDetail));
 }
 $("shopRailClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); });
-/* Keep the rail truthful after a buy/equip changes ownership state. */
-function refreshRail(){ if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swapRail(railHtml(it)); } }
+/* Keep the case truthful after a buy/equip changes ownership state — and keep
+   the empty panel's numbers (gold, chests, collection) current too. */
+function refreshRail(){
+  if(RAIL_ID){ const it=findShopItem(RAIL_ID); if(it) swapRail(railHtml(it)); return; }
+  renderRailEmpty();
+}
 
 /* ---- card wiring ----
    A card click PREVIEWS into the rail. Only the explicit action button buys or

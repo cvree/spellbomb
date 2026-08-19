@@ -585,7 +585,7 @@
     <button type="button" class="btn ghosty shop-filter-btn" id="shopFilterBtn" aria-expanded="false" aria-controls="shopFilters">⚙️ Filters<b class="sf-count" id="shopFilterCount" hidden>0</b></button>
     <label class="shop-sort" for="shopSort"><span>Sort</span>
       <select id="shopSort" aria-label="Sort cosmetics">
-        <option value="rarity">Rarity</option>
+        <option value="rarity">Rarest first</option>
         <option value="newest">Newest</option>
         <option value="price">Price</option>
         <option value="owned">Owned first</option>
@@ -624,14 +624,22 @@
       <span class="sp-label" id="shopPageLabel" aria-live="polite">1 / 1</span>
       <button type="button" class="sp-btn" id="shopPageNext" aria-label="Next page">›</button>
     </nav>
-    <!-- Live preview: a sticky rail on desktop, a dismissible bottom sheet on
-         touch. Never a modal — browsing must continue underneath it. -->
+    <!-- The display case: a full-height column beside the shelf on desktop, a
+         dismissible bottom sheet on touch. Never a modal — browsing must
+         continue underneath it. This empty state is the pre-data one; the
+         moment a profile lands, railEmptyHtml() fills it with the player's own
+         gold, chests and collection numbers. -->
     <aside class="shop-rail" id="shopRail" aria-label="Selected item preview" data-lenis-prevent>
       <button type="button" class="sr-close" id="shopRailClose" aria-label="Close preview">✕</button>
       <div class="sr-inner" id="shopRailInner" aria-live="polite">
         <div class="sr-empty" id="shopRailEmpty">
-          <span class="sr-empty-ico" aria-hidden="true">👀</span>
-          <p>Pick anything to preview it here.</p>
+          <div class="se-case" aria-hidden="true">
+            <i class="se-beam"></i>
+            <span class="se-glyph">?</span>
+            <i class="se-plinth"></i>
+          </div>
+          <b class="se-title">The display case</b>
+          <p class="se-sub">Tap anything on the shelf and it stands up in here — life size, in your own colours.</p>
         </div>
       </div>
     </aside>

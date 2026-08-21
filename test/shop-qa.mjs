@@ -116,33 +116,29 @@ async function newPage(opts = {}) {
   });
   return { ctx, page };
 }
-/* The shop is one screenful now and pages what does not fit (see
-   "THE SHOP IS ONE SCREENFUL" in style.css), so a card addressed by id may be
-   in the DOM but on another page — which reads as "found" to a locator and
-   then times out on the click. This turns to its page first, the way a player
-   would. Returns false if the card is not in this tab at all. */
+/* The shelf SCROLLS (see "the shelf scrolls" in style.css), so every card in
+   the tab is in the DOM and laid out — but one below the fold is outside the
+   scroller's viewport, and clicking it would scroll the shelf underneath the
+   click. This brings the card into view first, the way a player would, and
+   waits for the scroll to settle. Returns false if the card is not in this
+   tab at all. */
 async function onPage(page, selector) {
-  // Always walk forward from page one: the target may be BEHIND wherever the
-  // previous step left the pager.
-  await page.evaluate(() => {
-    const prev = document.getElementById("shopPagePrev");
-    for (let i = 0; prev && !prev.disabled && i < 40; i++) prev.click();
-  });
+  const state = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return "missing";
+    const grid = document.getElementById("shopGrid");
+    // Instant: the shelf scrolls smoothly for a human, and a test that races
+    // that animation clicks where the card was rather than where it is.
+    const prev = grid.style.scrollBehavior;
+    grid.style.scrollBehavior = "auto";
+    const target = el.offsetTop - (grid.clientHeight - el.offsetHeight) / 2;
+    grid.scrollTop = Math.max(0, target);
+    grid.style.scrollBehavior = prev;
+    return "onpage";
+  }, selector);
+  if (state === "missing") return false;
   await sleep(180);
-  for (let i = 0; i < 40; i++) {
-    const state = await page.evaluate((sel) => {
-      const el = document.querySelector(sel);
-      if (!el) return "missing";
-      return el.offsetParent === null ? "offpage" : "onpage";
-    }, selector);
-    if (state === "onpage") return true;
-    if (state === "missing") return false;
-    const next = await page.$("#shopPageNext");
-    if (!next || await next.isDisabled()) return false;
-    await next.click();
-    await sleep(180);
-  }
-  return false;
+  return true;
 }
 const showCard = (page, id) => onPage(page, `#shopGrid [data-id="${id}"]`);
 
@@ -223,23 +219,34 @@ section("0i. Scroll choreography: sticky rail, one drift trigger, no leaks");
   await sleep(200);
   ok("…and a scroll gesture cannot move the page off its one screen",
     await page.evaluate(() => window.scrollY === 0));
-  // A tab with more cards than fit hands the overflow to the pager instead of
-  // to a scrollbar.
+  // A tab with more cards than fit hands the overflow to the SHELF's own
+  // scroll — the whole roster is in the DOM and reachable by scrolling,
+  // and the page behind it still never moves.
   await page.click('#shopTabs [data-tab="arrows"]'); await sleep(600);
-  const paged = await page.evaluate(() => {
+  const shelf = await page.evaluate(() => {
     const grid = document.getElementById("shopGrid");
-    const floor = grid.getBoundingClientRect().bottom;
-    const shown = [...grid.children].filter(k => getComputedStyle(k).display !== "none");
     return {
-      pagerShown: !document.getElementById("shopPager").hidden,
-      label: document.getElementById("shopPageLabel").textContent,
-      clipped: shown.filter(k => k.getBoundingClientRect().bottom > floor + 1.5).length,
-      total: grid.children.length, shown: shown.length
+      scrolls: grid.scrollHeight > grid.clientHeight + 1,
+      total: grid.children.length,
+      startsAtTop: grid.scrollTop === 0,
+      // What a player can actually do, not what scrollWidth reports:
+      // scrollbar-gutter:stable inflates scrollWidth by the reserved gutter.
+      sideways: (() => { grid.scrollLeft = 9999; const m = grid.scrollLeft > 0; grid.scrollLeft = 0; return m; })()
     };
   });
-  ok("a tab that overflows one screen is paged, not scrolled", paged.pagerShown && paged.shown < paged.total,
-    JSON.stringify(paged));
-  ok("…and every card on the page is fully on screen", paged.clipped === 0, JSON.stringify(paged));
+  ok("a tab that overflows one screen scrolls, and every card is in the DOM",
+    shelf.scrolls && shelf.total > 40, JSON.stringify(shelf));
+  ok("…and it opens at the top of the shelf, never mid-list", shelf.startsAtTop, JSON.stringify(shelf));
+  ok("…and it never scrolls sideways", !shelf.sideways, JSON.stringify(shelf));
+  // Scrolling the shelf must not drag the page behind it with it.
+  await page.evaluate(async () => {
+    const grid = document.getElementById("shopGrid");
+    grid.style.scrollBehavior = "auto";
+    grid.scrollTop = grid.scrollHeight;
+    await new Promise(r => setTimeout(r, 200));
+  });
+  ok("…and scrolling it leaves the page itself exactly where it was",
+    await page.evaluate(() => window.scrollY === 0));
   await page.click('#shopTabs [data-tab="bombs"]'); await sleep(500);
   // The grid rebuilds on every filter keystroke; triggers must not accumulate.
   const before = await page.evaluate(() => ScrollTrigger.getAll().length);

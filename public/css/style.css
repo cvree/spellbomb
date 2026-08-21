@@ -2581,8 +2581,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    Painted on a pseudo-element of the GRID, not per card, so the cost is one
    layer for the entire surface. pointer-events:none so it never eats a click. */
 .shop-grid,#shopGrid.feat-showcase{position:relative}
+/* inset:-8px let the glow bleed past the grid's edge, which was free when the
+   grid was a plain block. The grid is a SCROLL CONTAINER now, and a child
+   bleeding 8px past its inline edge is 8px of phantom horizontal scroll — the
+   shelf reporting that it can be scrolled sideways when there is nothing out
+   there to reach. The glow stays inside its own box. */
 .shop-grid::before,#shopGrid.feat-showcase::before{
-  content:"";position:absolute;inset:-8px;pointer-events:none;z-index:0;opacity:0;
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:0;
   transition:opacity .22s ease-out;border-radius:22px;
   background:radial-gradient(420px circle at var(--gx,50%) var(--gy,50%),
     rgba(124,92,255,.16),rgba(76,201,240,.07) 42%,transparent 68%);
@@ -3050,8 +3055,15 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    against the top of a 1068px stage with 270px of nothing under them. */
 #shopGrid.chest-tab{display:flex;flex-direction:column;min-height:0}
 #shopGrid.chest-tab > .chest-grid{flex:1 1 auto;min-height:0;align-content:start}
-.chest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;align-items:stretch}
-@media(max-width:520px){.chest-grid{grid-template-columns:1fr}}
+/* The chest shelf is the SAME shelf as every other tab — one grid, one column
+   engine, one scroll container. It used to be a grid of its own nested inside
+   #shopGrid, which meant its own column rule, its own gap and its own idea of
+   how wide a card is; that wrapper is also what made the chest tab the only one
+   that could report sideways scroll and push a card outside the scrollable
+   extent. display:contents dissolves the box and hands the cards straight to
+   the shelf, so "the experience feels the same" is structural rather than a
+   pair of stylesheets kept in step by hand. */
+.chest-grid{display:contents}
 /* cursor:pointer because the whole card opens its details, not only the
    button — without it the largest click target on the page looks inert. */
 .chest-card{cursor:pointer;position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
@@ -5986,6 +5998,15 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .shop-item,
   #screen-shop.active .chest-card,
   #screen-shop.active .feat-offer{background:linear-gradient(168deg,var(--panel),#180f2c)}
+}
+
+/* The chest tab's root is a shelf like any other: same gap, same top-aligned
+   content-sized rows, same JS-driven column count (see fitShopColumns). */
+#screen-shop.active #shopGrid.chest-tab{
+  display:grid;
+  gap:var(--shop-gutter,12px);
+  align-content:start;
+  grid-auto-rows:max-content;
 }
 
 /* ---- the shelf scrolls ----

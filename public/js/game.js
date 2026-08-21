@@ -4411,17 +4411,26 @@ function shopPageUnits(){
 const SHOP_CARD_TARGET=212;   // what a card is, on every tab, at every width
 const SHOP_CARD_MIN=148;      // below this it stops being a card
 const SHOP_MIN_COLS=2;        // phones keep two, always
+const CHEST_CARD_TARGET=272;  // a chest card carries a blurb and two buttons
+const CHEST_CARD_MIN=210;
 function fitShopColumns(){
   const grid=$("shopGrid"); if(!grid) return;
-  // Chests bring their own grid; anything that is not the card shelf keeps its.
-  if(!grid.classList.contains("shop-grid")){ grid.style.removeProperty("grid-template-columns"); return; }
+  /* Two shelves share this: the catalog tabs and the chest tab. A chest card
+     carries far more copy than a cosmetic card (a blurb, a contents line, two
+     buttons), so it wants a wider column — but it is the SAME engine, so the
+     two tabs stay in proportion with each other instead of drifting apart. */
+  const isChests=grid.classList.contains("chest-tab");
+  if(!grid.classList.contains("shop-grid") && !isChests){ grid.style.removeProperty("grid-template-columns"); return; }
   const w=grid.clientWidth;
   if(w<80){ grid.style.removeProperty("grid-template-columns"); return; }
   const cs=getComputedStyle(grid);
   const gap=parseFloat(cs.columnGap)||12;
   const widthAt=c=>(w-gap*(c-1))/c;
-  let cols=Math.max(SHOP_MIN_COLS,Math.round((w+gap)/(SHOP_CARD_TARGET+gap)));
-  while(cols>SHOP_MIN_COLS && widthAt(cols)<SHOP_CARD_MIN) cols--;
+  const target=isChests?CHEST_CARD_TARGET:SHOP_CARD_TARGET;
+  const min=isChests?CHEST_CARD_MIN:SHOP_CARD_MIN;
+  const minCols=isChests?1:SHOP_MIN_COLS;
+  let cols=Math.max(minCols,Math.round((w+gap)/(target+gap)));
+  while(cols>minCols && widthAt(cols)<min) cols--;
   grid.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
   /* The card's own width, published for the CSS to size the art from. Nothing
      inflates a card any more (--si-grow went with the pager), so the artwork
@@ -4469,13 +4478,18 @@ function fillShopRows(){
   clearShopRowFill(grid);
   const floor=grid.clientHeight;
   if(floor<40) return;
+  /* The CONTENT box. grid.clientHeight is the padding box, and the shelf
+     carries a bottom padding — stretching rows into it puts the last row past
+     the scrollable extent, where no amount of scrolling reaches it. */
+  const gcs=getComputedStyle(grid);
+  const inner=floor-(parseFloat(gcs.paddingTop)||0)-(parseFloat(gcs.paddingBottom)||0);
   if(grid.classList.contains("feat-showcase")){
     let bottom=0;
     for(const k of shopPageUnits()){
       if(!(k instanceof HTMLElement)) continue;
       bottom=Math.max(bottom,k.offsetTop+k.offsetHeight);
     }
-    if(bottom>40 && floor-bottom>24){ grid.style.alignContent="stretch"; grid.style.gridAutoRows="minmax(0,auto)"; }
+    if(bottom>40 && inner-bottom>24){ grid.style.alignContent="stretch"; grid.style.gridAutoRows="minmax(0,auto)"; }
     return;
   }
   /* The chest shelf is five cards and never more: it is the one tab whose
@@ -4494,7 +4508,7 @@ function fillShopRows(){
       rows.add(k.offsetTop);
       bottom=Math.max(bottom,k.offsetTop+k.offsetHeight);
     }
-    const spare=floor-bottom-6;
+    const spare=inner-bottom-6;
     const grow=Math.min(CHEST_ROW_FILL_MAX,Math.floor(spare/rows.size));
     if(grow>=8) grid.style.setProperty("--si-grow",grow+"px");
   }

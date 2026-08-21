@@ -151,24 +151,25 @@ const hiddenIdOf = (page) => page.evaluate(() => {
    has to turn to its page first — a card on another page is in the DOM but
    display:none, which reads as "exists" to a query and times out on a click. */
 async function pageToShelf(page) {
-  for (let i = 0; i < 6; i++) {
-    const onPage = await page.evaluate(() =>
-      !!document.querySelector("#shopGrid .feat-shelf .fo-minor")?.offsetParent);
-    if (onPage) return true;
-    const next = await page.$("#shopPageNext");
-    if (!next || await next.isDisabled()) return false;
-    await next.click(); await sleep(220);
-  }
-  return false;
+  // The shelf scrolls rather than pages now, so the back shelf is always laid
+  // out — it just may be below the fold. Bring it into view before measuring.
+  return await page.evaluate(() => {
+    const el = document.querySelector("#shopGrid .feat-shelf .fo-minor");
+    if (!el) return false;
+    const grid = document.getElementById("shopGrid");
+    const prev = grid.style.scrollBehavior;
+    grid.style.scrollBehavior = "auto";
+    grid.scrollTop = Math.max(0, el.offsetTop - (grid.clientHeight - el.offsetHeight) / 2);
+    grid.style.scrollBehavior = prev;
+    return true;
+  });
 }
 
 section("1. The composition: an edited storefront, not a grid");
 {
   const { ctx, page, featured, errors } = await openFeatured({ revealed: true });
-  /* The shop is one screenful and pages what does not fit, so the back shelf
-     may be on page two. Measure the hero against a shelf card that is actually
-     laid out — comparing against a display:none card's zero area would make the
-     hierarchy assertion below pass without testing anything. */
+  /* The back shelf may be below the fold of the scrolling shelf. Measure the
+     hero against a shelf card that is actually laid out. */
   const heroBox = await page.evaluate(() => {
     const r = document.querySelector("#shopGrid .fo-hero").getBoundingClientRect();
     return Math.round(r.width * r.height);
@@ -180,7 +181,7 @@ section("1. The composition: an edited storefront, not a grid");
     const r = el.getBoundingClientRect();
     return Math.round(r.width * r.height);
   });
-  await page.evaluate(() => { const p = document.getElementById("shopPagePrev"); while (p && !p.disabled) p.click(); });
+  await page.evaluate(() => { const g = document.getElementById("shopGrid"); g.style.scrollBehavior = "auto"; g.scrollTop = 0; });
   await sleep(260);
   const shape = await page.evaluate(() => {
     const g = document.getElementById("shopGrid");

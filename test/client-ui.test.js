@@ -250,22 +250,26 @@ if (!escapeHandlerMatch) {
   // Runs the EXACT extracted statement against mocked globals, captures the
   // fake `document.addEventListener` call, and fires it once with Escape.
   function runEscape({ vaultOpen = false, chestOpen = false, itemDetailHidden = true,
-                        emoteOpen = false, navSheetOpen = false, screen = null, room = null } = {}) {
+                        emoteOpen = false, navSheetOpen = false, caseOpen = false,
+                        escConsumedAt = 0, screen = null, room = null } = {}) {
     const calls = { navOpen: [], goNav: [] };
     let captured = null;
     const fakeDocument = { addEventListener: (evt, fn) => { if (evt === "keydown") captured = fn; }, activeElement: null };
     const elements = {
       itemDetail: { hidden: itemDetailHidden },
       emoteTray: { classList: { contains: c => c === "open" && emoteOpen } },
-      navSheet: { classList: { contains: c => c === "open" && navSheetOpen } }
+      navSheet: { classList: { contains: c => c === "open" && navSheetOpen } },
+      // The shop's display case: another popup that owns its own Escape.
+      shopRail: { classList: { contains: c => c === "open" && caseOpen } }
     };
     const $ = id => elements[id];
     const Vault = { isOpen: () => vaultOpen };
     const ChestStage = { isOpen: () => chestOpen };
     const navOpen = v => calls.navOpen.push(v);
     const goNav = n => calls.goNav.push(n);
-    const install = new Function("document", "$", "Vault", "ChestStage", "navOpen", "goNav", "CURRENT_SCREEN", "ROOM", handlerSrc);
-    install(fakeDocument, $, Vault, ChestStage, navOpen, goNav, screen, room);
+    const install = new Function("document", "$", "Vault", "ChestStage", "navOpen", "goNav",
+      "CURRENT_SCREEN", "ROOM", "ESC_CONSUMED_AT", "ESC_GRACE_MS", handlerSrc);
+    install(fakeDocument, $, Vault, ChestStage, navOpen, goNav, screen, room, escConsumedAt, 450);
     captured({ key: "Escape" });
     return calls;
   }
@@ -285,6 +289,23 @@ if (!escapeHandlerMatch) {
   t("…same for the emote tray", () => {
     const calls = runEscape({ emoteOpen: true, screen: "game" });
     assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the shop's display case", () => {
+    const calls = runEscape({ caseOpen: true, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  /* The bug this guards: ONE Escape press reaches this handler (on document)
+     and the case's own handler (on window), in that order. Closing the case
+     used to leave the nav sheet open behind it — the press dismissed one thing
+     and opened another. The case latches a short grace period as it closes, so
+     the tail of its own keystroke cannot be read as a fresh one. */
+  t("an Escape the display case just consumed does not go on to open the nav", () => {
+    const calls = runEscape({ caseOpen: false, escConsumedAt: Date.now(), screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…but once the grace window has passed, Escape reaches the nav again", () => {
+    const calls = runEscape({ caseOpen: false, escConsumedAt: Date.now() - 5000, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [true], goNav: [] });
   });
   t("the nav sheet, if open, is itself treated as the popup to close — it does not also open Settings", () => {
     const calls = runEscape({ navSheetOpen: true, screen: "lobby" });

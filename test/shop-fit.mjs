@@ -1,6 +1,8 @@
-// Shop one-screenful QA. Proves the claim the layout is built on: the shop
-// screen is exactly one viewport, at any device size, on every tab — nothing
-// scrolls, nothing is clipped that the pager has not moved to another page.
+// Shop shelf QA. Proves the claim the layout is built on: the shop screen is
+// exactly one viewport at any device size, the PAGE never scrolls, and the
+// goods are a scroll region inside it — so nothing is ever clipped away
+// unreachably, every card is either on screen or one scroll from it, and the
+// chrome above the shelf never moves.
 //
 // Run:  npm run test:fit
 import { chromium } from "playwright";
@@ -133,20 +135,23 @@ for (const vp of VIEWPORTS) {
       const doc = document.documentElement;
       const screen = document.getElementById("screen-shop");
       const grid = document.getElementById("shopGrid");
-      const pager = document.getElementById("shopPager");
       const gr = grid.getBoundingClientRect();
       const host = grid.querySelector(".shop-paged") || grid;
-      // Same flattening the shop itself does (shopPageUnits): a display:contents
-      // wrapper has no box, and measuring one reports an empty rect that
-      // "fits" whatever it is compared against — which is exactly how a
-      // clipped page passes a clipping test.
+      // Same flattening the shop itself does: a display:contents wrapper has no
+      // box, and measuring one reports an empty rect that "fits" whatever it is
+      // compared against.
       const units = [];
       for (const k of host.children) {
         if (getComputedStyle(k).display === "contents") units.push(...k.children);
         else units.push(k);
       }
       const kids = units.filter(k => getComputedStyle(k).display !== "none");
-      const overflow = kids.filter(k => k.getBoundingClientRect().bottom > gr.bottom + 1.5).length;
+      // Every card must sit inside the scrollable extent. Anything past
+      // scrollHeight is unreachable however far you scroll — that IS clipping.
+      const gs = getComputedStyle(grid);
+      const padBottom = parseFloat(gs.paddingBottom) || 0;
+      const unreachable = kids.filter(k =>
+        (k.offsetTop + k.offsetHeight) > grid.scrollHeight - padBottom + 2).length;
       return {
         pageScrollY: doc.scrollHeight - doc.clientHeight,
         pageScrollX: doc.scrollWidth - doc.clientWidth,
@@ -154,48 +159,66 @@ for (const vp of VIEWPORTS) {
         viewH: window.innerHeight,
         gridH: gr.height,
         visible: kids.length,
-        overflow,
-        pagerShown: !pager.hidden,
-        pagerLabel: document.getElementById("shopPageLabel").textContent
+        unreachable,
+        scrolls: grid.scrollHeight > grid.clientHeight + 1,
+        scrollTop: grid.scrollTop,
+        /* NOT scrollWidth > clientWidth: `scrollbar-gutter:stable` makes
+           Chromium report a scrollWidth that includes the reserved gutter, so
+           a shelf with nothing out of bounds still measures ~15px "wide". What
+           matters is what a player can do and see, so ask that instead: can
+           the thing actually be scrolled sideways, and is any card cut off. */
+        canScrollX: (() => {
+          const before = grid.scrollLeft;
+          grid.scrollLeft = 9999;
+          const moved = grid.scrollLeft > 0;
+          grid.scrollLeft = before;
+          return moved;
+        })(),
+        clippedX: kids.filter(k => k.offsetLeft + k.offsetWidth > grid.clientWidth + 2).length
       };
     });
-    ok(`${tab}: the page does not scroll`, m.pageScrollY <= 1, `${m.pageScrollY}px of overflow`);
+    ok(`${tab}: the page itself never scrolls — the shelf does`, m.pageScrollY <= 1, `${m.pageScrollY}px of page overflow`);
     ok(`${tab}: no sideways overflow`, m.pageScrollX <= 1, `${m.pageScrollX}px`);
+    ok(`${tab}: the shelf never scrolls sideways`, !m.canScrollX);
+    ok(`${tab}: no card is cut off at the right edge`, m.clippedX === 0, `${m.clippedX} of ${m.visible}`);
     ok(`${tab}: the screen is exactly one viewport`, Math.abs(m.screenH - m.viewH) <= 1.5, `${m.screenH} vs ${m.viewH}`);
-    ok(`${tab}: nothing visible is clipped`, m.overflow === 0, `${m.overflow} of ${m.visible} past the fold`);
+    ok(`${tab}: every card is reachable`, m.unreachable === 0, `${m.unreachable} of ${m.visible} outside the scrollable extent`);
     ok(`${tab}: the goods get real room`, m.gridH >= 120, `grid is ${Math.round(m.gridH)}px`);
-    if (m.pagerShown) console.log(`      · paged ${m.pagerLabel} (${m.visible} visible)`);
+    ok(`${tab}: a fresh tab opens at the top of its shelf`, m.scrollTop === 0, `scrollTop=${m.scrollTop}`);
+    if (m.scrolls) console.log(`      · scrolls (${m.visible} cards)`);
   }
 
-  // Walking to the last page must stay just as clean as page one.
+  // A long tab has to stay clean all the way to the bottom of the scroll, not
+  // just at the top of it.
   await page.evaluate(() => document.querySelector('#shopTabs [data-tab="avatars"]').click());
   await sleep(900);
-  const paging = await page.evaluate(async () => {
-    const pager = document.getElementById("shopPager");
-    if (pager.hidden) return { paged: false, bad: 0, pages: 1 };
-    const next = document.getElementById("shopPageNext");
-    let bad = 0, pages = 1;
-    while (!next.disabled && pages < 30) {
-      next.click();
-      await new Promise(r => setTimeout(r, 120));
-      if (window.gsap) gsap.globalTimeline.getChildren(true, true, true).forEach(t => { try { t.progress(1); } catch (e) {} });
-      await new Promise(r => setTimeout(r, 40));
-      pages++;
-      const grid = document.getElementById("shopGrid");
-      const gr = grid.getBoundingClientRect();
-      const units = [];
-      for (const k of grid.children) {
-        if (getComputedStyle(k).display === "contents") units.push(...k.children);
-        else units.push(k);
-      }
-      const kids = units.filter(k => getComputedStyle(k).display !== "none");
-      if (kids.some(k => k.getBoundingClientRect().bottom > gr.bottom + 1.5)) bad++;
-      if (document.documentElement.scrollHeight - document.documentElement.clientHeight > 1) bad++;
-    }
-    return { paged: true, bad, pages };
+  const scrolled = await page.evaluate(async () => {
+    const grid = document.getElementById("shopGrid");
+    if (grid.scrollHeight <= grid.clientHeight + 1) return { scrolled: false };
+    // Instant, not smooth: the shelf scrolls smoothly for a human, and a test
+    // that races that animation measures a shelf still in flight.
+    const prev = grid.style.scrollBehavior;
+    grid.style.scrollBehavior = "auto";
+    grid.scrollTop = grid.scrollHeight;               // hard to the bottom
+    await new Promise(r => setTimeout(r, 260));
+    grid.style.scrollBehavior = prev;
+    if (window.gsap) gsap.globalTimeline.getChildren(true, true, true).forEach(t => { try { t.progress(1); } catch (e) {} });
+    await new Promise(r => setTimeout(r, 60));
+    const gr = grid.getBoundingClientRect();
+    const cards = [...grid.querySelectorAll(".shop-item")];
+    const last = cards[cards.length - 1];
+    return {
+      scrolled: true,
+      cards: cards.length,
+      // The final card must come to rest fully inside the viewport.
+      lastFullyVisible: !!last && last.getBoundingClientRect().bottom <= gr.bottom + 2,
+      pageStillStill: document.documentElement.scrollHeight - document.documentElement.clientHeight <= 1
+    };
   });
-  if (paging.paged) ok(`avatars: every one of ${paging.pages} pages fits too`, paging.bad === 0, `${paging.bad} bad pages`);
-  else ok("avatars: the whole roster fits in one view", true);
+  if (scrolled.scrolled) {
+    ok(`avatars: the last of ${scrolled.cards} cards is fully reachable at the bottom`, scrolled.lastFullyVisible);
+    ok("avatars: scrolling the shelf never moves the page behind it", scrolled.pageStillStill);
+  } else ok("avatars: the whole roster fits without scrolling", true);
 
   await page.screenshot({ path: `test/screenshots/shop-fit-${vp.w}x${vp.h}.png` });
   await ctx.close();
@@ -211,7 +234,7 @@ section("Featured: every day's shelf, not just today's");
 {
   const DAYS = [20200, 20207, 20214, 20221, 20228, 20235, 20242, 20249, 20256, 20263, 20270, 20277];
   for (const vp of [{ name: "laptop 1440x900", w: 1440, h: 900 }, { name: "phone 390x844", w: 390, h: 844 }]) {
-    let worst = null, bad = 0;
+    let worst = null, bad = 0, tall = 0, worstTall = null;
     for (const day of DAYS) {
       const featured = E.dailyFeaturedDeals(day * 86400000);
       const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
@@ -242,24 +265,36 @@ section("Featured: every day's shelf, not just today's");
       await settle(page);
       const m = await page.evaluate(() => {
         const grid = document.getElementById("shopGrid");
-        const gr = grid.getBoundingClientRect();
+        const gs = getComputedStyle(grid);
+        const padBottom = parseFloat(gs.paddingBottom) || 0;
         const units = [];
         for (const k of grid.children) {
           if (getComputedStyle(k).display === "contents") units.push(...k.children);
           else units.push(k);
         }
         const shown = units.filter(k => getComputedStyle(k).display !== "none");
-        const over = shown.map(k => Math.round(k.getBoundingClientRect().bottom - gr.bottom))
-          .filter(px => px > 1);
+        // Reachable = inside the scrollable extent. A composition taller than
+        // the fold is fine — the shelf scrolls — but nothing may sit outside
+        // what scrolling can ever reach.
+        const unreachable = shown
+          .map(k => Math.round((k.offsetTop + k.offsetHeight) - (grid.scrollHeight - padBottom)))
+          .filter(px => px > 2);
         return {
-          over, shown: shown.length,
+          unreachable, shown: shown.length,
+          overFold: Math.max(0, Math.round(grid.scrollHeight - grid.clientHeight)),
           scroll: document.documentElement.scrollHeight - document.documentElement.clientHeight
         };
       });
-      if (m.over.length || m.scroll > 1) { bad++; worst = `day ${day}: over by ${m.over.join(",")}px, scroll ${m.scroll}`; }
+      if (m.unreachable.length || m.scroll > 1) {
+        bad++; worst = `day ${day}: ${m.unreachable.join(",")}px unreachable, page scroll ${m.scroll}`;
+      }
+      // A desktop-class screen should still take the whole composition in at a
+      // glance — that is what "curated shelf" means. Phones legitimately scroll.
+      if (vp.h >= 860 && m.overFold > 24) { tall++; worstTall = `day ${day}: ${m.overFold}px below the fold`; }
       await ctx.close();
     }
-    ok(`${vp.name}: all ${DAYS.length} pinned shelves fit their screen`, bad === 0, `${bad} bad — ${worst}`);
+    ok(`${vp.name}: every pinned shelf is fully reachable`, bad === 0, `${bad} bad — ${worst}`);
+    if (vp.h >= 860) ok(`${vp.name}: …and fits without scrolling`, tall === 0, `${tall} tall — ${worstTall}`);
   }
 }
 

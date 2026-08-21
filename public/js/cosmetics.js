@@ -242,16 +242,110 @@
     grid: p => [
       { image: `linear-gradient(${p.color} 1px,transparent 1px)`, size: p.size || "20% 20%" },
       { image: `linear-gradient(90deg,${p.color} 1px,transparent 1px)`, size: p.size || "20% 20%" }
-    ]
+    ],
+
+    /* ---- the Ultra vocabulary ----
+       Everything above is one gradient doing one thing, which is right for a
+       wall of commons: cheap, legible at 44px, and instantly readable as
+       "striped" or "spotted". The five below cost several layers each and are
+       spent only on the ten or so items at the very top of the game, where the
+       point is that no two of them look like variations on one idea.
+
+       They are still pure percentages, so they still paint a 44px swatch and a
+       204px arena bomb from the same rule. */
+
+    /* A pocket sky. The points are irregular ON PURPOSE — an even grid of
+       dots reads as a texture, an uneven scatter reads as stars — and they
+       are FIXED rather than randomised at build time so a given skin looks
+       like itself in every screenshot, every session and every test. */
+    starfield: p => {
+      const c = p.color, c2 = p.color2 || p.color;
+      const pts = [[18, 21, 2.3], [71, 16, 1.5], [43, 34, 1.1], [86, 45, 1.9], [26, 57, 1.4],
+                   [63, 64, 2.2], [12, 74, 1.2], [49, 85, 1.7], [80, 78, 1.3], [34, 11, 1.0],
+                   [57, 42, .9], [92, 62, 1.1]];
+      return pts.map(([x, y, r], i) => ({
+        image: `radial-gradient(circle at ${x}% ${y}%,${i % 3 ? c : c2} 0 ${r}%,transparent ${(r + 1.1).toFixed(1)}%)`,
+        size: "100% 100%"
+      }));
+    },
+
+    /* Gem cut. Uneven angular wedges so the light reads off many planes at
+       once instead of off one spinning wheel. */
+    facets: p => [{
+      image: `conic-gradient(from ${p.angle || 18}deg,` +
+        `${p.color} 0deg 24deg,transparent 24deg 57deg,` +
+        `${p.color2 || p.color} 57deg 79deg,transparent 79deg 131deg,` +
+        `${p.color} 131deg 149deg,transparent 149deg 197deg,` +
+        `${p.color2 || p.color} 197deg 228deg,transparent 228deg 271deg,` +
+        `${p.color} 271deg 297deg,transparent 297deg 360deg)`,
+      size: "100% 100%"
+    }],
+
+    /* Marbling. Three long soft veins at different angles — each one a radial
+       whose transparent-colour-transparent band is thin enough to read as a
+       seam in the material rather than as a ring drawn on it. */
+    veins: p => [
+      { image: `radial-gradient(120% 30% at 20% 34%,transparent 44%,${p.color} 49%,transparent 55%)`, size: "100% 100%" },
+      { image: `radial-gradient(92% 26% at 74% 61%,transparent 42%,${p.color2 || p.color} 47%,transparent 53%)`, size: "100% 100%" },
+      { image: `radial-gradient(140% 22% at 46% 87%,transparent 46%,${p.color} 51%,transparent 57%)`, size: "100% 100%" }
+    ],
+
+    /* A containment lattice: three families of hairlines at 60° to each other,
+       which is a triangular mesh rather than the square one `grid` draws. */
+    lattice: p => {
+      const step = p.size || "16%";
+      return [60, -60, 0].map(a => ({
+        image: `repeating-linear-gradient(${a}deg,${p.color} 0 1px,transparent 1px ${step})`,
+        size: "100% 100%"
+      }));
+    },
+
+    /* Curtains of light — the aurora shape. Soft-edged on both sides of every
+       fold, because a hard-edged curtain is a stripe. */
+    curtain: p => {
+      const c = p.color, c2 = p.color2 || p.color;
+      return [{
+        image: `linear-gradient(${p.angle || 104}deg,` +
+          `transparent 4%,${c} 16%,transparent 30%,` +
+          `transparent 38%,${c2} 50%,transparent 62%,` +
+          `transparent 70%,${c} 82%,transparent 96%)`,
+        size: p.size || "160% 100%"
+      }];
+    }
   };
 
   const BOMB_OVERLAY = {
     orbit: o => ({ decl: `background:radial-gradient(circle at 50% 5%,${o.color} 0 5%,transparent 6%),radial-gradient(circle at 89% 66%,${o.color} 0 4%,transparent 5%),radial-gradient(circle at 12% 71%,${o.color} 0 3.4%,transparent 4.4%)`, anim: `sbBombSpin ${o.dur || "6s"} linear infinite` }),
-    sweep: o => ({ decl: `background:linear-gradient(104deg,transparent 38%,${o.color} 50%,transparent 62%)`, anim: `sbBombSweep ${o.dur || "4s"} ease-in-out infinite` }),
+    /* An eased bell rather than transparent → colour → transparent: three stops
+       is two corners, and on a 44px swatch those corners are the whole effect.
+       softBand samples the same band finely enough that the light has no edge. */
+    sweep: o => ({ decl: `background:${softBand(104, o.color, .38)}`, anim: `sbBombSweep ${o.dur || "4s"} ease-in-out infinite` }),
     liquid: o => ({ decl: `background:radial-gradient(120% 58% at 50% 80%,${o.color},transparent 62%)`, anim: `sbBombWave ${o.dur || "5s"} ease-in-out infinite alternate` }),
     ring: o => ({ decl: `inset:9%;border:2px solid ${o.color};border-radius:50%;background:none`, anim: `sbBombRing ${o.dur || "4s"} ease-out infinite` }),
     crackglow: o => ({ decl: `background:linear-gradient(24deg,transparent 47.4%,${o.color} 48.2%,transparent 49.2%),linear-gradient(-64deg,transparent 55.4%,${o.color} 56.2%,transparent 57.2%)`, anim: `sbBombGlowPulse ${o.dur || "3s"} ease-in-out infinite alternate` }),
-    sparkle: o => ({ decl: `background:radial-gradient(circle at 22% 24%,${o.color} 0 3%,transparent 4%),radial-gradient(circle at 74% 62%,${o.color} 0 2.4%,transparent 3.4%),radial-gradient(circle at 52% 86%,${o.color} 0 2%,transparent 3%)`, anim: `sbBombTwinkle ${o.dur || "3.4s"} ease-in-out infinite` })
+    sparkle: o => ({ decl: `background:radial-gradient(circle at 22% 24%,${o.color} 0 3%,transparent 4%),radial-gradient(circle at 74% 62%,${o.color} 0 2.4%,transparent 3.4%),radial-gradient(circle at 52% 86%,${o.color} 0 2%,transparent 3%)`, anim: `sbBombTwinkle ${o.dur || "3.4s"} ease-in-out infinite` }),
+
+    /* ---- the Ultra vocabulary ----
+       Six overlays that exist to make the top of the game unpredictable.
+       `flare` is the important one: every other animation in this file is a
+       loop you can learn in two seconds, and a cosmetic you can predict stops
+       being worth looking at. Its keyframe is deliberately arrhythmic — bursts
+       at 13%, 19%, 55%, 60% and 88% of a long cycle, with dead air between —
+       so it reads as something happening rather than as something animating.
+       Paired with the per-item phase offset (see bombRules) no two of these
+       ever fire together, which is where the "several of these on one shelf"
+       impression of randomness actually comes from. */
+    flare: o => ({ decl: `background:radial-gradient(circle at 38% 32%,${o.color} 0 9%,${fade(o.color, .45)} 18%,transparent 34%),radial-gradient(circle at 71% 68%,${fade(o.color, .8)} 0 5%,transparent 16%)`, anim: `sbBombFlare ${o.dur || "7.5s"} ease-out infinite` }),
+    /* a bright mote on an inclined orbit, dragging a tail behind it */
+    comet: o => ({ decl: `background:radial-gradient(circle at 87% 50%,${o.color} 0 3.6%,${fade(o.color, .5)} 6%,transparent 9%),conic-gradient(from -46deg at 50% 50%,transparent 0deg,${fade(o.color, .34)} 22deg,${fade(o.color, .12)} 44deg,transparent 66deg,transparent 360deg)`, anim: `sbBombSpin ${o.dur || "5s"} linear infinite` }),
+    /* refraction: a spectral band that crosses the shell and splits as it goes */
+    prism: o => ({ decl: "background:linear-gradient(112deg,transparent 28%,rgba(255,90,140,.10) 36%,rgba(255,90,140,.26) 41%,rgba(255,214,110,.28) 45.5%,rgba(140,255,205,.28) 50%,rgba(120,190,255,.28) 54.5%,rgba(190,130,255,.26) 59%,rgba(190,130,255,.10) 64%,transparent 72%);filter:saturate(1.35)", anim: `sbBombSweep ${o.dur || "4.6s"} ease-in-out infinite` }),
+    /* facets catching the light one after another, never in order */
+    shatter: o => ({ decl: `background:conic-gradient(from 0deg,${o.color} 0deg 21deg,transparent 21deg 88deg,${o.color} 88deg 107deg,transparent 107deg 189deg,${o.color} 189deg 212deg,transparent 212deg 299deg,${o.color} 299deg 323deg,transparent 323deg 360deg)`, anim: `sbBombShatter ${o.dur || "3.4s"} steps(1,end) infinite` }),
+    /* a containment scan running down the shell */
+    scan: o => ({ decl: `background:linear-gradient(180deg,transparent 40%,${fade(o.color, .35)} 46%,${o.color} 50%,${fade(o.color, .35)} 54%,transparent 60%)`, anim: `sbBombScan ${o.dur || "2.9s"} linear infinite` }),
+    /* the accretion disc: a swirl that speeds up on the way round */
+    vortex: o => ({ decl: `background:conic-gradient(from 0deg at 50% 50%,transparent 0deg,${fade(o.color, .5)} 40deg,transparent 96deg,transparent 180deg,${o.color} 220deg,transparent 276deg,transparent 360deg)`, anim: `sbBombVortex ${o.dur || "6s"} cubic-bezier(.45,0,.55,1) infinite` })
   };
 
   const BOMB_ANIM = {
@@ -261,20 +355,134 @@
     drift: d => `sbBombDrift ${d || "8s"} linear infinite`
   };
 
+  /* ---- the light on a bomb ----
+     A CSS gradient interpolates LINEARLY between the stops it is given, and
+     the eye is very good at finding the corner where one linear ramp hands
+     over to the next. Three stops is three ramps and two corners, and on a
+     146px arena bomb those corners show up as a hard-edged disc of white
+     sitting ON the shell rather than as light falling across it. That is the
+     "box line" shine — a highlight with a visible boundary.
+
+     The fix is not a different effect, it is a finer sample of the same one.
+     Every ramp below is written out at enough stops that no single join
+     carries a slope change big enough to see, and the falloffs follow a
+     smootherstep curve (6t⁵-15t⁴+10t³) rather than a straight line, so a
+     highlight leaves its core and arrives at zero with matching gradients.
+     A ramp that reaches zero with zero slope has no edge to find.
+
+     Every stop is a PERCENTAGE, so the identical rule paints a 44px swatch
+     and a 146px arena bomb without a second breakpoint anywhere.
+
+     WHY IT IS A CUSTOM PROPERTY. These six layers are byte-identical on all
+     ~200 skins, and writing them out per skin doubled the generated
+     stylesheet. They are declared ONCE on :root (see SHARED_BASE) and each
+     skin references the one token — which also means the hand-written skins
+     in style.css can wear the same glass without a copy of it. */
+
+  /** smootherstep — flat at both ends, so two ramps meet with no visible corner. */
+  const smoother = t => t * t * t * (t * (t * 6 - 15) + 10);
+
+  /**
+   * One eased radial ramp, written out as `steps` colour stops.
+   * The easing is applied to the ALPHA rather than to the stop positions,
+   * which is what removes the corner: alpha arrives at `to` with zero slope.
+   */
+  function softRadial(shape, colour, inner, outer, from, to, steps = 10) {
+    const stops = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const pos = inner + (outer - inner) * t;
+      const a = from + (to - from) * smoother(t);
+      stops.push(`rgba(${colour},${(+a.toFixed(4))}) ${(+pos.toFixed(2))}%`);
+    }
+    return `radial-gradient(${shape},${stops.join(",")})`;
+  }
+
+  /**
+   * A travelling band of light, written as an eased bell so it has no edges.
+   * `colour` is the band at full strength; `half` is how much of the gradient
+   * the band occupies either side of centre.
+   */
+  function softBand(angle, colour, half, steps = 6) {
+    /* built outwards from the centre and mirrored, so the two halves of the
+       band are exactly symmetrical and the peak lands on a single stop */
+    const out = [];
+    for (let i = steps; i >= 0; i--) out.push([50 - half * 100 * (i / steps), smoother(1 - i / steps)]);
+    for (let i = 1; i <= steps; i++) out.push([50 + half * 100 * (i / steps), smoother(1 - i / steps)]);
+    return `linear-gradient(${angle}deg,` + out.map(([pos, a]) =>
+      `${fade(colour, a)} ${(+pos.toFixed(2))}%`).join(",") + ")";
+  }
+
+  /** Scale any rgb/rgba/hex colour's alpha by `k`, for the eased band above. */
+  function fade(colour, k) {
+    const c = String(colour).trim();
+    const m = c.match(/^rgba?\(([^)]+)\)$/i);
+    if (m) {
+      const parts = m[1].split(",").map(v => v.trim());
+      const a = parts.length > 3 ? parseFloat(parts[3]) : 1;
+      return `rgba(${parts[0]},${parts[1]},${parts[2]},${(+(a * k).toFixed(4))})`;
+    }
+    if (/^#/.test(c)) return rgba(c, +k.toFixed(4));
+    return c;
+  }
+
+  /* The glass every bomb wears, top layer first. Six passes, because that is
+     what it takes for a sphere to read as lit rather than as painted:
+       1 the specular core        — small, bright, gone by 30% with no edge
+       2 the bloom around it      — the wide faint skirt a real highlight has;
+                                    without it the core reads as a sticker
+       3 a Fresnel rim            — the thin bright line a round glossy object
+                                    gets where its surface turns away from you
+       4 bounce light             — fill from the floor, opposite the key
+       5 the terminator           — the shell turning out of the key light,
+                                    off-centre so it darkens the far side
+                                    rather than ringing the ball
+       6 the contact shade        — what keeps the silhouette round */
+  const W = "255,255,255", K = "0,0,0";
+  const BOMB_GLOSS = [
+    softRadial("circle at 31% 22%", W, 0, 30, .60, 0, 12),
+    softRadial("circle at 33% 26%", W, 0, 62, .11, 0, 10),
+    `radial-gradient(circle at 50% 50%,rgba(${W},0) 74%,rgba(${W},.03) 82%,rgba(${W},.07) 88%,rgba(${W},.12) 93%,rgba(${W},.13) 96%,rgba(${W},.06) 99%,rgba(${W},0) 100%)`,
+    softRadial("circle at 62% 86%", W, 0, 40, .15, 0, 8),
+    softRadial("circle at 30% 24%", K, 34, 118, 0, .34, 10),
+    softRadial("circle at 50% 50%", K, 52, 100, 0, .30, 8)
+  ];
+  const GLOSS_N = BOMB_GLOSS.length;
+  const repeatList = (v, n) => new Array(n).fill(v).join(",");
+
+  /** The same idea for the body: a lit sphere sampled fine enough not to band. */
+  function softSphere(light, base, deep) {
+    const stops = [];
+    /* light → base over the first 46%, base → deep over the rest. Both halves
+       are eased, so the shell has no ring where the two meet. */
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7;
+      stops.push(`${mix(light, base, smoother(t))} ${(+(t * 46).toFixed(1))}%`);
+    }
+    for (let i = 1; i <= 8; i++) {
+      const t = i / 8;
+      stops.push(`${mix(base, deep, smoother(t))} ${(+(46 + t * 54).toFixed(1))}%`);
+    }
+    return `radial-gradient(circle at 34% 30%,${stops.join(",")})`;
+  }
+
+  /* The gloss is referenced with a fallback on every one of its four lists, so
+     a skin still renders its own colours if the custom properties are missing
+     for any reason — one `none` layer instead of six real ones, rather than an
+     invalid declaration and a blank swatch. */
+  const GLOSS_LAYER = {
+    image: "var(--sb-bomb-gloss,none)",
+    size: "var(--sb-bomb-gloss-size,100% 100%)",
+    pos: "var(--sb-bomb-gloss-pos,0 0)",
+    repeat: "var(--sb-bomb-gloss-repeat,no-repeat)"
+  };
+
   function bombLayers(a) {
     const light = a.light || tint(a.base, .55);
     const deep = a.deep || shade(a.base, .62);
-    const layers = [
-      /* specular highlight, then a rim shade, then the pattern, then the
-         lit sphere. Every stop is a PERCENTAGE, so the identical rule
-         paints a 44px swatch and a 146px arena bomb without a second
-         breakpoint or a stretched pixel anywhere. */
-      { image: "radial-gradient(circle at 30% 23%,rgba(255,255,255,.62) 0 4%,rgba(255,255,255,.2) 10%,rgba(255,255,255,0) 22%)", size: "100% 100%" },
-      { image: "radial-gradient(circle at 62% 86%,rgba(255,255,255,.16),rgba(255,255,255,0) 28%)", size: "100% 100%" },
-      { image: "radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 54%,rgba(0,0,0,.42) 100%)", size: "100% 100%" }
-    ];
+    const layers = [GLOSS_LAYER];
     if (a.pattern && BOMB_PATTERN[a.pattern.type]) layers.push(...BOMB_PATTERN[a.pattern.type](a.pattern));
-    layers.push({ image: `radial-gradient(circle at 34% 30%,${light} 0%,${a.base} 46%,${deep} 100%)`, size: "100% 100%" });
+    layers.push({ image: softSphere(light, a.base, deep), size: "100% 100%" });
     return layers;
   }
 
@@ -288,6 +496,20 @@
       ";background-repeat:" + flat.map(l => l.repeat || "no-repeat").join(",");
   }
 
+  /* ---- the phase offset ----
+     Sixteen cards on a shelf running the same 3s loop is sixteen things
+     breathing in time, and a grid that pulses as one unit reads as a loading
+     state rather than as sixteen objects. A NEGATIVE animation-delay starts an
+     animation already part-way through its cycle, so one declaration —
+     inherited from whatever ancestor sets --sb-phase — scatters the whole
+     shelf without a second animation, a second element or a line of
+     per-frame JS. game.js seeds it per item (see phaseFor), which is why the
+     scatter is stable: an item looks like itself every time you open the shop,
+     and unlike its neighbours.
+
+     The shorthand resets animation-delay, so this has to come after it. */
+  const PHASE = "animation-delay:calc(var(--sb-phase,0) * -1s)";
+
   function bombRules(b) {
     const a = b.render;
     const sel = `.bombskin-${b.key} .bomb-body,.mini-bomb.bs-${b.key}`;
@@ -295,14 +517,14 @@
     const edge = a.edge || shade(a.base, .78);
     const decls = [layerCss(bombLayers(a), deep), `border-color:${edge}`];
     if (a.glow) decls.push(`box-shadow:0 0 18px ${a.glow}`);
-    if (a.anim && BOMB_ANIM[a.anim.kind]) decls.push(`animation:${BOMB_ANIM[a.anim.kind](a.anim.dur)}`);
+    if (a.anim && BOMB_ANIM[a.anim.kind]) decls.push(`animation:${BOMB_ANIM[a.anim.kind](a.anim.dur)}`, PHASE);
     if (a.overlay) decls.push("position:relative");
     let css = `${sel}{${decls.join(";")}}\n`;
     css += `.bombskin-${b.key} .bomb-cap{background:${a.cap || shade(a.base, .5)};border-color:${a.capEdge || shade(a.base, .78)}}\n`;
     if (a.fuse) css += `.bombskin-${b.key} .fuse-line,.live-bomb.lb-${b.key} .live-fuse{background:${a.fuse}}\n`;
     if (a.overlay && BOMB_OVERLAY[a.overlay.type]) {
       const o = BOMB_OVERLAY[a.overlay.type](a.overlay);
-      css += `.bombskin-${b.key} .bomb-body::after,.mini-bomb.bs-${b.key}::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;${o.decl};animation:${o.anim}}\n`;
+      css += `.bombskin-${b.key} .bomb-body::after,.mini-bomb.bs-${b.key}::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;${o.decl};animation:${o.anim};${PHASE}}\n`;
     }
     return css;
   }
@@ -353,6 +575,12 @@
   const SHARED_BASE = `
 .live-bomb{position:relative;display:inline-block;line-height:0}
 .live-bomb>.mini-bomb{display:block}
+:root{
+--sb-bomb-gloss:${BOMB_GLOSS.join(",")};
+--sb-bomb-gloss-size:${repeatList("100% 100%", GLOSS_N)};
+--sb-bomb-gloss-pos:${repeatList("0 0", GLOSS_N)};
+--sb-bomb-gloss-repeat:${repeatList("no-repeat", GLOSS_N)};
+}
 `;
 
   /* ---- arrows ----
@@ -405,13 +633,39 @@
 @keyframes sbBombHue{to{filter:hue-rotate(360deg)}}
 @keyframes sbBombBreathe{from{filter:brightness(1)}to{filter:brightness(1.22)}}
 @keyframes sbBombFlicker{0%,100%{filter:brightness(1)}42%{filter:brightness(1.16)}46%{filter:brightness(.9)}70%{filter:brightness(1.08)}}
-@keyframes sbBombDrift{to{background-position:0 0,0 0,0 0,120% 0,0 0}}
+/* The layer stack a bomb rule emits is: the gloss token, then the pattern,
+   then the lit shell. A background-position keyframe has to name every
+   layer, so the token leads here as well and only the pattern travels.
+   (Patterns that expand to more than one layer are not drift material —
+   the extra layers would hold still while the first one moved.) */
+@keyframes sbBombDrift{to{background-position:var(--sb-bomb-gloss-pos,0 0),120% 0,0 0}}
 @keyframes sbBombSpin{to{transform:rotate(360deg)}}
 @keyframes sbBombSweep{0%{transform:translateX(-46%)}100%{transform:translateX(46%)}}
 @keyframes sbBombWave{from{transform:translateY(5%)}to{transform:translateY(-6%)}}
 @keyframes sbBombRing{0%{transform:scale(.9);opacity:.9}70%{transform:scale(1.14);opacity:0}100%{transform:scale(1.14);opacity:0}}
 @keyframes sbBombGlowPulse{from{opacity:.45}to{opacity:1}}
 @keyframes sbBombTwinkle{0%,100%{opacity:.35}50%{opacity:1}}
+/* Arrhythmic on purpose — see BOMB_OVERLAY.flare. */
+@keyframes sbBombFlare{
+  0%,10%{opacity:0;transform:scale(.72)}
+  13%{opacity:1;transform:scale(1.07)}
+  17%{opacity:.12;transform:scale(1)}
+  19.5%{opacity:.86;transform:scale(1.03)}
+  25%,52%{opacity:0;transform:scale(.88)}
+  55%{opacity:.92;transform:scale(1.09)}
+  58%{opacity:.08;transform:scale(1)}
+  61%{opacity:.6;transform:scale(1.02)}
+  67%,86%{opacity:0;transform:scale(.85)}
+  88.5%{opacity:1;transform:scale(1.05)}
+  94%,100%{opacity:0;transform:scale(.78)}}
+@keyframes sbBombShatter{
+  0%{opacity:.14;transform:rotate(0)}
+  25%{opacity:.9;transform:rotate(37deg)}
+  50%{opacity:.24;transform:rotate(96deg)}
+  75%{opacity:1;transform:rotate(151deg)}
+  100%{opacity:.14;transform:rotate(212deg)}}
+@keyframes sbBombScan{0%{transform:translateY(-54%)}100%{transform:translateY(54%)}}
+@keyframes sbBombVortex{0%{transform:rotate(0) scale(1)}50%{transform:rotate(206deg) scale(1.06)}100%{transform:rotate(360deg) scale(1)}}
 @keyframes sbBgSpin{to{transform:rotate(360deg)}}
 @keyframes sbBgSweep{0%{transform:translateX(-38%)}50%{transform:translateX(38%)}100%{transform:translateX(-38%)}}
 @keyframes sbBgFloat{from{transform:translateY(3%)}to{transform:translateY(-4%)}}

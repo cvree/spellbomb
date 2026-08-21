@@ -262,7 +262,30 @@
       art: { geom: "standard", fill: { from: "#12002b", to: "#c084fc" }, accent: "rgba(200,150,255,.9)", glow: { color: "rgba(170,100,255,.95)", r: "22px" }, ring: true, motes: { color: "#e9d5ff" }, trail: { color: "rgba(150,90,255,.55)", opacity: .5 }, pulse: "#e9d5ff", entrance: true } },
     { id: "ar_ultra", key: "ultra", name: "Ultra Bolt", rarity: "legendary", pool: "ultra", collection: "ultra",
       desc: "The Chad Bot's own pointer. Taken as a trophy.",
-      art: { geom: "wing", fill: { from: "#ff2d6b", to: "#ffd253", move: true }, accent: "#ffffff", stroke: { color: "rgba(255,255,255,.8)", width: 1.8 }, glow: { color: "rgba(255,80,130,.95)", r: "22px" }, trail: { color: "rgba(255,120,160,.7)", opacity: .65 }, motes: { color: "#ffe9a8" }, tip: { color: "#ffffff" }, ring: true, pulse: "#ffd253", entrance: true } }
+      art: { geom: "wing", fill: { from: "#ff2d6b", to: "#ffd253", move: true }, accent: "#ffffff", stroke: { color: "rgba(255,255,255,.8)", width: 1.8 }, glow: { color: "rgba(255,80,130,.95)", r: "22px" }, trail: { color: "rgba(255,120,160,.7)", opacity: .65 }, motes: { color: "#ffe9a8" }, tip: { color: "#ffffff" }, ring: true, pulse: "#ffd253", entrance: true } },
+
+    /* ---- two more Epics ---- */
+    { id: "ar_meteor", key: "meteor", name: "Meteor Fall", rarity: "epic", pool: "chest", collection: "cosmic",
+      desc: "Arrives already burning. The arena is the ground.",
+      art: { geom: "rocket", fill: { from: "#2a1208", to: "#ff9b3c", move: true }, stroke: { color: "rgba(255,210,150,.9)", width: 1.5 }, glow: { color: "rgba(255,130,40,.95)", r: "20px" }, trail: { color: "rgba(255,120,40,.6)", opacity: .6 }, motes: { color: "#ffd9a0" }, flow: "rgba(255,240,200,.9)", pulse: "#ffb703", anim: "flicker" } },
+    { id: "ar_glacier", key: "glacier", name: "Glacier Point", rarity: "epic", pool: "core", collection: "arctic",
+      desc: "Slow, enormous, and completely certain of where it is going.",
+      art: { geom: "crystal", fill: { from: "rgba(120,200,255,.35)", to: "#eaf8ff", move: true }, stroke: { color: "rgba(200,240,255,.95)", width: 1.7 }, glow: { color: "rgba(140,215,255,.9)", r: "18px" }, motes: { color: "#dff3ff" }, flow: "rgba(20,60,90,.55)", pulse: "#cdefff", anim: "shimmer" } },
+
+    /* ---- ULTRA — the Chad Bot's own pointers ----
+       Three more, and every one of them is a silhouette no other arrow in the
+       line uses at Legendary: a dragon head, a crown and a crystal. At 320px
+       across a busy arena the SHAPE is what you actually read, so that is
+       where the top tier spends. */
+    { id: "ar_horizon", key: "horizon", name: "Singularity Lance", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "Points at you. Space in front of it does not entirely agree.",
+      art: { geom: "dragon", fill: { from: "#06030f", to: "#c9a6ff", move: true }, accent: "#e9d5ff", stroke: { color: "rgba(220,190,255,.95)", width: 1.8 }, glow: { color: "rgba(150,90,255,.95)", r: "24px" }, ring: true, trail: { color: "rgba(140,80,255,.6)", opacity: .6 }, motes: { color: "#e9d5ff" }, tip: { color: "#ffffff" }, pulse: "#c9a6ff", entrance: true } },
+    { id: "ar_crownultra", key: "crownultra", name: "Champion's Mark", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "You do not get given this one. You take it off somebody.",
+      art: { geom: "crown", fill: { from: "#ffd253", to: "#fff6d8", move: true }, accent: "#ff2d6b", stroke: { color: "rgba(255,90,130,.9)", width: 1.8 }, glow: { color: "rgba(255,205,80,.95)", r: "24px" }, trail: { color: "rgba(255,180,60,.6)", opacity: .6 }, motes: { color: "#fff3c4" }, tip: { color: "#ffffff" }, pulse: "#ffd253", anim: "glow", entrance: true } },
+    { id: "ar_spectrum", key: "spectrum", name: "Spectrum Lance", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "One arrow, split into every colour it could have been.",
+      art: { geom: "crystal", fill: { rainbow: true, move: true }, stroke: { color: "rgba(255,255,255,.9)", width: 1.7 }, glow: { color: "rgba(190,220,255,.95)", r: "24px" }, motes: { color: "#ffffff" }, tip: { color: "#ffffff" }, pulse: "#ffffff", anim: "shimmer", entrance: true } }
   ];
 
   if (typeof module === "object" && module.exports) module.exports = ARROWS;

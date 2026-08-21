@@ -257,6 +257,34 @@
         glow: "rgba(255,90,20,.7)", pattern: { type: "cracks", color: "#ffb703" },
         anim: { kind: "breathe", dur: "2.4s" }, overlay: { type: "liquid", color: "rgba(255,140,40,.55)", dur: "5s" } } },
 
+    /* ---- four more Epics, drawn with the Ultra vocabulary ----
+       The effects invented for the Ultra shelf (facets, veins, curtains, a
+       star scatter) are too good to use once, and the tier directly under
+       Ultra is where they earn their keep: an Epic should look like it is
+       reaching for the top of the game rather than like a louder Rare. The
+       ARRHYTHMIC overlays stay Ultra-only — that is the line between the two
+       tiers, and it is a line you can see rather than one you read. */
+    { id: "bs_geode", key: "geode", name: "Geode", rarity: "epic", pool: "chest", collection: "workshop",
+      desc: "Plain rock right up until somebody split it open.",
+      art: { base: "#3b3050", light: "#b7a6e8", deep: "#141020", edge: "#08060e", cap: "#4a3d24", capEdge: "#1c1710", fuse: "#ffe6b0",
+        glow: "rgba(160,120,255,.5)", pattern: { type: "facets", color: "rgba(200,170,255,.32)", color2: "rgba(255,220,255,.24)" },
+        overlay: { type: "sparkle", color: "rgba(240,225,255,.9)", dur: "4.2s" } } },
+    { id: "bs_tidepool", key: "tidepool", name: "Tide Pool", rarity: "epic", pool: "core", collection: "ocean",
+      desc: "Shallow, warm, and full of things that glow when you are not looking.",
+      art: { base: "#05323c", light: "#5fe6d8", deep: "#01141a", edge: "#000a0e", cap: "#0f3f42", capEdge: "#051a1c", fuse: "#b7fff2",
+        glow: "rgba(60,220,200,.55)", pattern: { type: "curtain", color: "rgba(110,240,220,.26)", color2: "rgba(80,170,255,.24)" },
+        anim: { kind: "breathe", dur: "3.8s" }, overlay: { type: "liquid", color: "rgba(120,255,235,.4)", dur: "6s" } } },
+    { id: "bs_marbleveil", key: "marbleveil", name: "Marble Veil", rarity: "epic", pool: "core", collection: "royal",
+      desc: "Quarried, polished, and veined with something that was not stone.",
+      art: { base: "#e8e3d8", light: "#ffffff", deep: "#5d5646", edge: "#2e2a21", cap: "#5a4a2a", capEdge: "#241d10", fuse: "#ffe9b0",
+        glow: "rgba(255,235,190,.4)", pattern: { type: "veins", color: "rgba(120,100,70,.42)", color2: "rgba(200,165,90,.5)" },
+        overlay: { type: "sweep", color: "rgba(255,246,220,.4)", dur: "5.4s" } } },
+    { id: "bs_meteorite", key: "meteorite", name: "Meteorite", rarity: "epic", pool: "chest", collection: "cosmic",
+      desc: "It has been falling for a very long time and it is not finished.",
+      art: { base: "#241d24", light: "#8f7f8f", deep: "#0a070a", edge: "#040204", cap: "#3a2a1c", capEdge: "#150f0a", fuse: "#ffc98a",
+        glow: "rgba(255,150,70,.5)", pattern: { type: "starfield", color: "rgba(255,220,180,.8)", color2: "rgba(255,150,80,.75)" },
+        anim: { kind: "flicker", dur: "3.4s" }, overlay: { type: "crackglow", color: "rgba(255,150,60,.75)", dur: "2.8s" } } },
+
     /* ================= LEGENDARY — the flexes ================= */
     { id: "bs_eclipse", key: "eclipse", name: "Total Eclipse", rarity: "legendary", pool: "core", collection: "cosmic",
       desc: "A black disc with a corona that will not sit still.",
@@ -282,7 +310,49 @@
       desc: "The mascot itself, in bomb form. It knows how it looks.",
       art: { base: "#ff2d6b", light: "#ffe08a", deep: "#3a0018", edge: "#1c000c", cap: "#ffd253", capEdge: "#7a5a08", fuse: "#ffffff",
         glow: "rgba(255,60,110,.9)", pattern: { type: "wedge", color: "rgba(255,210,83,.8)", color2: "rgba(124,92,255,.7)" },
-        anim: { kind: "breathe", dur: "1.9s" }, overlay: { type: "ring", color: "rgba(255,255,255,.9)", dur: "5s" } } }
+        anim: { kind: "breathe", dur: "1.9s" }, overlay: { type: "ring", color: "rgba(255,255,255,.9)", dur: "5s" } } },
+
+    /* ================= ULTRA — the Chad Bot's own shelf =================
+       Everything in this block is Ultra Chest exclusive and Legendary, and
+       every one of them uses an effect NOTHING else in the game uses. That is
+       the point of the tier: a Legendary out of a Golden Chest is a louder
+       version of a thing you have seen, and an Ultra is a thing you have not.
+
+       Read the `overlay` column down the block — vortex, prism, flare, comet,
+       shatter, scan — no two share one, and none of them appears on any other
+       row in this file. The `flare` skins in particular do not loop in any
+       rhythm you can learn (see BOMB_OVERLAY.flare), and every skin here is
+       phase-offset per card, so a shelf of them never ticks together. */
+    { id: "bs_horizon", key: "horizon", name: "Event Horizon", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "A hole where the bomb used to be, and a disc of everything it took with it.",
+      art: { base: "#07040f", light: "#6d4bb8", deep: "#020106", edge: "#000000", cap: "#1b1030", capEdge: "#06030c", fuse: "#c9a6ff",
+        glow: "rgba(150,90,255,.85)", pattern: { type: "rings", color: "rgba(190,140,255,.35)" },
+        anim: { kind: "breathe", dur: "4.2s" }, overlay: { type: "vortex", color: "rgba(210,170,255,.85)", dur: "6.5s" } } },
+    { id: "bs_prismcore", key: "prismcore", name: "Prism Core", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "Cut from one crystal. Every face is a different argument about what colour it is.",
+      art: { base: "#dfe9ff", light: "#ffffff", deep: "#4b5b8f", edge: "#232d4e", cap: "#5a6a9e", capEdge: "#1d2540", fuse: "#ffffff",
+        glow: "rgba(180,215,255,.8)", pattern: { type: "facets", color: "rgba(255,255,255,.34)", color2: "rgba(160,200,255,.3)" },
+        anim: { kind: "hue", dur: "14s" }, overlay: { type: "prism", dur: "4.6s" } } },
+    { id: "bs_aurora", key: "aurorabomb", name: "Aurora Crown", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "Weather from somewhere with a much better sky than here.",
+      art: { base: "#06202a", light: "#5affd0", deep: "#020c12", edge: "#01070a", cap: "#123a45", capEdge: "#04161c", fuse: "#b6ffe9",
+        glow: "rgba(60,255,200,.7)", pattern: { type: "curtain", color: "rgba(90,255,208,.32)", color2: "rgba(150,130,255,.3)" },
+        overlay: { type: "flare", color: "rgba(190,255,235,.9)", dur: "8.4s" } } },
+    { id: "bs_starforge", key: "starforge", name: "Starforge", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "A pocket galaxy with something bright on a very long orbit.",
+      art: { base: "#120a2e", light: "#7f6bff", deep: "#030110", edge: "#010007", cap: "#241a4c", capEdge: "#0a0718", fuse: "#d8ccff",
+        glow: "rgba(120,90,255,.8)", pattern: { type: "starfield", color: "rgba(255,255,255,.9)", color2: "rgba(170,210,255,.85)" },
+        overlay: { type: "comet", color: "rgba(255,246,214,.95)", dur: "5.4s" } } },
+    { id: "bs_obsidian", key: "obsidian", name: "Obsidian Verdict", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "Volcanic glass with gold in the fractures. Struck once, kept forever.",
+      art: { base: "#14101c", light: "#5a5270", deep: "#040309", edge: "#000000", cap: "#3a2c10", capEdge: "#150f05", fuse: "#ffd98a",
+        glow: "rgba(255,190,80,.55)", pattern: { type: "veins", color: "rgba(255,205,110,.6)", color2: "rgba(255,150,60,.5)" },
+        overlay: { type: "shatter", color: "rgba(255,220,150,.32)", dur: "3.9s" } } },
+    { id: "bs_containment", key: "containment", name: "Containment Breach", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "The warning light is not decorative. It has been on for some time.",
+      art: { base: "#1d0510", light: "#ff6b8a", deep: "#080108", edge: "#030004", cap: "#2c1020", capEdge: "#0d040a", fuse: "#ff9fb6",
+        glow: "rgba(255,50,90,.85)", pattern: { type: "lattice", color: "rgba(255,110,150,.28)", size: "18%" },
+        anim: { kind: "flicker", dur: "2.6s" }, overlay: { type: "scan", color: "rgba(255,120,160,.75)", dur: "2.9s" } } }
   ];
 
   if (typeof module === "object" && module.exports) module.exports = BOMBS;

@@ -298,6 +298,73 @@ section("Featured: every day's shelf, not just today's");
   }
 }
 
+/* ---- the tab rail's edge fades stay ON the tab rail ----
+   The rail overflows on any narrow screen, and when it does it fades its two
+   edges so the chips read as "there is more this way". Those fades used to be
+   absolutely-positioned pseudo-elements on the wrap — and the shop resets that
+   wrap to position:static so the sticky rail stops sticking. An absolutely
+   positioned box with no positioned ancestor is placed against the SCREEN, so
+   both fades escaped and became two 26px black bars running the full height of
+   the shop, straight down the goods. They only appeared when the rail
+   overflowed, which is to say only on the small screens nobody was testing on.
+
+   Two independent guards, because the bug had two halves:
+     · the rail must stay a positioned box, so nothing inside it can be placed
+       against something else by accident;
+     · and nothing painted by the rail may be taller than the rail is.
+   The second one is the real assertion — it holds however the fade is drawn. */
+section("the tab rail's fades never escape it");
+{
+  for (const vp of [{ name: "small phone 360x640", w: 360, h: 640 },
+                    { name: "phone 390x844", w: 390, h: 844 },
+                    { name: "narrow window 664x890", w: 664, h: 890 },
+                    { name: "laptop 1440x900", w: 1440, h: 900 }]) {
+    const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
+    const page = await ctx.newPage();
+    await ctx.addInitScript(() => {
+      try {
+        localStorage.setItem("spellbomb_tutorial_seen", "1");
+        localStorage.setItem("spellbomb_sound_armed", "1");
+        localStorage.setItem("spellbomb_featured_reveal", "0");
+      } catch (e) {}
+    });
+    await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => !!window.__mock && !!window.__mock.socket, null, { timeout: 8000 });
+    await page.evaluate(() => {
+      for (const id of ["tutorialGate", "soundGate", "reconnectOverlay"]) {
+        const el = document.getElementById(id);
+        if (el) { el.classList.remove("show"); el.style.display = "none"; }
+      }
+    });
+    await openShop(page);
+    await page.evaluate(() => document.querySelector('#shopTabs [data-tab="backgrounds"]').click());
+    await sleep(600);
+    await settle(page);
+    const m = await page.evaluate(() => {
+      const wrap = document.getElementById("shopTabsWrap");
+      const r = wrap.getBoundingClientRect();
+      const px = v => parseFloat(v) || 0;
+      /* Whatever the fades are made of, measure what they actually paint. A
+         pseudo-element that has escaped reports a height taken from the screen
+         rather than from the rail, which is exactly the bar you could see. */
+      const heights = ["::before", "::after"].map(pe => {
+        const cs = getComputedStyle(wrap, pe);
+        return cs.content === "none" ? 0 : px(cs.height);
+      });
+      return {
+        position: getComputedStyle(wrap).position,
+        wrapH: Math.round(r.height),
+        painted: heights.map(h => Math.round(h)),
+        scrollable: wrap.classList.contains("hscroll-scrollable")
+      };
+    });
+    ok(`${vp.name}: the tab rail is still a positioned box`, m.position !== "static", m.position);
+    ok(`${vp.name}: nothing the rail paints is taller than the rail`,
+      m.painted.every(h => h <= m.wrapH + 2), `painted ${m.painted.join(",")}px vs a ${m.wrapH}px rail`);
+    await ctx.close();
+  }
+}
+
 await browser.close();
 srv.kill();
 console.log(`\n${pass} passed, ${fail} failed`);

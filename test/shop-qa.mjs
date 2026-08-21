@@ -213,8 +213,24 @@ section("0i. Scroll choreography: sticky rail, one drift trigger, no leaks");
   }));
   ok("…and the page has nothing to scroll", await page.evaluate(() =>
     document.documentElement.scrollHeight - document.documentElement.clientHeight <= 1));
+  /* This used to assert position === "static", and asserting the mechanism
+     rather than the behaviour is what let a real bug through. The rail's edge
+     fades were absolutely-positioned pseudo-elements, `static` took away the
+     containing block they were placed against, and both of them escaped to
+     #screen-shop as full-height black bars down the middle of the goods —
+     with this check passing the whole time, because static was exactly what it
+     asked for. What actually matters is that the rail does not STICK, and that
+     the sticky rule's top:56px is not left applying to it. `relative` and
+     `static` both satisfy that; only one of them also keeps the rail a
+     containing block and keeps its z-index working. */
+  const rail = await page.$eval("#shopTabsWrap", e => {
+    const cs = getComputedStyle(e);
+    return { position: cs.position, top: cs.top };
+  });
   ok("the category rail no longer sticks, because nothing moves under it",
-    (await page.$eval("#shopTabsWrap", e => getComputedStyle(e).position)) === "static");
+    rail.position !== "sticky" && rail.position !== "fixed", rail.position);
+  ok("…and the sticky offset is not left shunting it down the page",
+    rail.position === "static" || rail.top === "auto" || rail.top === "0px", `top=${rail.top}`);
   await page.evaluate(() => window.scrollTo(0, 600));
   await sleep(200);
   ok("…and a scroll gesture cannot move the page off its one screen",

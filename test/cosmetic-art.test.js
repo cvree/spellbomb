@@ -187,5 +187,84 @@ t("reduced motion keeps the rays but stops the spin", () => {
     "the ray spin must be disabled under reduced motion");
 });
 
+section("the chest rig itself");
+
+/* /img/chests.svg is served as XML, not as HTML, and XML is unforgiving in two
+   specific ways that this file walks straight into:
+
+   · a <style> element's content is NOT CDATA, so an angle bracket inside a CSS
+     comment in there is parsed as markup. Writing "an external <use> clones…"
+     in a note above a rule is enough to make the whole document fail to parse;
+   · an XML comment may not contain a double hyphen, and every CSS custom
+     property starts with one. Naming --phase in the file header does the same
+     thing.
+
+   Either mistake costs every chest in the game — the browser drops the
+   document and every <use> of it renders nothing at all — and neither shows up
+   anywhere except by looking at the shop with your eyes. Both have happened.
+   These parse the file the way a browser does so they cannot happen quietly. */
+const { JSDOM } = require("jsdom");
+const CHEST_SVG = fs.readFileSync(path.join(__dirname, "..", "public", "img", "chests.svg"), "utf8");
+const CHEST_TIERS = ["bronze", "silver", "golden", "daily", "ultra"];
+
+let chestDoc = null;
+t("the chest rig is valid XML — a browser will actually render it", () => {
+  const dom = new JSDOM(CHEST_SVG, { contentType: "image/svg+xml" });
+  chestDoc = dom.window.document;
+  const err = chestDoc.querySelector("parsererror");
+  assert.ok(!err, "chests.svg failed to parse: " + (err && err.textContent));
+});
+t("no angle bracket hides inside a <style> block", () => {
+  // Comments first: the file header legitimately writes <style> and <use> in
+  // prose, and scanning the raw text would pair that mention with the first
+  // real closing tag and "find" an angle bracket that is not in any rule.
+  const stripped = CHEST_SVG.replace(/<!--[\s\S]*?-->/g, "");
+  const styles = stripped.match(/<style>[\s\S]*?<\/style>/g) || [];
+  assert.ok(styles.length, "no <style> blocks found — the idle animation lives in them");
+  for (const block of styles) {
+    const body = block.replace(/^<style>/, "").replace(/<\/style>$/, "");
+    assert.ok(!/[<>]/.test(body),
+      "an angle bracket inside a style block is parsed as markup and kills the document:\n" + body.slice(0, 200));
+  }
+});
+t("no double hyphen hides inside an XML comment", () => {
+  for (const c of CHEST_SVG.match(/<!--[\s\S]*?-->/g) || []) {
+    const body = c.slice(4, -3);
+    assert.ok(!body.includes("--"), "'--' is illegal inside an XML comment:\n" + body.slice(0, 200));
+  }
+});
+t("every closed chest has a separately movable body and lid", () => {
+  for (const tier of CHEST_TIERS) {
+    const sym = chestDoc.getElementById("chest-" + tier);
+    assert.ok(sym, tier + ": no #chest-" + tier + " symbol");
+    assert.ok(sym.querySelector(".chest-body"), tier + ": no .chest-body group — the body cannot settle");
+    assert.ok(sym.querySelector(".chest-lid"), tier + ": no .chest-lid group — the lid cannot rock");
+  }
+});
+t("the idle is driven from outside through inherited custom properties", () => {
+  for (const tier of CHEST_TIERS) {
+    const css = chestDoc.getElementById("chest-" + tier).querySelector("style").textContent;
+    for (const prop of ["--phase", "--idle", "--lid"]) {
+      assert.ok(css.includes("var(" + prop),
+        tier + ": the idle ignores " + prop + " — every chest on the shelf would move in step");
+    }
+  }
+});
+t("every chest that animates honours reduced motion INSIDE its own symbol", () => {
+  // A rule in style.css cannot reach a <use>'s shadow tree, so the preference
+  // can only be honoured here.
+  for (const sym of chestDoc.querySelectorAll("symbol")) {
+    const style = sym.querySelector("style");
+    if (!style || !/animation:/.test(style.textContent)) continue;
+    assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(style.textContent),
+      sym.getAttribute("id") + " animates but has no reduced-motion block of its own");
+  }
+});
+t("the shop hands the rig the numbers it reads", () => {
+  assert.ok(/--phase:\$\{ph\}/.test(GAME_JS), "the chest card no longer sets --phase");
+  assert.ok(/--idle:\$\{idle\}s/.test(GAME_JS) && /--lid:\$\{lid\}s/.test(GAME_JS),
+    "the chest card no longer sets its own cycle lengths");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

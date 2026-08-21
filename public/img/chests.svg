@@ -27,6 +27,30 @@
   apply. A <style> inside the symbol is cloned along with it and does.
 
   Usage: <svg class="chest-art" data-tier="bronze"><use href="/img/chests.svg#chest-bronze"/></svg>
+
+  THE IDLE. Every closed chest wraps its base in a g.chest-body and its lid in
+  a g.chest-lid so the two can move independently, and each closed symbol
+  carries the animation for them in its own style element. It has to live in
+  there for the reason given above — the host page's stylesheet cannot reach
+  into the shadow tree an external reference creates — and so does the class
+  that names the parts, which is why neither style.css nor game.js can touch a
+  lid.
+
+  What CAN cross that boundary is a custom property: inheritance works straight
+  through the shadow tree. So the shelf drives the idle from outside through
+  three of them (written with the usual two-hyphen prefix), set on the
+  svg.chest-art host by the chest card in game.js:
+
+      phase   a per-card negative animation-delay, hashed from the chest id,
+              so five chests never move in step
+      idle    the body's cycle length
+      lid     the lid's, deliberately a different and much longer one
+
+  TWO THINGS THIS FILE WILL NOT FORGIVE, both because it is parsed as XML:
+    · an angle bracket inside a CSS comment in a style element — it is read as
+      markup and takes the whole document down with it;
+    · a double hyphen inside an XML comment like this one, which is illegal and
+      does the same. That is why the properties are named bare above.
 -->
 <defs>
   <!-- shared geometry, referenced by every tier's <use> so the rig can never diverge -->
@@ -192,13 +216,45 @@
 <!-- ============ BRONZE ============ -->
 <symbol id="chest-bronze" viewBox="0 0 200 200">
   <style>
+    /* The idle rig — see THE IDLE in the file header for why it lives here and
+       how --phase / --idle / --lid reach it. Body and lid move on separate,
+       deliberately co-prime cycles, and the lid's is arrhythmic: mostly a
+       gentle rock, with a real knock at 33% and a smaller one at 70% of a long
+       loop, which at a glance reads as a chest that occasionally moves by
+       itself. transform-origin sits on the hinge (back of the lid at the seam,
+       y=98 in the shared rig) so the lid pivots where a lid pivots. */
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    @keyframes cIdle{
+      0%,100%{transform:translateY(0) scaleY(1)}
+      42%{transform:translateY(-2.4px) scaleY(1.008)}
+      70%{transform:translateY(-.6px) scaleY(.998)}}
+    @keyframes cLid{
+      0%,100%{transform:rotate(0) translateY(0)}
+      9%{transform:rotate(-.5deg) translateY(-.7px)}
+      18%{transform:rotate(.25deg) translateY(-.2px)}
+      27%{transform:rotate(-.4deg) translateY(-.6px)}
+      33%{transform:rotate(-4.4deg) translateY(-4px)}
+      36%{transform:rotate(1.9deg) translateY(-.8px)}
+      39%{transform:rotate(-2.1deg) translateY(-2.2px)}
+      43%{transform:rotate(.6deg) translateY(-.3px)}
+      47%{transform:rotate(-.3deg) translateY(-.5px)}
+      56%{transform:rotate(.3deg) translateY(-.2px)}
+      64%{transform:rotate(-.45deg) translateY(-.7px)}
+      70%{transform:rotate(-3.1deg) translateY(-3px)}
+      73%{transform:rotate(1.4deg) translateY(-.6px)}
+      77%{transform:rotate(-1.2deg) translateY(-1.4px)}
+      82%{transform:rotate(.4deg) translateY(-.2px)}
+      91%{transform:rotate(-.35deg) translateY(-.55px)}}
+    @media(prefers-reduced-motion:reduce){
+      .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-sparks circle{animation:cSpark 1.6s ease-in-out infinite}
     .chest-sparks circle:nth-child(2){animation-delay:.4s}
     .chest-sparks circle:nth-child(3){animation-delay:.9s}
     @keyframes cSpark{0%,100%{opacity:.35}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-sparks circle{animation:none}}
   </style>
-  <use href="#parts-bronze-base"/><use href="#parts-bronze-lid"/>
+  <g class="chest-body"><use href="#parts-bronze-base"/></g><g class="chest-lid"><use href="#parts-bronze-lid"/></g>
 </symbol>
 <symbol id="chest-bronze-base" viewBox="0 0 200 200">
   <style>
@@ -213,11 +269,43 @@
 <!-- ============ SILVER ============ -->
 <symbol id="chest-silver" viewBox="0 0 200 200">
   <style>
+    /* The idle rig — see THE IDLE in the file header for why it lives here and
+       how --phase / --idle / --lid reach it. Body and lid move on separate,
+       deliberately co-prime cycles, and the lid's is arrhythmic: mostly a
+       gentle rock, with a real knock at 33% and a smaller one at 70% of a long
+       loop, which at a glance reads as a chest that occasionally moves by
+       itself. transform-origin sits on the hinge (back of the lid at the seam,
+       y=98 in the shared rig) so the lid pivots where a lid pivots. */
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    @keyframes cIdle{
+      0%,100%{transform:translateY(0) scaleY(1)}
+      42%{transform:translateY(-2.4px) scaleY(1.008)}
+      70%{transform:translateY(-.6px) scaleY(.998)}}
+    @keyframes cLid{
+      0%,100%{transform:rotate(0) translateY(0)}
+      9%{transform:rotate(-.5deg) translateY(-.7px)}
+      18%{transform:rotate(.25deg) translateY(-.2px)}
+      27%{transform:rotate(-.4deg) translateY(-.6px)}
+      33%{transform:rotate(-4.4deg) translateY(-4px)}
+      36%{transform:rotate(1.9deg) translateY(-.8px)}
+      39%{transform:rotate(-2.1deg) translateY(-2.2px)}
+      43%{transform:rotate(.6deg) translateY(-.3px)}
+      47%{transform:rotate(-.3deg) translateY(-.5px)}
+      56%{transform:rotate(.3deg) translateY(-.2px)}
+      64%{transform:rotate(-.45deg) translateY(-.7px)}
+      70%{transform:rotate(-3.1deg) translateY(-3px)}
+      73%{transform:rotate(1.4deg) translateY(-.6px)}
+      77%{transform:rotate(-1.2deg) translateY(-1.4px)}
+      82%{transform:rotate(.4deg) translateY(-.2px)}
+      91%{transform:rotate(-.35deg) translateY(-.55px)}}
+    @media(prefers-reduced-motion:reduce){
+      .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-seam-glow{animation:cSeam 2.4s ease-in-out infinite}
     @keyframes cSeam{0%,100%{opacity:.4}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-seam-glow{animation:none}}
   </style>
-  <use href="#parts-silver-base"/><use href="#parts-silver-lid"/>
+  <g class="chest-body"><use href="#parts-silver-base"/></g><g class="chest-lid"><use href="#parts-silver-lid"/></g>
 </symbol>
 <symbol id="chest-silver-base" viewBox="0 0 200 200">
   <style>
@@ -232,11 +320,43 @@
 <!-- ============ GOLDEN ============ -->
 <symbol id="chest-golden" viewBox="0 0 200 200">
   <style>
+    /* The idle rig — see THE IDLE in the file header for why it lives here and
+       how --phase / --idle / --lid reach it. Body and lid move on separate,
+       deliberately co-prime cycles, and the lid's is arrhythmic: mostly a
+       gentle rock, with a real knock at 33% and a smaller one at 70% of a long
+       loop, which at a glance reads as a chest that occasionally moves by
+       itself. transform-origin sits on the hinge (back of the lid at the seam,
+       y=98 in the shared rig) so the lid pivots where a lid pivots. */
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    @keyframes cIdle{
+      0%,100%{transform:translateY(0) scaleY(1)}
+      42%{transform:translateY(-2.4px) scaleY(1.008)}
+      70%{transform:translateY(-.6px) scaleY(.998)}}
+    @keyframes cLid{
+      0%,100%{transform:rotate(0) translateY(0)}
+      9%{transform:rotate(-.5deg) translateY(-.7px)}
+      18%{transform:rotate(.25deg) translateY(-.2px)}
+      27%{transform:rotate(-.4deg) translateY(-.6px)}
+      33%{transform:rotate(-4.4deg) translateY(-4px)}
+      36%{transform:rotate(1.9deg) translateY(-.8px)}
+      39%{transform:rotate(-2.1deg) translateY(-2.2px)}
+      43%{transform:rotate(.6deg) translateY(-.3px)}
+      47%{transform:rotate(-.3deg) translateY(-.5px)}
+      56%{transform:rotate(.3deg) translateY(-.2px)}
+      64%{transform:rotate(-.45deg) translateY(-.7px)}
+      70%{transform:rotate(-3.1deg) translateY(-3px)}
+      73%{transform:rotate(1.4deg) translateY(-.6px)}
+      77%{transform:rotate(-1.2deg) translateY(-1.4px)}
+      82%{transform:rotate(.4deg) translateY(-.2px)}
+      91%{transform:rotate(-.35deg) translateY(-.55px)}}
+    @media(prefers-reduced-motion:reduce){
+      .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-gem{animation:cGem 2.2s ease-in-out infinite}
     @keyframes cGem{0%,100%{opacity:.75}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-gem{animation:none}}
   </style>
-  <use href="#parts-golden-base"/><use href="#parts-golden-lid"/>
+  <g class="chest-body"><use href="#parts-golden-base"/></g><g class="chest-lid"><use href="#parts-golden-lid"/></g>
 </symbol>
 <symbol id="chest-golden-base" viewBox="0 0 200 200">
   <style>
@@ -251,11 +371,43 @@
 <!-- ============ DAILY ============ -->
 <symbol id="chest-daily" viewBox="0 0 200 200">
   <style>
+    /* The idle rig — see THE IDLE in the file header for why it lives here and
+       how --phase / --idle / --lid reach it. Body and lid move on separate,
+       deliberately co-prime cycles, and the lid's is arrhythmic: mostly a
+       gentle rock, with a real knock at 33% and a smaller one at 70% of a long
+       loop, which at a glance reads as a chest that occasionally moves by
+       itself. transform-origin sits on the hinge (back of the lid at the seam,
+       y=98 in the shared rig) so the lid pivots where a lid pivots. */
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    @keyframes cIdle{
+      0%,100%{transform:translateY(0) scaleY(1)}
+      42%{transform:translateY(-2.4px) scaleY(1.008)}
+      70%{transform:translateY(-.6px) scaleY(.998)}}
+    @keyframes cLid{
+      0%,100%{transform:rotate(0) translateY(0)}
+      9%{transform:rotate(-.5deg) translateY(-.7px)}
+      18%{transform:rotate(.25deg) translateY(-.2px)}
+      27%{transform:rotate(-.4deg) translateY(-.6px)}
+      33%{transform:rotate(-4.4deg) translateY(-4px)}
+      36%{transform:rotate(1.9deg) translateY(-.8px)}
+      39%{transform:rotate(-2.1deg) translateY(-2.2px)}
+      43%{transform:rotate(.6deg) translateY(-.3px)}
+      47%{transform:rotate(-.3deg) translateY(-.5px)}
+      56%{transform:rotate(.3deg) translateY(-.2px)}
+      64%{transform:rotate(-.45deg) translateY(-.7px)}
+      70%{transform:rotate(-3.1deg) translateY(-3px)}
+      73%{transform:rotate(1.4deg) translateY(-.6px)}
+      77%{transform:rotate(-1.2deg) translateY(-1.4px)}
+      82%{transform:rotate(.4deg) translateY(-.2px)}
+      91%{transform:rotate(-.35deg) translateY(-.55px)}}
+    @media(prefers-reduced-motion:reduce){
+      .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-streak-arc{stroke-dasharray:34;animation:cDraw 3s ease-in-out infinite}
     @keyframes cDraw{0%,100%{stroke-dashoffset:34}50%{stroke-dashoffset:0}}
     @media(prefers-reduced-motion:reduce){.chest-streak-arc{animation:none;stroke-dashoffset:0}}
   </style>
-  <use href="#parts-daily-base"/><use href="#parts-daily-lid"/>
+  <g class="chest-body"><use href="#parts-daily-base"/></g><g class="chest-lid"><use href="#parts-daily-lid"/></g>
 </symbol>
 <symbol id="chest-daily-base" viewBox="0 0 200 200">
   <style>
@@ -270,12 +422,44 @@
 <!-- ============ ULTRA ============ -->
 <symbol id="chest-ultra" viewBox="0 0 200 200">
   <style>
+    /* The idle rig — see THE IDLE in the file header for why it lives here and
+       how --phase / --idle / --lid reach it. Body and lid move on separate,
+       deliberately co-prime cycles, and the lid's is arrhythmic: mostly a
+       gentle rock, with a real knock at 33% and a smaller one at 70% of a long
+       loop, which at a glance reads as a chest that occasionally moves by
+       itself. transform-origin sits on the hinge (back of the lid at the seam,
+       y=98 in the shared rig) so the lid pivots where a lid pivots. */
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    @keyframes cIdle{
+      0%,100%{transform:translateY(0) scaleY(1)}
+      42%{transform:translateY(-2.4px) scaleY(1.008)}
+      70%{transform:translateY(-.6px) scaleY(.998)}}
+    @keyframes cLid{
+      0%,100%{transform:rotate(0) translateY(0)}
+      9%{transform:rotate(-.5deg) translateY(-.7px)}
+      18%{transform:rotate(.25deg) translateY(-.2px)}
+      27%{transform:rotate(-.4deg) translateY(-.6px)}
+      33%{transform:rotate(-4.4deg) translateY(-4px)}
+      36%{transform:rotate(1.9deg) translateY(-.8px)}
+      39%{transform:rotate(-2.1deg) translateY(-2.2px)}
+      43%{transform:rotate(.6deg) translateY(-.3px)}
+      47%{transform:rotate(-.3deg) translateY(-.5px)}
+      56%{transform:rotate(.3deg) translateY(-.2px)}
+      64%{transform:rotate(-.45deg) translateY(-.7px)}
+      70%{transform:rotate(-3.1deg) translateY(-3px)}
+      73%{transform:rotate(1.4deg) translateY(-.6px)}
+      77%{transform:rotate(-1.2deg) translateY(-1.4px)}
+      82%{transform:rotate(.4deg) translateY(-.2px)}
+      91%{transform:rotate(-.35deg) translateY(-.55px)}}
+    @media(prefers-reduced-motion:reduce){
+      .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-core-glow{animation:cCore 1.8s ease-in-out infinite}
     .chest-cracks,.chest-tendrils{animation:cCore 2.8s ease-in-out infinite}
     @keyframes cCore{0%,100%{opacity:.55}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks,.chest-tendrils{animation:none}}
   </style>
-  <use href="#parts-ultra-base"/><use href="#parts-ultra-lid"/>
+  <g class="chest-body"><use href="#parts-ultra-base"/></g><g class="chest-lid"><use href="#parts-ultra-lid"/></g>
 </symbol>
 <symbol id="chest-ultra-base" viewBox="0 0 200 200">
   <style>

@@ -218,7 +218,49 @@
       art: { color: "#12030a",
         layers: [raw("repeating-conic-gradient(from 0deg at 50% 46%,rgba(255,77,109,.24) 0deg 9deg,transparent 9deg 18deg)", "100% 100%", "0 0", "no-repeat"), rad("60% 46% at 50% 30%", "rgba(255,205,90,.5)", "transparent 64%"), lin(160, "#4a0a1e", "#0d0208")],
         extra: "position:relative;overflow:hidden",
-        after: { decl: "inset:-30%;background:conic-gradient(from 0deg,transparent 0deg 16deg,rgba(255,220,140,.2) 18deg 22deg,transparent 24deg 360deg)", anim: "sbBgSpin 13s linear infinite" } } }
+        after: { decl: "inset:-30%;background:conic-gradient(from 0deg,transparent 0deg 16deg,rgba(255,220,140,.2) 18deg 22deg,transparent 24deg 360deg)", anim: "sbBgSpin 13s linear infinite" } } },
+
+    /* ---- two more Epics ---- */
+    { id: "bg_nebula", key: "nebula", name: "Nursery", rarity: "epic", pool: "chest", collection: "cosmic",
+      desc: "Where stars are made. Loudly, and over several million years.",
+      art: { color: "#070318",
+        layers: [...stars(["18%", "24%"], ["71%", "16%"], ["43%", "62%", "1.6px"], ["86%", "45%"], ["27%", "81%"], ["58%", "38%", "1.6px"]),
+          rad("62% 44% at 28% 34%", "rgba(255,90,170,.34)", "transparent 66%"),
+          rad("54% 40% at 74% 62%", "rgba(90,150,255,.32)", "transparent 64%"),
+          lin(168, "#180a33", "#050210")],
+        extra: "position:relative;overflow:hidden",
+        after: { decl: "inset:-25%;background:radial-gradient(48% 34% at 50% 50%,rgba(220,180,255,.22),transparent 70%)", anim: "sbBgFloat 9s ease-in-out infinite alternate" } } },
+    { id: "bg_forge", key: "forge", name: "The Forge", rarity: "epic", pool: "core", collection: "molten",
+      desc: "Somebody is still working. You can hear it through the wall.",
+      art: { color: "#180703",
+        layers: [rad("70% 40% at 50% 104%", "rgba(255,150,40,.6)", "rgba(255,80,20,.28) 44%", "transparent 72%"),
+          raw("repeating-linear-gradient(92deg,rgba(255,190,90,.10) 0 2px,transparent 2px 22px)", "auto", "0 0", "repeat"),
+          lin(176, "#3a1206", "#0d0301")],
+        extra: "position:relative;overflow:hidden",
+        after: { decl: "inset:0;background:radial-gradient(40% 26% at 34% 96%,rgba(255,230,170,.5),transparent 70%);opacity:.5", anim: "sbBgFlash 5.5s ease-out infinite" } } },
+
+    /* ---- ULTRA — the two rooms only a Chad win opens ----
+       Both of these MOVE, and both move differently from anything else in the
+       line: a collapse that pulls inwards, and a sky that drifts. Every other
+       animated background here spins, sweeps or floats. */
+    { id: "bg_collapse", key: "collapse", name: "The Collapse", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "Everything in the room is on its way to the middle. Including the room.",
+      art: { color: "#030109",
+        layers: [raw("repeating-conic-gradient(from 0deg at 50% 50%,rgba(190,140,255,.16) 0deg 4deg,transparent 4deg 13deg)", "100% 100%", "0 0", "no-repeat"),
+          rad("34% 34% at 50% 50%", "rgba(10,4,24,.95)", "rgba(120,70,220,.34) 62%", "transparent 78%"),
+          rad("90% 70% at 50% 50%", "rgba(150,90,255,.28)", "transparent 70%"),
+          lin(180, "#150733", "#020107")],
+        extra: "position:relative;overflow:hidden",
+        after: { decl: "inset:-40%;background:conic-gradient(from 0deg,transparent 0deg,rgba(220,180,255,.24) 40deg,transparent 96deg,transparent 180deg,rgba(255,255,255,.2) 220deg,transparent 276deg,transparent 360deg)", anim: "sbBgSpin 11s cubic-bezier(.45,0,.55,1) infinite" } } },
+    { id: "bg_ultraaurora", key: "ultraaurora", name: "Ultra Aurora", rarity: "legendary", pool: "ultra", collection: "ultra",
+      desc: "The sky the Chad Bot keeps behind it. It is not from here.",
+      art: { color: "#02121a",
+        layers: [...stars(["12%", "18%"], ["64%", "12%"], ["82%", "28%", "1.6px"], ["34%", "22%"]),
+          raw("linear-gradient(104deg,transparent 4%,rgba(90,255,208,.28) 18%,transparent 32%,transparent 40%,rgba(150,130,255,.26) 52%,transparent 66%,transparent 74%,rgba(90,220,255,.24) 86%,transparent 98%)", "180% 100%", "0 0", "no-repeat"),
+          rad("90% 56% at 50% 108%", "rgba(40,200,170,.32)", "transparent 66%"),
+          lin(176, "#04303c", "#01090f")],
+        extra: "position:relative;overflow:hidden",
+        after: { decl: "inset:-20%;background:linear-gradient(96deg,transparent 20%,rgba(190,255,235,.20) 46%,transparent 74%)", anim: "sbBgSweep 12s ease-in-out infinite" } } }
   ];
 
   if (typeof module === "object" && module.exports) module.exports = BACKGROUNDS;

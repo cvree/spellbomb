@@ -136,6 +136,10 @@ function showScreen(name){
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
   if(prevName==="settings" && nextName!=="settings" && unsubBgStatus){ unsubBgStatus(); unsubBgStatus=null; }
+  /* The chest shelf's random flourish is a self-re-arming timeout, so leaving
+     the shop has to cancel it — otherwise it goes on firing into a screen that
+     is not there, and comes back to a grid whose cards it no longer holds. */
+  if(prevName==="shop" && nextName!=="shop") stopChestPulse();
 }
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
@@ -4067,6 +4071,30 @@ function afford(price){
   return PROFILE.coins>=price ? "si-can" : "si-cant";
 }
 
+/* ---- the phase seed ----
+   Every animated cosmetic in the game carries `animation-delay:calc(var(--sb-phase)
+   * -1s)` (see PHASE in cosmetics.js). A negative delay starts an animation
+   already part-way through its cycle, so setting this one number on a card
+   scatters everything inside it — the shell's breathe, the overlay's sweep,
+   the flare's bursts — without a second animation or a frame of JS.
+
+   It is a HASH of the item's id, not Math.random(), and that distinction is
+   the whole design:
+     · a shelf of sixteen cards stops pulsing in unison, which is the bug this
+       exists to fix — a grid that beats as one reads as a loading state;
+     · but an item still looks like ITSELF. Re-render the shop, change tab,
+       come back tomorrow, take a screenshot for a test: Phoenix is always at
+       the same point in its flicker relative to Galaxy Core. Randomising per
+       render would make the shelf twitch every time it repainted and would
+       make every visual test unrepeatable.
+   The spread is 0–8s, which is longer than the longest loop here, so the
+   offsets cover a full cycle of even the slowest one. */
+function phaseFor(id){
+  let h = 2166136261;
+  for(let i=0;i<id.length;i++){ h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (((h >>> 0) % 8000) / 1000).toFixed(3);
+}
+
 /* ---- one item card ---- */
 function itemCardHtml(it){
   const owned=ownsItem(it), equipped=owned&&isEquipped(it);
@@ -4102,7 +4130,7 @@ function itemCardHtml(it){
     : deal ? dealSourceLine(e)
     : (e ? shortSource(e,it.id) : ((it.unlock&&it.unlock.label)||""));
   return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
-    data-id="${it.id}" data-rarity="${rar}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
+    data-id="${it.id}" data-rarity="${rar}" style="--sb-phase:${phaseFor(it.id)}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
     ${!owned&&it.type!=="emote"&&!deal?'<span class="si-lock">🔒</span>':""}
     ${shopPreview(it)}
@@ -4812,7 +4840,7 @@ function featOfferHtml(entry, role){
     : owned ? '<button class="btn ghosty fo-act" data-equip="1" type="button">Equip</button>'
     : `<button class="btn fo-act fo-buy" data-buy="1" type="button">🛍️ ${gold(deal.price)}</button>`;
   return `<article class="feat-offer fo-${role}${owned?" is-owned":""}" data-id="${it.id}"
-      data-tier="${tier}" style="--rar:${featTierColor(tier)}"
+      data-tier="${tier}" style="--rar:${featTierColor(tier)};--sb-phase:${phaseFor(it.id)}"
       tabindex="0" role="button"
       aria-label="${escapeHtml(it.name)} — ${escapeHtml(featTierLabel(tier))}, ${deal.discountPct}% off today, ${gold(deal.price)}${owned?", already owned":""}">
     <span class="fo-glow" aria-hidden="true"></span>
@@ -5721,8 +5749,24 @@ function chestsTabHtml(){
       : buyable
         ? `<button class="btn ${canAfford?"primary":""} cc-primary" data-buychest="${c.id}">Buy · ${gold(c.price)}</button>`
         : `<span class="btn ghosty cc-primary" aria-disabled="true">🔒 Win one to open it</span>`;
-    return `<div class="chest-card" data-chest="${c.id}">
-      <div class="cc-art-wrap">${chestArtHtml(c.id)}</div>
+    /* --sb-phase scatters everything the card animates; --phase is the same
+       number under the name the chest RIG reads, because a <use>'s shadow tree
+       can only be reached through inherited custom properties (see the idle
+       block in /img/chests.svg). --idle and --lid are pulled apart per tier so
+       no two chests on the shelf share a cycle length either — an offset alone
+       still leaves five chests moving at one speed. */
+    const ph = phaseFor(c.id);
+    const tier = (ECONOMY.chests || []).findIndex(x => x.id === c.id);
+    const idle = (4.2 + (tier < 0 ? 0 : tier) * 0.37).toFixed(2);
+    const lid  = (15.5 + (tier < 0 ? 0 : tier) * 1.31).toFixed(2);
+    return `<div class="chest-card" data-chest="${c.id}"
+      style="--sb-phase:${ph};--phase:${ph};--idle:${idle}s;--lid:${lid}s">
+      <div class="cc-art-wrap">
+        <span class="cc-pool" aria-hidden="true"></span>
+        ${chestArtHtml(c.id)}
+        <span class="cc-motes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="cc-burst" aria-hidden="true"></span>
+      </div>
       <div class="cc-body">
         <div class="cc-name">${escapeHtml(c.name)}</div>
         <div class="cc-tier">${chestTierLabel(c.id)}${have>0?` · ${have} in vault`:""}</div>
@@ -5742,7 +5786,63 @@ function ownsCosmeticId(id){
   if(!PROFILE||!PROFILE.owned) return false;
   return ["avatars","frames","bombs","arrows","backgrounds"].some(k=>(PROFILE.owned[k]||[]).includes(id));
 }
+/* ---- the chest shelf's heartbeat ----
+   Everything else on a chest card loops: the lid rocks, the pool breathes, the
+   embers rise. Loops are what make the shelf feel alive, and they are also
+   what makes it feel MECHANICAL after fifteen seconds — you learn the cycle
+   and stop seeing it. This is the part you cannot learn: one chest, chosen at
+   random, snaps a ring of light outward and takes a small knock, and then
+   nothing happens again for somewhere between four and eleven seconds.
+
+   The rules it follows are the ones that keep a random flourish from becoming
+   a nuisance:
+     · ONE card at a time, never two — two at once reads as a page glitch;
+     · never the same card twice running, so it never looks like one chest is
+       broken;
+     · only while the chest tab is actually on screen. The interval is
+       re-armed from inside the timeout rather than set on a loop, so a shop
+       left open in a background tab is not queueing up bursts to fire all at
+       once when it comes back;
+     · off entirely under reduced motion, and off when the document is hidden.
+   The class is removed on animationend rather than on a timer, so re-adding it
+   always restarts the animation — but it has to wait for the RIGHT one. The
+   class starts two animations (the card's knock and the ring's expansion) and
+   animationend bubbles, so an unfiltered one-shot listener fires on whichever
+   finishes first and cuts the other one off half-drawn. */
+let chestPulseTimer = null, chestPulseLast = "";
+function stopChestPulse(){ clearTimeout(chestPulseTimer); chestPulseTimer = null; chestPulseLast = ""; }
+function startChestPulse(){
+  stopChestPulse();
+  if(prefersReducedMotion()) return;
+  const tick = () => {
+    chestPulseTimer = null;
+    const grid = $("shopGrid");
+    const cards = grid ? [...grid.querySelectorAll(".chest-card")] : [];
+    if(!cards.length || CURRENT_SCREEN !== "shop"){ stopChestPulse(); return; }
+    if(!document.hidden){
+      const pool = cards.length > 1 ? cards.filter(c => c.dataset.chest !== chestPulseLast) : cards;
+      const card = pool[Math.floor(Math.random() * pool.length)];
+      if(card){
+        chestPulseLast = card.dataset.chest || "";
+        card.classList.remove("cc-lively");
+        void card.offsetWidth;                 // restart the animation, not resume it
+        card.classList.add("cc-lively");
+        const done = e => {
+          if(e.animationName !== "ccBurst") return;   // the longer of the two
+          card.removeEventListener("animationend", done);
+          card.classList.remove("cc-lively");
+        };
+        card.addEventListener("animationend", done);
+      }
+    }
+    arm();
+  };
+  const arm = () => { chestPulseTimer = setTimeout(tick, 4000 + Math.random() * 7000); };
+  arm();
+}
+
 function wireChestCards(){
+  startChestPulse();
   $("shopGrid").querySelectorAll(".chest-card").forEach(card=>{
     const id=card.dataset.chest, info=chestInfoOf(id);
     const buy=card.querySelector("[data-buychest]");

@@ -260,6 +260,33 @@ section("0i. Scroll choreography: sticky rail, one drift trigger, no leaks");
 }
 
 /* =====================================================================  */
+/* =====================================================================  */
+/* Every tab, opened in turn, with the page's own error channel wired to the
+   result. This is the cheapest guard there is against the one mistake that a
+   selector-based suite cannot see: a function that is still CALLED but no
+   longer DEFINED. Nothing looks wrong in the DOM — the tab renders, the cards
+   are there — and the handler simply dies partway through, taking the rest of
+   the interaction with it. (It has happened: a refactor took railLanding and
+   rarityAtmosphereFor out from under selectForPreview, and every epic-or-above
+   preview threw silently.) */
+section("0g2. Every tab opens without a runtime error");
+{
+  const { ctx, page } = await newPage();      // newPage wires page.on("pageerror") into fail/fails
+  await bootShop(page);
+  for (const tab of ["featured", "chests", "bombs", "avatars", "frames", "backgrounds", "arrows", "emotes", "collection"]) {
+    await page.click(`#shopTabs [data-tab="${tab}"]`);
+    await sleep(360);
+  }
+  // …and the display case, opened and walked, which is where the deleted
+  // functions actually lived.
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(420);
+  await page.click("#shopGrid .shop-item"); await sleep(420);
+  for (let i = 0; i < 4; i++) { await page.keyboard.press("ArrowRight"); await sleep(200); }
+  await page.keyboard.press("Escape"); await sleep(220);
+  ok("every tab and the display case survive being used", true);
+  await ctx.close();
+}
+
 section("0h. Atmosphere: no emoji parallax, shop has its own backdrop mood");
 {
   const { ctx, page } = await newPage();

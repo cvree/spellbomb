@@ -5507,6 +5507,33 @@ function stepCase(dir){
 }
 function FXE_reduced(){ return !!(window.FXE && FXE.reduced && FXE.reduced()); }
 
+/* The thing arriving in the case is a small event, and it is scaled to what
+   arrived: a Common lands quietly, an Epic throws sparks in its own colour.
+   Fired off the stage's own box so it reads as coming OUT of the case. */
+function railLanding(it){
+  const rar=it.rarity||rarityOf(it.id)||"common";
+  if(RARITY_ORDER.indexOf(rar)<3) return;                 // epic and up only
+  if(!window.FXE || !FXE.sparkBurst || (FXE.reduced && FXE.reduced())) return;
+  requestAnimationFrame(()=>{
+    const stage=$("shopRailInner")?.querySelector(".sr-stage");
+    if(!stage) return;
+    const b=stage.getBoundingClientRect();
+    if(!b.width) return;
+    FXE.sparkBurst(b.left+b.width/2, b.top+b.height/2, rar==="legendary"?14:10, featTierColor(featTierOf(it)));
+  });
+}
+/* Which backdrop atmosphere an item is worth, in descending order of rarity
+   of the SOURCE rather than of the item: an Ultra-Chest legendary is a much
+   rarer thing to be holding than a legendary you can simply buy. Anything
+   that isn't at least legendary gets nothing — an atmosphere that fires for
+   a Common is not an atmosphere, it's a strobe. */
+function rarityAtmosphereFor(it){
+  const e=econOf(it.id), rar=it.rarity||rarityOf(it.id);
+  if(e && e.pool==="ultra") return "ultra";
+  if(rar!=="legendary") return null;
+  if(e && (e.pool==="shop"||e.pool==="secret"||e.pool==="feat")) return "prestige";
+  return "legendary";
+}
 function closeRail(){
   const wasOpen=RAIL_ID!==null;
   RAIL_ID=null; CASE_ORIGIN=null;

@@ -2631,9 +2631,18 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .sk-box{border-radius:8px;background:linear-gradient(100deg,
   rgba(255,255,255,.045) 20%,rgba(255,255,255,.11) 40%,rgba(255,255,255,.045) 60%);
   background-size:240% 100%;animation:skShimmer 1.5s ease-in-out infinite}
-.sk-preview{height:56px;border-radius:12px;margin-bottom:8px}
-.shop-item.sk[data-feature="hero"] .sk-preview{height:112px}
-.shop-item.sk[data-feature="wide"] .sk-preview{height:78px}
+/* The skeleton's job is to occupy the EXACT footprint the real card will, so
+   the shelf does not jump when the data lands. That means it has to read the
+   same --card-w the real preview does (see "the artwork is a PROPORTION of the
+   card") rather than carry a copy of the old flat 56px — a copy is a second
+   number to keep in step, and it drifted by 8px the moment the real one moved. */
+.sk-preview{
+  height:clamp(64px, calc(var(--card-w,212px) * .5), 132px);
+  border-radius:12px;margin-top:clamp(8px,1.4dvh,16px);margin-bottom:6px;
+}
+@media(max-height:760px){
+  .sk-preview{height:clamp(52px, calc(var(--card-w,212px) * .4), 96px)}
+}
 .sk-line{height:9px;margin:6px auto}
 .sk-line-name{width:72%}
 .sk-line-rar{width:44%;height:7px}

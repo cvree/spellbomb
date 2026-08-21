@@ -1964,8 +1964,10 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 @keyframes siSheen{0%{transform:translateX(-40%)}55%,100%{transform:translateX(40%)}}
 /* the art grows with the room the card was given, rather than floating in the
    middle of a taller and taller empty box */
-.shop-item .si-preview .live-bomb{transform:scale(calc(1 + var(--si-grow-n,0) / 130));transform-origin:center}
-.shop-item .si-preview .em-icon{font-size:calc(1.9rem + var(--si-grow,0px) * .28)}
+/* Both of these used to be scaled by the pager's leftover height. They scale
+   off the card itself now, for the same reason the preview box does. */
+.shop-item .si-preview .live-bomb{transform:scale(calc(var(--card-w,212px) / 150));transform-origin:center}
+.shop-item .si-preview .em-icon{font-size:calc(var(--card-w,212px) * .21)}
 /* what the player can actually afford, at a glance across the whole shelf */
 .shop-item .si-buy.si-cant{opacity:.62;border-style:dashed}
 .shop-item .si-buy.si-can{border-color:rgba(255,210,83,.85);box-shadow:0 0 14px rgba(255,183,3,.22)}
@@ -2502,8 +2504,8 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    makes one different from another is its silhouette, and a glyph cannot
    show that. They need the whole card width to read, and they travel with a
    transform instead of `left` so the track does not have to clip them. */
-.si-preview:has(.arrow-preview) .arrow-track{width:100%;max-width:132px;
-  height:min(100%, calc(40px + var(--si-grow,0px) * .55));overflow:visible;
+.si-preview:has(.arrow-preview) .arrow-track{width:100%;max-width:min(100%,calc(var(--card-w,212px) * .82));
+  height:100%;overflow:visible;
   display:flex;align-items:center;justify-content:center}
 .si-preview .arrow-track .arrow-preview{width:100%;height:100%;animation:arrowGlide 2.4s ease-in-out infinite}
 @keyframes arrowGlide{0%{transform:translateX(-13%);opacity:.3}22%{opacity:1}78%{opacity:1}100%{transform:translateX(13%);opacity:.3}}
@@ -5844,33 +5846,170 @@ body.scr-rush{--rush-accent:var(--fuse)}
 /* ---- the stage: head, goods, pager, and the preview beside them ---- */
 .shop-stage{display:flex;flex-direction:column;gap:var(--shop-gap);min-height:0}
 .shop-stage > .featured-head,
-.shop-stage > .shop-empty,
-.shop-stage > .shop-pager{flex:none}
+.shop-stage > .shop-empty{flex:none}
 /* The goods are the flexible member, and they are CLIPPED rather than scrolled
    on purpose: anything the clip would have hidden has already been moved to the
    next page by fitShopPages(), so the clip is a guarantee and not a fallback. */
 /* position:relative makes the grid the offsetParent of its cards, which is what
    lets fitShopPages() measure them in pure layout coordinates (offsetTop) while
    an entrance animation is transforming them. */
-.shop-stage > #shopGrid{
-  flex:1 1 auto;min-height:0;overflow:hidden;position:relative;
-  /* align-content:start is load-bearing, not a tidy-up. The grid now has a
-     DEFINITE height (it is the flexible member of a fixed column), and the
-     default `normal` resolves to stretch — which makes the row tracks divide
-     that height between them rather than take their content's. Cards then
-     overflow rows that are a third of their height, every offsetTop is wrong,
-     and the page measurement below it reads a layout nobody is looking at.
-     Pinned to start, rows are content-sized and simply overflow — which is
-     exactly what fitShopPages is there to measure and page away.
+/* =========================================================================
+   THE SHELF SITS IN THE ROOM, NOT ON TOP OF IT
+   =========================================================================
+   The shop is painted over a living backdrop (see fx.js MOODS) — a slow blue
+   nebula that drifts behind everything. Every panel on top of it was opaque
+   #221739 with a hard 2px border, so the whole shelf read as a sheet of
+   stickers pasted onto a photograph: the light in the room stopped dead at
+   each card's edge and none of it got inside.
 
-     grid-auto-rows:max-content is the other half of the same fix, and the
-     stronger one: as a SHRINKABLE flex item the grid is handed a used height
-     smaller than its content, and Chromium then divides that height between the
-     auto row tracks — cards keep their real 210px height while their row track
-     is told it is 58px, so every offsetTop after the first row is a fiction.
-     max-content tracks are sized by their cards and nothing else. */
+   The fix is one idea applied consistently: a panel is GLASS, not paint. Each
+   surface is translucent enough for the backdrop's colour to come through and
+   tint it, blurred so what comes through is light rather than detail, lit
+   along its top edge where the room is brightest, and edged with a border that
+   fades rather than stops. The backdrop then reads as one continuous
+   environment that the goods are standing in.
+
+   --glass / --glass-line / --glass-lit are the three values every surface
+   below shares, so "a panel" means one thing across the whole screen. */
+#screen-shop{
+  --glass:color-mix(in srgb, var(--panel) 62%, transparent);
+  --glass-deep:color-mix(in srgb, #180f2c 66%, transparent);
+  --glass-line:color-mix(in srgb, var(--line) 72%, transparent);
+  --glass-lit:inset 0 1px 0 rgba(255,255,255,.07);
+  --glass-blur:blur(14px) saturate(1.15);
+}
+/* The card. background-clip keeps the translucency honest under the rarity
+   border-top, which would otherwise paint its colour across the blur. */
+#screen-shop.active .shop-item{
+  background:linear-gradient(168deg,var(--glass),var(--glass-deep));
+  backdrop-filter:var(--glass-blur);
+  -webkit-backdrop-filter:var(--glass-blur);
+  border:1px solid var(--glass-line);
+  box-shadow:var(--glass-lit), 0 10px 28px -14px rgba(0,0,0,.7);
+}
+/* Rarity still lands on the top edge, but as light rather than as a 3px slab
+   of colour cutting the card off from the room above it. */
+#screen-shop.active .shop-item{border-top:1px solid color-mix(in srgb,var(--rar) 55%,var(--glass-line))}
+/* isolation + z-index:-1, NOT a positioned-children rule: `.shop-item > *` with
+   position:relative would win over the badge's and the padlock's own
+   position:absolute and drop both of them back into the flow — which is how
+   the source badge ends up on the wrong side of the card and the "i" button
+   ends up outside it. Isolated, the tint paints above the card's own
+   background and below every child without touching any child's position. */
+#screen-shop.active .shop-item{isolation:isolate}
+#screen-shop.active .shop-item::after{
+  content:"";position:absolute;left:0;right:0;top:0;height:38%;pointer-events:none;
+  border-radius:inherit;z-index:-1;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--rar) 16%,transparent),transparent);
+}
+#screen-shop.active .shop-item:hover{
+  border-color:color-mix(in srgb,var(--rar) 62%,var(--glass-line));
+  box-shadow:var(--glass-lit), 0 18px 40px -16px rgba(0,0,0,.75),
+    0 0 30px -6px color-mix(in srgb,var(--rar) 34%,transparent);
+}
+/* The chest cards and the Featured offers are the same material. */
+#screen-shop.active .chest-card,
+#screen-shop.active .feat-offer,
+#screen-shop.active .feat-mystery{
+  background:linear-gradient(168deg,var(--glass),var(--glass-deep));
+  backdrop-filter:var(--glass-blur);
+  -webkit-backdrop-filter:var(--glass-blur);
+  border-color:var(--glass-line);
+  box-shadow:var(--glass-lit), 0 14px 34px -16px rgba(0,0,0,.7);
+}
+#screen-shop.active .chest-card{border-top:1px solid color-mix(in srgb,var(--ct,var(--fuse)) 55%,var(--glass-line))}
+/* The chrome above the goods is the same material at a lighter weight, so the
+   toolbar, the context bar and the search field belong to the same screen as
+   the cards under them rather than to a dialog floating over one. */
+#screen-shop.active .shop-context,
+#screen-shop.active .shop-filters,
+#screen-shop.active .shop-search input,
+#screen-shop.active .shop-sort select,
+#screen-shop.active .shop-tabs button:not(.on){
+  backdrop-filter:blur(10px) saturate(1.1);
+  -webkit-backdrop-filter:blur(10px) saturate(1.1);
+}
+#screen-shop.active .shop-search input,
+#screen-shop.active .shop-sort select{
+  background:color-mix(in srgb,#180f2c 58%,transparent);
+  border-color:var(--glass-line);
+}
+#screen-shop.active .shop-tabs button:not(.on){background:color-mix(in srgb,#1d1233 62%,transparent)}
+#screen-shop.active .shop-context{
+  background:linear-gradient(100deg,color-mix(in srgb,var(--cool) 12%,transparent),color-mix(in srgb,#ffffff 4%,transparent));
+  border-color:var(--glass-line);
+}
+/* Backdrop-filter is the one property here with a real cost, and a phone
+   painting 70 blurred cards is a phone dropping frames. Below the tablet
+   breakpoint the glass becomes paint again — at that size the backdrop is
+   barely visible behind the goods anyway. */
+@media(max-width:760px){
+  #screen-shop.active .shop-item,
+  #screen-shop.active .chest-card,
+  #screen-shop.active .feat-offer,
+  #screen-shop.active .feat-mystery,
+  #screen-shop.active .shop-context,
+  #screen-shop.active .shop-filters,
+  #screen-shop.active .shop-search input,
+  #screen-shop.active .shop-sort select,
+  #screen-shop.active .shop-tabs button:not(.on){
+    backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+  #screen-shop.active .shop-item,
+  #screen-shop.active .chest-card,
+  #screen-shop.active .feat-offer{background:linear-gradient(168deg,var(--panel),#180f2c)}
+}
+
+/* ---- the shelf scrolls ----
+   The goods are the flexible member of the fixed column and they own a scroll
+   of their own. A tab holding 73 bombs is one continuous shelf you scroll,
+   not four pages you click through; a tab holding five chests is the same
+   shelf with less on it. The page behind never scrolls, so the chrome above
+   (title, wallet, tabs, toolbar) never moves and the tab you are on is always
+   one glance away.
+
+   align-content:start is load-bearing, not a tidy-up. The grid has a DEFINITE
+   height (it is the flexible member of a fixed column) and the default
+   `normal` resolves to stretch — which makes the row tracks divide that height
+   between them rather than take their content's, so cards overflow rows a
+   third of their height. grid-auto-rows:max-content is the other half of the
+   same fix: as a SHRINKABLE flex item the grid is handed a used height smaller
+   than its content, and Chromium then divides that height between the auto row
+   tracks. max-content tracks are sized by their cards and nothing else. */
+.shop-stage > #shopGrid{
+  flex:1 1 auto;min-height:0;position:relative;
+  overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;
+  scroll-behavior:smooth;
+  /* Room for the scrollbar so the last column does not jump sideways the
+     moment a tab becomes long enough to need one. */
+  scrollbar-gutter:stable;
+  padding-bottom:var(--shop-gap);
   align-content:start;
   grid-auto-rows:max-content;
+}
+@media(prefers-reduced-motion:reduce){
+  .shop-stage > #shopGrid{scroll-behavior:auto}
+}
+/* The house scrollbar, quiet until you are using it. */
+.shop-stage > #shopGrid{scrollbar-width:thin;scrollbar-color:rgba(180,130,255,.34) transparent}
+.shop-stage > #shopGrid::-webkit-scrollbar{width:10px}
+.shop-stage > #shopGrid::-webkit-scrollbar-track{background:transparent}
+.shop-stage > #shopGrid::-webkit-scrollbar-thumb{
+  background:rgba(180,130,255,.28);border-radius:999px;
+  border:3px solid transparent;background-clip:content-box;
+}
+.shop-stage > #shopGrid:hover::-webkit-scrollbar-thumb{background:rgba(180,130,255,.5);background-clip:content-box}
+.shop-stage > #shopGrid:focus-visible{outline:none}
+/* ---- "there is more below" ----
+   A shelf that is cut off by the fold has to SAY so, or the last visible row
+   reads as the end of the stock. The bottom edge fades out while there is more
+   to come and snaps back to a hard edge at the end of the list — set by
+   markShelfScroll() in game.js, which is also what keeps it honest when a
+   filter shortens the tab. */
+.shop-stage > #shopGrid.has-more{
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 56px),transparent 100%);
 }
 /* Nothing scrolls, so there is nothing for a sticky bar to stick to and no
    scroll position for its stuck styling to describe. `top` has to be reset
@@ -5879,27 +6018,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
    down the page, straight through the toolbar underneath it. Specificity here
    is deliberate — #screen-shop>* (1,0,1) beats a bare #shopTabsWrap. */
 #screen-shop.active #shopTabsWrap{position:static;top:auto}
-
-/* ---- the pager ---- */
-.shop-pager{
-  display:flex;align-items:center;justify-content:center;gap:14px;
-  padding-top:2px;
-}
-.shop-pager[hidden]{display:none}
-.sp-btn{
-  width:34px;height:34px;border-radius:50%;
-  border:1px solid var(--line);background:rgba(18,10,34,.72);color:var(--text);
-  font-size:1.1rem;font-weight:1000;line-height:1;cursor:pointer;
-  transition:border-color .16s,background-color .16s,opacity .16s;
-}
-.sp-btn:hover:not(:disabled){border-color:var(--cool);background:rgba(124,92,255,.18)}
-.sp-btn:disabled{opacity:.32;cursor:default}
-.sp-btn:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
-.sp-label{
-  font-family:var(--font-mono);font-size:.74rem;font-weight:900;
-  letter-spacing:.08em;color:var(--dim);font-variant-numeric:tabular-nums;
-  min-width:56px;text-align:center;
-}
 
 /* ---- the goods scale with the device, not just with the window's width ----
    Every card size below was a width-only clamp, which is the right instinct on
@@ -5924,16 +6042,23 @@ body.scr-rush{--rush-accent:var(--fuse)}
   --stage-h:clamp(48px, 8dvh, 64px);
   min-height:clamp(104px, 16dvh, 132px);
 }
-/* --si-grow is the remainder the pager could not use, handed back to the cards
-   by fillShopRows() so the last row lands on the floor instead of leaving a
-   band of nothing under the shelf. It is zero while the page is being
-   measured, and never negative. */
-/* The card is measured at its SMALLEST honest height and grown afterwards, so
-   a short laptop fits two rows of goods where it used to fit one and then
-   stare at 180px of nothing. */
-#screen-shop.active .shop-item .si-preview{height:calc(clamp(40px, 5.5dvh, 48px) + var(--si-grow,0px));margin-top:clamp(8px,2dvh,18px)}
-#screen-shop.active .shop-item[data-feature="hero"] .si-preview{height:calc(clamp(72px, 15dvh, 112px) + var(--si-grow,0px))}
-#screen-shop.active .shop-item[data-feature="wide"] .si-preview{height:calc(clamp(56px, 11dvh, 78px) + var(--si-grow,0px))}
+/* ---- the artwork is a PROPORTION of the card ----
+   --card-w is the measured width of one card, published by fitShopColumns().
+   The art was a flat 40-48px that the pager's --si-grow then inflated into
+   something you could actually see; with the pager gone the flat number is all
+   that was left, and the frames tab turned into postage stamps. A proportion
+   holds at every width and — because every tab now has the same card width —
+   makes the art the same size on every tab, which a dvh-based clamp never did.
+   The floor and ceiling keep a phone's card honest and stop a 27" monitor
+   turning a shelf into six billboards. */
+#screen-shop.active .shop-item .si-preview{
+  height:clamp(64px, calc(var(--card-w,212px) * .5), 132px);
+  margin-top:clamp(8px,1.4dvh,16px);
+}
+/* Short screens buy their rows back from the art before anything else. */
+@media(max-height:760px){
+  #screen-shop.active .shop-item .si-preview{height:clamp(52px, calc(var(--card-w,212px) * .4), 96px)}
+}
 
 /* ---- Featured: one composition, filling the stage ----
    A flex column rather than a grid so the billing block can claim whatever the
@@ -6179,8 +6304,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .shop-topbar{gap:8px}
   #screen-shop.active .page-head h1{font-size:1.25rem}
   .shop-stage{gap:10px}
-  .shop-pager{padding-top:0}
-  .sp-btn{width:30px;height:30px}
 }
 
 /* --- the title itself ---

@@ -623,17 +623,15 @@
        the back shelf onto page two. -->
   <div class="featured-head" id="featuredHead" hidden></div>
   <div class="shop-stage" id="shopStage">
-    <div class="shop-grid" id="shopGrid"></div>
+    <!-- The shelf SCROLLS. The chrome above it (title, wallet, tabs, toolbar)
+         is fixed and the goods are one scroll region under it, so a tab of 73
+         bombs is one continuous shelf rather than four pages of it, and a tab
+         of five chests is the same shelf with less on it. data-lenis-prevent
+         hands the wheel back to the browser: the app runs a document-level
+         Lenis (see fx.js) that would otherwise capture every tick and scroll
+         the page behind the shop instead of the shelf itself. -->
+    <div class="shop-grid" id="shopGrid" data-lenis-prevent tabindex="-1"></div>
     <div class="empty-note shop-empty" id="shopEmpty" hidden>Nothing matches those filters.</div>
-    <!-- The shop never scrolls, so a tab holding more than one screenful pages
-         instead. The page size is measured from the real cards — see
-         fitShopPages() in game.js — so this bar appears only when the device
-         genuinely cannot hold the tab in one view. -->
-    <nav class="shop-pager" id="shopPager" aria-label="Shop pages" hidden>
-      <button type="button" class="sp-btn" id="shopPagePrev" aria-label="Previous page">‹</button>
-      <span class="sp-label" id="shopPageLabel" aria-live="polite">1 / 1</span>
-      <button type="button" class="sp-btn" id="shopPageNext" aria-label="Next page">›</button>
-    </nav>
   </div>
   <!-- THE DISPLAY CASE — a magnification, not a column.
        It has no presence at all until a player picks something off the shelf;

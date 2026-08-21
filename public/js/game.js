@@ -570,13 +570,30 @@ document.addEventListener("keydown",e=>{
     else if(e.key.length===1) AudioFX.key(1+Math.min(14,el.value.length)*.035);
   }
 },true);
+/* Set by any overlay that swallowed an Escape, read by the global handler
+   below. A press that dismissed something must not also do the NEXT thing on
+   the way out — see the note in that handler. */
+let ESC_CONSUMED_AT=0;
+const ESC_GRACE_MS=450;
+function consumeEscape(){ ESC_CONSUMED_AT=Date.now(); }
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape") return;
-  // Popup menus (vault, item detail, chest opening, emote tray) own their
-  // own Escape handling and close themselves — don't also fight over nav/settings.
+  // Popup menus (vault, item detail, chest opening, emote tray, the shop's
+  // display case) own their own Escape handling and close themselves — don't
+  // also fight over nav/settings.
+  //
+  // The display case needs BOTH halves of this guard. While it is open the
+  // first clause keeps the nav out of it; the grace period is for the frame
+  // AFTER it closes, because one Escape press reaches this listener (on
+  // document) and the case's own listener (on window) in that order, and
+  // without it the single press that dismissed the case went straight on to
+  // throw the nav sheet open behind it. Pressing Escape to leave something
+  // should leave you where you were, not somewhere new.
   if((typeof Vault!=="undefined" && Vault.isOpen())
      || (typeof ChestStage!=="undefined" && ChestStage.isOpen())
      || !$("itemDetail").hidden
+     || $("shopRail")?.classList.contains("open")
+     || Date.now()-ESC_CONSUMED_AT < ESC_GRACE_MS
      || $("emoteTray")?.classList.contains("open")) return;
   if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if($("navSheet").classList.contains("open")){ navOpen(false); return; }
@@ -3707,7 +3724,7 @@ function setShopTab(tab){
   // nothing behind it lit, and ‹ / › walking a list it is not part of.
   closeRail();
   shopTab=tab;
-  shopPage=0;   // a new tab always opens on its first page
+  resetShelfScroll();   // a new tab always opens at the top of its shelf
   $("shopTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.tab===tab));
   const btn=$("shopTabs").querySelector(`[data-tab="${tab}"]`);
   if(btn && btn.scrollIntoView) btn.scrollIntoView({block:"nearest",inline:"nearest"});
@@ -4280,7 +4297,13 @@ setInterval(()=>{ if(CURRENT_SCREEN==="shop" && shopTab==="featured") updateFeat
    `.shop-paged` marks the element whose CHILDREN are the pages' contents, for
    the tabs where that is not #shopGrid itself.
    ========================================================================== */
-let shopPage=0, shopPageSize=0, shopPageCount=1;
+/* Switching tab or changing a filter re-stocks the shelf, and a shelf you have
+   never seen always starts at the top — carrying the last tab's scroll offset
+   into a shorter list is how you land halfway down a tab you just opened. */
+function resetShelfScroll(){
+  const grid=$("shopGrid");
+  if(grid) grid.scrollTop=0;
+}
 
 function shopPageHost(){
   const grid=$("shopGrid");
@@ -4303,232 +4326,115 @@ function shopPageUnits(){
 }
 
 /* ---- how many columns the shelf has ----
-   A card now has a SIZE, and the grid has however many columns fit at that
-   size. The old bed was 12 columns with cards spanning 3 (or 4, or 6, by
+   A card has a SIZE, and the grid has however many columns fit at that size.
+   The old bed was 12 columns with cards spanning 3 (or 4, or 6, by
    breakpoint), which meant a card was a fraction of the window: 200px on a
    laptop and 330px on a monitor, and no two window widths produced the same
    shop. Measured off the grid's real width, one card size holds everywhere.
 
-   The second half is the part CSS cannot do at all: BALANCING. Eight frames in
-   a six-column bed is a row of six and a row of two, which looks like the shop
-   ran out rather than like a page that was laid out. When the whole tab fits in
-   one screenful, the columns are re-cut so the rows come out even — eight land
-   as 4+4, at a bigger card size, filling the same room. Tabs too big for one
-   page are already full by definition and keep the width-driven count. */
-const SHOP_CARD_TARGET=212;   // what a card wants to be
+   Deliberately NOT balanced to the item count any more. Re-cutting the columns
+   so eight frames landed as 4+4 made the frames tab's cards half again the size
+   of the bombs tab's, which is the opposite of what the shop was asked for:
+   every tab is meant to feel like the same shop. A partial last row is what
+   every real storefront has and reads as "that is the stock"; cards that change
+   size when you change tab reads as a bug. */
+const SHOP_CARD_TARGET=212;   // what a card is, on every tab, at every width
 const SHOP_CARD_MIN=148;      // below this it stops being a card
-const SHOP_CARD_MAX=392;      // above this it stops being a shelf
 const SHOP_MIN_COLS=2;        // phones keep two, always
 function fitShopColumns(){
   const grid=$("shopGrid"); if(!grid) return;
-  const clear=()=>{ grid.style.removeProperty("grid-template-columns");
-    grid.style.removeProperty("max-width"); grid.style.removeProperty("margin-inline"); };
   // Chests bring their own grid; anything that is not the card shelf keeps its.
-  if(!grid.classList.contains("shop-grid")){ clear(); return; }
-  const items=[...grid.querySelectorAll(".shop-item")];
-  const n=items.length;
-  const w=grid.parentElement ? grid.parentElement.clientWidth : grid.clientWidth;
-  if(!n || w<80){ clear(); return; }
+  if(!grid.classList.contains("shop-grid")){ grid.style.removeProperty("grid-template-columns"); return; }
+  const w=grid.clientWidth;
+  if(w<80){ grid.style.removeProperty("grid-template-columns"); return; }
   const cs=getComputedStyle(grid);
-  const gap=parseFloat(cs.columnGap)||12, gapY=parseFloat(cs.rowGap)||gap;
+  const gap=parseFloat(cs.columnGap)||12;
   const widthAt=c=>(w-gap*(c-1))/c;
-
   let cols=Math.max(SHOP_MIN_COLS,Math.round((w+gap)/(SHOP_CARD_TARGET+gap)));
   while(cols>SHOP_MIN_COLS && widthAt(cols)<SHOP_CARD_MIN) cols--;
-  if(n<cols) cols=Math.max(SHOP_MIN_COLS,n);      // never more columns than goods
-  else{
-    /* Balancing, and only when it is honest to do it: a tab that overflows the
-       screen fills every row it has anyway, and the Collection tab's full-width
-       panels mean its rows are not all made of cards. */
-    const mixed=!!grid.querySelector(".coll-sec, .empty-note");
-    if(!mixed){
-      const h=items[0].offsetHeight||0, gh=grid.clientHeight;
-      const rowsFit=h>8 ? Math.max(1,Math.floor((gh+gapY)/(h+gapY))) : 1;
-      if(n<=cols*rowsFit){
-        const rows=Math.max(1,Math.ceil(n/cols));
-        const bal=Math.ceil(n/rows);
-        if(bal>=SHOP_MIN_COLS && bal<cols && widthAt(bal)<=SHOP_CARD_MAX) cols=bal;
-      }
-    }
-  }
   grid.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
-  /* The only time the shelf does not run edge to edge: so few cards left (a
-     filter down to three, a nearly-complete category) that filling the width
-     would blow each one up to half a metre. The shelf keeps the card size and
-     centres itself instead, which reads as composed rather than as stretched. */
-  /* margin-inline is set WITH the cap and cleared with it: the grid is a flex
-     item in a column, where an auto cross-axis margin stops it stretching — so
-     an unconditional `margin-inline:auto` in the stylesheet silently shrinks
-     the shelf to its content width on every tab. */
-  const cap=cols*SHOP_CARD_MAX+gap*(cols-1);
-  if(cap<w){ grid.style.maxWidth=cap+"px"; grid.style.marginInline="auto"; }
-  else{ grid.style.removeProperty("max-width"); grid.style.removeProperty("margin-inline"); }
+  /* The card's own width, published for the CSS to size the art from. Nothing
+     inflates a card any more (--si-grow went with the pager), so the artwork
+     has to be a proportion of the card rather than a fixed 48px that used to
+     be grown into something reasonable — that is how the frames tab ended up
+     with postage-stamp art hugging the top of an empty screen. Scaling off the
+     card means the art is the same size on every tab, at every width, which is
+     the whole point of one card size. */
+  grid.style.setProperty("--card-w", Math.round(widthAt(cols))+"px");
 }
 
-/* The pager is a chicken-and-egg: showing it takes a row off the very region
-   whose height decided to show it, which used to push the last row of cards
-   back out of view. Settling it is a two-line fixed point — measure, apply, and
-   if that flipped the pager on or off, measure again against the height that
-   answer produced. It converges in at most two passes (the only thing that can
-   change between them is the pager's own row); the third is paranoia. */
+/* ---- the shelf, measured ----
+   There is no pager any more. The shelf scrolls (see "the shelf scrolls" in
+   style.css), so the only thing left to settle is how wide a card is and
+   whether the fade at the bottom edge should be on. Both are cheap, both are
+   idempotent, and neither can feed back into the other — which is what the
+   three-pass fixed point this replaced existed to handle.
+
+   What went with the pager: --si-grow, which inflated every card by an equal
+   share of the leftover height, and align-content:center, which then split
+   what the inflation could not use above and below the shelf. Together they
+   were why the chests tab wore 150px of dead space at the top AND the bottom
+   of a 1920x1080 screen while the bombs tab wore none, and why a card was a
+   different height on every tab. A shelf that scrolls needs neither: the cards
+   are one size, the rows start at the top, and anything past the fold is one
+   scroll away instead of one click. */
 function fitShopPages(){
-  const pager=$("shopPager");
-  for(let pass=0;pass<3;pass++){
-    const before=pager && pager.hidden;
-    fitShopPagesOnce();
-    if(!pager || pager.hidden===before) return;
-  }
-}
-function fitShopPagesOnce(){
-  const grid=$("shopGrid"), host=shopPageHost(), pager=$("shopPager");
-  if(!grid||!host||!pager) return;
-  const kids=shopPageUnits();
-  for(const k of kids) k.style.removeProperty("display");
-  // Always measure the cards at their natural height: the fill below stretches
-  // them to the floor once the page is settled, and measuring stretched cards
-  // would page the shop against a layout it invented.
-  clearShopRowFill(grid);
-  // Columns before rows, and AFTER the fill has been undone: how many cards sit
-  // on a row decides how many rows there are, and a card measured at its grown
-  // height would report a row count the shelf does not have.
   fitShopColumns();
-  shopPageCount=1; shopPageSize=kids.length;
-  // A hidden screen measures as zero and would "fit" nothing at all, which is
-  // how you get a one-card-per-page shop the first time the tab is painted.
-  if(!kids.length || CURRENT_SCREEN!=="shop" || grid.clientHeight<40){ pager.hidden=true; return; }
-
-  /* offsetTop/offsetHeight, NOT getBoundingClientRect: cards arrive under an
-     entrance animation that translates them, and a rect includes that transform
-     — so a rect-based measurement taken mid-animation pages the shop against
-     where the cards are flying FROM. Offsets are pure layout, and #shopGrid is
-     positioned (see the CSS) so they are measured against the grid itself. */
-  const floor=grid.clientHeight;
-  let fits=0;
-  // DOM order follows row order, so the first child that overflows ends the
-  // page — everything after it is either in that same overflowing row or below.
-  /* Two pixels INSIDE the floor, not one past it. offsetTop/offsetHeight are
-     rounded to whole pixels while the layout they describe is fractional, so a
-     row that measures as landing exactly on the floor can really land a pixel
-     and a half beyond it — which is a clipped row, and the one thing this
-     screen promises never to have. The room the tolerance gives up is handed
-     straight back to the cards by fillShopRows(). */
-  for(const k of kids){ if(k.offsetTop+k.offsetHeight<=floor-2) fits++; else break; }
-
-  /* The pager's buttons are disabled along with it, not just hidden. A hidden
-     control that still reports itself as enabled is a lie to everything that
-     asks — assistive tech, automation, and the next person to read the state —
-     and the day the Featured tab first fitted on one page it was the reason a
-     "next page" click waited forever on a button nobody could see. */
-  if(fits>=kids.length){
-    pager.hidden=true; shopPage=0;
-    $("shopPagePrev").disabled=true; $("shopPageNext").disabled=true;
-    $("shopPageLabel").textContent="1 / 1";
-    fillShopRows(); return;
-  }
-  shopPageSize=Math.max(1,fits);
-  shopPageCount=Math.ceil(kids.length/shopPageSize);
-  shopPage=Math.min(shopPage,shopPageCount-1);
-  const from=shopPage*shopPageSize, to=from+shopPageSize;
-  kids.forEach((k,i)=>{ if(i<from||i>=to) k.style.display="none"; });
-  pager.hidden=false;
-  $("shopPageLabel").textContent=`${shopPage+1} / ${shopPageCount}`;
-  $("shopPagePrev").disabled = shopPage===0;
-  $("shopPageNext").disabled = shopPage>=shopPageCount-1;
   fillShopRows();
+  markShelfScroll();
 }
-/* ---- and then the page FILLS the room it was given ----
-   Pages come out of a measurement, and a measurement leaves a remainder: two
-   rows of 191px cards in a 380px region left 189px of nothing under the shelf,
-   which read as a shop that had run out of stock rather than one that had
-   turned the page. The remainder goes back into the cards — every visible card
-   grows by an equal share of it, so the last row lands on the floor and the art
-   inside every card is as big as the screen can afford.
-
-   It runs AFTER the page is decided and is undone before the next measurement
-   (see the top of fitShopPagesOnce), so nothing here can ever feed back into
-   how many cards fit. Uniform card grids only: the Collection tab's panels and
-   the Featured composition are different heights per row, and an equal share
-   of the remainder is only correct when the rows are equal. */
-const SHOP_ROW_FILL_MAX=120;      // one row must not become a billboard
-const SHOP_FILL_CARD=".shop-item, .chest-card";
+/* The bottom edge fades while there is more shelf below it and goes hard at
+   the end of the list, so "is that everything?" is answered by looking rather
+   than by scrolling to find out. */
+function markShelfScroll(){
+  const grid=$("shopGrid"); if(!grid) return;
+  const more = grid.scrollHeight - grid.clientHeight - grid.scrollTop > 8;
+  grid.classList.toggle("has-more", more);
+}
+/* Featured is a composition rather than a shelf: it is built to be looked at
+   whole, so when it has room to spare its rows stretch into it instead of
+   leaving the remainder on the floor. Card tabs never do this — see above. */
 function fillShopRows(){
-  const grid=$("shopGrid"), host=shopPageHost(); if(!grid||!host) return;
+  const grid=$("shopGrid"); if(!grid) return;
   clearShopRowFill(grid);
   const floor=grid.clientHeight;
   if(floor<40) return;
-  /* The Featured composition is not a card grid and cannot take the remainder
-     the same way — but it must not leave it lying on the floor either, which
-     is exactly what it did the day the back shelf moved to page two: a hero, a
-     support column, and then 190px of nothing under both. Its rows are
-     max-content (they have to be, or the pager measures a layout nobody is
-     looking at), so the remainder is handed back by letting them STRETCH once
-     the page is settled — the hero's art claims it, since the stage is the
-     flexible member of its own column. Undone before the next measurement by
-     clearShopRowFill, so it can never feed back into what fits. */
   if(grid.classList.contains("feat-showcase")){
     let bottom=0;
     for(const k of shopPageUnits()){
-      if(!(k instanceof HTMLElement) || k.style.display==="none") continue;
+      if(!(k instanceof HTMLElement)) continue;
       bottom=Math.max(bottom,k.offsetTop+k.offsetHeight);
     }
     if(bottom>40 && floor-bottom>24){ grid.style.alignContent="stretch"; grid.style.gridAutoRows="minmax(0,auto)"; }
     return;
   }
-  // Card grids only from here.
-  if(!grid.classList.contains("shop-grid") && !grid.classList.contains("chest-tab")) return;
-  // Rows, by the top edge the browser actually laid them out on. Only rows
-  // made ENTIRELY of cards can grow — the Collection tab's panels are their
-  // own size and stretching them would just push the cards off the bottom.
-  // Everything else (a panel row, a lone section) is left alone and the
-  // remainder goes into the gaps between rows instead.
-  const rows=new Map(); let bottom=0;
-  for(const k of host.children){
-    if(!(k instanceof HTMLElement) || k.style.display==="none") continue;
-    const kb=k.offsetTop+k.offsetHeight;
-    if(kb>bottom) bottom=kb;
-    const row=rows.get(k.offsetTop) || {all:true};
-    if(!k.matches(SHOP_FILL_CARD)) row.all=false;
-    rows.set(k.offsetTop,row);
-  }
-  if(!rows.size) return;
-  // offsetTop is measured against #shopGrid (it is the positioned ancestor),
-  // so a host nested under a note inside the grid still measures against the
-  // same floor the pager used.
-  /* The slack is not superstition: offsetTop/offsetHeight are ROUNDED, so a
-     row of cards 186.6px tall measures as 187 and four of them can hide two
-     real pixels the grid does not have. The margin below (a fixed 6px plus one
-     per row) is what keeps "fills the room" from turning into "one row past
-     the fold" on a tall tablet. */
-  const spare=floor-bottom-6;
-  if(spare<10) return;
-  const growable=[...rows.values()].filter(r=>r.all).length;
-  if(growable){
-    const grow=Math.min(SHOP_ROW_FILL_MAX, Math.floor((spare-rows.size)/growable));
-    if(grow>=6){
-      grid.style.setProperty("--si-grow", grow+"px");
-      grid.style.setProperty("--si-grow-n", String(grow));  // unitless twin, for scaling the art itself
-      // Growth is capped so one row of chests cannot become a billboard. What
-      // the cap leaves over is split above and below instead, so the shelf sits
-      // in the middle of its room rather than hanging from the top of it.
-      if(spare-grow*growable>24) host.style.alignContent="center";
-      return;
+  /* The chest shelf is five cards and never more: it is the one tab whose
+     whole stock is a single row, so the row takes the height rather than
+     sitting in the top fifth of an empty screen. Capped, so a short list on a
+     tall monitor becomes a generous shelf and never a billboard. */
+  if(grid.classList.contains("chest-tab")){
+    /* The CARDS, not the box they sit in. .chest-grid stretches to the stage
+       on its own, so measuring the wrapper says the tab is already full while
+       the five chests inside it hug the top of a 780px column — which is
+       exactly the "way too much padding" the chest tab was carrying. */
+    const cards=[...grid.querySelectorAll(".chest-card")];
+    if(!cards.length) return;
+    let bottom=0; const rows=new Set();
+    for(const k of cards){
+      rows.add(k.offsetTop);
+      bottom=Math.max(bottom,k.offsetTop+k.offsetHeight);
     }
-  }
-  // Nothing here can grow (the Collection tab's panels): open the rows out
-  // instead, so the page reads as laid out rather than as run out.
-  if(rows.size>1){
-    const base=parseFloat(getComputedStyle(host).rowGap)||0;
-    const gap=Math.min(30, Math.floor((spare-rows.size)/(rows.size-1)));
-    if(gap>=4) host.style.rowGap=(base+gap)+"px";
+    const spare=floor-bottom-6;
+    const grow=Math.min(CHEST_ROW_FILL_MAX,Math.floor(spare/rows.size));
+    if(grow>=8) grid.style.setProperty("--si-grow",grow+"px");
   }
 }
+const CHEST_ROW_FILL_MAX=190;
 function clearShopRowFill(grid){
   grid.style.removeProperty("--si-grow");
   grid.style.removeProperty("--si-grow-n");
   grid.style.removeProperty("align-content");
   grid.style.removeProperty("grid-auto-rows");
-  const host=shopPageHost();
-  if(host){ host.style.removeProperty("row-gap"); host.style.removeProperty("align-content"); }
 }
 /* Measured after the browser has actually laid the cards out — reading a box
    in the same frame you wrote the markup reads the PREVIOUS layout. */
@@ -4536,21 +4442,20 @@ function scheduleShopFit(){
   cancelAnimationFrame(scheduleShopFit._h||0);
   scheduleShopFit._h=requestAnimationFrame(()=>requestAnimationFrame(fitShopPages));
 }
-function goShopPage(n){
-  if(n===shopPage||n<0||n>=shopPageCount) return;
-  shopPage=n;
-  AudioFX.play("ui_click",{vol:.2});
-  fitShopPages();
-  revealShopPage();
-}
-$("shopPagePrev")?.addEventListener("click",()=>goShopPage(shopPage-1));
-$("shopPageNext")?.addEventListener("click",()=>goShopPage(shopPage+1));
-/* The viewport changing is the one thing that invalidates a measured page size,
-   and on a phone it happens every time the address bar slides away. */
+/* The viewport changing is the one thing that invalidates a measured card
+   width, and on a phone it happens every time the address bar slides away. */
 addEventListener("resize",()=>{
   clearTimeout(fitShopPages._r);
   fitShopPages._r=setTimeout(()=>{ if(CURRENT_SCREEN==="shop") fitShopPages(); },140);
 });
+/* The fade at the bottom edge follows the scroll, and the reveal follows it
+   too: cards that scroll INTO view animate in when they get there, rather than
+   all 73 of them having played their entrance to an empty room while the
+   player was still looking at the first row. */
+$("shopGrid")?.addEventListener("scroll",()=>{
+  markShelfScroll();
+  revealShelfInView();
+},{passive:true});
 
 function renderShop(){
   renderShopBody();
@@ -4564,19 +4469,35 @@ function renderShop(){
   revealShopPage();
   scheduleShopFit();
 }
-/* The entrance stagger runs on the page the player can actually SEE. Before the
-   shop paged, that distinction did not exist; now a 78-arrow tab would spend
-   three and a half seconds staggering cards nobody is looking at, and the last
-   visible card would land long after the first was forgotten. */
+/* The entrance stagger runs on the cards the player can actually SEE. On a
+   shelf of 78 arrows that distinction is the whole thing: staggering all of
+   them would spend three and a half seconds animating cards below the fold,
+   and the first row would have been forgotten by the time the last one landed.
+   Only what is inside the scroller's own viewport plays, and the rest play as
+   they are scrolled to (see the scroll handler above). */
+const SHELF_CARD=".shop-item, .feat-offer, .feat-mystery, .chest-card, .coll-sec";
+function shelfCardsInView(grid){
+  const gb=grid.getBoundingClientRect();
+  const out=[];
+  for(const el of grid.querySelectorAll(SHELF_CARD)){
+    if(el.offsetParent===null || el.dataset.revealed==="1") continue;
+    const b=el.getBoundingClientRect();
+    // A card counts as in view once any part of it is inside the scroller.
+    if(b.bottom>gb.top+4 && b.top<gb.bottom-4) out.push(el);
+  }
+  return out;
+}
 function revealShopPage(){
-  if(!window.FXE || !FXE.gridReveal) return;
   const grid=$("shopGrid"); if(!grid) return;
-  // offsetParent is null for anything inside a display:none subtree, which is
-  // how a card two levels down (a chest inside the chest grid, an offer inside
-  // the Featured composition) reports that its whole page is off.
-  const shown=[...grid.querySelectorAll(".shop-item, .feat-offer, .feat-mystery, .chest-card, .coll-sec")]
-    .filter(el=>el.offsetParent!==null);
-  if(shown.length) FXE.gridReveal(shown);
+  for(const el of grid.querySelectorAll(SHELF_CARD)) delete el.dataset.revealed;
+  revealShelfInView();
+}
+function revealShelfInView(){
+  const grid=$("shopGrid"); if(!grid) return;
+  const shown=shelfCardsInView(grid);
+  if(!shown.length) return;
+  for(const el of shown) el.dataset.revealed="1";
+  if(window.FXE && FXE.gridReveal) FXE.gridReveal(shown);
 }
 function renderShopBody(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
@@ -5050,7 +4971,7 @@ function renderRarityChips(){
 }
 /* Any change to WHICH items are on the shelf returns to page one — landing on
    "page 3 of 1" after a search is a dead end the player has to back out of. */
-function refilterShop(){ shopPage=0; renderShop(); }
+function refilterShop(){ resetShelfScroll(); renderShop(); }
 function updateFilterCount(){
   const n=shopFilters.rarity.size + (shopFilters.owned!=="all"?1:0) + (shopFilters.source!=="all"?1:0);
   const el=$("shopFilterCount"); if(!el) return;
@@ -5471,8 +5392,9 @@ function openCase(){
 /* ---- walking the shelf from inside the case ----
    The point of the whole redesign: at full size, ‹ / › is a better way to go
    through a tab than clicking cards, because the thing you are judging is
-   already the size you are judging it at. It walks off the end of a page onto
-   the next one rather than stopping dead at the edge. */
+   already the size you are judging it at. The shelf scrolls under the case as
+   you walk it, so closing the case leaves you looking at the card you stopped
+   on rather than back at the top of the tab. */
 function caseSiblings(){
   const grid=$("shopGrid"); if(!grid) return [];
   return [...grid.querySelectorAll(".shop-item[data-id], .feat-offer[data-id]")]
@@ -5480,48 +5402,27 @@ function caseSiblings(){
 }
 function markCaseSiblings(){
   const rail=railEl(); if(!rail) return;
-  rail.classList.toggle("has-siblings", caseSiblings().length>1 || shopPageCount>1);
+  rail.classList.toggle("has-siblings", caseSiblings().length>1);
 }
 function stepCase(dir){
   if(!RAIL_ID) return;
   const sibs=caseSiblings(); if(!sibs.length) return;
   const i=sibs.findIndex(el=>el.dataset.id===RAIL_ID);
   const n=i+dir;
-  if(i>=0 && n>=0 && n<sibs.length){ selectForPreview(sibs[n].dataset.id); return; }
-  // Past the edge of this page: turn it, then land on the near end of the next.
-  const target=shopPage+dir;
-  if(target<0 || target>=shopPageCount) return;
-  goShopPage(target);
-  const next=caseSiblings(); if(!next.length) return;
-  selectForPreview((dir>0?next[0]:next[next.length-1]).dataset.id);
+  if(i<0 || n<0 || n>=sibs.length) return;   // the ends of the shelf are the ends
+  const card=sibs[n];
+  /* Keep the shelf underneath in step. The card is scrolled into the middle of
+     the scroller rather than just barely into it, so the one you land on after
+     closing the case is not hard against the top or bottom edge. */
+  const grid=$("shopGrid");
+  if(grid && card.offsetParent){
+    const target=card.offsetTop-(grid.clientHeight-card.offsetHeight)/2;
+    grid.scrollTo({top:Math.max(0,target),behavior:FXE_reduced()?"auto":"smooth"});
+  }
+  selectForPreview(card.dataset.id);
 }
-/* The thing arriving in the case is a small event, and it is scaled to what
-   arrived: a Common lands quietly, an Epic throws sparks in its own colour.
-   Fired off the stage's own box so it reads as coming OUT of the case. */
-function railLanding(it){
-  const rar=it.rarity||rarityOf(it.id)||"common";
-  if(RARITY_ORDER.indexOf(rar)<3) return;                 // epic and up only
-  if(!window.FXE || !FXE.sparkBurst || (FXE.reduced && FXE.reduced())) return;
-  requestAnimationFrame(()=>{
-    const stage=$("shopRailInner")?.querySelector(".sr-stage");
-    if(!stage) return;
-    const b=stage.getBoundingClientRect();
-    if(!b.width) return;
-    FXE.sparkBurst(b.left+b.width/2, b.top+b.height/2, rar==="legendary"?14:10, featTierColor(featTierOf(it)));
-  });
-}
-/* Which backdrop atmosphere an item is worth, in descending order of rarity
-   of the SOURCE rather than of the item: an Ultra-Chest legendary is a much
-   rarer thing to be holding than a legendary you can simply buy. Anything
-   that isn't at least legendary gets nothing — an atmosphere that fires for
-   a Common is not an atmosphere, it's a strobe. */
-function rarityAtmosphereFor(it){
-  const e=econOf(it.id), rar=it.rarity||rarityOf(it.id);
-  if(e && e.pool==="ultra") return "ultra";
-  if(rar!=="legendary") return null;
-  if(e && (e.pool==="shop"||e.pool==="secret"||e.pool==="feat")) return "prestige";
-  return "legendary";
-}
+function FXE_reduced(){ return !!(window.FXE && FXE.reduced && FXE.reduced()); }
+
 function closeRail(){
   const wasOpen=RAIL_ID!==null;
   RAIL_ID=null; CASE_ORIGIN=null;
@@ -5568,7 +5469,7 @@ $("shopCaseNext")?.addEventListener("click",()=>stepCase(1));
 addEventListener("keydown",e=>{
   const rail=railEl();
   if(!rail || !rail.classList.contains("open")) return;
-  if(e.key==="Escape"){ e.preventDefault(); AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); return; }
+  if(e.key==="Escape"){ e.preventDefault(); consumeEscape(); AudioFX.play("ui_click_lo",{vol:.16}); closeRail(); return; }
   if(e.key==="ArrowLeft"){ e.preventDefault(); stepCase(-1); return; }
   if(e.key==="ArrowRight"){ e.preventDefault(); stepCase(1); return; }
   /* A light focus trap. aria-modal tells a screen reader the rest of the page

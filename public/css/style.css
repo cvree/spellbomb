@@ -957,6 +957,34 @@ body.streamer-mode .stream-banner.show,
 body.spectating .stream-banner.show{
   display:flex;
 }
+/* ---- the LIVE banner keeps clear of the floating controls ----
+   The banner is centred at min(980px,100%); the audio control is fixed to the
+   top-right at a higher z-index. From about 1280px down the two shared the same
+   band and the control simply sat on top of the banner — at 1024px it covered
+   173px of it, taking the watcher count and part of the round with it. A live
+   banner that the app's own volume widget hides is the one piece of chrome that
+   must never be hidden.
+
+   --float-gutter is the room the top-right controls actually occupy, measured
+   and published by reserveFloatingGutter() in game.js rather than guessed at
+   with a vw clamp: the control's width changes with its own breakpoints, so any
+   fixed number is wrong at some size and this has to be exact at every size.
+
+   Wide: reserved on BOTH sides, so the banner stays centred as it shrinks.
+   Narrow: there is not enough width left to centre anything, so the banner
+   keeps the left and yields only the right — the control is the half you can
+   click, so the banner is the half that gives way. */
+.stream-banner{
+  box-sizing:border-box;
+  width:min(980px, calc(100% - var(--float-gutter, 0px) * 2));
+  max-width:100%;
+}
+@media(max-width:900px){
+  .stream-banner{
+    width:calc(100% - var(--float-gutter, 0px));
+    margin-left:0;margin-right:auto;
+  }
+}
 
 /* The compact turn card is now the single status source. The lower zone is for action only. */
 .turn-zone{

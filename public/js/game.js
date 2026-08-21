@@ -601,6 +601,40 @@ document.addEventListener("keydown",e=>{
   if(CURRENT_SCREEN==="settings" && ROOM){ goNav("rooms"); return; }
   navOpen(!$("navSheet").classList.contains("open"));
 });
+/* ---- room for the floating controls ----
+   The audio control is fixed to the top-right and paints above everything in
+   the game screen, which put it straight on top of the SPELLBOMB LIVE banner
+   from ~1280px down. The banner has to keep clear of it, and "clear" is a
+   number only the browser knows: the control's own width changes with its
+   breakpoints, so a vw clamp is wrong at some size. Measure it, publish it,
+   let CSS lay out against the truth.
+
+   Cheap by construction: one ResizeObserver on one element, and the value is
+   only written when it actually changes, so a resize storm costs one style
+   write rather than one per frame. */
+function reserveFloatingGutter(){
+  const ctrl=document.querySelector(".audio-control");
+  const root=document.documentElement;
+  if(!ctrl){ root.style.setProperty("--float-gutter","0px"); return; }
+  const cs=getComputedStyle(ctrl);
+  if(cs.display==="none" || cs.position!=="fixed"){ root.style.setProperty("--float-gutter","0px"); return; }
+  const b=ctrl.getBoundingClientRect();
+  if(!b.width){ root.style.setProperty("--float-gutter","0px"); return; }
+  // From the control's left edge to the viewport's right edge, plus a margin
+  // so the banner never touches it.
+  const need=Math.ceil(innerWidth-b.left)+12;
+  const now=root.style.getPropertyValue("--float-gutter");
+  const next=need+"px";
+  if(now!==next) root.style.setProperty("--float-gutter",next);
+}
+addEventListener("resize",reserveFloatingGutter);
+addEventListener("DOMContentLoaded",reserveFloatingGutter);
+if(typeof ResizeObserver!=="undefined"){
+  const ctrl=document.querySelector(".audio-control");
+  if(ctrl) new ResizeObserver(reserveFloatingGutter).observe(ctrl);
+}
+reserveFloatingGutter();
+
 let TTS_OK=null; // null = untested, true = confirmed speaking, false = confirmed broken
 function allVoices(){ try{ return speechSynthesis.getVoices()||[]; }catch(e){ return []; } }
 function isLang(v,prefix){ return !!v && new RegExp("^"+prefix+"([-_]|$)","i").test(v.lang||""); }
@@ -2894,14 +2928,52 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
      game_over), not a copy kept in step by hand — the countdown can't promise
      a different amount of time than the room is actually going to give you.
      The 21 is only a fallback for a server too old to send it. */
-  let left=Math.max(1,Math.round((Number(lobbyReturnMs)||21000)/1000));
-  const tick=()=>{ if(!ROOM){ stopLobbyCountdown(); return; }
-    $("lobbyCountdown").textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
-    if(left--<=0) stopLobbyCountdown(); };
-  tick(); lobbyCountdownIv=setInterval(tick,1000);
+  startLobbyCountdown(Number(lobbyReturnMs)||21000);
 });
 let lobbyCountdownIv=null;
+/* The moment the room is due to take everyone back, as a wall-clock time. */
+let LOBBY_RETURN_AT=0;
+/* ---- returning to the lobby is a STATE, not a packet ----
+   The server broadcasts back_to_lobby once, on a timer. A single fire-and-
+   forget packet is enough right up until the client is not there to hear it:
+   a phone that locked, a tab the browser threw into the background, three
+   seconds of dead wifi — any of those and the player sits on the results
+   screen until they work out for themselves that the game is over and
+   navigate away by hand.
+
+   So the deadline is held on the client too. The countdown is measured against
+   a wall-clock time rather than by decrementing a counter, which means a
+   throttled tab that gets 3 ticks instead of 21 still lands on zero at the
+   right moment; and when it reaches zero we take ourselves back rather than
+   waiting for a packet that may already have been missed. The server's own
+   broadcast still wins whenever it arrives — this only ever runs second. */
+function startLobbyCountdown(ms){
+  LOBBY_RETURN_AT=Date.now()+Math.max(1000,ms);
+  const tick=()=>{
+    if(!ROOM){ stopLobbyCountdown(); return; }
+    const left=Math.ceil((LOBBY_RETURN_AT-Date.now())/1000);
+    const el=$("lobbyCountdown");
+    if(el) el.textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
+    if(left<=0){ stopLobbyCountdown(); returnToLobby(); }
+  };
+  tick(); lobbyCountdownIv=setInterval(tick,500);
+}
 function stopLobbyCountdown(){ clearInterval(lobbyCountdownIv); lobbyCountdownIv=null; const el=$("lobbyCountdown"); if(el) el.textContent=""; }
+/* Only ever moves a player who is still sitting on the match — never someone
+   who has wandered off to the Shop or the Daily in the meantime. */
+function returnToLobby(){
+  LOBBY_RETURN_AT=0;
+  if(!ROOM) return;
+  const active=document.querySelector(".screen.active");
+  if(active && (active.id==="screen-over"||active.id==="screen-game")) showScreen("lobby");
+}
+/* A tab that comes back from the background has usually missed both the packet
+   and every tick that would have caught it, so the deadline is re-checked the
+   moment the player is looking again. */
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden || !LOBBY_RETURN_AT) return;
+  if(Date.now()>=LOBBY_RETURN_AT){ stopLobbyCountdown(); returnToLobby(); }
+});
 $("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
 /* One-tap outbound share: the room stays open after game over, so the winner's
    gloat message doubles as the invite to the next lobby. */
@@ -2976,9 +3048,7 @@ $("shareCardBtn")?.addEventListener("click",async()=>{
 $("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
 socket.on("back_to_lobby",()=>{
   stopLobbyCountdown();
-  if(!ROOM) return;
-  const active=document.querySelector(".screen.active");
-  if(active && (active.id==="screen-over"||active.id==="screen-game")) showScreen("lobby");
+  returnToLobby();
 });
 
 /* ================= PROGRESSION / META ================= */

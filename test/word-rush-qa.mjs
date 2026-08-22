@@ -402,6 +402,150 @@ section("8. The show");
 }
 
 // ============================================================
+/* The two bugs this suite did not catch, and now does.
+
+   Everything the show needs is on screen from the FIRST frame — the beats only
+   fade sections in. Build a section per beat, as it used to, and the page grows
+   under the reader: the action bar walked 1200px down the screen, and while the
+   count-up was running Flip's absolute mode took the board's rows out of flow,
+   collapsed the board to nothing, and let the buttons render UNDERNEATH them. */
+section("8b. The show holds still while it plays");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  const OVER = {
+    rounds: 3,
+    standings: [
+      { id: "p2", name: "Bea", avatar: "av_ninja", color: "#3ddc97", bot: false, score: 1450, words: 22, pangrams: 2, longestWord: "plantain", place: 1 },
+      { id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", bot: false, score: 1290, words: 19, pangrams: 1, longestWord: "captain", place: 2 },
+      { id: "b1", name: "Bonk.exe", avatar: "av_bonk_bot", color: "#4cc9f0", bot: true, score: 400, words: 9, pangrams: 0, longestWord: "plant", place: 3 }
+    ],
+    awards: [{ id: "pangram_hunter", emoji: "🐝", label: "Pangram Hunter", blurb: "found the most pangrams", playerId: "p2", name: "Bea", detail: null }],
+    wall: {
+      everyone: ["tail", "plant"], uniques: [{ id: "me1", name: "Me", words: ["capital"] }],
+      longest: [{ word: "plantain", by: ["Bea"] }], pangrams: [{ word: "catnip", found: true, by: ["Bea"] }],
+      missed: ["platinum", "captain"], foundTotal: 30
+    },
+    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }],
+    matchDurationMs: 200000, lobbyReturnMs: 21000
+  };
+  const geometry = () => page.evaluate(() => {
+    const box = n => { if (!n) return null; const b = n.getBoundingClientRect(); return { top: Math.round(b.top + scrollY), h: Math.round(b.height) }; };
+    return {
+      bar: box(document.querySelector(".rush-show-bar")),
+      board: box(document.getElementById("rushFinalBoard")),
+      docH: Math.round(document.body.scrollHeight),
+      floating: [...document.querySelectorAll("#rushFinalBoard .rf-row")].filter(n => getComputedStyle(n).position !== "static").length,
+      dark: ["rushPodium", "rushWinner", "rushFinalBoard", "rushAwards", "rushWall"]
+        .filter(id => Number(getComputedStyle(document.getElementById(id)).opacity) < .9)
+    };
+  });
+  await server(page, "rush_match_over", OVER);
+  await sleep(120);
+  const first = await geometry();
+  // Sampled straight through the count-up, the podium, the winner and the wall.
+  const frames = [];
+  for (let i = 0; i < 12; i++) { await sleep(300); frames.push(await geometry()); }
+  const moved = frames.filter(f => !f.bar || !first.bar || f.bar.top !== first.bar.top);
+  const collapsed = frames.filter(f => !f.board || f.board.h < first.board.h);
+  const loose = frames.filter(f => f.floating > 0);
+  const grew = frames.filter(f => Math.abs(f.docH - first.docH) > 2);
+  ok("the whole results page is laid out on the first frame", first.docH > 800 && first.board.h > 0, JSON.stringify(first));
+  ok("…so the action bar never moves once", moved.length === 0, JSON.stringify(moved.slice(0, 2)));
+  ok("…the page never grows underneath the reader", grew.length === 0, JSON.stringify(grew.map(f => f.docH)));
+  ok("…the board never collapses mid-count", collapsed.length === 0, JSON.stringify(collapsed.slice(0, 2)));
+  ok("…and no row is ever taken out of flow to reorder it", loose.length === 0, JSON.stringify(loose.slice(0, 2)));
+  /* The other half of a stable layout: because a section that has not been
+     revealed is holding its space INVISIBLY, a slow drip does not shove the
+     page any more — it leaves a hole exactly the section's size, which reads
+     as a results screen that has not loaded. So the whole show has to be
+     painted almost at once. `frames[1]` is roughly 700ms in. */
+  ok("the whole show is painted inside the first second", frames[1].dark.length === 0, JSON.stringify(frames[1].dark));
+  ok("…and stays painted", frames[frames.length - 1].dark.length === 0, JSON.stringify(frames[frames.length - 1].dark));
+  ok("no fatal JS errors while the show plays", errors.length === 0, errors.slice(0, 3).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("8c. The room walks itself back to the lobby");
+{
+  /* The server broadcasts back_to_lobby once, on a timer, and a client that is
+     not listening at that exact moment — a locked phone, a backgrounded tab, a
+     few seconds of dead wifi — used to sit on the Word Rush results screen
+     forever. The deadline is now held on the client too, exactly as Passed Bomb
+     already held it. Nothing is sent to this client after the show. */
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_match_over", {
+    rounds: 1,
+    standings: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", bot: false, score: 300, words: 5, pangrams: 0, longestWord: "plant", place: 1 }],
+    awards: [], wall: { everyone: [], uniques: [], longest: [], pangrams: [], missed: [], foundTotal: 5 },
+    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }], matchDurationMs: 60000,
+    lobbyReturnMs: 4000
+  });
+  await sleep(400);
+  const during = await page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    note: document.getElementById("rushCountdownNote").textContent
+  }));
+  ok("the show says when the room walks back", /returns to the lobby/.test(during.note), during.note);
+  ok("…and is still on the results screen while it counts", during.screen === "screen-rush-over", during.screen);
+  await sleep(4200);
+  const after = await page.evaluate(() => document.querySelector(".screen.active")?.id);
+  ok("the deadline takes the player back on its own, with no packet", after === "screen-lobby", after);
+  ok("no fatal JS errors on the way back", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+{
+  // …and the server's own broadcast still wins whenever it does arrive.
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  await server(page, "rush_match_over", {
+    rounds: 1,
+    standings: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", bot: false, score: 300, words: 5, pangrams: 0, longestWord: "plant", place: 1 }],
+    awards: [], wall: { everyone: [], uniques: [], longest: [], pangrams: [], missed: [], foundTotal: 5 },
+    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }], matchDurationMs: 60000, lobbyReturnMs: 21000
+  });
+  await sleep(300);
+  await server(page, "back_to_lobby", {});
+  await sleep(200);
+  const state = await page.evaluate(() => ({
+    screen: document.querySelector(".screen.active")?.id,
+    note: document.getElementById("rushCountdownNote").textContent
+  }));
+  ok("back_to_lobby still takes the room back immediately", state.screen === "screen-lobby", state.screen);
+  ok("…and clears the countdown behind it", state.note === "", JSON.stringify(state.note));
+  ok("no fatal JS errors on the packet path", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("8d. Nothing between the bang and the show is a blank screen");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page, { left: 800 });
+  await server(page, "rush_lock", { round: 1, rounds: 1, now: Date.now() });
+  await sleep(120);
+  const boom = await page.evaluate(() => document.getElementById("rushOverlay").textContent);
+  ok("0:00 is the explosion", /TIME/.test(boom), boom.slice(0, 40));
+  await server(page, "rush_round_result", {
+    round: 1, rounds: 1, last: true, board: { ...BOARD, pangrams: ["catnip"] },
+    rows: [], roundStandings: [], standings: [],
+    wall: { everyone: [], uniques: [], longest: [], pangrams: [], missed: [], foundTotal: 30 },
+    nextInMs: 0
+  });
+  await sleep(120);
+  const gap = await page.evaluate(() => ({
+    shown: document.getElementById("rushOverlay").classList.contains("show"),
+    text: document.getElementById("rushOverlay").textContent.replace(/\s+/g, " ").trim()
+  }));
+  ok("the last round hands the bang over to a tally, not to nothing", gap.shown && /COUNTING IT UP/.test(gap.text), JSON.stringify(gap));
+  ok("…and the tally says something true about the room", /30 words found/.test(gap.text), gap.text.slice(0, 80));
+  ok("no fatal JS errors across the handover", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
 section("9. Reconnect and spectate");
 {
   const { page, errors, ctx } = await newClient();

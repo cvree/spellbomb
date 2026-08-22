@@ -379,10 +379,16 @@ window.FXE = (() => {
     if (!G || REDUCED) return;
     const sec = document.getElementById("screen-" + name);
     if (!sec) return;
-    if (name === "game" || name === "rush") {
+    if (name === "game" || name === "rush" || name === "rush-over") {
       // arena math measures live rects — transform-free fade only, never move
       // it. Word Rush joins it: its rank rail is animated with Flip, which
       // measures live rects for exactly the same reason.
+      //
+      // rush-over is here for a third reason: it runs its OWN entrance, beat by
+      // beat, over a layout that is complete before the screen is shown (see
+      // runTheShow in word-rush.js). A 16px slide on the whole section on top
+      // of that is a second entrance moving the same pixels the first one is
+      // trying to hold still.
       G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
       return;
     }

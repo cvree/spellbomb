@@ -6212,6 +6212,17 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-boom{font-size:clamp(3rem,14vw,6rem)}
 .rush-boom span{display:block;font-size:.42em;color:var(--hot);letter-spacing:.2em}
 .rush-boom small{display:block;font-size:.2em;color:var(--dim);letter-spacing:.16em;font-weight:800}
+/* the beat between the bang and the show — never a blank screen */
+.rush-overlay.tally{background:rgba(10,7,20,.82);backdrop-filter:blur(3px)}
+.rush-tally{text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.rt-head{font-family:var(--font-display);font-size:clamp(1.6rem,7vw,2.6rem);color:var(--fuse);
+  letter-spacing:.06em}
+.rt-sub{font-weight:800;font-size:.9rem;color:var(--dim)}
+.rt-bar{width:min(240px,60vw);height:6px;border-radius:999px;background:#2c1e4a;overflow:hidden}
+.rt-bar i{display:block;height:100%;width:40%;border-radius:999px;
+  background:linear-gradient(90deg,var(--fuse),var(--hot));animation:rtSweep 1.1s ease-in-out infinite}
+@keyframes rtSweep{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
+
 .rush-bigcount{position:fixed;inset:0;z-index:64;display:flex;align-items:center;justify-content:center;
   font-family:var(--font-display);font-size:clamp(6rem,30vw,16rem);line-height:1;
   color:rgba(255,77,109,.72);text-shadow:0 0 60px rgba(255,77,109,.7);pointer-events:none}
@@ -6255,11 +6266,15 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rp-col.place-3 .rp-step{height:46px}
 .rp-col.place-1 .rp-card{border-color:var(--fuse)}
 
-/* winner */
-.rush-winner{display:none}
-.rush-winner.show{display:flex;align-items:center;gap:var(--sp-4);justify-content:center;
+/* winner — laid out as soon as it has content, PAINTED when the beat says so.
+   It used to be display:none until its beat, which meant the whole results
+   page grew by the height of this card three seconds in, shoving everything
+   under it down the screen while people were reading. `:empty` keeps it out of
+   the way entirely when there is no winner card to show. */
+.rush-winner{display:flex;align-items:center;gap:var(--sp-4);justify-content:center;
   background:linear-gradient(120deg,#2a1c10,#1a1030);border:1px solid var(--fuse);border-radius:22px;
   padding:var(--sp-4);box-shadow:var(--glow-gold)}
+.rush-winner:empty{display:none}
 .rwin-av{width:84px;height:84px;border-radius:50%}
 .rwin-name{font-family:var(--font-display);font-size:clamp(1.5rem,6vw,2.4rem);color:var(--fuse);line-height:1.1}
 .rwin-line{font-weight:800}
@@ -6314,6 +6329,16 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .wall-bletters i{background:var(--fuse);color:#1a1030}
 .wall-board small{color:var(--dim);font-size:.68rem;white-space:nowrap}
 .rush-show-bar{max-width:520px;width:100%;margin:0 auto}
+/* ---- the beats ----
+   Every section of the show is built and laid out before the screen appears;
+   a beat only fades one in. Opacity is a compositor property, so a beat cannot
+   reflow the page — which is the whole point. Anything that has not been
+   revealed yet is still holding its exact final space. */
+.rush-show .rs-beat{opacity:0;transition:opacity .3s ease}
+.rush-show .rs-beat.in{opacity:1}
+@media(prefers-reduced-motion:reduce){
+  .rush-show .rs-beat{transition:none}
+}
 
 /* ---- phones ---- */
 @media(max-width:860px){

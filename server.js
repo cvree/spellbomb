@@ -2888,7 +2888,7 @@ function resolveEveryoneRound(room) {
    ===================================================================== */
 
 const RUSH_INTRO_MS = 4600;        // 3 · 2 · 1 · GO — long enough to read the board
-const RUSH_LOCK_MS = 3600;         // the bang, and the beat of silence after it
+const RUSH_LOCK_MS = 2400;         // the bang, and the beat of silence after it
 const RUSH_TICK_MS = 400;          // scoreboard heartbeat (and the announcer's pulse)
 const RUSH_CALL_GAP_MS = 950;      // never two announcements on top of each other
 const RUSH_CALL_REPEAT_MS = 5000;  // the same call cannot re-fire inside this
@@ -3269,7 +3269,11 @@ function finishRushRound(room) {
   if (top && top.score > 0 && rs.rounds > 1) sys(room, `🏁 Round ${rs.roundIdx + 1}: ${top.name} takes it with ${top.score} points.`, "good");
   rs.roundIdx++;
   if (last) {
-    rs.timers.push(setTimeout(() => rushMatchOver(room), 2600));
+    /* Short, because the client is no longer staring at nothing while it
+       waits: the last round's result puts a tally on screen (see the
+       rush_round_result handler in public/js/word-rush.js) and the show
+       replaces it. This is the length of that tally, not a gap. */
+    rs.timers.push(setTimeout(() => rushMatchOver(room), 1100));
   } else {
     rs.timers.push(setTimeout(() => startRushRound(room), RUSH.INTERMISSION_MS));
   }

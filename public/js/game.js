@@ -2962,25 +2962,42 @@ let LOBBY_RETURN_AT=0;
    right moment; and when it reaches zero we take ourselves back rather than
    waiting for a packet that may already have been missed. The server's own
    broadcast still wins whenever it arrives — this only ever runs second. */
-function startLobbyCountdown(ms){
+/* Both results screens run this ONE clock. Passed Bomb writes it into
+   #lobbyCountdown, Word Rush into #rushCountdownNote — the note id is the only
+   thing that differs, because a second copy of the deadline is a second thing
+   that can be wrong. */
+const LOBBY_NOTE_IDS=["lobbyCountdown","rushCountdownNote"];
+let LOBBY_NOTE_ID="lobbyCountdown";
+function startLobbyCountdown(ms,noteId){
   LOBBY_RETURN_AT=Date.now()+Math.max(1000,ms);
+  LOBBY_NOTE_ID=noteId||"lobbyCountdown";
+  clearInterval(lobbyCountdownIv);
   const tick=()=>{
     if(!ROOM){ stopLobbyCountdown(); return; }
     const left=Math.ceil((LOBBY_RETURN_AT-Date.now())/1000);
-    const el=$("lobbyCountdown");
+    const el=$(LOBBY_NOTE_ID);
     if(el) el.textContent = left>0 ? `Everyone returns to the lobby in ${left}s…` : "";
     if(left<=0){ stopLobbyCountdown(); returnToLobby(); }
   };
   tick(); lobbyCountdownIv=setInterval(tick,500);
 }
-function stopLobbyCountdown(){ clearInterval(lobbyCountdownIv); lobbyCountdownIv=null; const el=$("lobbyCountdown"); if(el) el.textContent=""; }
+function stopLobbyCountdown(){
+  clearInterval(lobbyCountdownIv); lobbyCountdownIv=null;
+  LOBBY_NOTE_IDS.forEach(id=>{ const el=$(id); if(el) el.textContent=""; });
+}
 /* Only ever moves a player who is still sitting on the match — never someone
-   who has wandered off to the Shop or the Daily in the meantime. */
+   who has wandered off to the Shop or the Daily in the meantime.
+
+   BOTH modes count as "still sitting on the match". Word Rush ends on its own
+   pair of screens (the live honeycomb and the results show), and leaving them
+   out of this list is exactly why a rush used to strand the room on the
+   results screen until somebody navigated away by hand. */
+const MATCH_SCREENS=["screen-over","screen-game","screen-rush-over","screen-rush"];
 function returnToLobby(){
   LOBBY_RETURN_AT=0;
   if(!ROOM) return;
   const active=document.querySelector(".screen.active");
-  if(active && (active.id==="screen-over"||active.id==="screen-game")) showScreen("lobby");
+  if(active && MATCH_SCREENS.includes(active.id)) showScreen("lobby");
 }
 /* A tab that comes back from the background has usually missed both the packet
    and every tick that would have caught it, so the deadline is re-checked the

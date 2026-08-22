@@ -366,8 +366,12 @@
     });
     rail.querySelectorAll(".rush-rank").forEach(row => { if (!seen.has(row.dataset.rid)) row.remove(); });
 
+    // In flow, like the results board — see resortBoard. These rows are equal
+    // height and only ever swap places, so a transform swap reads the same and
+    // the rail keeps its height while it animates instead of collapsing and
+    // dragging the rule strip under it up into the rankings.
     if (state && window.Flip) {
-      Flip.from(state, { duration: .5, ease: "power3.inOut", absolute: true });
+      Flip.from(state, { duration: .5, ease: "power3.inOut" });
     }
   }
   // CSS.escape is not everywhere, and a socket id is safe anyway — this is
@@ -568,7 +572,12 @@
   socket.on("rush_round_result", data => {
     S.phase = "recap";
     if (!data) return;
-    if (data.last) { clearOverlay(); return; }   // the match show takes it from here
+    /* The LAST round used to clear the overlay here and leave the player
+       staring at a dead honeycomb until rush_match_over arrived — seconds of
+       nothing, which is the "load time between scenes" in the bug report. The
+       screen is never blank now: the bang hands over to a tally, and the tally
+       hands over to the show. */
+    if (data.last) { showTally(data); return; }
     showRoundRecap(data);
   });
 
@@ -624,6 +633,19 @@
     if (allowed && input && !(window.IS_MOBILE)) setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);
   }
 
+  /* The beat between the explosion and the results. Deliberately says
+     something true and specific (the room's word count) rather than spinning a
+     generic spinner — it is the last thing on screen before the podium. */
+  function showTally(data) {
+    const found = (data && data.wall && Number(data.wall.foundTotal)) || 0;
+    overlay(`<div class="rush-tally">
+        <div class="rt-head">COUNTING IT UP…</div>
+        <div class="rt-sub">${found ? `${found} word${found === 1 ? "" : "s"} found in this room` : "totting up the board"}</div>
+        <div class="rt-bar"><i></i></div>
+      </div>`, { cls: "tally" });
+    if (window.AudioFX) AudioFX.play("round_over", { vol: .35 });
+  }
+
   /* =====================================================================
      BETWEEN ROUNDS
      ===================================================================== */
@@ -659,59 +681,110 @@
   /* =====================================================================
      THE SHOW — what 0:00 turns into
      ===================================================================== */
+  /* ONE RULE, and everything below follows from it: the results screen is
+     BUILT in full before it is shown, and a beat only ever fades a section
+     that is already occupying its final space.
+
+     It used to be built a section at a time — podium at 3.1s, winner at 3.9s,
+     awards at 5.2s, the wall at 6.4s — which meant the page grew five times
+     while people were reading it and the action bar walked 1200px down the
+     screen underneath their thumb. Worse, for the whole two seconds of the
+     score count-up the board's rows were out of flow (GSAP Flip's `absolute`
+     mode collapses the container it is animating inside), so the buttons and
+     the countdown line slid UP and rendered underneath the rows. That is the
+     stacked mess in the bug report, and it is a layout bug, not a slow one.
+
+     So: build everything, show the screen, then reveal. `.rs-beat` is opacity
+     only — see the rush show rules in style.css — which is a compositor job
+     and cannot move anything. */
+  const BEATS = ["rushPodium", "rushWinner", "rushFinalBoard", "rushAwards", "rushWall"];
+  function stageBeat(id) { const n = el(id); if (n) { n.classList.add("rs-beat"); n.classList.remove("in"); } return n; }
+  function revealBeat(id) { const n = el(id); if (n) n.classList.add("rs-beat", "in"); return n; }
+
   function runTheShow(data) {
     clearShowTimers();
-    if (typeof showScreen === "function") showScreen("rush-over");
     const standings = (data && data.standings) || [];
     const winner = standings[0] || null;
     const myPlace = standings.findIndex(s => s.id === ME) + 1;
     if (typeof LAST_GAME_WON !== "undefined") { try { LAST_GAME_WON = !!(winner && winner.id === ME); } catch (e) {} }
     window.RUSH_LAST = data;
 
-    // Beat 1 — everybody on the board at zero, in the order the round ended.
-    const board = el("rushFinalBoard");
-    if (board) {
-      board.innerHTML = standings.map(r => `
-        <div class="rf-row" data-rid="${cssEscape(r.id)}" style="order:${r.place}">
-          <span class="rf-place">${r.place}</span>
-          ${avatarHtml(r, "rf-av")}
-          <span class="rf-name">${esc(r.name)}${r.bot ? ' <i class="rf-bot">BOT</i>' : ""}</span>
-          <span class="rf-meta">${r.words} words${r.pangrams ? ` · 🐝${r.pangrams}` : ""}${r.longestWord ? ` · ${esc(r.longestWord.toUpperCase())}` : ""}</span>
-          <b class="rf-score">0</b>
-        </div>`).join("");
-    }
-    const podium = el("rushPodium"); if (podium) podium.innerHTML = "";
-    const winEl = el("rushWinner"); if (winEl) { winEl.innerHTML = ""; winEl.className = "rush-winner"; }
-    const awards = el("rushAwards"); if (awards) awards.innerHTML = "";
-    const wall = el("rushWall"); if (wall) wall.innerHTML = "";
+    /* --- build, all of it, before anybody sees any of it --- */
+    BEATS.forEach(stageBeat);
+    buildFinalBoard(standings);
+    buildPodium(standings);
+    buildWinner(winner);
+    buildAwards((data && data.awards) || []);
+    buildWall((data && data.wall) || null, data);
 
-    // Beat 2 — the count-up, with the rows physically re-sorting under it.
-    later(() => countUpBoard(standings), 500);
+    if (typeof showScreen === "function") showScreen("rush-over");
 
-    // Beat 3 — the podium slams into place.
-    later(() => slamPodium(standings), 3100);
-
-    // Beat 4 — the winner's celebration, wearing their own cosmetics.
-    later(() => celebrate(winner, myPlace), 3900);
-
-    // Beat 5 — awards, dealt one at a time.
-    later(() => dealAwards((data && data.awards) || []), 5200);
-
-    // Beat 6 — the wall opens, and the arguing starts.
-    later(() => openWall((data && data.wall) || null, data), 6400 + Math.min(6, ((data && data.awards) || []).length) * 260);
-
-    // The room walks back to the lobby together — the same clock the server
-    // is actually running (lobbyReturnMs), never a second copy of the number.
-    const note = el("rushCountdownNote");
-    let left = Math.max(1, Math.round((Number(data && data.lobbyReturnMs) || 21000) / 1000));
-    const tick = () => {
-      if (!note) return;
-      note.textContent = left > 0 ? `Everyone returns to the lobby in ${left}s…` : "";
-      if (left-- > 0) S.showTimers.push(setTimeout(tick, 1000));
-    };
-    tick();
     const again = el("rushAgainBtn");
     if (again) again.style.display = (typeof IS_HOST !== "undefined" && IS_HOST) ? "" : "none";
+
+    /* --- the room walks back to the lobby together ---
+       The SAME clock game.js runs for a Passed Bomb result: a wall-clock
+       deadline that takes you back itself when it expires, so a missed
+       back_to_lobby packet (a locked phone, a backgrounded tab, three seconds
+       of dead wifi) can no longer strand the room on this screen. The server's
+       own broadcast still wins whenever it arrives — this only runs second. */
+    const returnMs = Math.max(4000, Number(data && data.lobbyReturnMs) || 21000);
+    if (typeof startLobbyCountdown === "function") startLobbyCountdown(returnMs, "rushCountdownNote");
+    else {
+      const note = el("rushCountdownNote");
+      let left = Math.round(returnMs / 1000);
+      const tick = () => {
+        if (!note) return;
+        note.textContent = left > 0 ? `Everyone returns to the lobby in ${left}s…` : "";
+        if (left-- > 0) S.showTimers.push(setTimeout(tick, 1000));
+      };
+      tick();
+    }
+
+    /* --- the beats ---
+       Under a second and a half, and NOTHING is a hole. A beat can only fade
+       in a section that is already holding its space, which means holding a
+       section back leaves an empty rectangle exactly its size on screen — the
+       old eight-second drip did that to the top half of the page, and an empty
+       results screen reads as a results screen that has not loaded. So the
+       reveals cascade top-down and are all done inside half a second; the one
+       thing that actually takes time is the count-up, and that happens on rows
+       that have been visible the whole way.
+
+       The payoff is late and costs no layout: confetti, the winner's flourish
+       and the fanfare are overlays, so they land when the scores do. */
+    if (reduced()) {
+      // No cascade and no count-up animation, but the celebration still plays:
+      // it is sound and a cosmetic flourish, not motion, and dropping it would
+      // quietly take the winner's fanfare away from the people who need the
+      // motion turned down.
+      BEATS.forEach(revealBeat);
+      countUpBoard(standings);
+      celebrate(winner, myPlace);
+      return;
+    }
+    revealPodium();
+    revealWinner(winner);
+    revealBeat("rushFinalBoard");
+    later(() => countUpBoard(standings), 180);
+    later(() => revealAwards(), 180);
+    later(() => revealWall(), 320);
+    later(() => celebrate(winner, myPlace), 1500);
+    // A floor, not a beat: if anything above throws, nothing stays invisible.
+    later(() => BEATS.forEach(revealBeat), 2500);
+  }
+
+  function buildFinalBoard(standings) {
+    const board = el("rushFinalBoard");
+    if (!board) return;
+    board.innerHTML = standings.map(r => `
+      <div class="rf-row" data-rid="${cssEscape(r.id)}" data-live="0" style="order:${r.place}">
+        <span class="rf-place">${r.place}</span>
+        ${avatarHtml(r, "rf-av")}
+        <span class="rf-name">${esc(r.name)}${r.bot ? ' <i class="rf-bot">BOT</i>' : ""}</span>
+        <span class="rf-meta">${r.words} words${r.pangrams ? ` · 🐝${r.pangrams}` : ""}${r.longestWord ? ` · ${esc(r.longestWord.toUpperCase())}` : ""}</span>
+        <b class="rf-score">0</b>
+      </div>`).join("");
   }
 
   /* Scores climbing while places swap. The re-sort runs on a handful of
@@ -725,8 +798,8 @@
        `setTimeout(65)` finishes late by however much the browser throttled it
        — on a busy phone that is seconds — and "the scores are still climbing"
        is a bad thing for the results screen to be doing when the podium
-       arrives. This lands on the real numbers at 2200ms, always. */
-    const DURATION = 2200;
+       arrives. This lands on the real numbers at 1300ms, always. */
+    const DURATION = 1300;
     const t0 = (window.performance && performance.now) ? performance.now() : Date.now();
     let lastSort = 0, beat = 0;
     if (window.AudioFX) AudioFX.play("leaderboard_row", { vol: .25 });
@@ -743,7 +816,7 @@
       // Re-sort on a handful of checkpoints, so a player who finishes higher
       // visibly climbs past the people they beat — a list that re-sorts every
       // frame is noise, one that re-sorts six times is a race.
-      if (t - lastSort >= .16 || t === 1) { lastSort = t; resortBoard(board); }
+      if (t - lastSort >= .18 || t === 1) { lastSort = t; resortBoard(board); }
       if (window.AudioFX && t * 8 > beat) { beat = Math.floor(t * 8) + 1; AudioFX.play("coin", { vol: .1, rate: .9 + t * .5 }); }
       if (t < 1) requestAnimationFrame(frame);
       else if (window.AudioFX) AudioFX.play("personal_best", { vol: .3 });
@@ -769,10 +842,14 @@
       if (p) p.textContent = String(i + 1);
       n.classList.toggle("top", i === 0);
     });
-    if (state && Flip) Flip.from(state, { duration: .45, ease: "power3.inOut", absolute: true });
+    // NO `absolute: true`. These rows are all the same height and only ever
+    // swap places, so a plain transform swap reads identically — and it leaves
+    // them IN FLOW, which is what stops the board collapsing to nothing and
+    // dropping the buttons underneath it seven times in two seconds.
+    if (state && Flip) Flip.from(state, { duration: .42, ease: "power3.inOut" });
   }
 
-  function slamPodium(standings) {
+  function buildPodium(standings) {
     const podium = el("rushPodium");
     if (!podium) return;
     const top = standings.slice(0, 3);
@@ -788,63 +865,81 @@
         <div class="rp-step"><span>${["🥇", "🥈", "🥉"][i]}</span></div>
       </div>`;
     }).join("");
+  }
+  function revealPodium() {
+    const podium = revealBeat("rushPodium");
+    if (!podium || !podium.children.length) return;
     const g = G();
     if (g && !reduced()) {
       g.fromTo(podium.querySelectorAll(".rp-col"),
-        { y: -120, opacity: 0, scale: .8 },
-        { y: 0, opacity: 1, scale: 1, duration: .55, ease: "back.out(1.9)", stagger: .14,
+        { y: -90, opacity: 0, scale: .85 },
+        { y: 0, opacity: 1, scale: 1, duration: .5, ease: "back.out(1.9)", stagger: .11,
           onStart: () => { if (window.AudioFX) AudioFX.play("ui_click_lo", { vol: .3 }); } });
     }
     if (window.AudioFX) AudioFX.play("win_sting", { vol: .4 });
   }
 
-  function celebrate(winner, myPlace) {
+  function buildWinner(winner) {
     const winEl = el("rushWinner");
-    if (winEl && winner) {
-      winEl.className = "rush-winner show";
-      winEl.innerHTML = `
-        <div class="rwin-art">${avatarHtml(winner, "rwin-av")}</div>
-        <div class="rwin-text">
-          <div class="rwin-name">${typeof prizeNameHtml === "function" ? prizeNameHtml(winner, { name: winner.name }) : esc(winner.name)}</div>
-          <div class="rwin-line">wins the rush with <b>${winner.score}</b> points</div>
-          <div class="rwin-sub">${winner.words} words${winner.pangrams ? ` · ${winner.pangrams} pangram${winner.pangrams === 1 ? "" : "s"}` : ""}${winner.longestWord ? ` · longest: ${esc(winner.longestWord.toUpperCase())}` : ""}</div>
-        </div>`;
-      const g = G();
-      if (g && !reduced()) g.fromTo(winEl, { scale: .8, opacity: 0 }, { scale: 1, opacity: 1, duration: .6, ease: "back.out(1.8)" });
-    }
+    if (!winEl) return;
+    if (!winner) { winEl.innerHTML = ""; winEl.classList.remove("show"); return; }
+    winEl.innerHTML = `
+      <div class="rwin-art">${avatarHtml(winner, "rwin-av")}</div>
+      <div class="rwin-text">
+        <div class="rwin-name">${typeof prizeNameHtml === "function" ? prizeNameHtml(winner, { name: winner.name }) : esc(winner.name)}</div>
+        <div class="rwin-line">wins the rush with <b>${winner.score}</b> points</div>
+        <div class="rwin-sub">${winner.words} words${winner.pangrams ? ` · ${winner.pangrams} pangram${winner.pangrams === 1 ? "" : "s"}` : ""}${winner.longestWord ? ` · longest: ${esc(winner.longestWord.toUpperCase())}` : ""}</div>
+      </div>`;
+  }
+  function revealWinner(winner) {
+    const winEl = revealBeat("rushWinner");
+    // `.show` marks a real winner card. It is now a paint, not a display flip:
+    // the card has been holding its own space since the first frame.
+    if (winEl && winner) winEl.classList.add("show");
+  }
+  /* The payoff, on the beat the scores land. All of it is overlay work —
+     confetti, a cosmetic flourish, a fanfare — so none of it moves the page. */
+  function celebrate(winner, myPlace) {
+    if (!winner) return;
     if (window.FXE) FXE.confetti && FXE.confetti();
     // The winner's own victory cosmetic, on everybody's screen — the same
     // flourish Passed Bomb plays, from the same helper.
-    if (typeof playVictoryFlourish === "function" && winner) { try { playVictoryFlourish(winner); } catch (e) {} }
+    if (typeof playVictoryFlourish === "function") { try { playVictoryFlourish(winner); } catch (e) {} }
     if (window.AudioFX) AudioFX.victoryFanfare(myPlace || 0);
   }
 
-  function dealAwards(list) {
+  function buildAwards(list) {
     const host = el("rushAwards");
     if (!host) return;
-    if (!list.length) { host.innerHTML = ""; return; }
-    host.innerHTML = `<h3 class="rush-sec-head">🏅 AWARDS</h3><div class="ra-grid"></div>`;
-    const grid = host.querySelector(".ra-grid");
-    list.forEach((a, i) => {
-      later(() => {
-        const card = document.createElement("div");
-        card.className = "ra-card" + (a.playerId === ME ? " mine" : "");
-        card.innerHTML = `<span class="ra-emoji">${a.emoji}</span>
+    if (!list || !list.length) { host.innerHTML = ""; return; }
+    host.innerHTML = `<h3 class="rush-sec-head">🏅 AWARDS</h3><div class="ra-grid">` +
+      list.map(a => `<div class="ra-card${a.playerId === ME ? " mine" : ""}">
+          <span class="ra-emoji">${esc(a.emoji)}</span>
           <span class="ra-label">${esc(a.label)}</span>
           <span class="ra-who">${esc(a.name)}</span>
-          <span class="ra-blurb">${esc(a.detail || a.blurb)}</span>`;
-        grid.appendChild(card);
-        const g = G();
-        if (g && !reduced()) g.fromTo(card, { y: 24, opacity: 0, rotation: i % 2 ? 3 : -3 }, { y: 0, opacity: 1, rotation: 0, duration: .4, ease: "back.out(2)" });
-        if (window.AudioFX) AudioFX.play("leaderboard_row" + (i % 3 === 1 ? "_hi" : i % 3 === 2 ? "_lo" : ""), { vol: .3 });
-      }, i * 260);
-    });
+          <span class="ra-blurb">${esc(a.detail || a.blurb)}</span>
+        </div>`).join("") + `</div>`;
+  }
+  function revealAwards() {
+    const host = revealBeat("rushAwards");
+    if (!host) return;
+    const cards = host.querySelectorAll(".ra-card");
+    if (!cards.length) return;
+    const g = G();
+    if (g && !reduced()) {
+      g.fromTo(cards, { y: 20, opacity: 0, rotation: (i) => (i % 2 ? 3 : -3) },
+        { y: 0, opacity: 1, rotation: 0, duration: .38, ease: "back.out(2)", stagger: .07 });
+    }
+    cards.forEach((c, i) => later(() => {
+      if (window.AudioFX) AudioFX.play("leaderboard_row" + (i % 3 === 1 ? "_hi" : i % 3 === 2 ? "_lo" : ""), { vol: .3 });
+    }, i * 70));
   }
 
   /* The wall. Four questions, in the order people actually ask them. */
-  function openWall(wall, data) {
+  function buildWall(wall, data) {
     const host = el("rushWall");
-    if (!host || !wall) return;
+    if (!host) return;
+    if (!wall) { host.innerHTML = ""; return; }
     const chips = ws => ws.map(w => `<span class="wall-chip">${esc(String(w).toUpperCase())}</span>`).join("");
     const mine = (wall.uniques || []).find(u => u.id === ME);
     const boards = (data && data.roundBoards) || [];
@@ -873,8 +968,12 @@
           ${boards.map((b, i) => `<div class="wall-board"><span class="wall-bletters"><i>${esc((b.center || "").toUpperCase())}</i>${(b.outer || []).map(c => `<em>${esc(c.toUpperCase())}</em>`).join("")}</span><small>${boards.length > 1 ? `round ${i + 1} · ` : ""}${b.totalWords} words</small></div>`).join("")}
         </div>` : ""}
       </div>`;
+  }
+  function revealWall() {
+    const host = revealBeat("rushWall");
+    if (!host || !host.children.length) return;
     const g = G();
-    if (g && !reduced()) g.fromTo(host.querySelectorAll(".wall-card"), { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: .4, ease: "power3.out", stagger: .07 });
+    if (g && !reduced()) g.fromTo(host.querySelectorAll(".wall-card"), { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: .38, ease: "power3.out", stagger: .06 });
     if (window.AudioFX) AudioFX.play("ui_page_open", { vol: .25 });
   }
 
@@ -905,10 +1004,11 @@
     const del = el("rushDeleteBtn"); if (del) del.addEventListener("click", () => { backspace(); const i = el("rushInput"); if (i && !window.IS_MOBILE) { try { i.focus(); } catch (e) {} } });
     const sh = el("rushShuffleBtn"); if (sh) sh.addEventListener("click", shuffleLetters);
 
+    const stopCountdown = () => { if (typeof stopLobbyCountdown === "function") stopLobbyCountdown(); };
     const again = el("rushAgainBtn");
-    if (again) again.addEventListener("click", () => { socket.emit("play_again"); clearShowTimers(); if (typeof showScreen === "function") showScreen("lobby"); });
+    if (again) again.addEventListener("click", () => { socket.emit("play_again"); clearShowTimers(); stopCountdown(); if (typeof showScreen === "function") showScreen("lobby"); });
     const lobby = el("rushLobbyBtn");
-    if (lobby) lobby.addEventListener("click", () => { clearShowTimers(); if (typeof showScreen === "function") showScreen("lobby"); });
+    if (lobby) lobby.addEventListener("click", () => { clearShowTimers(); stopCountdown(); if (typeof showScreen === "function") showScreen("lobby"); });
     const challenge = el("rushChallengeBtn");
     if (challenge) challenge.addEventListener("click", () => {
       if (!ROOM) return;
@@ -931,6 +1031,11 @@
   /* A tiny public surface, for game.js (screen routing) and for tests. */
   RUSH.state = S;
   RUSH.isActive = () => S.active;
-  RUSH.reset = () => { S.active = false; S.phase = "idle"; stopClock(); clearShowTimers(); clearOverlay(); };
+  RUSH.reset = () => {
+    S.active = false; S.phase = "idle";
+    stopClock(); clearShowTimers(); clearOverlay();
+    // The show's return deadline belongs to the match that just ended.
+    if (typeof stopLobbyCountdown === "function") stopLobbyCountdown();
+  };
   window.WordRush = RUSH;
 })();

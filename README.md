@@ -17,6 +17,25 @@ Two game modes share those rooms, those players, and everything around them
 pass), the server guarantees at least **3 seconds** before it can explode —
 see `MIN_TURN_MS` in `server.js`. No more "I got the bomb and it just went off."
 
+**The two gaps between turns** are `PASS_PAUSE_MS` (700 ms) and `BOOM_PAUSE_MS`
+(2,600 ms), both in `server.js`, and they do different jobs. A pass is a *beat*:
+the bomb moves and the next word starts before the table notices the seam. A
+boom is a *moment* — the client is putting the correct spelling on screen next
+to what the player actually wrote — so the room holds still long enough to read
+it. `BOOM_PAUSE_MS` must outlast the compact explosion-reveal card the client
+shows (2,250 ms) and stay short enough not to be an intermission;
+`test/server.integration.js` pins both ends of that range.
+
+**Live typing readout:** every `room_update` carries a `wpm` and an `acc` per
+player, computed by `livePlayerWpm` / `livePlayerAccuracy` in `server.js` from
+the same per-match counters the achievement feats already keep — characters
+typed over the time actually spent answering (five characters to a "word"), and
+passes over everything attempted. Both are `null` until there is enough evidence
+to state one, and the client draws a dash rather than inventing a zero. The
+client measures *your own* speed locally off your own keystrokes so it moves
+with no round trip; the server's figure is the only authoritative one, and
+nothing the browser measures is ever sent back to it.
+
 ## Patch notes
 
 Every update is written down for players in the **Updates** section at the foot
@@ -151,6 +170,7 @@ npm run test:arena    # Playwright: the top-center exclusion corridor, every pla
 npm run test:board    # Playwright: fuse anchoring, and the board at 90/100/110% zoom
 npm run test:timer    # Playwright: the Everyone Spells countdown, against the real server
 npm run test:rush     # Playwright: the Word Rush board, the escalation, and the results show
+npm run test:lobby    # Playwright: the reactive lobby + the live WPM/accuracy readout
 ```
 
 `npm test` covers Word Rush twice over: `test/word-rush.test.js` pins the pure

@@ -27,6 +27,32 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.3",
+      title: "The lobby answers back, and you can finally see how fast you spell",
+      at: "2026-08-22T18:30:00Z",
+      intro: "Two screens got the same treatment: everything on them that was sitting still now moves when you touch it. The lobby deals its room code out, fills its seats in front of you, explains what every host setting actually does, and writes the match you are about to play in plain English above the controls that build it \u2014 and when the host changes something, the whole room sees it happen instead of finding out when the words get hard. In the game, the two numbers SpellBomb has quietly been measuring since forever \u2014 how fast you type and how much of it you get right \u2014 are on screen while they still matter, in one thin line above the box you type in. And an explosion finally gets a second to land: the correct spelling stays up long enough to read before the next word is spoken.",
+      notes: [
+        { ico: "🔢", head: "The room code is huge, it deals itself out, and tapping it copies it.",
+          text: "It used to be four characters of small text pinned to the top-right corner of the lobby \u2014 which, on a desktop, is exactly where the floating volume control sits, so it was painted underneath it and could not be read OR clicked. It has its own band now, next to the share link, one tile per character flipping in as the room opens. Tap it and it copies, and the button itself says so." },
+        { ico: "🪑", head: "You can see the room filling up.",
+          text: "Eight seats, drawn as eight seats: a meter that lights one per player, a count, and the places nobody is in yet sitting in the roster breathing quietly. Under it, one line that always answers the only question a lobby raises \u2014 whether it is waiting on more people, on the host, or on you." },
+        { ico: "\u2699\ufe0f", head: "Every host setting says what it does.",
+          text: "\u201cEvil growth\u201d told a returning player everything and a new one nothing at all. Every option now carries a sentence, rewritten the moment the choice changes \u2014 so tapping through them is how you find out what this game can be, instead of something you did once and never touched again." },
+        { ico: "🎫", head: "\u2026and the match is written out before you start it.",
+          text: "Above the controls, the match they add up to, in the room\u2019s own words: mode, hearts, starting level, growth, chaos, word pack \u2014 and a verdict on the whole thing. Set one heart and Evil growth and it tells you, flatly, that this is not a party game any more." },
+        { ico: "📢", head: "When the host changes something, the room finds out.",
+          text: "It used to be invisible: the host could flip the whole match to Evil and nobody else knew until the words started biting. The row that moved flashes on everybody\u2019s screen, the ticket reacts, and anyone who is not the host is told in words what just changed." },
+        { ico: "\u2328\ufe0f", head: "Your words per minute and your accuracy, while you are still spelling.",
+          text: "One thin line above the answer box: how fast the person with the word is typing it, and how much of what they have sent this match was right. Your own speed is measured in your own browser off your own keystrokes, so it moves under your fingers with no delay. Everyone else\u2019s comes from the server, which is the only measurement anybody can trust. It brightens while letters are landing and goes quiet between rounds \u2014 it is a readout, not another thing shouting at you." },
+        { ico: "\u2b50", head: "Spell one cleanly and fast, and it tells you how fast.",
+          text: "A word you get RIGHT floats the speed you spelled it at, once. Beat your own best and it comes back gold. Every player card carries their own speed for the match in its corner, and at the end of it the results name the fastest fingers and the cleanest speller alongside the streaks." },
+        { ico: "💥", head: "An explosion gets a second to land.",
+          text: "The reveal card puts what you wrote next to what it should have been \u2014 and for a second and a bit, nobody could read it, because the next word was already being spoken over the top. The room now holds still for a beat longer after a boom. Long enough to read all four things and groan about them; short enough that nobody reaches for their phone." },
+        { ico: "📐", head: "The word-category picker no longer sits on top of its own label.",
+          text: "Seventeen buttons in one row won that argument outright, squeezing \u201cWord category\u201d to nothing and painting straight over it. The row wraps now, everywhere, down to a 360-pixel phone." }
+      ]
+    },
+    {
       version: "9.2",
       title: "The shop gets a display case, and Word Rush stops arguing with you",
       at: "2026-08-22T04:00:00Z",

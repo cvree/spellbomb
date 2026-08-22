@@ -499,7 +499,11 @@ const CATALOG = require("../lib/reward-catalog");
     assert.notStrictEqual(expected, holderId, "the next seat is somebody else");
 
     room.turn.deadline = Date.now() - 1;   // the fuse is out — this is a real miss
-    await sleep(1900);                      // boom (150ms ticker) + the 1200ms round pause
+    // Boom → next word: the 150 ms ticker notices the dead fuse, then the room
+    // holds still for BOOM_PAUSE_MS so the table can read the reveal. Read the
+    // real constant rather than restating it — a longer pause must not turn
+    // into a mystery failure here.
+    await sleep(400 + global.__spellbombTest.BOOM_PAUSE_MS);
 
     assert.ok(room.turn, "the next turn started");
     assert.strictEqual(room.turn.playerId, expected,
@@ -706,6 +710,83 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(normalizeAnswer("Rhythm"), "rhythm", "ordinary words are untouched");
     assert.strictEqual(normalizeAnswer(null), "", "null guesses do not throw");
     assert.notStrictEqual(normalizeAnswer("cat"), normalizeAnswer("cot"), "still grades real misspellings wrong");
+  });
+
+  /* ================= live typing telemetry ================= */
+  console.log("\n— live typing telemetry: WPM and accuracy, while it still matters —");
+  await t("WPM and accuracy are computed from the server's own counters, and refuse to guess", async () => {
+    const { livePlayerWpm, livePlayerAccuracy } = global.__spellbombTest;
+    // No evidence at all → no number. The client draws a dash for null, and
+    // that is the point: one word in is not a typing speed, and a made-up 0
+    // on the board next to a real 74 is worse than nothing at all.
+    assert.strictEqual(livePlayerWpm({}), null, "a player with no feats has no speed");
+    assert.strictEqual(livePlayerAccuracy({}), null, "a player with no feats has no accuracy");
+    assert.strictEqual(livePlayerWpm({ _feats: { charsTyped: 0, answerMs: 8000 } }), null,
+      "time spent with nothing typed is not a speed");
+    assert.strictEqual(livePlayerWpm({ _feats: { charsTyped: 25, answerMs: 300 } }), null,
+      "a sub-second sample is noise, not a measurement");
+    assert.strictEqual(livePlayerAccuracy({ _feats: { passes: 0, misses: 0 } }), null,
+      "nothing attempted, nothing to be accurate about");
+
+    // 25 characters in 30 seconds = 5 "words" in half a minute = 10 wpm.
+    assert.strictEqual(livePlayerWpm({ _feats: { charsTyped: 25, answerMs: 30000 } }), 10,
+      "five characters to a word, over the time actually spent answering");
+    assert.strictEqual(livePlayerAccuracy({ _feats: { passes: 3, misses: 1 } }), 75,
+      "accuracy is passes over everything attempted");
+    assert.strictEqual(livePlayerAccuracy({ _feats: { passes: 4, misses: 0 } }), 100, "a clean match is 100%");
+
+    // A wildly implausible figure is thrown away rather than shipped: a clock
+    // that jumped, or a turn whose window was mis-measured, must not mint a
+    // 4,000 wpm world record on somebody's card.
+    assert.strictEqual(livePlayerWpm({ _feats: { charsTyped: 4000, answerMs: 1000 } }), null,
+      "an impossible speed is discarded, not broadcast");
+  });
+
+  await t("every room_update carries each player's live speed and accuracy, and a rematch resets them", async () => {
+    const a = fakeSocket("sock-tele-a"), b = fakeSocket("sock-tele-b");
+    a.fire("profile_hello", { pid: "testpid_tele_a", name: "TeleA", avatar: "\ud83e\uddd9" });
+    b.fire("profile_hello", { pid: "testpid_tele_b", name: "TeleB", avatar: "\ud83e\udd8a" });
+    await sleep(220);
+    a.fire("create_room", { name: "TeleA", avatar: "\ud83e\uddd9", pid: "testpid_tele_a" });
+    const code = a.last("joined").code;
+    b.fire("join_room", { code, name: "TeleB", avatar: "\ud83e\udd8a", pid: "testpid_tele_b", src: "typed" });
+    await sleep(220);
+
+    const first = a.last("room_update");
+    assert.ok(first && first.players.length === 2, "both players are in the room");
+    for (const p of first.players) {
+      assert.ok("wpm" in p && "acc" in p, "the payload carries both telemetry fields");
+      assert.strictEqual(p.wpm, null, "a lobby has no speed yet");
+      assert.strictEqual(p.acc, null, "a lobby has no accuracy yet");
+    }
+
+    // Hand the room a finished match's worth of counters, then prove that
+    // starting a NEW match wipes them: inheriting the last game's speed would
+    // make the readout a lie from the first word of every rematch.
+    const room = global.__spellbombTest.rooms.get(code);
+    room.players[0]._feats = { passes: 3, misses: 1, charsTyped: 25, answerMs: 30000 };
+    a.fire("start_game");
+    await sleep(400);
+    const fresh = global.__spellbombTest.rooms.get(code).players[0];
+    assert.ok(!fresh._feats || !fresh._feats.charsTyped,
+      "start_game clears the per-match counters behind the readout");
+    a.fire("leave_room"); b.fire("leave_room");
+    await sleep(120);
+  });
+
+  await t("a boom holds the room still long enough to read the reveal — a pass does not", async () => {
+    const { PASS_PAUSE_MS, BOOM_PAUSE_MS } = global.__spellbombTest;
+    // These two gaps do different jobs and must not drift into each other. A
+    // pass is a BEAT: the bomb moves and the next word starts before the table
+    // notices the seam. A boom is a MOMENT: the client is putting the correct
+    // spelling on screen next to what the player actually wrote, and the next
+    // word must not be spoken over the top of it.
+    assert.ok(BOOM_PAUSE_MS > PASS_PAUSE_MS * 2,
+      "the boom pause is meaningfully longer than a pass, not a rounding difference");
+    assert.ok(BOOM_PAUSE_MS >= 2250,
+      "it must outlast the compact explosion-reveal card the client shows (2250ms)");
+    assert.ok(BOOM_PAUSE_MS <= 3500,
+      "…and stay a beat, not an intermission somebody checks their phone through");
   });
 
   /* ================= reward drops (over real sockets) =================

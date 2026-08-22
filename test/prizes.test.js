@@ -425,9 +425,14 @@ t("a lobby entrance plays once per arrival, not on every room update", () => {
   assert.ok(/lobbySeen\.has\(p\.id\)/.test(body), "not gated on a seen-set");
   assert.ok(/lobbySeen\.add\(p\.id\)/.test(body), "the seen-set is never populated");
   assert.ok(/prefers-reduced-motion/.test(body), "ignores reduced motion");
-  // Leaving a room has to clear it, or re-joining never plays an entrance.
-  assert.strictEqual((GAME_JS.match(/resetLobbyEntrances\(\)/g) || []).length, 3,
-    "expected the definition plus a reset on each of the two room teardowns");
+  /* Leaving a room has to clear it, or re-joining never plays an entrance —
+     and so does ARRIVING in a new one, which is what stops a fresh lobby from
+     inheriting the last room's memory (its dealt code and its settings, both
+     of which now hang off the same reset). */
+  assert.strictEqual((GAME_JS.match(/resetLobbyEntrances\(\)/g) || []).length, 4,
+    "expected the definition, a reset on each of the two room teardowns, and one on a fresh join");
+  assert.ok(/if\(!rejoined\) resetLobbyEntrances\(\);/.test(GAME_JS),
+    "a fresh join must reset the lobby's memory — and a REJOIN must not, or a reconnect re-announces the room to itself");
 });
 
 t("all three leaderboard surfaces render the worn cosmetics", () => {

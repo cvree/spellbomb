@@ -1258,7 +1258,9 @@ if (section("24. Hidden lobby panels are not rebuilt on every tick of a live gam
   await server(page, "room_update", roomState(false));
   await page.evaluate(() => showScreen("lobby"));
   await sleep(250);
-  const lobbyPainted = await page.evaluate(() => ({ ...window.__paints, rows: document.querySelectorAll("#lobbyList .lobby-item").length }));
+  // :not(.empty-seat) for the same reason as below — the roster draws the open
+  // seats too, and this assertion is counting the people in the room.
+  const lobbyPainted = await page.evaluate(() => ({ ...window.__paints, rows: document.querySelectorAll("#lobbyList .lobby-item:not(.empty-seat)").length }));
   ok("the lobby paints when you are looking at it", lobbyPainted.lobbyList >= 1 && lobbyPainted.rows === 2, JSON.stringify(lobbyPainted));
 
   await page.evaluate(() => { window.__paints.lobbyList = 0; window.__paints.settingsPanel = 0; });
@@ -1274,12 +1276,16 @@ if (section("24. Hidden lobby panels are not rebuilt on every tick of a live gam
   await page.evaluate(() => showScreen("lobby"));
   await sleep(350);
   const after = await page.evaluate(() => ({
-    rows: document.querySelectorAll("#lobbyList .lobby-item").length,
+    // :not(.empty-seat) — the roster also draws the seats nobody is in yet
+    // (see paintLobby); this assertion is about the PEOPLE in the room.
+    rows: document.querySelectorAll("#lobbyList .lobby-item:not(.empty-seat)").length,
+    openSeats: document.querySelectorAll("#lobbyList .empty-seat").length,
     names: [...document.querySelectorAll("#lobbyList .lobby-name")].map((n) => n.textContent.trim()),
     settings: document.querySelectorAll("#settingsPanel .setting").length,
     code: document.getElementById("roomCode").textContent,
   }));
   ok("coming back to the lobby repaints it in full", after.rows === 2 && after.settings >= 5 && after.code === "ABCD", JSON.stringify(after));
+  ok("…including the open seats waiting for the rest of the room", after.openSeats === 3, JSON.stringify(after));
   ok("…with the right players on it", after.names.join(",") === "Me,Bea", after.names.join(","));
   ok("no fatal JS errors across the lobby/game round trip", errors.length === 0, errors.slice(0, 3).join(" | "));
   await ctx.close();

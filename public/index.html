@@ -181,13 +181,44 @@
 <!-- LOBBY -->
 <section class="screen" id="screen-lobby">
   <div class="lobby-head">
-    <h1 style="font-weight:900">💣 Lobby</h1>
-    <div class="room-code" id="roomCode">----</div>
+    <div class="lobby-title">
+      <h1 style="font-weight:900">💣 Lobby</h1>
+      <!-- Reactive: the mode the host has actually picked, in the room's own
+           words. It changes the instant anyone taps Game mode, which is what
+           makes the switch feel like it did something. -->
+      <span class="lobby-mode-tag" id="lobbyModeTag">Spell Bomb</span>
+    </div>
   </div>
-  <div class="share-box">
-    <span style="font-size:.8rem;color:var(--dim);font-weight:700">SHARE</span>
-    <input id="shareLink" readonly>
-    <button class="btn ghosty" id="copyBtn">Copy</button>
+  <!-- THE INVITE BAND. The code used to live in the lobby head, on the exact
+       line the floating volume control is pinned to — so on a desktop it was
+       painted underneath it and could not be read OR clicked. It gets its own
+       full-width band now, out of that gutter entirely, next to the link it is
+       an alternative to: one place that answers "how do my friends get in?"
+       instead of the same four letters in three different corners.
+       The code is a BUTTON — tapping it copies — and is painted one character
+       per tile by setRoomCode(), so a fresh room deals its code out. -->
+  <div class="invite-band">
+    <button type="button" class="room-code" id="roomCode" aria-label="Room code — tap to copy">----</button>
+    <div class="ib-right">
+      <div class="share-box">
+        <span class="sb-label">SHARE</span>
+        <input id="shareLink" readonly aria-label="Room link">
+        <button class="btn ghosty" id="copyBtn">Copy</button>
+        <!-- Shown only where the OS actually has a share sheet (see the
+             navigator.share guard in game.js) — on a phone this is one tap to
+             WhatsApp/iMessage instead of copy, switch app, paste. -->
+        <button class="btn good share-native" id="shareNativeBtn" type="button" style="display:none">📤 Share</button>
+      </div>
+      <p class="ib-hint">Read out the code, or send the link — either way they are in instantly, from any device, with nothing to install.</p>
+    </div>
+  </div>
+  <!-- THE ROOM'S PULSE. One line that always answers "is this thing filling
+       up, and what is it waiting for?" — a seat meter that fills as people
+       arrive, and a state line that says what has to happen next. -->
+  <div class="lobby-pulse" id="lobbyPulse">
+    <div class="lp-seats"><b id="lobbySeatN">1</b><i>/ 8 seats</i></div>
+    <div class="lp-track" id="lobbySeatTrack" aria-hidden="true"></div>
+    <div class="lp-state" id="lobbyStateLine">Waiting for one more…</div>
   </div>
   <!-- Two sets of house rules, one per mode. The lobby shows whichever mode
        the host has picked (see paintLobby) — a lobby that explains passing a
@@ -221,17 +252,17 @@
         </div>
         <span class="bot-full-hint" id="botFullHint" style="display:none">Room is full (8 max).</span>
       </div>
-      <div class="code-share" id="codeShare">
-        <span class="cs-label">Room code</span>
-        <b class="cs-code" id="lobbyCodeText">----</b>
-        <button class="btn ghosty cs-btn" id="copyCodeBtn" type="button">Copy code</button>
-      </div>
       <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
       <div class="spectator-note" id="waitingHostNote">⏳ Waiting for the host to start the rematch — you'll jump in automatically the moment they do.</div>
-      <p class="hint">Send the link or room code to friends — they join instantly from any device.</p>
+      <p class="hint">Eight seats to a room. Everyone who joins lands here, ready for the next game.</p>
     </div>
     <div class="card">
       <h2>Host settings <span id="notHostNote" class="hint" style="margin:0"></span></h2>
+      <!-- THE TICKET. Every host control above writes into this one line, in
+           plain English, so a setting is never an abstract toggle: you can
+           read the match you are about to play before you start it. Non-hosts
+           read it too — it is how they find out what the host just changed. -->
+      <div class="match-ticket" id="matchTicket" aria-live="polite"></div>
       <div id="settingsPanel"></div>
     </div>
   </div>
@@ -239,6 +270,7 @@
     <button class="btn" id="backHomeBtn">← Leave</button>
     <button class="btn primary" id="startBtn">🚀 Start game</button>
   </div>
+  <p class="hint start-note" id="startNote" style="text-align:center;margin-top:8px"></p>
 </section>
 
 <!-- GAME -->
@@ -318,6 +350,23 @@
          Spells) whether your answer is in. aria-live so it is spoken, not just
          printed — it is the confirmation that pressing GO did something. -->
     <div class="word-hint" id="wordHint" role="status" aria-live="polite"></div>
+    <!-- THE TYPING READOUT. Two numbers about whoever currently has the word:
+         how fast they are spelling (WPM) and how much of what they have sent
+         this match was right (ACC). Deliberately one thin line, one colour,
+         and no aria-live — a speed that shouts every time it changes would be
+         the loudest thing on a screen that already has a burning fuse. It
+         wakes up (.live) only while a round is open and goes quiet between
+         them, which is what keeps it from being wallpaper.
+         For YOU it is measured live in this browser off your own keystrokes,
+         so it moves as you type; for everyone else it is the server's own
+         measurement, which is the only one that can be trusted. -->
+    <div class="type-meter" id="typeMeter">
+      <span class="tm-who" id="tmWho">you</span>
+      <span class="tm-metric wpm"><b id="tmWpm">—</b><i>wpm</i></span>
+      <span class="tm-spark" id="tmSpark" aria-hidden="true"><i id="tmSparkFill"></i></span>
+      <span class="tm-metric acc"><b id="tmAcc">—</b><i>acc</i></span>
+      <span class="tm-pb" id="tmPb" hidden>PB</span>
+    </div>
     <!-- Your own answer, printed back big directly above the box you type it
          in. On a phone the keyboard sits under the input and the text inside
          it is the smallest thing on screen — this is where a speller actually

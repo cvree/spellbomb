@@ -1,3 +1,169 @@
+# SpellBomb V11.6 — the lobby answers back, and the typing gets measured out loud
+
+_Shipped 2026-08-22. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Two screens, one complaint about both of them: **nothing on them moved when you
+touched it.** The lobby was a static code, a static list and six abstract
+toggles; the arena measured two genuinely interesting things about every player
+and then showed neither of them until the match was over and they had stopped
+mattering. Plus one timing bug that had been there since the first explosion.
+
+## 0. The bug that made the rest of it worth doing
+
+`.room-code` lived in `.lobby-head`, which is the row `.audio-control` is pinned
+over (`position:fixed; top:62px; right:12px`). On any desktop the room code —
+the single thing a lobby exists to hand around — was painted **underneath** the
+volume widget. Measured, not guessed: the code's box was `x:894 w:119` and the
+control's was `x:890 w:197`. It had presumably been unreadable for as long as
+the floating control has existed, and turning the code into a copy *button*
+would have made it unclickable as well.
+
+So the code stopped living in that row. It has its own full-width **invite
+band** now, out of the `--float-gutter` entirely, beside the link it is an
+alternative to. `.lobby-head` also takes `padding-right: var(--float-gutter)`,
+so the title and the mode tag can never drift back under the control either.
+The third copy of the code (`#codeShare` in the Players card) is gone: the same
+four letters in three corners was not redundancy, it was noise.
+
+`test/lobby-live.mjs` pins the overlap directly — it takes both bounding boxes
+and asserts they do not intersect — because "is it visible" is exactly the kind
+of thing that reads fine in a diff and is wrong on screen.
+
+## 1. The lobby, made of things that answer back
+
+**The code is dealt out.** `setRoomCode()` paints one `.rc-ch` tile per
+character with a staggered `rcDeal` keyframe, and is the only writer for both
+homes so they cannot disagree. It early-returns when the code has not changed:
+`room_update` arrives several times a second and re-dealing the same four
+letters on that cadence is a lobby with a nervous tic. Both the code and the
+copy buttons take a `.copied` receipt on the control itself for 1.5 s —
+`flashCopied()` — because a toast alone is a copy you have to take on faith.
+`navigator.share` gets a real button where the OS has a sheet, with an
+`AbortError` guard so closing the sheet is not treated as a failure.
+
+**The room has a pulse.** `paintLobbyPulse()` paints the seat count, eight pips
+(one lit per player) and a state line in one pass, so the number, the meter and
+the sentence can never disagree about how full the room is. `lobbyStateText()`
+answers the only question a lobby raises — waiting on people, on the host, or
+on you — and `startNoteText()` says what the start bar is waiting for, in the
+right words for the mode. Below the roster, up to three **open seats**: a
+two-player lobby used to be two rows and a lot of nothing, which reads as "this
+is all there is".
+
+**Every setting explains itself.** `SETTING_BLURBS` gives each option one
+sentence, rewritten as the value changes; `paintMatchTicket()` writes the whole
+configured match out in chips above the controls that build it, and `matchVibe()`
+adds an opinion about it. One heart and Evil growth now gets told, flatly, that
+this is not a party game any more.
+
+**A settings change is visible to the room.** The panel is rebuilt with
+`innerHTML` on every `room_update`, so a change leaves no trace unless it is
+spotted *before* the repaint — which is how the host used to be able to flip
+the whole match to Evil with nobody else finding out until the words got hard.
+`lastSettingsSeen` is diffed on every render: changed rows get `.just-changed`,
+the ticket bumps, non-hosts get told in words, and growth/tier moves play
+`difficulty_up`/`difficulty_down` in the right direction. `null` means "first
+paint of this room" so nobody is told six things on the way in — and
+`resetLobbyEntrances()` (now also called on a fresh, non-rejoin `joined`) is
+what makes a *new* room a clean slate without a *reconnect* re-announcing the
+room to itself.
+
+**Layout fix that came out of the same pass:** `.setting` is `display:flex`
+with the label at `flex:1`. The word-category picker is seventeen buttons, and
+its min-content width won the argument outright — the label resolved to a width
+of **zero** and the control painted over the top of it. The row wraps now, the
+text keeps a floor, and the QA suite asserts the label is wider than 60px.
+
+## 2. The typing readout
+
+The server has counted `charsTyped` over `answerMs` and `passes` over
+`passes + misses` since the achievement feats went in. Those two ratios are a
+**speed** and a **hit rate**, and they were being folded into a profile record
+at game over and shown to nobody during the match they described.
+
+`livePlayerWpm()` / `livePlayerAccuracy()` expose them, and `pub()` ships them
+per player on every `room_update`. Three rules, all tested:
+
+- **Both return `null` when there is not enough evidence** — no characters, a
+  sub-second sample, nothing attempted. The client draws a dash. One word in is
+  not a typing speed, and a fabricated `0` next to somebody's real `74` is
+  worse than an empty space.
+- **An implausible figure is discarded, not broadcast.** A skewed clock or a
+  mis-measured window must not mint a 4,000 wpm record on a player's card.
+- **Accuracy is always the server's.** It is a claim about whether words were
+  spelled correctly, and the client is not allowed to make that claim.
+
+`start_game` clears `p._feats` with every other per-match field, so a rematch
+starts from a clean speed instead of inheriting the last game's — the previous
+match's totals were already folded into the profile at its own game over.
+
+Everyone Spells was the one mode that recorded no feats at all. `room.es.at`
+now stamps when each answer landed (last write before the deadline wins, which
+is the answer that stands), and `resolveEveryoneRound` calls the same
+`notePlayerCorrect` / `notePlayerMiss` Passed Bomb does. That mode now has a
+WPM, an accuracy, and the achievement counters it should always have had.
+
+**On the client** (`#typeMeter`, in the turn zone above the letter count):
+
+- **Your own speed is measured in the browser**, from your own keystrokes, off
+  the `input` event — not off the echo of it that comes back from the server. A
+  speed that arrived 200 ms after the letter that caused it is not a speed you
+  can feel. `(chars - 1) / 5` over elapsed, because the first letter costs no
+  time and starting the clock *on* it and counting it too is how a three-letter
+  word reports 400 wpm. A minimum of three characters; backspacing never
+  restarts the clock or walks the count backwards into a fake burst.
+- **Everyone else's** is estimated the same way from the typing previews the
+  room already broadcasts, and falls back to the server's match-long figure
+  between words. Suppressed in Everyone Spells, where the readout is about you
+  because the whole room is typing at once.
+- **A correct word gets one flourish** — `tmSettleMyWord()` floats the speed it
+  was spelled at, gold on a personal best (`localStorage`, `spellbomb_best_wpm`).
+  Only yours, only when it was right: celebrating the speed of a misspelling
+  celebrates the wrong thing.
+- **Restraint is the design.** One thin line, tabular digits so a changing
+  number does not shove the layout, dim by default and `.live` only while
+  letters are landing, and deliberately **no `aria-live`** — a speed that
+  announced itself on every change would be the loudest thing on a screen that
+  already has a burning fuse on it. The 180 ms ticker exists only while a round
+  is open and is stopped on `typing_close`, `game_over` and any screen change
+  away from the arena.
+
+Player cards carry their own match speed in the corner (`.pc-wpm`, absolutely
+positioned so it costs the card no layout, and empty — therefore invisible —
+until the server has measured one). The results screen gains **Fastest fingers**
+and **Cleanest speller**, both skipped when nobody has a measurable figure.
+
+## 3. An explosion gets a second to land
+
+`explodeBomb` scheduled the next turn 1,200 ms later. The client shows the
+explosion reveal — what the player wrote, what it should have been, the roast —
+for 2,250 ms in its compact form, so for a second the next word was being
+*spoken over the top of the reveal*. The two gaps are named constants now,
+`PASS_PAUSE_MS` (700, unchanged) and `BOOM_PAUSE_MS` (2,600), because they do
+different jobs: a pass is a beat, a boom is a moment.
+
+Deliberately still a beat and not an intermission. The integration suite pins
+both ends — longer than the reveal card, no longer than 3,500 ms — and reads
+the constant rather than restating it, so a future change to the pause cannot
+turn into a mystery failure in an unrelated turn-order test.
+
+## 4. Tests
+
+- `test/lobby-live.mjs` (new, `npm run test:lobby`) — 67 assertions through the
+  real client: the code deals/copies/does-not-re-deal and does not overlap the
+  volume control, the seat meter and state line track the room, open seats, the
+  blurbs and the ticket, the change flash and the non-host announcement, the
+  mode switch, the start launch emitting exactly one `start_game`, the readout
+  measuring your own typing and following someone else's previews, the card
+  badges, and no sideways scroll at 360px.
+- `test/server.integration.js` — the telemetry helpers' edge cases (no
+  evidence, sub-second samples, implausible speeds), `room_update` carrying
+  both fields, `start_game` clearing them, and the boom-pause bounds.
+- `test/mobile-qa.mjs`, `test/prizes.test.js` — updated for the open seats in
+  the roster and the fourth `resetLobbyEntrances()` call site.
+
 # SpellBomb V11.5 — Word Rush, and a lobby with one fewer thing in it
 
 _Shipped 2026-08-18. Player-facing notes live in the Updates section of the

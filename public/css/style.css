@@ -6982,3 +6982,297 @@ body.scr-rush{--rush-accent:var(--fuse)}
   #screen-shop.active .chest-card .cc-actions{margin:0;padding:0;width:auto;flex:none}
   #screen-shop.active .chest-card .cc-actions .btn{width:auto;padding:7px 12px;font-size:.74rem;white-space:nowrap}
 }
+
+/* =====================================================================
+   THE LOBBY, MADE OF THINGS THAT ANSWER BACK  (v9.3)
+
+   A lobby is the only screen in SpellBomb where nothing is happening yet,
+   which used to mean nothing on it moved either: a static code, a static
+   list, six abstract toggles, and a Start button. Everything below exists
+   to make the wait itself readable — the code deals itself out, the seats
+   fill visibly, every host control says what it does and flashes when it
+   changes, and the match you are about to play is written out in plain
+   English above the controls that build it.
+   ===================================================================== */
+
+/* ---- the head: what game, and what code ---- */
+/* The volume control is pinned over the top-right of this row (position:fixed,
+   see .audio-control) — --float-gutter is the width it actually occupies, so
+   the title and its mode tag stop before it rather than underneath it. */
+.lobby-head{padding-right:var(--float-gutter,0px)}
+.lobby-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lobby-mode-tag{
+  font-size:.72rem;font-weight:900;letter-spacing:var(--ls-caps);text-transform:uppercase;
+  padding:5px 10px;border-radius:999px;white-space:nowrap;
+  background:rgba(255,77,109,.14);border:1px solid rgba(255,77,109,.42);color:#ffb0c0;
+  transition:background .25s,border-color .25s,color .25s;
+}
+.lobby-mode-tag.rush{background:rgba(255,183,3,.14);border-color:rgba(255,183,3,.45);color:#ffd166}
+
+/* ---- the invite band: one place that answers "how do my friends get in?" ----
+   The code used to sit in the lobby head, on the exact line the floating
+   volume control is pinned to — painted underneath it, unreadable and (once
+   it became a button) unclickable. It has its own full-width band now, out of
+   that gutter, beside the link it is an alternative to. */
+.invite-band{
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px;
+  margin:4px 0 10px;padding:12px 14px;border-radius:16px;
+  background:linear-gradient(135deg,rgba(124,92,255,.12),rgba(255,183,3,.05));
+  border:1px solid rgba(180,130,255,.3);
+}
+.ib-right{min-width:0;display:flex;flex-direction:column;gap:6px}
+.ib-hint{margin:0;font-size:.74rem;font-weight:700;color:var(--dim);line-height:1.35}
+.share-box .sb-label{font-size:.68rem;color:var(--dim);font-weight:900;letter-spacing:var(--ls-caps)}
+
+/* The room code is a BUTTON — tapping it copies. It is painted one tile per
+   character (see setRoomCode) so a new room deals its code out like cards, and
+   it carries its own caption as a pseudo-element so the element's textContent
+   stays exactly the four letters everything else reads off it. */
+.room-code{
+  cursor:pointer;position:relative;display:inline-flex;align-items:center;gap:2px;
+  padding:20px 18px 12px;font-size:clamp(1.5rem,4.4vw,2.15rem);line-height:1;
+  background:rgba(18,10,34,.72);border:2px dashed rgba(255,183,3,.5);
+  transition:transform .1s,box-shadow .2s,border-color .2s;
+}
+.room-code::before{
+  content:"room code";position:absolute;left:50%;top:6px;transform:translateX(-50%);
+  font-size:.55rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--dim);pointer-events:none;
+}
+.room-code:hover{border-color:var(--fuse);box-shadow:0 0 0 3px rgba(255,183,3,.14)}
+.room-code:active{transform:scale(.97)}
+.room-code::after{
+  content:"tap to copy";position:absolute;left:50%;top:calc(100% + 4px);transform:translateX(-50%);
+  font-size:.56rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);
+  opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap;
+}
+.room-code:hover::after{opacity:.85}
+@media(max-width:560px){
+  .invite-band{grid-template-columns:1fr;justify-items:stretch}
+  .room-code{justify-content:center}
+}
+.rc-ch{display:inline-block;font-variant-numeric:tabular-nums}
+.deal .rc-ch{animation:rcDeal .42s cubic-bezier(.2,1.4,.4,1) backwards;animation-delay:calc(var(--i,0) * .07s)}
+@keyframes rcDeal{
+  from{opacity:0;transform:translateY(-10px) rotateX(-80deg) scale(.7)}
+  to{opacity:1;transform:none}
+}
+/* The copy receipt — on the control that was actually pressed, so a copy is
+   never something you have to take on faith. */
+.room-code.copied,.btn.copied{border-color:var(--good) !important;color:var(--good)}
+.room-code.copied{box-shadow:0 0 0 3px rgba(61,220,151,.2)}
+.room-code.copied::after{content:"copied ✓";opacity:1;color:var(--good)}
+.btn.copied{background:rgba(61,220,151,.16)}
+.share-box .share-native{flex:none;white-space:nowrap}
+
+/* ---- the room's pulse: how full, and what it is waiting for ---- */
+.lobby-pulse{
+  display:grid;grid-template-columns:auto 1fr;grid-template-areas:"seats track" "state state";
+  align-items:center;gap:6px 12px;margin:10px 0 4px;padding:10px 14px;border-radius:14px;
+  background:rgba(124,92,255,.07);border:1px solid var(--line);
+  transition:border-color .3s,background .3s;
+}
+.lobby-pulse.ready{border-color:rgba(61,220,151,.45);background:rgba(61,220,151,.06)}
+.lobby-pulse.full{border-color:rgba(255,183,3,.5);background:rgba(255,183,3,.07)}
+.lp-seats{grid-area:seats;display:flex;align-items:baseline;gap:4px}
+.lp-seats b{font-size:1.3rem;font-weight:1000;color:var(--fuse);font-variant-numeric:tabular-nums;line-height:1}
+.lp-seats i{font-style:normal;font-size:.7rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.lp-track{grid-area:track;display:flex;gap:5px}
+.lp-pip{
+  flex:1;height:7px;border-radius:999px;background:rgba(255,255,255,.09);
+  transition:background .3s cubic-bezier(.2,1.3,.4,1),box-shadow .3s,transform .3s;
+}
+.lp-pip.on{background:linear-gradient(90deg,var(--cool),var(--sky));box-shadow:0 0 10px rgba(76,201,240,.4)}
+.lobby-pulse.ready .lp-pip.on{background:linear-gradient(90deg,#1fae74,var(--good));box-shadow:0 0 10px rgba(61,220,151,.4)}
+.lobby-pulse.full .lp-pip.on{background:linear-gradient(90deg,var(--fuse),#ff7b54);box-shadow:0 0 10px rgba(255,183,3,.45)}
+.lp-state{grid-area:state;font-size:.82rem;font-weight:800;color:var(--dim);line-height:1.3}
+.lp-state.shift{animation:lpShift .38s ease}
+@keyframes lpShift{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* ---- the seats nobody is in yet ---- */
+.lobby-item.empty-seat{
+  border-style:dashed;border-color:rgba(180,130,255,.26);background:transparent;
+  color:var(--dim);font-weight:800;font-size:.84rem;min-height:46px;
+  animation:seatBreathe 3.4s ease-in-out infinite;animation-delay:calc(var(--i,0) * .5s);
+}
+@keyframes seatBreathe{0%,100%{opacity:.42}50%{opacity:.78}}
+.empty-seat .es-ring{
+  width:26px;height:26px;border-radius:50%;flex:none;
+  border:2px dashed rgba(180,130,255,.4);
+}
+.empty-seat .es-label{letter-spacing:.03em}
+/* The watchers row is a count, not a seat — it sits with the people, above the
+   open seats, and reads as a note rather than as a ninth player. */
+.lobby-item.watchers-row{background:rgba(76,201,240,.07);border-color:rgba(76,201,240,.28);font-size:.86rem}
+
+/* ---- THE TICKET: the match, in words, above the controls that build it ---- */
+.match-ticket{
+  margin:0 0 12px;padding:11px 13px;border-radius:14px;
+  background:linear-gradient(135deg,rgba(124,92,255,.13),rgba(76,201,240,.07));
+  border:1px solid rgba(180,130,255,.32);
+}
+.match-ticket.bumped{animation:ticketBump .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes ticketBump{0%{transform:scale(1)}35%{transform:scale(1.022)}100%{transform:scale(1)}}
+.mt-chips{display:flex;flex-wrap:wrap;gap:6px}
+.mt-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
+  background:rgba(18,10,34,.6);border:1px solid rgba(180,130,255,.28);
+  font-size:.76rem;font-weight:800;color:#efe9ff;white-space:nowrap;
+}
+.mt-chip i{font-style:normal;font-size:.85rem;line-height:1}
+.mt-vibe{margin-top:8px;font-size:.82rem;font-weight:800;font-style:italic;color:var(--fuse);line-height:1.35}
+
+/* ---- settings that explain themselves, and flash when somebody moves them ---- */
+/* The control and the text share the row, and the row WRAPS: the word-category
+   picker is seventeen buttons wide, and with a non-wrapping row it won the
+   argument outright — flex:1 resolved the label to a width of zero and the
+   segmented control was painted straight over the top of it. */
+.setting{flex-wrap:wrap}
+.setting .s-text{display:flex;flex-direction:column;gap:2px;flex:1 1 min(220px,100%);min-width:min(170px,100%)}
+.setting .seg,.setting .stepper{max-width:100%}
+.setting-blurb{font-size:.74rem;font-weight:700;color:var(--dim);line-height:1.32;max-width:34ch}
+.setting.just-changed{animation:settingHit .9s ease}
+@keyframes settingHit{
+  0%{background:rgba(255,183,3,.24);box-shadow:inset 3px 0 0 var(--fuse)}
+  100%{background:transparent;box-shadow:inset 3px 0 0 transparent}
+}
+.stepper.at-limit{animation:limitNudge .4s ease}
+@keyframes limitNudge{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.seg button{transition:background .18s,color .18s,transform .1s}
+.seg button:not(:disabled):hover{background:rgba(124,92,255,.22);color:#fff}
+.seg button:not(:disabled):active{transform:scale(.95)}
+.stepper button{transition:color .15s,transform .1s}
+.stepper button:not(:disabled):hover{color:#fff}
+.stepper button:active{transform:scale(.88)}
+.rule-chip{transition:transform .18s,border-color .18s,box-shadow .18s}
+.rule-chip:hover{transform:translateY(-2px);border-color:rgba(255,183,3,.5);box-shadow:0 12px 26px rgba(0,0,0,.28)}
+
+/* ---- opening a room: the second before the lobby appears ---- */
+/* A button that emits and then sits there looking untouched gets pressed
+   again, which is how one tap becomes three rooms. See armRoomButton. */
+.btn.working{opacity:1;cursor:progress;position:relative;overflow:hidden}
+.btn.working::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.28) 50%,transparent 80%);
+  transform:translateX(-100%);animation:workSweep 1.05s linear infinite;
+}
+@keyframes workSweep{to{transform:translateX(100%)}}
+.btn.working:disabled{opacity:.92}
+
+/* ---- start: a launch, not a click ---- */
+#startBtn.armed{animation:startReady 2.2s ease-in-out infinite}
+@keyframes startReady{
+  0%,100%{box-shadow:0 6px 24px rgba(255,77,109,.35)}
+  50%{box-shadow:0 6px 30px rgba(255,77,109,.6),0 0 0 4px rgba(255,77,109,.14)}
+}
+#startBtn.launching{animation:none;transform:scale(.98);filter:saturate(1.4) brightness(1.12)}
+#screen-lobby.launching .lobby-pulse,
+#screen-lobby.launching .lobby-list,
+#screen-lobby.launching .match-ticket{animation:launchLift .5s ease}
+@keyframes launchLift{from{transform:none}50%{transform:translateY(-4px)}to{transform:none}}
+.start-note{font-size:.78rem;font-weight:800;color:var(--dim)}
+
+/* Two lobby columns of very different heights should not both stretch to the
+   taller one — a Players card padded out with 400px of nothing under the bot
+   bar reads as a bug in the roster, not as breathing room. */
+.lobby-grid > .card{align-self:start}
+/* Five rule chips in a four-column grid leaves one orphan on its own row.
+   Auto-fit lets the row decide how many fit and share the width evenly. */
+.lobby-rules{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+@media(min-width:760px){.lobby-rules{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}}
+
+@media(prefers-reduced-motion:reduce){
+  .lobby-item.empty-seat,#startBtn.armed{animation:none !important}
+  .deal .rc-ch{animation:none !important}
+}
+
+/* =====================================================================
+   THE TYPING READOUT  (v9.3)
+
+   How fast the person with the word is spelling it, and how much of what
+   they have sent this match was right. It sits in the turn zone, directly
+   above the letter count, because that is where a speller is already
+   looking — and it is built to be GLANCEABLE and nothing more.
+
+   Three deliberate restraints, because this line lives on a screen that
+   already has a burning fuse on it:
+     · it is dim by default and brightens (.live) only while letters are
+       actually landing, so it is never competing with the bomb;
+     · the digits are tabular, so a number changing does not shove the
+       layout sideways with it;
+     · it says a maximum of two numbers, and it never animates on its own —
+       the one flourish it has (.tm-pop) fires once per word, on a word
+       that was spelled correctly.
+   ===================================================================== */
+.type-meter{
+  display:none;position:relative;
+  align-items:center;justify-content:center;gap:8px;
+  margin:0 auto 8px;padding:4px 12px;max-width:min(340px,94%);
+  border-radius:999px;
+  background:rgba(18,10,34,.5);border:1px solid rgba(180,130,255,.16);
+  font-size:.72rem;font-weight:900;letter-spacing:.04em;color:var(--dim);
+  opacity:.62;transition:opacity .3s,border-color .3s,box-shadow .3s,color .3s;
+}
+.type-meter.on{display:flex}
+.type-meter.live{opacity:1;border-color:rgba(255,183,3,.34);box-shadow:0 0 18px rgba(255,183,3,.12)}
+.type-meter.mine.live{border-color:rgba(255,183,3,.55);color:#ffdd61}
+/* Deliberately NOT text-transform:lowercase — that reads as a quiet label on
+   the word "you" and as a typo on somebody's actual name. */
+.tm-who{max-width:8ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:800;opacity:.8}
+.tm-metric{display:inline-flex;align-items:baseline;gap:3px}
+.tm-metric b{
+  font-family:var(--font-mono);font-variant-numeric:tabular-nums;
+  font-size:.95rem;font-weight:900;color:#efe9ff;min-width:2.4ch;text-align:right;
+}
+.type-meter.live .tm-metric.wpm b{color:var(--fuse)}
+.tm-metric i{font-style:normal;font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;opacity:.7}
+.type-meter.shaky .tm-metric.acc b{color:#ff8fab}
+/* The speed bar. One thin track that fills toward a fast-but-human 110 wpm —
+   a scale you can actually top out on is a scale worth watching. */
+.tm-spark{flex:1;min-width:26px;max-width:80px;height:4px;border-radius:999px;background:rgba(255,255,255,.09);overflow:hidden}
+.tm-spark i{display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,var(--sky),var(--fuse));transition:width .18s linear}
+.tm-pb{
+  padding:1px 6px;border-radius:999px;font-size:.56rem;font-weight:1000;letter-spacing:.1em;
+  background:rgba(255,183,3,.2);border:1px solid rgba(255,183,3,.55);color:#ffdd61;
+}
+/* One word, finished, at the speed it was actually spelled. Fires once and
+   removes itself — see tmWpmPop. */
+.tm-pop{
+  position:absolute;left:50%;top:-4px;transform:translateX(-50%);
+  font-size:.72rem;font-weight:1000;letter-spacing:.04em;color:var(--good);
+  text-shadow:0 2px 0 rgba(0,0,0,.4);pointer-events:none;white-space:nowrap;
+  animation:tmPop 1.5s ease-out forwards;
+}
+.tm-pop.pb{color:#ffdd61;text-shadow:0 2px 0 rgba(0,0,0,.4),0 0 16px rgba(255,183,3,.8)}
+@keyframes tmPop{
+  0%{opacity:0;transform:translate(-50%,4px) scale(.8)}
+  18%{opacity:1;transform:translate(-50%,-8px) scale(1.06)}
+  70%{opacity:1;transform:translate(-50%,-18px) scale(1)}
+  100%{opacity:0;transform:translate(-50%,-30px) scale(.96)}
+}
+.type-meter.pb-hit{animation:tmPbHit 1.6s ease-out}
+@keyframes tmPbHit{
+  0%{box-shadow:0 0 0 0 rgba(255,183,3,.55)}
+  40%{box-shadow:0 0 26px 3px rgba(255,183,3,.4)}
+  100%{box-shadow:0 0 18px rgba(255,183,3,.12)}
+}
+
+/* Each player's own speed, in the corner of their own card. Absolutely
+   positioned so it costs the card no layout, and invisible until the server
+   has actually measured one — which is what stops it being a row of zeroes
+   at kickoff. */
+.pc-wpm{
+  position:absolute;top:4px;right:6px;
+  font-family:var(--font-mono);font-variant-numeric:tabular-nums;
+  font-size:.56rem;font-weight:900;letter-spacing:.02em;color:var(--dim);
+  opacity:0;transition:opacity .3s,color .3s;pointer-events:none;
+}
+.pc-wpm.has{opacity:.72}
+.pc-wpm.has::after{content:"w";opacity:.6;margin-left:1px}
+.pcard.current .pc-wpm.has{opacity:1;color:var(--fuse)}
+
+@media(prefers-reduced-motion:reduce){
+  .tm-pop,.type-meter.pb-hit{animation:none !important}
+  .tm-spark i{transition:none}
+}

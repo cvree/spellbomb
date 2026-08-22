@@ -1486,7 +1486,7 @@ socket.on("rejoin_failed", ()=>{
   }
   maybeJoinDiscordRoom();
 });
-socket.on("error_msg", msg=>{ AudioFX.deny(); toast(msg,{error:true}); });
+socket.on("error_msg", msg=>{ releaseRoomButton(); AudioFX.deny(); toast(msg,{error:true}); });
 
 /* ---------------- recovery paths that used to not exist ----------------
    Two ways the client could become a dead page with no way out:
@@ -1658,30 +1658,73 @@ function pickAvatar(btn){
 renderAvatarPicker();
 const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
 $("nameInput").addEventListener("input",()=>localStorage.setItem("spellbomb_name",$("nameInput").value.trim()));
-$("createBtn").addEventListener("click",()=>{
+/* ---- opening a room, and the second before it opens ----------------------
+   Create and Join emitted and then did nothing visible until `joined` came
+   back. On a good connection that is a blink; on a bad one it is a button that
+   looks broken, and a button that looks broken gets pressed again — which is
+   how one tap becomes three rooms. Both buttons commit for the duration of the
+   round trip and are released by whatever ends it: the room opening, the
+   server refusing, or a failsafe for the case where neither ever arrives. */
+let roomBtnPending=null;
+function armRoomButton(btn,label){
+  if(!btn) return;
+  releaseRoomButton();
+  btn._roomLabel=btn.textContent;
+  btn.textContent=label;
+  btn.classList.add("working");
+  btn.disabled=true;
+  roomBtnPending=btn;
+  clearTimeout(armRoomButton._h);
+  // Neither `joined` nor `error_msg` is guaranteed — a dropped socket produces
+  // silence — so the control always frees itself rather than trusting a packet.
+  armRoomButton._h=setTimeout(()=>{
+    if(roomBtnPending===btn){ releaseRoomButton(); toast("That took too long — check your connection and try again.",{error:true}); }
+  },7000);
+}
+function releaseRoomButton(){
+  const btn=roomBtnPending; roomBtnPending=null;
+  clearTimeout(armRoomButton._h);
+  if(!btn) return;
+  btn.classList.remove("working");
+  btn.disabled=false;
+  if(btn._roomLabel!=null){ btn.textContent=btn._roomLabel; btn._roomLabel=null; }
+}
+$("createBtn").addEventListener("click",e=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   // A deliberate room of their own outranks this channel's lobby from here on.
   DISCORD_AUTOJOIN=false;
+  armRoomButton(e.currentTarget,"🎲 Opening a room…");
   socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"created"});
 });
-$("joinBtn").addEventListener("click",()=>{
+$("joinBtn").addEventListener("click",e=>{
   unlockAudio();
   const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   // Typing a code inside Discord is how you join a friend who is playing on
   // the website — don't drag them back to the voice channel's lobby later.
   DISCORD_AUTOJOIN=false;
+  armRoomButton(e.currentTarget,`🔑 Knocking on ${code}…`);
   socket.emit("join_room",{code,name, avatar:selectedAvatar, pid:PID, src:ARRIVED_VIA||"typed"});
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
-  ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR); $("roomCode").textContent=code;
-  { const lc=$("lobbyCodeText"); if(lc) lc.textContent=code; }
+  releaseRoomButton();          // the round trip this was waiting on is over
+  ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR);
+  // A genuinely NEW room is a clean slate: everyone in it is an arrival, its
+  // code has never been dealt, and its settings are not a change to the last
+  // room's. A REJOIN is the opposite — the same room, mid-thought — so it
+  // keeps every one of those memories.
+  if(!rejoined) resetLobbyEntrances();
+  setRoomCode(code);
   clearTimeout(window._reconnShowT); clearTimeout(window._reconnGiveUpT); $("reconnectOverlay").classList.remove("show");
   if(!spectator) sessionStorage.setItem("spellbomb_room", code); else sessionStorage.removeItem("spellbomb_room");
   markPlayed(); // no longer a brand-new player → home screen music graduates from tutorial to menu
   if(rejoined){ toast("🔌 Back in — your seat was saved."); return; }
   AudioFX.play(host?"room_create":"room_join",{vol:.7});
+  // Opening a room of your own is the one moment in the lobby worth a little
+  // noise. Joining somebody else's is their moment, not yours — it gets the
+  // sound and the code deal and nothing more.
+  if(host && !spectator && window.FXE) FXE.confetti(26);
   // Inside Discord, location.origin is Discord's proxy domain — a link to it
   // opens nothing for a friend who isn't in this voice channel. The server's
   // SITE_URL is the address that actually works from anywhere, and it is the
@@ -1697,6 +1740,54 @@ socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   showScreen("lobby");
   if(IS_SPECTATOR) toast("👀 Watching live — you'll be seated for the next game.");
 });
+/* ---- the room code, dealt out ---------------------------------------------
+   The code is the one thing a lobby exists to hand around, and it used to be
+   four characters of plain text in the corner of the lobby head — which is the
+   row the floating volume control is pinned over, so on a desktop it was
+   painted underneath it. It lives in the invite band now (see index.html) and
+   it is a copy button.
+
+   It is painted one character per tile, each flipping in a beat after the
+   last. ROOM_CODE_HOMES is a list rather than an id because the code has had
+   more than one home before and may again — whatever is in it is written by
+   this one function, so two copies can never disagree.
+
+   The deal only re-plays when the code actually CHANGED: a room_update arrives
+   every time anyone in the room types, and re-dealing the same four letters on
+   that cadence would be a lobby with a nervous tic. */
+const ROOM_CODE_HOMES=["roomCode"];
+let lastPaintedCode=null;
+function roomCodeNow(){ return lastPaintedCode && lastPaintedCode!=="----" ? lastPaintedCode : ""; }
+function setRoomCode(code){
+  const c=String(code||"----").toUpperCase();
+  const fresh = c!==lastPaintedCode;
+  lastPaintedCode=c;
+  if(!fresh) return;
+  const tiles=c.split("").map((ch,i)=>`<span class="rc-ch" style="--i:${i}">${escapeHtml(ch)}</span>`).join("");
+  ROOM_CODE_HOMES.forEach(id=>{
+    const el=$(id); if(!el) return;
+    el.innerHTML=tiles;
+    el.setAttribute("data-code",c);
+    el.classList.remove("deal"); void el.offsetWidth; el.classList.add("deal");
+  });
+}
+/* A copy that says nothing is a copy nobody believes happened. The toast is
+   the explanation; this is the receipt, on the control that was actually
+   pressed, for long enough to be read. Buttons that carry a word swap it and
+   put it back; the code tiles just flash. */
+function flashCopied(el,label){
+  if(!el) return;
+  if(label!=null){
+    if(el._copyLabel==null) el._copyLabel=el.textContent;
+    el.textContent=label;
+  }
+  el.classList.add("copied");
+  clearTimeout(el._copyT);
+  el._copyT=setTimeout(()=>{
+    el.classList.remove("copied");
+    if(el._copyLabel!=null){ el.textContent=el._copyLabel; el._copyLabel=null; }
+  },1500);
+}
 /* Both copy buttons share one fallback: no navigator.clipboard (insecure
    context, unsupported browser) or a rejected write (permissions) used to
    fail completely silently — no toast, nothing copied, no indication why. */
@@ -1705,17 +1796,46 @@ function copyTextWithFallback(text,successMsg,failMsg){
     navigator.clipboard.writeText(text).then(()=>toast(successMsg)).catch(()=>toast(failMsg));
   } else toast(failMsg);
 }
-$("copyBtn").addEventListener("click",()=>{
+function copyRoomCode(btn){
+  const code=roomCodeNow();
+  if(!code) return;
+  AudioFX.play("room_copy_code",{vol:.28});
+  flashCopied(btn);
+  if(window.FXE) FXE.pulse($("roomCode"));
+  copyTextWithFallback(code,`Code ${code} copied — friends type it on the home screen.`,`Couldn't auto-copy — the code is: ${code}`);
+}
+$("copyBtn").addEventListener("click",e=>{
   AudioFX.play("room_copy_code",{vol:.25});
   const link=$("shareLink").value;
+  flashCopied(e.currentTarget,"✓ Copied");
   copyTextWithFallback(link,"Link copied — send it to your friends!","Couldn't auto-copy — here's the link: "+link);
 });
-$("copyCodeBtn")?.addEventListener("click",()=>{
-  const code=($("lobbyCodeText")?.textContent||"").trim();
-  if(!code||code==="----") return;
-  AudioFX.play("room_copy_code",{vol:.25});
-  copyTextWithFallback(code,`Code ${code} copied — friends type it on the home screen.`,`Couldn't auto-copy — the code is: ${code}`);
-});
+// The big code in the invite band IS the copy button — the shortest path from
+// "what's the code" to "it's in my messages".
+$("roomCode")?.addEventListener("click",e=>copyRoomCode(e.currentTarget));
+/* The OS share sheet, where there is one. On a phone this collapses copy →
+   switch app → paste into a single tap, and it is the single biggest thing
+   standing between "I made a room" and "my friends are in it". Hidden
+   entirely on desktops that have no sheet, rather than offered and broken. */
+if(navigator.share){
+  const sb=$("shareNativeBtn");
+  if(sb){
+    sb.style.display="";
+    sb.addEventListener("click",async()=>{
+      const link=$("shareLink").value, code=roomCodeNow();
+      AudioFX.play("room_copy_code",{vol:.25});
+      try{
+        await navigator.share({ title:"SpellBomb", text:code?`Join my SpellBomb room — code ${code}`:"Join my SpellBomb room", url:link });
+      }catch(err){
+        // AbortError = they closed the sheet on purpose. Anything else and the
+        // sheet genuinely failed, so fall back to the thing that always works.
+        if(err && err.name==="AbortError") return;
+        flashCopied(sb,"✓ Copied");
+        copyTextWithFallback(link,"Link copied — send it to your friends!","Couldn't auto-copy — here's the link: "+link);
+      }
+    });
+  }
+}
 $("backHomeBtn").addEventListener("click",()=>{
   sessionStorage.removeItem("spellbomb_room");
   // In an Activity a reload would re-run the Discord handshake and drop the
@@ -1763,28 +1883,172 @@ const SETTING_DEFS = [
   {key:"chaos", label:"Chaos events", type:"seg", opts:segOpts("chaos"), modes:["bomb"]},
   {key:"category", label:"Word category", type:"seg", modes:["bomb"], opts:[["normal","Normal"],["mix","🎲 Mix"],["meme","Meme"],["school","School"],["medical","Medical"],["animals","Animals"],["food","Food"],["tech","Tech"],["gaming","Gaming"],["names","Names"],["overwatch","Overwatch"],["pokemon","Pokémon"],["athletes","Athletes"],["anime","Anime"],["hardwords","Hard Words"],["geography","Geography"],["spanish","Spanish"]]},
 ];
+/* ---- what each choice actually MEANS -------------------------------------
+   A settings panel of six segmented controls is a quiz about a game you have
+   not played yet: "Evil growth" tells a returning player everything and a new
+   one nothing at all. Every option now carries one sentence, printed under its
+   row and rewritten the instant the choice changes — so tapping through the
+   options is how you learn what the game can be, rather than something you do
+   once and never touch again. Written for the person about to play, in the
+   room's own voice. */
+const SETTING_BLURBS = {
+  mode:      { bomb:"One word at a time, one bomb, hearts on the line.",
+               rush:"Sixty seconds, one honeycomb, the whole room racing at once." },
+  rushRounds:{ "1":"One board decides it. Short, loud, done.",
+               "3":"Three boards, scores carry across all of them." },
+  turnStyle: { passed:"The bomb moves seat to seat — spell it to pass it on.",
+               everyone:"The whole room gets the same word. Answers stay sealed until the reveal." },
+  growth:    { slow:"Words creep up. Room to breathe, and a long match.",
+               normal:"Climbs at the pace of a party. The usual.",
+               fast:"Hard, quickly. Two clean rounds and it bites.",
+               evil:"Escalates without mercy. Somebody is going to lose a heart to a word they have never seen." },
+  startTier: { easy:"Everybody can play from the very first word.",
+               medium:"Skips the warm-up and opens on real words.",
+               hard:"Opens on words that bite. No easing in.",
+               evil:"No mercy from word one. Bring a dictionary." },
+  chaos:     { off:"Standard rules, start to finish.",
+               on:"Random events mid-match: speed rounds, robot voices, no re-listen." }
+};
+function settingBlurb(def,settings){
+  if(def.key==="hearts"){
+    const n=Number(settings.hearts)||3;
+    if(n<=1) return "One heart each. One mistake is the whole game.";
+    if(n>=5) return `${n} hearts each — a long match with room to be bad at spelling for a while.`;
+    return `${n} hearts each. ${n} explosions and you're out.`;
+  }
+  const map=SETTING_BLURBS[def.key];
+  return (map && map[String(settings[def.key])]) || "";
+}
+/* One opinionated line about the match these settings add up to. It is the
+   part of the panel that makes people keep tapping: change a control and the
+   room says something back. */
+function matchVibe(s){
+  if(!s) return "";
+  if(s.mode==="rush") return s.rushRounds==="3" ? "A proper tournament. Three boards, one winner." : "One board. Sixty seconds. Go.";
+  if(s.startTier==="evil" && s.growth==="evil") return "This is not a party game any more.";
+  if(Number(s.hearts)<=1) return "One heart. One mistake. That is the entire match.";
+  if(s.growth==="evil") return "It starts kind. It does not stay kind.";
+  if(s.chaos==="on") return "Chaos on — the rules will move while you are using them.";
+  if(s.turnStyle==="everyone") return "Everybody spells the same word, nobody sees anybody, and it all comes out at once.";
+  if(s.startTier==="hard") return "Straight in at the deep end.";
+  if(Number(s.hearts)>=5) return "Generous. Nobody is going home early.";
+  if(s.growth==="slow") return "A gentle one. Good for a room that is still arriving.";
+  return "A good, honest bomb.";
+}
+/* THE TICKET: the configured match, in one readable line, above the controls
+   that build it. Rebuilt on every settings change, which is exactly when
+   somebody wants to know what they just did. */
+function paintMatchTicket(settings){
+  const el=$("matchTicket"); if(!el) return;
+  const s=settings||{}, rush=s.mode==="rush";
+  const catOpt=(SETTING_DEFS.find(d=>d.key==="category")?.opts||[]).find(o=>String(o[0])===String(s.category));
+  const chips = rush
+    ? [["🐝","Word Rush"],
+       ["⏱️", s.rushRounds==="3" ? "Best of 3" : "Single round"],
+       ["🔤","7 letters, centre required"],
+       ["👑","Pangram jackpot"]]
+    : [["💣", s.turnStyle==="everyone" ? "Everyone Spells" : "Passed Bomb"],
+       ["❤️", `${s.hearts} heart${Number(s.hearts)===1?"":"s"}`],
+       ["🎯", `starts ${(SETTING_LABELS.startTier||{})[s.startTier]||s.startTier}`],
+       ["📈", `${(SETTING_LABELS.growth||{})[s.growth]||s.growth} growth`],
+       ...(s.chaos==="on" ? [["🌪️","Chaos on"]] : []),
+       ["📚", catOpt ? `${catOpt[1]} words` : "Normal words"]];
+  el.innerHTML = `<div class="mt-chips">${chips.map(([ico,txt])=>
+      `<span class="mt-chip"><i>${ico}</i>${escapeHtml(txt)}</span>`).join("")}</div>`
+    + `<div class="mt-vibe">${escapeHtml(matchVibe(s))}</div>`;
+}
+
+/* The settings panel is rebuilt with innerHTML on every room_update, so a
+   CHANGE has to be spotted before the repaint or it leaves no trace at all —
+   which is how the host used to be able to flip the whole match to Evil and
+   nobody else in the room would notice. The previous values are kept here,
+   diffed on every render, and every row that actually moved is flashed; a
+   non-host is additionally told, in words, what the host just did.
+
+   `null` means "first paint of this room" — nothing is a change yet, or every
+   player would be told six things the moment they walked in. */
+let lastSettingsSeen=null;
+function announceSettingChange(def,settings){
+  const val=settings[def.key];
+  const label = def.type==="stepper" ? String(val)
+    : ((def.opts||[]).find(o=>String(o[0])===String(val))||[null,String(val)])[1];
+  if(!IS_HOST) toast(`⚙️ Host set ${def.label} → ${label}`);
+  const GROWTH_LADDER=["slow","normal","fast","evil"], TIER_LADDER=["easy","medium","hard","evil"];
+  const ladder = def.key==="growth" ? GROWTH_LADDER : def.key==="startTier" ? TIER_LADDER : null;
+  if(ladder && lastSettingsSeen){
+    const wasAt=ladder.indexOf(String(lastSettingsSeen[def.key])), nowAt=ladder.indexOf(String(val));
+    if(wasAt>=0 && nowAt>=0 && nowAt!==wasAt){ AudioFX.play(nowAt>wasAt?"difficulty_up":"difficulty_down",{vol:.3}); return; }
+  }
+  AudioFX.play("ui_toggle_on",{vol:.22});
+}
 function renderSettings(settings){
   const mode = (settings && settings.mode) || "bomb";
-  $("settingsPanel").innerHTML = SETTING_DEFS.filter(def=>!def.modes || def.modes.includes(mode)).map(def=>{
+  const defs = SETTING_DEFS.filter(def=>!def.modes || def.modes.includes(mode));
+  /* Which rows actually moved since the last paint. Computed against the
+     WHOLE previous settings object, not just the visible rows, so switching
+     mode (which changes which rows exist) still reports the mode switch. */
+  const changed = lastSettingsSeen
+    ? SETTING_DEFS.filter(def=>String(lastSettingsSeen[def.key])!==String(settings[def.key])).map(def=>def.key)
+    : [];
+  $("settingsPanel").innerHTML = defs.map(def=>{
     let ctrl="";
-    if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1">＋</button></div>`;
+    if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1" aria-label="Fewer ${def.label.toLowerCase()}">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1" aria-label="More ${def.label.toLowerCase()}">＋</button></div>`;
     else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
-    return `<div class="setting"><label>${def.label}</label>${ctrl}</div>`;
+    const blurb=settingBlurb(def,settings);
+    return `<div class="setting" data-k="${def.key}"><div class="s-text"><label>${def.label}</label>${
+      blurb?`<span class="setting-blurb">${escapeHtml(blurb)}</span>`:""}</div>${ctrl}</div>`;
   }).join("") + (mode==="rush"
     ? `<div class="setting static-rule"><label>How it works</label><span>60s · 7 letters · every word starts with the centre · longer = more · all 7 = PANGRAM</span></div>`
     : `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`);
+  paintMatchTicket(settings);
+  // Flash every row that moved, and say what moved. Both are driven off the
+  // same diff, so a silent change and an unflashed row are the same bug.
+  changed.forEach(key=>{
+    const row=$("settingsPanel").querySelector(`.setting[data-k="${key}"]`);
+    if(row){ row.classList.remove("just-changed"); void row.offsetWidth; row.classList.add("just-changed"); }
+    const def=SETTING_DEFS.find(d=>d.key===key);
+    if(def) announceSettingChange(def,settings);
+  });
+  if(changed.length){
+    const t=$("matchTicket");
+    if(t){ t.classList.remove("bumped"); void t.offsetWidth; t.classList.add("bumped"); }
+  }
+  lastSettingsSeen={...settings};
   if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
   $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
     const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
     const v=Math.min(def.max,Math.max(def.min,settings[def.key]+ +b.dataset.d));
+    // At the end of the ladder the control has nothing left to give — say so
+    // with a nudge rather than swallowing the tap and looking broken.
+    if(v===settings[def.key]){ AudioFX.play("ui_error",{vol:.16}); pulseClass(b.closest(".stepper"),"at-limit",420); return; }
     socket.emit("update_settings",{[def.key]:v});
   }));
   $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
     const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
+    if(String(v)===String(settings[key])){ AudioFX.play("ui_click",{vol:.14}); return; }  // already on it
     socket.emit("update_settings",{[key]:v});
   }));
 }
-$("startBtn").addEventListener("click",()=>socket.emit("start_game"));
+/* Pressing start is the biggest moment in the lobby and it used to produce
+   nothing at all on the pressing device until the game screen replaced it —
+   about a second of a button that looked like it had not registered, which is
+   a second in which people press it again. The room lights up, the button
+   commits, and the class clears itself whether the match starts or the server
+   refuses (a bot left, somebody dropped to one player) so it can never strand
+   the control in a launching state. */
+$("startBtn").addEventListener("click",e=>{
+  const btn=e.currentTarget;
+  if(btn.disabled) return;
+  socket.emit("start_game");
+  AudioFX.play("countdown_start",{vol:.35}) || AudioFX.play("ui_success",{vol:.3});
+  btn.classList.add("launching");
+  document.getElementById("screen-lobby")?.classList.add("launching");
+  clearTimeout($("startBtn")._launchT);
+  $("startBtn")._launchT=setTimeout(()=>{
+    btn.classList.remove("launching");
+    document.getElementById("screen-lobby")?.classList.remove("launching");
+  },1600);
+});
 
 /* Bot controls: host-only, hidden mid-game and once the room is full (8). Each
    button is difficulty-colored so the choice reads at a glance. */
@@ -1865,6 +2129,7 @@ socket.on("room_update", state=>{
   lastPlayersForCards=state.players;
   renderPlayers(state);
   updateHUD(state);
+  paintTypeMeter();   // the server's own WPM/accuracy figures ride on this payload
 });
 
 /* ---- the lobby panels ------------------------------------------------------
@@ -1882,18 +2147,75 @@ socket.on("room_update", state=>{
    values. Nothing here is read while hidden: the kick handler is delegated on
    #lobbyList itself and survives any number of re-renders. */
 let lobbyDirty=false;
+/* Eight seats to a room — the server's own cap (see add_bot / join_room). The
+   lobby draws all eight as a meter, because "3 of 8" is a room with space in
+   it and "3" is just a number. */
+const ROOM_MAX_SEATS=8;
+const EMPTY_SEATS_SHOWN=3;   // enough to say "there is room" without a wall of nothing
+
+/* The one line that answers "so what is this room waiting for?". It is the
+   difference between a lobby that looks broken and a lobby that is visibly
+   holding a door open for somebody. */
+function lobbyStateText(state){
+  const n=state.players.length;
+  if(state.running) return IS_SPECTATOR
+    ? "👀 A game is running — you are in for the next one."
+    : "🎮 The game is live.";
+  if(n<2) return IS_HOST
+    ? "Send the code, or add a bot — a match needs two spellers."
+    : "Waiting for one more speller…";
+  if(n>=ROOM_MAX_SEATS) return "🔥 Room full — eight spellers, one bomb.";
+  return IS_HOST ? `Ready when you are — ${n} spellers in.` : `${n} in. Waiting for the host to start…`;
+}
+/* What the start bar is waiting on, said out loud. The host gets the next
+   action; everyone else gets to stop wondering whether their screen is the
+   broken one. */
+function startNoteText(state){
+  if(state.running) return "";
+  if(IS_SPECTATOR) return "👀 You are watching — you will be seated for the next game.";
+  if(!IS_HOST) return "Only the host can start the match. Stretch your fingers.";
+  if(state.players.length<2) return "Two spellers minimum — a bot counts.";
+  return (state.settings && state.settings.mode==="rush")
+    ? "Three… two… one… and the honeycomb is live."
+    : "First word lands about a second after you press it.";
+}
+/* The seat meter and the state line, painted in one pass so the number, the
+   pips and the sentence can never disagree about how full the room is. */
+function paintLobbyPulse(state){
+  const n=state.players.length;
+  const seatN=$("lobbySeatN");
+  if(seatN && seatN.textContent!==String(n)){ seatN.textContent=String(n); if(window.FXE) FXE.pulse(seatN); }
+  const track=$("lobbySeatTrack");
+  if(track){
+    if(track.children.length!==ROOM_MAX_SEATS){
+      track.innerHTML=Array.from({length:ROOM_MAX_SEATS},(_,i)=>`<i class="lp-pip" style="--i:${i}"></i>`).join("");
+    }
+    Array.from(track.children).forEach((pip,i)=>pip.classList.toggle("on", i<n));
+  }
+  const line=$("lobbyStateLine");
+  if(line){
+    const txt=lobbyStateText(state);
+    if(line.textContent!==txt){ line.textContent=txt; line.classList.remove("shift"); void line.offsetWidth; line.classList.add("shift"); }
+  }
+  const pulse=$("lobbyPulse");
+  if(pulse){ pulse.classList.toggle("full", n>=ROOM_MAX_SEATS); pulse.classList.toggle("ready", !state.running && n>=2); }
+}
 function paintLobby(state=ROOM){
   if(!state) return;
   if(CURRENT_SCREEN!=="lobby"){ lobbyDirty=true; return; }
   lobbyDirty=false;
-  $("roomCode").textContent=state.code;
-  { const lc=$("lobbyCodeText"); if(lc) lc.textContent=state.code; }
+  setRoomCode(state.code);
   const hostView = IS_HOST && !IS_SPECTATOR;
   $("startBtn").style.display = hostView ? "" : "none";
   const canStart = state.players.length>=2;
   $("startBtn").disabled = hostView && !canStart;
   $("startBtn").textContent = canStart ? "🚀 Start game" : "➕ Add a bot to start";
+  // The button lights up the moment the room is actually startable — the state
+  // change everybody is waiting for should be readable from across a sofa.
+  $("startBtn").classList.toggle("armed", hostView && canStart && !state.running);
+  { const note=$("startNote"); if(note) note.textContent=startNoteText(state); }
   renderBotBar(state);
+  paintLobbyPulse(state);
   $("lobbyList").innerHTML = state.players.map(p=>`
     <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""} ${lobbyEntranceClass(p)}">${AV.avatarMarkup({avatarId:p.avatar, className:"lobby-avatar", frameClass:frameClass(p.frame), style:"border-color:"+p.color, decorative:true})}<span class="lobby-name">${prizeNameHtml(p,{name:p.name})}</span>${prizeTitleHtml(p)}
       ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:""}
@@ -1901,6 +2223,18 @@ function paintLobby(state=ROOM){
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
       ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
       ${IS_HOST && p.id!==ME ? `<button type="button" class="kick-x" data-kick="${p.id}" title="Remove ${escapeHtml(p.name)} from the room" aria-label="Remove ${escapeHtml(p.name)} from the room">✕</button>`:""}</div>`).join("");
+  /* THE OPEN SEATS. A two-player lobby used to be two rows and a lot of
+     nothing, which reads as "this is all there is". Drawing the places that
+     are still set — breathing, waiting, labelled — turns the same room into a
+     table with room at it, and makes every arrival land in a slot the eye was
+     already resting on. Gone once the game is running: mid-match there is no
+     seat to take. */
+  const openSeats = state.running ? 0 : Math.max(0, Math.min(EMPTY_SEATS_SHOWN, ROOM_MAX_SEATS-state.players.length));
+  if(openSeats){
+    $("lobbyList").insertAdjacentHTML("beforeend", Array.from({length:openSeats},(_,i)=>
+      `<div class="lobby-item empty-seat" style="--i:${i}" aria-hidden="true"><span class="es-ring"></span><span class="es-label">${
+        i===0 ? "open seat — send the code" : "open seat"}</span></div>`).join(""));
+  }
   // pop the list only when someone actually joined/left — not on every state tick
   if(window.FXE && window._lobbyN!==state.players.length) FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
@@ -1909,7 +2243,17 @@ function paintLobby(state=ROOM){
   { const rush = !!(state.settings && state.settings.mode==="rush");
     const b=$("lobbyRulesBomb"), r=$("lobbyRulesRush");
     if(b) b.style.display = rush ? "none" : "";
-    if(r) r.style.display = rush ? "" : "none"; }
+    if(r) r.style.display = rush ? "" : "none";
+    const tag=$("lobbyModeTag");
+    if(tag){ tag.textContent = rush ? "🐝 Word Rush" : "💣 Spell Bomb"; tag.classList.toggle("rush",rush); }
+    /* Switching mode replaces the entire rule set. Re-dealing the chips is what
+       stops that being a silent swap the eye slides straight over — the screen
+       visibly rebuilds itself around the new game. */
+    if(window._lobbyRush!==rush){
+      window._lobbyRush=rush;
+      if(window.FXE) FXE.gridReveal(rush ? "#lobbyRulesRush .rule-chip" : "#lobbyRulesBomb .rule-chip", 6);
+    }
+  }
   updateSpectatorUI(state);
 }
 
@@ -1924,7 +2268,15 @@ function paintLobby(state=ROOM){
    gets theirs on the paint that first draws them, which is the first time you
    could have seen it anyway. */
 const lobbySeen=new Set();
-function resetLobbyEntrances(){ lobbySeen.clear(); }
+function resetLobbyEntrances(){
+  lobbySeen.clear();
+  // A new room's settings are not a CHANGE to the last room's — without this,
+  // walking into a lobby configured differently from the one just left
+  // announced every difference as something the host had just done.
+  lastSettingsSeen=null;
+  window._lobbyRush=undefined;
+  lastPaintedCode=null;      // and its code gets dealt out again, because it is new
+}
 function lobbyEntranceClass(p){
   if(lobbySeen.has(p.id)) return "";
   lobbySeen.add(p.id);
@@ -1974,9 +2326,13 @@ function updateSpectatorUI(state){
   const list=$("lobbyList");
   if(list && state.spectatorCount){
     const existing=$("spectatorLobbyRow"); if(existing) existing.remove();
-    const row=document.createElement("div"); row.className="lobby-item"; row.id="spectatorLobbyRow";
+    const row=document.createElement("div"); row.className="lobby-item watchers-row"; row.id="spectatorLobbyRow";
     row.innerHTML=`<span class="dot" style="background:#4cc9f0"></span>👀 ${state.spectatorCount} watching ${watchers?`<span class="hint" style="margin:0">${watchers}</span>`:""}`;
-    list.appendChild(row);
+    // People before places: the watchers belong with the roster, above the
+    // seats nobody is in yet, or the list reads as "3 players, 3 empty chairs,
+    // and then some more people".
+    const firstEmpty=list.querySelector(".empty-seat");
+    if(firstEmpty) list.insertBefore(row,firstEmpty); else list.appendChild(row);
   }
 }
 function updateStreamBanner(state=ROOM){
@@ -2099,6 +2455,11 @@ function buildPlayerCard(p){
     // it never competes with the name for the card's one ellipsised row.
     `<div class="pc-title" data-role="title"></div>`+
     `<div class="hearts" data-role="hearts"></div>`+
+    // This player's typing speed for THIS match, in the corner of their own
+    // card. Absolutely positioned (see .pc-wpm) so it costs the card no
+    // layout, and empty — therefore invisible — until the server has actually
+    // measured one, which is what stops it being a row of zeroes at kickoff.
+    `<div class="pc-wpm" data-role="wpm" aria-hidden="true"></div>`+
     // Everyone Spells only: "this player's answer is in". A real element rather
     // than a ::after, because .pcard's pseudo-elements are deliberately blanked
     // out globally (see .pcard::before,.pcard::after in style.css). Empty and
@@ -2146,6 +2507,15 @@ function patchPlayerCard(card,p,holder){
   if(ttl){
     const wantTitle=prizeTitleHtml(p);
     if(ttl.dataset.val!==wantTitle){ ttl.innerHTML=wantTitle; ttl.dataset.val=wantTitle; }
+  }
+  const speed=card.querySelector('[data-role="wpm"]');
+  if(speed){
+    const wantSpeed = p.wpm==null ? "" : `${p.wpm}`;
+    if(speed.dataset.val!==wantSpeed){
+      speed.dataset.val=wantSpeed;
+      speed.textContent=wantSpeed;
+      speed.classList.toggle("has", !!wantSpeed);
+    }
   }
   const hearts=card.querySelector('[data-role="hearts"]');
   if(hearts){
@@ -2334,6 +2704,7 @@ function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   $("repeatBtn").textContent = noRepeat ? "🔇 No re-listen this turn" : "🔁 Re-listen";
   updateStreamBanner(ROOM);
   window._turnTimeMs = (turnTime||8)*1000;
+  TM_RUN=null; paintTypeMeter();   // new holder, new word: nobody's speed carries over
   animateBombPass(playerId,{isNewRound});
 }
 function updateWordInPlace({name,boss,wordLength,tier}){
@@ -2381,10 +2752,12 @@ socket.on("typing_open", ({deadline:dl,playerId,everyone,now:srvNow})=>{
   // es_round_start announced. Passing both explicitly is what makes a resync
   // (a deadline already part-spent) resume rather than restart.
   if(everyone){ renderEsStatus(); startEsTimer({deadline:dl, totalMs:window._turnTimeMs}); }
+  tmStart();   // a word is open — the readout wakes up and starts measuring
   if(myTurn||isEveryoneTurn) focusAnswer();
 });
 socket.on("typing_close", ()=>{
   typingOpen=false; updateAnswerUI(); deadline=null; turnTimerActive=false; TickEngine.stop();
+  tmStop();    // no open word, no live speed — the readout goes quiet between rounds
   // The Everyone Spells countdown is cancelled here rather than left to notice
   // on its next frame that the round has gone: the loop is the one thing in
   // this mode that keeps running on its own, so the round's end has to be the
@@ -2470,6 +2843,11 @@ socket.on("es_reveal", ({word,results,meaning})=>{
   // be a wall of identical grey feed lines you had to hunt your own name in.
   const mine=results.find(r=>r.id===ME);
   if(mine) showArenaLabel(mine.correct?"YOU GOT IT!":"MISSED IT", mine.correct?"good":"boom", 1500);
+  // Everyone Spells resolves the whole room at once, so this reveal is where a
+  // correctly spelled word of your own gets its speed, exactly as turn_result
+  // does it in Passed Bomb.
+  if(mine && mine.correct && !IS_SPECTATOR) tmSettleMyWord(); else TM_RUN=null;
+  paintTypeMeter();
   // The ✅ markers said "answer is in", which stops being the interesting fact
   // the instant the answers are public — the correct/wrong flash takes over.
   document.querySelectorAll(".pcard.locked-in").forEach(c=>c.classList.remove("locked-in"));
@@ -2492,6 +2870,7 @@ socket.on("typing_preview", ({playerId,name,text,masked,length})=>{
     heldPreview=null;
     clearTypingBubble();
     lastPreviewLen=0; lastPreviewId=null;
+    if(playerId && playerId!==ME && !isEveryoneTurn) tmNoteChars(playerId,0);
     if(!isEveryoneTurn && currentHolderId && !myTurn) $("turnStatus").textContent=`waiting on ${currentTurnName || "them"}…`;
     return;
   }
@@ -2499,6 +2878,9 @@ socket.on("typing_preview", ({playerId,name,text,masked,length})=>{
     if(playerId!==lastPreviewId){ lastPreviewId=playerId; lastPreviewLen=0; }
     if(len!==lastPreviewLen) AudioFX.keyRemote();
     lastPreviewLen=len;
+    // In Everyone Spells the readout is about YOU (the whole room is typing at
+    // once), so somebody else's keystrokes must not take it over.
+    if(!isEveryoneTurn) tmNoteChars(playerId,len);
   }
   showTypingPreview(name,text,playerId,{masked,length});
 });
@@ -2652,6 +3034,138 @@ function renderAnswerEcho(){
   box.className="answer-echo show tiles"+(wordSlots && typed.length>wordSlots?" over":"");
   box.innerHTML=html;
 }
+/* ---- THE TYPING READOUT ----------------------------------------------------
+
+   Two numbers about whoever currently has the word: how fast they are spelling
+   it (WPM) and how much of what they have sent this match was right (ACC).
+
+   SpellBomb has always measured both — the server has counted characters over
+   answering time and passes over attempts since the achievement feats went in
+   — and then shown neither to anybody until the match was over and the numbers
+   had stopped mattering. This is that measurement, on screen, while it is
+   still about the word in front of you.
+
+   The design rule is RESTRAINT, because the screen it lives on already has a
+   burning fuse on it. One thin line, one colour, tabular digits so the numbers
+   change without the layout twitching, and no aria-live — a speed that
+   announced itself every time it moved would be the loudest thing in the game.
+   It brightens (.live) while a round is open and goes quiet between rounds,
+   which is the whole reason it does not become wallpaper.
+
+   WHERE EACH NUMBER COMES FROM, and why they differ:
+     · YOUR speed is measured HERE, in this browser, off your own keystrokes,
+       so it moves under your fingers with no round trip. A speed that arrived
+       200 ms after the letter that caused it is not a speed you can feel.
+     · EVERYONE ELSE'S speed is estimated the same way from the typing previews
+       the room already broadcasts, and falls back to the server's own
+       match-long measurement between words. The server's figure is the only
+       authoritative one; nothing here is ever sent back to it, so this cannot
+       inflate anybody's record.
+     · ACCURACY is always the server's. It is a claim about whether words were
+       spelled correctly, and the client is not allowed to make that claim.
+
+   A word finished cleanly gets one flourish and no more: the speed it was
+   spelled at floats up once, and a personal best turns it gold. */
+const TM_SPARK_MAX=110;          // the wpm at which the little speed bar is full
+const TM_MIN_CHARS=3;            // under three letters there is no speed yet, only noise
+const TM_TICK_MS=180;            // slow enough to read, fast enough to feel live
+let TM_RUN=null;                 // {id, startedAt, chars} — the word being typed right now
+let TM_IV=null;
+let MY_BEST_WPM=Math.max(0, Number(localStorage.getItem("spellbomb_best_wpm")||0)||0);
+
+/* Who the readout is about. In Everyone Spells the whole room is typing at
+   once and only your own numbers are yours to read, so it is always you;
+   watching that mode, it stays on the bomb holder like every other mode. */
+function tmSubjectId(){
+  if(isEveryoneTurn && !IS_SPECTATOR) return ME;
+  return currentHolderId;
+}
+function tmStatsFor(id){
+  const p = ROOM && ROOM.players && ROOM.players.find(x=>x.id===id);
+  if(!p) return null;
+  return { name:p.name, wpm: p.wpm==null?null:Number(p.wpm), acc: p.acc==null?null:Number(p.acc) };
+}
+/* The speed of the word being typed right now, from the first keystroke.
+   (chars - 1) because the first letter costs no time — starting the clock ON
+   it and then counting it too is how a three-letter word reports 400 wpm. */
+function tmLiveWpm(){
+  if(!TM_RUN || TM_RUN.chars<TM_MIN_CHARS) return null;
+  const mins=(performance.now()-TM_RUN.startedAt)/60000;
+  if(mins<=0) return null;
+  const w=Math.round(((TM_RUN.chars-1)/5)/mins);
+  return (w>0 && w<400) ? w : null;
+}
+/* One keystroke's worth of evidence, from whoever produced it. Called for your
+   own input and for the room's typing previews alike, so the readout does not
+   care which side of the wire the letters came from. */
+function tmNoteChars(id,chars){
+  if(!id || !typingOpen) return;
+  if(!chars){ if(TM_RUN && TM_RUN.id===id) TM_RUN=null; paintTypeMeter(); return; }
+  if(!TM_RUN || TM_RUN.id!==id) TM_RUN={ id, startedAt:performance.now(), chars:0 };
+  // Backspacing is thinking, not typing: never let a deletion restart the
+  // clock or push the character count backwards into a fake burst of speed.
+  TM_RUN.chars=Math.max(TM_RUN.chars,chars);
+  paintTypeMeter();
+}
+function tmStart(){ TM_RUN=null; if(!TM_IV) TM_IV=setInterval(paintTypeMeter,TM_TICK_MS); paintTypeMeter(); }
+function tmStop(){ TM_RUN=null; if(TM_IV){ clearInterval(TM_IV); TM_IV=null; } paintTypeMeter(); }
+/* A finished word, at the speed it was actually spelled. Only your own, only
+   when it was RIGHT — celebrating the speed of a misspelling is celebrating
+   the wrong thing — and only once, from the run that has just ended. */
+function tmSettleMyWord(){
+  const w = (TM_RUN && TM_RUN.id===ME) ? tmLiveWpm() : null;
+  TM_RUN=null;
+  if(w==null) return;
+  const isPb = w>MY_BEST_WPM && MY_BEST_WPM>0;
+  if(w>MY_BEST_WPM){ MY_BEST_WPM=w; try{ localStorage.setItem("spellbomb_best_wpm",String(w)); }catch(e){} }
+  tmWpmPop(w,isPb);
+}
+function tmWpmPop(wpm,isPb){
+  const host=$("typeMeter"); if(!host) return;
+  const chip=document.createElement("span");
+  chip.className="tm-pop"+(isPb?" pb":"");
+  chip.textContent=(isPb?"★ ":"")+wpm+" wpm";
+  host.appendChild(chip);
+  setTimeout(()=>chip.remove(),1500);
+  if(isPb){
+    host.classList.remove("pb-hit"); void host.offsetWidth; host.classList.add("pb-hit");
+    setTimeout(()=>host.classList.remove("pb-hit"),1600);
+    AudioFX.play("personal_best",{vol:.34}) || AudioFX.play("streak_bonus",{vol:.3});
+  }
+}
+function paintTypeMeter(){
+  const el=$("typeMeter"); if(!el) return;
+  const on = CURRENT_SCREEN==="game" && !!ROOM && !!ROOM.running;
+  el.classList.toggle("on",on);
+  if(!on) return;
+  const id=tmSubjectId();
+  const stats=tmStatsFor(id);
+  const mine = id===ME && !IS_SPECTATOR;
+  // The live run only speaks for the person it belongs to; the moment the bomb
+  // moves, the readout falls back to the server's figure for the new holder
+  // rather than showing them the last player's speed.
+  const live = (TM_RUN && TM_RUN.id===id) ? tmLiveWpm() : null;
+  const wpm = live!=null ? live : (stats ? stats.wpm : null);
+  const acc = stats ? stats.acc : null;
+  const who=$("tmWho");
+  if(who){
+    const label = mine ? "you" : (stats && stats.name ? stats.name : "…");
+    if(who.textContent!==label) who.textContent=label;
+  }
+  const wv=$("tmWpm"); if(wv){ const t=wpm==null?"—":String(wpm); if(wv.textContent!==t) wv.textContent=t; }
+  const av=$("tmAcc"); if(av){ const t=acc==null?"—":acc+"%"; if(av.textContent!==t) av.textContent=t; }
+  const fill=$("tmSparkFill");
+  if(fill) fill.style.width=Math.round(Math.min(1,(wpm||0)/TM_SPARK_MAX)*100)+"%";
+  el.classList.toggle("live", !!(typingOpen && live!=null));
+  el.classList.toggle("mine", mine);
+  // A low hit rate is worth noticing, but only once there is enough of a match
+  // behind it to mean anything — see livePlayerAccuracy on the server, which
+  // returns null until a player has actually attempted a word.
+  el.classList.toggle("shaky", acc!=null && acc<60);
+  const pb=$("tmPb");
+  if(pb) pb.hidden = !(mine && MY_BEST_WPM>0 && wpm!=null && wpm>=MY_BEST_WPM);
+}
+
 /* Mirrors normalizeAnswer() in server.js — keep the two in step. */
 function foldAnswer(s){ return String(s==null?"":s).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
 $("answerInput").addEventListener("keydown",e=>{
@@ -2677,6 +3191,9 @@ $("answerInput").addEventListener("input",()=>{
   // handler in server.js) so the room can feel the race without anyone's
   // spelling being readable off someone else's bubble.
   if(myTurn) socket.emit("typing_preview",{text:inp.value.slice(0,24)});
+  // Your own speed is measured off this event, not off the echo of it that
+  // comes back from the server — the readout has to move under your fingers.
+  tmNoteChars(ME, stripToLetters(inp.value).length);
   // Editing after locking in means the stored answer is stale until the next
   // GO — say so rather than leaving a green "locked in" over a changed box.
   if(isEveryoneTurn && esLockedIn){ setEsLocked(false); renderEsStatus(); }
@@ -2761,6 +3278,11 @@ socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s
 socket.on("turn_result", ({type,playerId,msLeft})=>{
   turnTimerActive=false;
   TickEngine.stop();   // turn resolved (pass, wrong, or timeout) — the fuse clock dies with it
+  // The speed that word was spelled at, once, on the way past. Only yours, and
+  // only when it was right.
+  if(type==="correct" && playerId===ME && !IS_SPECTATOR) tmSettleMyWord();
+  else TM_RUN=null;
+  paintTypeMeter();
   if(type==="correct"){
     successPassFx();
     const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
@@ -2907,9 +3429,19 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
     if(standings.length>1 && standings.some(p=>(p.correct||0)>0)){
       const topSpell=standings.reduce((a,b)=>(b.correct||0)>(a.correct||0)?b:a);
       const hotStreak=standings.reduce((a,b)=>(b.best||0)>(a.best||0)?b:a);
+      /* The two numbers the readout was showing all match, settled. Both are
+         the server's own figures and both can be absent — a match nobody
+         typed a measurable word in has no fastest speller, and inventing one
+         out of a null would put a 0 wpm champion on the results screen. */
+      const timed=standings.filter(p=>p.wpm!=null);
+      const rated=standings.filter(p=>p.acc!=null);
+      const fastest=timed.length?timed.reduce((a,b)=>b.wpm>a.wpm?b:a):null;
+      const cleanest=rated.length?rated.reduce((a,b)=>b.acc>a.acc?b:a):null;
       msc.innerHTML=`<div class="match-stats-title">📊 Match stats</div>
         <div class="match-stat-line"><span>✏️ Most words spelled</span><b>${escapeHtml(topSpell.name)} (${topSpell.correct||0})</b></div>
         <div class="match-stat-line"><span>🔥 Hottest streak</span><b>${escapeHtml(hotStreak.name)} (${hotStreak.best||0})</b></div>
+        ${fastest?`<div class="match-stat-line"><span>⌨️ Fastest fingers</span><b>${escapeHtml(fastest.name)} (${fastest.wpm} wpm)</b></div>`:""}
+        ${cleanest?`<div class="match-stat-line"><span>🎯 Cleanest speller</span><b>${escapeHtml(cleanest.name)} (${cleanest.acc}%)</b></div>`:""}
         <div class="match-stat-line"><span>🔄 Rounds played</span><b>${roundsPlayed||"?"}</b></div>
         <div class="match-stat-line"><span>⏱️ Match length</span><b>${formatMatchDuration(matchDurationMs)}</b></div>`;
       msc.style.display="";
@@ -2927,6 +3459,7 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
   // watches the champion's laurels fall over its own survivor mark.
   playVictoryFlourish(standings[0]);
   TickEngine.stop();                // the fuse is history — no stray tick loop into the standings
+  tmStop();                         // and no live speed for a match that has finished
   if(!AudioFX.play(meWon ? "win_sting" : "lose_sting", {vol: meWon ? .5 : .34})){
     AudioFX.correct(1); setTimeout(()=>AudioFX.roundStart(),300);
   }
@@ -3421,6 +3954,10 @@ function onScreenShown(name){
   // to show a stale width. Deliberately NO deadline argument: the round is
   // already running and its clock must not be restarted by walking back in.
   if(name==="game" && isEveryoneTurn) startEsTimer();
+  // The typing readout only exists on the arena screen; walking back in has to
+  // repaint it, and walking out has to stop its ticker rather than leave a
+  // 180 ms interval running behind the shop.
+  if(name==="game") paintTypeMeter(); else tmStop();
   // The lobby panels skip painting while they're hidden (see paintLobby) —
   // this is the one paint that matters, on the way in.
   if(name==="lobby" && lobbyDirty) paintLobby();

@@ -1,6 +1,6 @@
 {
   "name": "spellbomb-online",
-  "version": "9.2.0",
+  "version": "9.3.0",
   "description": "SpellBomb - live multiplayer spelling party game",
   "main": "server.js",
   "scripts": {
@@ -21,6 +21,7 @@
     "test:cosmetics": "node test/cosmetic-visual.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test:fit": "node test/shop-fit.mjs",
+    "test:lobby": "node test/lobby-live.mjs",
     "test:feed": "node test/feed-scroll.mjs"
   },
   "engines": {

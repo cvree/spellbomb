@@ -1512,6 +1512,38 @@ function notePlayerMiss(p, word) {
   if (/candy|sweet|sugar/i.test(word || "")) f.sweetDeath++;
 }
 
+/* ---- live typing telemetry -------------------------------------------------
+
+   The same two counters the achievement feats already keep (charsTyped over
+   answerMs, passes over passes+misses) read as a SPEED and a HIT RATE, and
+   those are the two numbers a speller actually wants to know about themselves
+   while they are spelling. They used to be folded into a profile record at the
+   end of a match and never shown during one.
+
+   Measured entirely from the server's own clock over the time a player spent
+   with the bomb — never wall-clock match length, which would punish everybody
+   in a big lobby for waiting their turn — so a client cannot inflate either of
+   them any more than it can inflate gold. Five characters to a "word", the
+   standard convention.
+
+   Both return null when there is not enough evidence yet, and the client draws
+   a dash rather than a made-up zero: one word in is not a WPM. */
+const WPM_MIN_MS = 900;        // under a second of typing is noise, not a speed
+const WPM_SANE_MAX = 400;      // beyond this, a clock skewed or a turn mis-measured
+function livePlayerWpm(p) {
+  const f = p && p._feats;
+  if (!f || !(f.answerMs > WPM_MIN_MS) || !(f.charsTyped > 0)) return null;
+  const wpm = Math.round((f.charsTyped / 5) / (f.answerMs / 60000));
+  return (wpm > 0 && wpm < WPM_SANE_MAX) ? wpm : null;
+}
+function livePlayerAccuracy(p) {
+  const f = p && p._feats;
+  if (!f) return null;
+  const tried = (f.passes || 0) + (f.misses || 0);
+  if (!tried) return null;
+  return Math.round((100 * (f.passes || 0)) / tried);
+}
+
 /* Fold a finished match's feats into the profile. Called once per player per
    match, inside the `fresh` guard in grantGameRewards. */
 function foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner, wasEliminated }) {
@@ -1976,6 +2008,21 @@ const MIN_TURN_MS = 3000;   // absolute floor for very short words
 const TIMER_STEP_MS = 200;  // V3: pressure ramps slower after correct passes
 const TICK_MS = 150;        // server heartbeat for bomb-timer broadcasts
 
+/* The pause between an explosion and the next word being read out.
+
+   A pass is a beat (PASS_PAUSE_MS): the bomb moves, the next word starts, and
+   the table barely notices the seam — that is the point of a pass.
+
+   A BOOM is not a beat, it is a moment. The client puts the correct spelling
+   on screen next to what the player actually wrote, and for 1.2 s nobody could
+   read it: the next word was already being spoken over the top of the reveal.
+   The pause is now long enough to read four things — who blew up, what they
+   wrote, what it should have been, and the roast — and still short enough that
+   nobody starts checking their phone. It is deliberately NOT a long
+   intermission; the explosion reveal card is timed to land inside it. */
+const PASS_PAUSE_MS = 700;
+const BOOM_PAUSE_MS = 2600;
+
 // V3 difficulty fairness tuning.
 const LONG_WORD_START = 5;             // words longer than this earn extra spelling time
 const LONG_WORD_BONUS_MS = 450;        // extra time per letter after LONG_WORD_START
@@ -2083,6 +2130,13 @@ function pub(room) {
       bot: !!p.bot, botLevel: p.botLevel || null,
       frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic",
       background: p.background || "none",
+      /* Live typing telemetry for THIS match — see livePlayerWpm. Both are
+         null until there is enough evidence to state one, and the client
+         draws a dash for null rather than inventing a zero. This payload goes
+         out several times a second, so it carries these two and nothing else:
+         words-spelled and best-streak already ride on the standings, which is
+         the only place anything reads them. */
+      wpm: livePlayerWpm(p), acc: livePlayerAccuracy(p),
       /* Prize cosmetics the rest of the room can see. Spread as one object so
          adding a slot to BROADCAST_PRIZE_SLOTS reaches every client without a
          second edit here — the client reads them by name and ignores any it
@@ -2651,7 +2705,7 @@ function passBomb(room) {
   io.to(room.code).emit("typing_close");
   clearTypingPreview(room);
   const next = nextAlive(room, room.holder);
-  scheduleTurn(room, next, 700);
+  scheduleTurn(room, next, PASS_PAUSE_MS);
 }
 
 /* successful spell: ramp pressure for THIS round, then pass with the new (shorter, floor-clamped) timer */
@@ -2659,7 +2713,7 @@ function passBombCorrect(room) {
   rewardCorrectSpell(room, room._lastMsLeft || 0, room._lastTotalMs || 0);  // difficulty only ever rises
   if (!room.running) return;
   const next = nextAlive(room, room.holder);
-  scheduleTurn(room, next, 700);
+  scheduleTurn(room, next, PASS_PAUSE_MS);
 }
 
 /* ---------------- hearts / elimination / explosion ---------------- */
@@ -2717,7 +2771,7 @@ function explodeBomb(room, message) {
   if (!nextP) { room.turn = null; return; }   // nobody left to hand it to
   sys(room, `💣 Round ${room.round}! The bomb passes to ${nextP.name}…`, "boom");
   io.to(room.code).emit("sfx", { name: "roundStart" });
-  scheduleTurn(room, nextP.id, 1200);
+  scheduleTurn(room, nextP.id, BOOM_PAUSE_MS);
 }
 
 function gameOver(room) {
@@ -2742,7 +2796,12 @@ function gameOver(room) {
     // player who disconnects between game_over and the render would lose their
     // own trophy on their own results screen.
     .map(pl => ({ id: pl.id, name: pl.name, color: pl.color, bot: !!pl.bot, botLevel: pl.botLevel || null,
-      correct: pl.correct || 0, best: pl.best || 0, ...(pl.prizes || defaultPrizeLook()) }));
+      correct: pl.correct || 0, best: pl.best || 0,
+      // The match's typing telemetry, so the results screen can name the
+      // fastest speller and the cleanest one from the same measurement the
+      // live readout was showing all game.
+      wpm: livePlayerWpm(pl), acc: livePlayerAccuracy(pl),
+      ...(pl.prizes || defaultPrizeLook()) }));
   const matchDurationMs = Date.now() - (room.roundStartedAt || Date.now());
   // The results screen is where a match is actually digested: the standings,
   // the placement art, the chest that just dropped, the stats, and the share
@@ -2781,7 +2840,12 @@ function startEveryoneRound(room) {
   const word = pickWords(room, 1)[0];
   let totalMs = computeTurnMs(room, [word]);
   if (chaos && chaos.id === "speed") totalMs = Math.round(Math.max(computeTurnMs(room, [word]) * 0.65, totalMs * 0.6));
-  room.es = { word, answers: new Map(), deadline: now() + totalMs, chaos: chaos ? chaos.id : null, totalMs };
+  /* `at` stamps WHEN each answer landed, alongside `answers` which holds what
+     it was. Only the last write before the deadline counts in this mode, so
+     the last stamp is the one that measures how long that player actually
+     took — which is what the live WPM readout is built from. Without it
+     Everyone Spells was the one mode that never reported a typing speed. */
+  room.es = { word, answers: new Map(), at: new Map(), deadline: now() + totalMs, chaos: chaos ? chaos.id : null, totalMs };
   broadcastRoom(room);
   io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: totalMs / 1000, chaos: chaos ? chaos.label : null });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
@@ -2809,6 +2873,7 @@ function esSubmit(room, socketId, guess) {
   // Answers can be OVERWRITTEN until the deadline — a typo submitted early is no
   // longer a locked-in death sentence. Last write before the bomb wins.
   room.es.answers.set(socketId, normalizeAnswer(guess).slice(0, 64));
+  room.es.at.set(socketId, now());          // the clock this answer stopped on
   // The room sees THAT you answered, never WHAT you answered — the letters stay
   // sealed until the reveal, which is the entire mode. Without this the table
   // was silent right up to the bang and you couldn't tell a room that was
@@ -2818,6 +2883,8 @@ function esSubmit(room, socketId, guess) {
 function resolveEveryoneRound(room) {
   if (!room.es || !room.running) return;
   const { word } = room.es;
+  const esTotalMs = room.es.totalMs || 0;
+  const esObscurity = shelfOf(room, word);
   const results = [];
   alivePlayers(room).filter(p => p.connected !== false).forEach(p => {
     // The list was snapshotted before the loop. If two players on their last
@@ -2828,14 +2895,21 @@ function resolveEveryoneRound(room) {
     if (!room.running) return;
     const guess = room.es.answers.get(p.id);
     const correct = answerMatches(guess, word);
+    // How long this player took, measured from the round's own start to the
+    // stamp on the answer that actually stands. A player who never answered
+    // gets the whole round, which is exactly what a timeout costs elsewhere.
+    const answeredAt = room.es.at.get(p.id);
+    const esMsLeft = Math.max(0, room.es.deadline - (answeredAt || room.es.deadline));
     results.push({ id: p.id, name: p.name, guess: guess || "(no answer)", correct });
     p.turnsTaken = (p.turnsTaken || 0) + 1; room.turnsResolved = (room.turnsResolved || 0) + 1; // proof-of-play
     const brokenStreak = p.streak || 0, missStreakBefore = p.missStreak || 0;
     if (!correct) {
       p.streak = 0; p.missStreak = missStreakBefore + 1;
       const roast = pickRoast({ isFirstTurnOfMatch: room.round === 1, wordLen: word.length, missStreakBefore, brokenStreak }, ROASTS);
+      notePlayerMiss(p, word);
       loseHeart(room, p, `❌ ${p.name} wrote "${escapeHtml(guess || "(nothing)")}" — ${roast}`);
     } else {
+      notePlayerCorrect(room, p, word, { msLeft: esMsLeft, totalMs: esTotalMs, boss: false, obscurity: esObscurity });
       p.missStreak = 0; p.streak = (p.streak || 0) + 1; p.best = Math.max(p.best || 0, p.streak); p.correct = (p.correct || 0) + 1;
       const praise = pickPraise({ correctStreak: p.streak, isFirstCorrectOfMatch: p.correct === 1 }, PRAISE);
       sys(room, `✅ ${p.name} spelled it — ${praise}`, "good");
@@ -4052,7 +4126,12 @@ io.on("connection", socket => {
     promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
     // A lone player can no longer start: they add bots (or wait for a friend).
     if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
-    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; p.missStreak = 0; });
+    // `_feats` is the per-match counter block behind the live WPM/accuracy
+    // readout and the end-of-match stats. It is cleared HERE, with every other
+    // per-match field, so a rematch starts from a clean speed and a clean hit
+    // rate instead of inheriting the last game's — the previous match's totals
+    // were already folded into the profile at its game over.
+    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; p.missStreak = 0; p._feats = null; });
     // One id per match — every chest and every gold payout is keyed on it, so
     // no reconnect, retry or duplicated game_over can ever pay twice.
     room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
@@ -4961,6 +5040,8 @@ if (process.env.SPELLBOMB_TEST === "1") {
     discordRooms,      // instance -> room code, so test/discord.test.js can prove one voice channel gets one lobby
     profiles,
     LOBBY_RETURN_MS,   // the results-screen dwell, so a test reads it rather than restating it
+    PASS_PAUSE_MS, BOOM_PAUSE_MS,  // the two turn gaps, so a timing test waits the real amount
+    livePlayerWpm, livePlayerAccuracy,
     grantGameRewards,
     awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked

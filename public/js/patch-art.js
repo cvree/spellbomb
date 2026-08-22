@@ -104,6 +104,60 @@
   }
 
   const ART = {
+    /* ---- 9.3 : the lobby answers back, and the typing readout ----
+       Two screens, so two halves and a line down the middle again. On the
+       left the lobby is drawn as the three things that changed about it: the
+       room code, big, dealt out as four separate tiles; the seat meter with
+       three of its eight lit; and the ticket underneath saying, in words, what
+       kind of match this is going to be. On the right, the readout: a speed,
+       a bar that is most of the way along, an accuracy — and the person the
+       numbers are about, still typing. */
+    "9.3": () => canvas(
+      "A hand-drawn picture split down the middle. On the left, labelled THE LOBBY, four yellow tiles reading W X Y Z inside a dashed box, a row of eight seat blocks with the first three filled in green, the words 3 OF 8 SEATS, and a cyan ticket reading EVIL GROWTH. On the right, labelled HOW FAST, a box reading 74 WPM with a green progress bar most of the way along and the words 92 PERCENT, and below it a stick figure typing the word QUARTZ into a grey box.",
+
+      // --- the line down the middle: two screens, one update ---
+      '<path d="M160 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE LOBBY =================
+      label(80, 24, "THE LOBBY", 11, PAL.navy) +
+      // the code, dealt out — a dashed band with four separate tiles in it
+      '<rect x="14" y="32" width="132" height="42" fill="' + PAL.white + '" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="7 5"/>' +
+      '<rect x="21" y="39" width="26" height="28" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="53" y="38" width="26" height="28" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="85" y="39" width="26" height="28" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="117" y="38" width="26" height="28" ' + fill(PAL.yellow) + "/>" +
+      label(34, 60, "W", 15) + label(66, 59, "X", 15) + label(98, 60, "Y", 15) + label(130, 59, "Z", 15) +
+      // eight seats, three of them taken
+      '<rect x="14" y="86" width="15" height="11" ' + fill(PAL.lime) + "/>" +
+      '<rect x="31" y="86" width="15" height="11" ' + fill(PAL.lime) + "/>" +
+      '<rect x="48" y="87" width="15" height="11" ' + fill(PAL.lime) + "/>" +
+      '<rect x="65" y="86" width="15" height="11" ' + fill(PAL.silver) + "/>" +
+      '<rect x="82" y="86" width="15" height="11" ' + fill(PAL.silver) + "/>" +
+      '<rect x="99" y="87" width="15" height="11" ' + fill(PAL.silver) + "/>" +
+      '<rect x="116" y="86" width="15" height="11" ' + fill(PAL.silver) + "/>" +
+      '<rect x="133" y="86" width="14" height="11" ' + fill(PAL.silver) + "/>" +
+      label(80, 114, "3 OF 8 SEATS", 11) +
+      // the ticket: what this match is actually going to be
+      '<rect x="24" y="124" width="114" height="34" ' + fill(PAL.cyan) + "/>" +
+      label(81, 138, "EVIL", 11, PAL.maroon) + label(81, 152, "GROWTH", 11, PAL.maroon) +
+
+      // ================= RIGHT: HOW FAST =================
+      label(242, 24, "HOW FAST", 11, PAL.navy) +
+      // the readout: a speed, a bar, a hit rate
+      '<rect x="176" y="32" width="132" height="52" ' + fill(PAL.white) + "/>" +
+      label(211, 55, "74", 22, PAL.maroon) + label(252, 54, "WPM", 12) +
+      '<rect x="186" y="63" width="112" height="9" ' + fill(PAL.silver) + "/>" +
+      '<rect x="186" y="63" width="78" height="9" ' + fill(PAL.lime) + "/>" +
+      label(242, 96, "92 PERCENT", 11, PAL.green) +
+      // the person the numbers are about, still typing
+      guy(196, 116, PAL.blue) +
+      '<rect x="232" y="128" width="76" height="28" ' + fill(PAL.silver) + "/>" +
+      // the reaching arm, so he is TYPING it and not just standing near it
+      '<path d="M219 147 l16 -6" ' + INK + "/>" +
+      label(270, 147, "QUARTZ", 12)
+    ),
+
     /* ---- 9.2 : the shop, and a rush that takes real words ----
        Two rebuilds, so two halves and a line down the middle. On the left the
        shop is drawn as the one thing that changed about it: a shelf that

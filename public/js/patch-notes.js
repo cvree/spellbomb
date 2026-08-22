@@ -27,6 +27,36 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.2",
+      title: "The shop gets a display case, and Word Rush stops arguing with you",
+      at: "2026-08-22T04:00:00Z",
+      intro: "Two rebuilds and a pile of things that were quietly driving people mad. The shop is a different room now \u2014 one shelf that scrolls instead of four pages of clicking, every card the same size on every tab, everything sorted rarest-first, and a display case that blows an item up to fill the screen and tells you exactly how much more gold you need for it. Word Rush got the fix it needed most: it accepts every real word the honeycomb can spell now, not just the common ones the board was built from, which is about five thousand more words across the whole puzzle book. And the end of a rush no longer strands you \u2014 the results show turns up all at once instead of assembling itself in front of you, and the room walks back to the lobby whether or not your phone happened to be awake to hear about it.",
+      notes: [
+        { ico: "\ud83d\udcd6", head: "Word Rush takes real words now, not just common ones.",
+          text: "The honeycomb used to be judged against the same short word list it was BUILT from, so a word you know perfectly well is a word could come back rejected \u2014 which is the single most infuriating thing a word game can do. There are two lists now. Boards are still built from the common one, so the scores and the \u201cyou all walked past this\u201d wall still mean something, but ANY real word those seven letters spell is accepted: British, American, Canadian and Australian spellings, plurals, tenses, the lot. An average board goes from 24 valid answers to 44." },
+        { ico: "\ud83d\udc1d", head: "The centre letter STARTS every word.",
+          text: "It used to just have to appear somewhere in the word. Starting on it is a sharper rule and a much better one to play: you know whether a word counts on the first keystroke instead of somewhere in the middle, and the live feedback under the input says so immediately." },
+        { ico: "\ud83c\udfc1", head: "A rush is one round unless you ask for three.",
+          text: "Sixty seconds, one board, done \u2014 that is the default now, and nothing on screen mentions rounds unless the lobby has actually asked for a best-of-three. Three rounds is still there, one setting away, for when you want the comeback." },
+        { ico: "\ud83d\udca5", head: "The results show turns up all at once.",
+          text: "It used to build itself in front of you over eight seconds \u2014 podium, then winner, then awards, then the wall \u2014 which walked the buttons more than a thousand pixels down the page while you were reading, and for a moment the scoreboard rows sat on top of them in a stack. The whole screen is there the instant the bomb goes off now. The scores still climb and the podium still slams; nothing moves under your thumb while they do." },
+        { ico: "\ud83d\udeaa", head: "\u2026and the room actually walks back to the lobby.",
+          text: "Going back used to be one message from the server. If your phone was locked, your tab was in the background, or your wifi blinked at the wrong second, you never got it \u2014 and you sat on the results screen until you worked out for yourself that the game was over. Your own copy of the clock takes you back now, in both game modes. There is also no longer a dead, empty screen between the explosion and the podium." },
+        { ico: "\ud83c\udfec", head: "The shop is one scrolling shelf, not four pages.",
+          text: "73 bombs used to be four pages of clicking through a pager, and a card was a different size on every tab depending on how much room was left over. One shelf now: the chrome stays put, the goods scroll under it, every card is the same size everywhere, and each tab opens rarest-first \u2014 Legendary at the top, down to Common. The chests live on that same shelf instead of in a grid of their own." },
+        { ico: "\ud83d\udd0d", head: "Pick something up and it fills the screen.",
+          text: "The preview rail was a small card with a lot of empty gloss under it. It is a display case now: the piece is lifted onto a plinth, lit with a halo in its own rarity colour, and epic-and-above throws sparks as it lands. Underneath it, the thing that actually helps you decide \u2014 what it normally costs, what it costs today, and how far your gold has already got: \u201c7,360 more to go\u201d. Items you can only get from chests say which chests, and things you already own say so." },
+        { ico: "\u2728", head: "Every panel is glass, and the shine lost its edges.",
+          text: "The shop used to read as stickers stuck on a photograph \u2014 flat opaque paint with a hard border, sitting on a living backdrop. The panels are translucent and blurred now, lit along the top edge. And every highlight in the game (the bomb's, the cards', the logo's) used to have a traceable rectangle around it, because the light ramp had corners in it. It doesn't any more \u2014 the shine fades to nothing before it reaches anything it could be cut against." },
+        { ico: "\ud83c\udf81", head: "The Ultra Chest behaves like the best thing in the game.",
+          text: "It shared a hover with the Bronze, which on a shelf of five thumbnails made it read as \u201cthe purple one\u201d. It moves on its own, heavier timing now, with two rings collapsing inward onto it and the screen answering the lid when it opens. Also: the odd little hoop stuck across its lock is gone." },
+        { ico: "\ud83d\udcdc", head: "Latest Moments keeps twenty, and can actually be scrolled.",
+          text: "It kept six, and the box it lived in refused to scroll at all \u2014 894 pixels of moments in a 201 pixel window with a scrollbar that did nothing. It holds twenty now, it opens on the newest one, and reading back through them holds your place instead of yanking you to the bottom every time something new lands." },
+        { ico: "\ud83d\udcfa", head: "The LIVE banner isn't hidden behind the audio button.",
+          text: "On anything narrower than a big monitor the floating audio control sat directly on top of the SPELLBOMB LIVE banner \u2014 covering most of it, watcher count included. The banner now keeps clear of whatever the top-right controls actually take up, at every width from a small phone to a 1600px window." }
+      ]
+    },
+    {
       version: "9.1",
       title: "Word Rush — sixty seconds, seven letters, everybody at once",
       at: "2026-08-18T21:00:00Z",

@@ -104,6 +104,69 @@
   }
 
   const ART = {
+    /* ---- 9.2 : the shop, and a rush that takes real words ----
+       Two rebuilds, so two halves and a line down the middle. On the left the
+       shop is drawn as the one thing that changed about it: a shelf that
+       SCROLLS (there is a scrollbar, and its thumb is near the top because
+       there is more below), with one piece lifted out of it under a magnifying
+       glass — the display case — and the new gold meter underneath saying how
+       much further there is to go. On the right, the honeycomb with its centre
+       letter now LEADING the word, and the word getting a tick where it used
+       to get an X. */
+    "9.2": () => canvas(
+      "A hand-drawn picture split down the middle. On the left, labelled THE SHOP, a shelf of coloured item cards with a scrollbar down its right edge, one card magnified under a big magnifying glass showing a cyan gem, a purple treasure chest on the shelf below, and a gold progress bar underneath reading 7,360 TO GO. On the right, labelled WORD RUSH, a honeycomb of seven hexagons with a yellow centre hexagon marked M, and below it the word MAGIC in a box with a large green tick beside it and the words PLUS 5,237 WORDS.",
+
+      // --- the line down the middle: two rebuilds, one update ---
+      '<path d="M160 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE SHOP =================
+      label(78, 24, "THE SHOP", 11, PAL.navy) +
+      // the shelf itself
+      '<rect x="10" y="30" width="136" height="86" ' + fill(PAL.silver) + "/>" +
+      // six pieces on it, rarest first — the yellow one leads
+      '<rect x="16" y="36" width="30" height="34" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="52" y="36" width="30" height="34" ' + fill(PAL.magenta) + "/>" +
+      '<rect x="88" y="36" width="30" height="34" ' + fill(PAL.cyan) + "/>" +
+      '<rect x="16" y="76" width="30" height="34" ' + fill(PAL.purple) + "/>" +
+      // …and the bottom-left one is a chest, because the chests share the shelf now
+      '<path d="M16 87 l30 0" ' + INK + "/>" +
+      '<rect x="26" y="81" width="10" height="12" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="52" y="76" width="30" height="34" ' + fill(PAL.lime) + "/>" +
+      '<rect x="88" y="76" width="30" height="34" ' + fill(PAL.red) + "/>" +
+      // the scrollbar: it scrolls now, and the thumb is near the top of a long shelf
+      '<rect x="126" y="34" width="8" height="78" ' + fill(PAL.white) + "/>" +
+      '<rect x="126" y="36" width="8" height="26" ' + fill(PAL.grey) + "/>" +
+
+      // the display case: a piece lifted out of the shelf and magnified
+      '<path d="M72 76 l16 16" stroke="' + PAL.black + '" stroke-width="7" stroke-linecap="square"/>' +
+      '<circle cx="54" cy="60" r="25" ' + fill(PAL.white) + "/>" +
+      // the thing in the case, on its plinth, with the sparks an epic throws
+      '<polygon points="54,44 66,57 54,75 42,57" ' + fill(PAL.cyan) + "/>" +
+      '<path d="M54 44 l0 31 M42 57 l24 0" ' + INK2 + "/>" +
+      '<path d="M35 45 l6 6 M73 45 l-6 6 M54 82 l0 -5" stroke="' + PAL.yellow + '" ' +
+        'stroke-width="3" stroke-linecap="square"/>' +
+
+      // the gold meter: what it costs, and how far you have got
+      '<rect x="14" y="124" width="128" height="14" ' + fill(PAL.white) + "/>" +
+      '<rect x="17" y="127" width="74" height="8" fill="' + PAL.yellow + '"/>' +
+      label(78, 156, "7,360 TO GO", 11, PAL.maroon) +
+
+      // ================= RIGHT: WORD RUSH =================
+      label(240, 24, "WORD RUSH", 11, PAL.navy) +
+      hex(228, 39, 12, PAL.silver) + hex(252, 39, 12, PAL.silver) +
+      hex(216, 60, 12, PAL.silver) + hex(264, 60, 12, PAL.silver) +
+      hex(228, 81, 12, PAL.silver) + hex(252, 81, 12, PAL.silver) +
+      hex(240, 60, 12, PAL.yellow) +
+      label(240, 65, "M", 14, PAL.black) +
+
+      // the word, and the tick it now gets instead of a red X
+      '<rect x="182" y="100" width="76" height="24" ' + fill(PAL.white) + "/>" +
+      label(220, 118, "MAGIC", 14, PAL.black) +
+      '<path d="M268 112 l7 8 l16 -20" stroke="' + PAL.green + '" stroke-width="7" ' +
+        'stroke-linecap="square" stroke-linejoin="miter" fill="none"/>' +
+      label(240, 156, "+5,237 WORDS", 12, PAL.green)
+    ),
+
     /* ---- 9.1 : Word Rush ----
        The whole mode in one picture: the honeycomb on the left with its
        required centre letter, a clock stuck on the minute, and two people

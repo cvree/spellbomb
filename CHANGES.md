@@ -1,3 +1,132 @@
+# SpellBomb V11.7 — a lobby that fits the window, and a vault that opens on one frame
+
+_Shipped 2026-08-22. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Two things that were making people wait, for two different reasons. The lobby
+was a **scrolling page** whose two columns could not be balanced because they
+were never the same height. "Open everything" was a **queue of cinematics**
+pretending to be one gesture.
+
+## 0. Why the lobby's two columns never balanced
+
+The old `#screen-lobby` was `head → invite band → seat meter → six rule chips →
+.lobby-grid{1fr 1fr}` — a Players roster on the left and the whole host-settings
+stack on the right. Those two cards are structurally different heights: the
+roster is `players + up to 3 open seats`, the settings column is nine rows of
+label-plus-control plus a ticket. `align-self:start` stopped the short one from
+stretching, which just replaced "a card padded out with 400px of nothing" with
+"a card floating in 400px of nothing". No amount of styling fixes a grid whose
+two children are 300px and 900px tall; the fix is to stop putting them side by
+side.
+
+So:
+
+* the **rule chips are gone** (`.lobby-rules`, `.rule-chip`, both mode variants
+  and every stylesheet rule that served them). Nobody reads a manual in a room
+  they are about to play in, and the first-run tutorial already teaches the loop
+  by playing one turn of it.
+* the **host controls moved into a sheet** (`#settingsSheet`, built on the same
+  `.vault-sheet`/`.vs-card` shell the vault already uses). `renderSettings()` is
+  untouched and still paints `#settingsPanel` on every `room_update` whether the
+  sheet is open or shut, so opening it is instant and never stale. It opens for
+  **everyone** — a non-host gets the same ticket and the same disabled rows,
+  because "what are we playing?" is the whole room's question.
+* `.lobby-grid` is gone entirely; the roster is a plain `.card.lobby-card`.
+
+## 1. The lobby is measured against the viewport, not against itself
+
+`#screen-lobby.active` is a centred flex column with `height:100dvh` and
+`overflow:hidden`, scoped to `@media (min-width:720px) and (min-height:560px)`.
+
+* **`justify-content:center`, not a stretched roster.** The first attempt gave
+  the roster `flex:1` so the start bar sat on the bottom edge. That fits the
+  window and pays for it with a 200px hole between the last seat and the bot bar
+  on a 1080p screen — the card stretched, its contents did not. Every row is
+  content-sized now and the leftover height is split evenly above and below.
+* **The roster is the row that gives.** `.lobby-card{flex:0 1 auto;min-height:0}`
+  and `.lobby-seats{flex:1 1 auto;min-height:0;overflow-y:auto}`. `min-height:0`
+  is load-bearing on both: a flex child's default `min-height:auto` refuses to
+  shrink below its content, which is exactly how the roster used to push the
+  start button off the bottom of the screen.
+* **Two columns of seats** at ≥720px (`grid-template-columns:1fr 1fr`, watchers
+  row spanning both). Eight seats in one column is a 500px ladder; in two it is
+  a block of four rows that reads as the shape of a full table. This is where
+  the symmetry actually comes from.
+* **Height-driven breakpoints**, not width-driven: at ≤820px the invite hint and
+  some padding go, at ≤680px the title and rows tighten. A wide, short window is
+  the case a width-only ladder gets wrong.
+* **An escape hatch, not a squeeze.** Below 720×560 the fitted layout does not
+  apply at all and the lobby is an ordinary scrolling page. A phone stacks the
+  invite band and drops the seats to one column; forcing that into one screen is
+  worse than scrolling it. `body.scr-lobby{overflow:hidden}` lives inside the
+  same query, so the page can never be locked while the lobby is allowed to grow.
+
+`💣 Lobby` is now just `Lobby`.
+
+`fx.js`'s screen-entrance selector followed the markup (`.lobby-rules` and
+`.lobby-grid > .card` out, `.invite-band` and `.lobby-pulse` in).
+
+## 2. "Open everything" now opens everything at once
+
+The old run was a **chain**: `Vault.openEverything()` queued `[chestId, count]`
+per tier and used `ChestStage.setOnEmpty()` to fire the next request when the
+previous cinematic finished. Five tiers deep that is charge → seal → open →
+reveal → *press Open next* → repeat, about a minute of the same four beats for
+loot that was banked server-side before the first lid moved.
+
+The server still answers one `chest_open` at a time and must — each roll
+consumes real chests against one authoritative profile. What changed is that
+**nothing is drawn until they have all landed**:
+
+* `openChestSalvo(plan)` walks the plan one request at a time; `chestSalvo`
+  collects the openings and `socket.on("chest_opened")` diverts into it instead
+  of showing anything.
+* `finishSalvo()` hands the whole collection to `ChestStage.showSalvo()`, which
+  merges every opening into a single `current` and runs the existing state
+  machine **once**.
+* A refused request (a second tab already spent the chest) clears the plan and
+  shows what was gathered rather than swallowing it. `openChests()` also refuses
+  silently when the client's own profile no longer holds the chest, so
+  `nextSalvoRequest()` re-enters immediately rather than waiting for a response
+  to a request that was never sent.
+
+### What "at once" means on stage
+
+`#chestArt` stops being one chest and becomes the grid of them (`.cs-salvo`,
+one `.sv-chest` rig per opening, in its own tier art, richest first). Everything
+the cinematic drives — `--heat`, `--glow`, `--open`, `--rays`, `--sc`, `--rot` —
+already lived on that one element as custom properties, and custom properties
+inherit, so one tap heats forty chests with no new plumbing.
+
+* **Every lid on the same frame.** The lid tween takes the whole `NodeList` with
+  `stagger:0`. A 30ms stagger across twelve chests reads as a ripple, and a
+  ripple is a queue with better manners. The blow-off that follows is randomised
+  per lid instead, so they leave together and go different ways.
+  `.cs-salvo .cs-chest-lidcap{transition:none}` — a CSS transition on the same
+  property turns that one frame into forty smears.
+* **Every chest throws its own sparks.** `salvoBurst()` splits the particle
+  budget across the measured rig positions rather than multiplying it: the pool
+  is fixed-size, so forty chests must not starve the first three.
+* **The whole haul is revealed together.** `revealAllAtOnce()` replaces the
+  230ms-per-card stagger with one `fromTo` at `stagger:0`, and one stinger for
+  the best thing in the haul instead of forty overlapping ones. Past twelve
+  cards `.cs-rewards.dense` tightens them so the take is one picture.
+* **Loudness scales with the count**, capped at +0.30 on the existing `kick`, so
+  a salvo is bigger than the best chest in it without ever out-shouting a solo
+  Ultra legendary. A salvo always earns the finale — confetti included.
+* The grid caps at 24 drawn rigs with a `+N` chip; `.cs-actions` is now sticky
+  so `Done` stays on the glass for a fifty-chest haul.
+
+`test/chest-salvo.mjs` (`npm run test:salvo`, 31 checks) pins all of it,
+including the one that is easy to fake: it snapshots every lid's computed
+rotation 70ms into the throw — inside the tween, before the scattered blow-off —
+and asserts the spread is under two degrees.
+
+
+---
+
 # SpellBomb V11.6 — the lobby answers back, and the typing gets measured out loud
 
 _Shipped 2026-08-22. Player-facing notes live in the Updates section of the

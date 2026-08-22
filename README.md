@@ -171,6 +171,7 @@ npm run test:board    # Playwright: fuse anchoring, and the board at 90/100/110%
 npm run test:timer    # Playwright: the Everyone Spells countdown, against the real server
 npm run test:rush     # Playwright: the Word Rush board, the escalation, and the results show
 npm run test:lobby    # Playwright: the reactive lobby + the live WPM/accuracy readout
+npm run test:salvo    # Playwright: "open all chests" opening every chest on one frame
 ```
 
 `npm test` covers Word Rush twice over: `test/word-rush.test.js` pins the pure
@@ -456,7 +457,14 @@ free-text chat, no IAP) are true of the source as it stands, and it drives the
 real server to prove erasure erases. If a change makes the policy untrue, the
 suite fails and both get fixed in the same commit.
 
-## Settings (host-only, in the lobby)
+## Settings (host-only, behind the lobby's ⚙️ Match settings button)
+
+They used to be a permanent second column in the lobby, about three times the
+height of the roster beside them — which is why the two halves of that screen
+never balanced. They are the same controls in the same order, in a sheet, one
+button away. Anyone in the room can open it; only the host can move anything,
+and the match ticket at the top of it is how everybody else finds out what they
+are about to play.
 
 **Game mode** comes first, and it decides which of the rest are even shown:
 picking 🐝 Word Rush leaves one setting (Match length: 1 or 3 rounds) because

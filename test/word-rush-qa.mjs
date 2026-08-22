@@ -636,13 +636,16 @@ section("10. The lobby knows about the mode");
   ok("…and hides settings that mean nothing in it", !rushPanel.labels.includes("Hearts") && !rushPanel.labels.includes("Chaos events"), JSON.stringify(rushPanel.labels));
   ok("…and explains the mode instead of the bomb's rule", /PANGRAM/.test(rushPanel.rule || ""), rushPanel.rule);
 
-  const rules = await page.evaluate(() => ({
-    bomb: getComputedStyle(document.getElementById("lobbyRulesBomb")).display,
-    rush: getComputedStyle(document.getElementById("lobbyRulesRush")).display,
-    text: document.getElementById("lobbyRulesRush").textContent
+  /* The lobby's house-rules chips are gone — a room nobody has to read a manual
+     in. The mode tag is what names the game now, and the settings sheet's
+     static-rule row (checked above) is what still explains the honeycomb. */
+  const tag = await page.evaluate(() => ({
+    text: document.getElementById("lobbyModeTag").textContent,
+    rush: document.getElementById("lobbyModeTag").classList.contains("rush"),
+    chipsGone: !document.querySelector(".lobby-rules, .rule-chip")
   }));
-  ok("the lobby's house rules follow the mode", rules.bomb === "none" && rules.rush !== "none", JSON.stringify(rules).slice(0, 80));
-  ok("…and describe the honeycomb, not the bomb", /middle letter/.test(rules.text) && /Heat/.test(rules.text));
+  ok("the lobby names the mode the host picked", /rush/i.test(tag.text) && tag.rush, JSON.stringify(tag));
+  ok("…and ships no how-to-play chips to explain it", tag.chipsGone);
 
   await page.evaluate(() => {
     const seg = [...document.querySelectorAll("#settingsPanel .seg")].find(s => s.dataset.k === "rushRounds");

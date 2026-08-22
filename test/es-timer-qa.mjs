@@ -85,8 +85,14 @@ async function playRound({ skewMinutes = 0 } = {}) {
   await page.click("#createBtn");
   await page.waitForSelector("#screen-lobby.active", { timeout: 15000 });
 
+  // The host controls live in their own sheet now, not in a second lobby
+  // column — open it before reaching for a segmented control inside it.
+  await page.click("#openSettingsBtn");
+  await page.waitForSelector("#settingsSheet:not([hidden])", { timeout: 5000 });
   await page.click('.seg[data-k="turnStyle"] button[data-v="everyone"]');
   await page.waitForTimeout(300);
+  await page.click("#settingsDone");
+  await page.waitForTimeout(120);
   await page.click('[data-bot="easy"]');            // a room of one cannot start
   await page.waitForFunction(() => !document.getElementById("startBtn").disabled, null, { timeout: 10000 });
   await page.click("#startBtn");

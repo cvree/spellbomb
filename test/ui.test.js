@@ -127,12 +127,32 @@ t("the redundant lines are gone everywhere", () => {
   ]) assert.ok(!html.includes(gone), `"${gone}" removed`);
 });
 
-t("useful one-of-a-kind copy stays (rules chips, coin sources, transfer warning)", () => {
-  assert.ok(html.includes("Correct spelling throws the bomb"), "lobby rule chips intact");
+t("useful one-of-a-kind copy stays (coin sources, transfer warning)", () => {
   assert.ok(html.includes("Earn gold from correct words"), "how-to-earn note intact");
   assert.ok(/Chests come from placing 1st.3rd, beating bots, and the Daily Challenge/.test(html),
     "the shop states where chests actually come from, on the page itself");
   assert.ok(html.includes("share carefully"), "transfer-code warning intact");
+});
+
+t("the lobby ships no how-to-play guide and no inline host-settings column", () => {
+  for (const gone of [
+    "Correct spelling throws the bomb",
+    "Listen, type the word, hit GO",
+    "Everyone gets the same 7 letters",
+    "lobby-rules",
+    "rule-chip",
+    "lobby-grid"
+  ]) assert.ok(!html.includes(gone), `"${gone}" removed from the lobby`);
+  // the controls themselves survive — they moved into their own sheet
+  assert.ok(html.includes('id="settingsSheet"'), "the match settings sheet exists");
+  assert.ok(html.includes('id="settingsPanel"'), "the settings panel still ships");
+  assert.ok(html.includes('id="matchTicket"'), "the match ticket moved with it");
+  assert.ok(html.includes('id="openSettingsBtn"'), "one button opens it from the lobby");
+});
+
+t("the lobby head is the word Lobby, with no bomb on it", () => {
+  assert.ok(/<h1[^>]*>Lobby<\/h1>/.test(html), "no emoji in front of the lobby title");
+  assert.ok(!html.includes("💣 Lobby"), "the bomb emoji is gone");
 });
 
 console.log("\n— mobile volume plumbing —");

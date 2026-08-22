@@ -182,6 +182,13 @@ section("3. Host settings explain themselves — and announce themselves");
   await server(page, "joined", { code: "WXYZ", you: "me1", host: true });
   await server(page, "room_update", room([P("me1", "Ada"), P("p2", "Bea")]));
   await sleep(250);
+  /* The host controls live in a sheet now, not in a second lobby column, so
+     everything below has to open it first — and the fact that it opens at all
+     is itself the first assertion. */
+  await page.click("#openSettingsBtn");
+  await sleep(200);
+  ok("one button opens the host controls", await page.evaluate(() =>
+    !document.getElementById("settingsSheet").hidden), "settings sheet did not open");
 
   let ui = await page.evaluate(() => ({
     blurbs: document.querySelectorAll("#settingsPanel .setting-blurb").length,
@@ -227,14 +234,13 @@ section("3. Host settings explain themselves — and announce themselves");
   await sleep(200);
   ui = await page.evaluate(() => ({
     tag: document.getElementById("lobbyModeTag").textContent,
-    rushRules: getComputedStyle(document.getElementById("lobbyRulesRush")).display !== "none",
-    bombRules: getComputedStyle(document.getElementById("lobbyRulesBomb")).display !== "none",
+    rulesGone: !document.querySelector(".lobby-rules, .rule-chip"),
     chips: [...document.querySelectorAll("#matchTicket .mt-chip")].map((c) => c.textContent.trim()),
     hasHearts: !!document.querySelector('.setting[data-k="hearts"]'),
     note: document.getElementById("startNote").textContent,
   }));
   ok("the mode tag follows the host's pick", /rush/i.test(ui.tag), ui.tag);
-  ok("the house rules swap with it", ui.rushRules && !ui.bombRules, JSON.stringify(ui));
+  ok("the lobby ships no how-to-play chips in either mode", ui.rulesGone);
   ok("the ticket describes a Word Rush match", ui.chips.some((c) => /Best of 3/i.test(c)), JSON.stringify(ui.chips));
   ok("hearts (which Word Rush does not have) leave the panel", ui.hasHearts === false);
   ok("the start bar promises the honeycomb, not a word", /honeycomb/i.test(ui.note), ui.note);

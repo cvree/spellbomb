@@ -89,6 +89,25 @@
     return '<polygon points="' + pts.join(" ") + '" ' + fill(color) + "/>";
   }
 
+  /* A chest with its lid already off, drawn as two boxes: the base sitting on
+     the line, and the lid floating a fixed distance above it. The distance is
+     the same for every chest on the canvas on purpose — six lids at identical
+     heights is how a still picture says "at the same time". */
+  function chest(cx, baseY) {
+    const w = 40, h = 24, lidH = 11, gap = 15;
+    return '<rect x="' + (cx - w / 2) + '" y="' + (baseY - h) + '" width="' + w + '" height="' + h + '" ' +
+        fill(PAL.yellow) + "/>" +
+      // the keyhole, so it reads as a chest and not a crate
+      '<rect x="' + (cx - 4) + '" y="' + (baseY - h + 7) + '" width="8" height="10" ' + fill(PAL.brown) + "/>" +
+      // the light coming out of the open box
+      '<path d="M' + (cx - 12) + " " + (baseY - h) + "l-6 -12 M" + cx + " " + (baseY - h) + "l0 -14 M" +
+        (cx + 12) + " " + (baseY - h) + "l6 -12" + '" stroke="' + PAL.yellow +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      // the lid, in the air, at the same height as every other lid here
+      '<rect x="' + (cx - w / 2 - 2) + '" y="' + (baseY - h - gap - lidH) + '" width="' + (w + 4) +
+        '" height="' + lidH + '" ' + fill(PAL.brown) + "/>";
+  }
+
   /* A player, drawn as the stick figure everyone draws first. */
   function guy(x, y, shirt, opts) {
     const o = opts || {};
@@ -104,6 +123,57 @@
   }
 
   const ART = {
+    /* ---- 9.4 : a lobby that fits, and every lid on one frame ----
+       Two changes, so two halves and a line down the middle. On the left the
+       lobby is drawn as the shape it now has: one window, one centred column,
+       the roster as a two-by-two block of seats in the middle of it, and the
+       start button pinned along the bottom — with the two panels that were
+       taken off it crossed out in red beside it, because "what is gone" is
+       half of what happened. On the right, six chests in two rows with their
+       lids already in the air, all at the same height, which is the only way
+       to draw "at the same time" in a still picture. */
+    "9.4": () => canvas(
+      "A hand-drawn picture split down the middle. On the left, labelled THE LOBBY, a window containing a room code, a seat meter, four seat blocks in two columns and a red START bar across the bottom, with two small panels beside it labelled RULES and SETUP crossed out in red. On the right, labelled ALL AT ONCE, six yellow chests in two rows, light coming out of every one of them, and each brown lid floating in the air exactly the same distance above its own chest.",
+
+      // --- the line down the middle: two changes, one update ---
+      '<path d="M160 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE LOBBY, AS ONE COLUMN =================
+      label(80, 24, "THE LOBBY", 11, PAL.navy) +
+      // the window: everything that is left, inside one frame
+      '<rect x="16" y="32" width="104" height="126" ' + fill(PAL.white) + "/>" +
+      // the room code band across the top of it
+      '<rect x="24" y="40" width="88" height="18" ' + fill(PAL.yellow) + "/>" +
+      label(68, 54, "KCDZ", 12) +
+      // the seat meter
+      '<rect x="24" y="64" width="88" height="7" ' + fill(PAL.silver) + "/>" +
+      '<rect x="24" y="64" width="44" height="7" ' + fill(PAL.lime) + "/>" +
+      // the roster: four seats, two columns — the shape the change is about
+      '<rect x="24" y="78" width="41" height="22" ' + fill(PAL.cyan) + "/>" +
+      '<rect x="71" y="78" width="41" height="22" ' + fill(PAL.cyan) + "/>" +
+      '<rect x="24" y="105" width="41" height="22" ' + fill(PAL.cyan) + "/>" +
+      '<rect x="71" y="105" width="41" height="22" ' + fill(PAL.cyan) + "/>" +
+      // the start button, always along the bottom edge
+      '<rect x="24" y="133" width="88" height="18" ' + fill(PAL.red) + "/>" +
+      label(68, 147, "START", 11, PAL.white) +
+      // …and the two panels that came off it, crossed out
+      '<rect x="126" y="52" width="28" height="30" ' + fill(PAL.silver) + "/>" +
+      '<path d="M126 52 l28 30 M154 52 l-28 30" stroke="' + PAL.red +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(140, 92, "RULES", 8) +
+      '<rect x="126" y="104" width="28" height="30" ' + fill(PAL.silver) + "/>" +
+      '<path d="M126 104 l28 30 M154 104 l-28 30" stroke="' + PAL.red +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(140, 144, "SETUP", 8) +
+
+      // ================= RIGHT: ALL AT ONCE =================
+      label(242, 24, "ALL AT ONCE", 11, PAL.navy) +
+      // six chests, two rows. Every lid at the SAME height above its box —
+      // that identical gap is the whole point of the drawing.
+      chest(190, 86) + chest(242, 86) + chest(294, 86) +
+      chest(190, 152) + chest(242, 152) + chest(294, 152)
+    ),
+
     /* ---- 9.3 : the lobby answers back, and the typing readout ----
        Two screens, so two halves and a line down the middle again. On the
        left the lobby is drawn as the three things that changed about it: the

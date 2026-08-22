@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.4",
+      title: "The lobby holds still, and the whole vault opens on one frame",
+      at: "2026-08-22T20:10:00Z",
+      intro: "Two things that were making you wait. The lobby was a page you scrolled \u2014 a room code, a seat meter, six chips explaining a game you were already in, and then a short Players card sitting next to a tall stack of host controls, which is why the two halves never looked like they belonged on the same screen. It fits the window now: one centred column, the roster in the middle of it, the start button always in the same place, and the host controls one button away instead of permanently in the way. And \u201cOpen everything\u201d finally means everything: every chest you own goes on stage together and every lid leaves on the same frame.",
+      notes: [
+        { ico: "\ud83e\uddf9", head: "The lobby fits on the screen. All of it.",
+          text: "No scrolling to find the start button, on any window worth having. Every row is measured against the viewport rather than against its own content, and the roster is the one part that gives \u2014 a full room of eight scrolls inside the Players card instead of pushing the start button off the bottom of the page." },
+        { ico: "\ud83e\ude91", head: "Eight seats, drawn as a table.",
+          text: "The roster is two columns now, so a full room is a block of four rows sitting centred under the seat meter instead of a five-hundred-pixel ladder down one side of the screen. The open seats fill the same grid, which is what makes a half-empty room look like a table with places still set at it." },
+        { ico: "\u2699\ufe0f", head: "Host settings moved into their own sheet.",
+          text: "They were a second column, permanently open, about three times the height of the thing next to them \u2014 the actual reason the lobby never balanced. Same controls, same order, same live ticket writing out the match in plain English; they just wait behind one button now. Everyone in the room can open it to read what the host has set." },
+        { ico: "\ud83d\udcd6", head: "The how-to-play chips are gone.",
+          text: "Nobody reads a manual in a room they are about to play in, and the game teaches itself in the first thirty seconds anyway. That is a third of the old lobby's height back." },
+        { ico: "\u26a1", head: "Open everything opens everything AT ONCE.",
+          text: "It used to be a queue: charge a chest, break it, read it, press Open next, and do that once per tier \u2014 about a minute of the same four beats for loot that was already yours before the first lid moved. Now the whole vault goes on stage together, one charge heats every chest, every lid leaves on the same frame, and the entire haul lands in one wall of cards with one running total under it." },
+        { ico: "\ud83c\udfc6", head: "\u2026and it is louder the more you open.",
+          text: "A salvo gets the finale \u2014 the flash, the shockwave, the confetti \u2014 whatever the individual rolls were, because emptying the vault in one gesture is an ending. Opening a single chest is exactly as loud as it always was." }
+      ]
+    },
+    {
       version: "9.3",
       title: "The lobby answers back, and you can finally see how fast you spell",
       at: "2026-08-22T18:30:00Z",

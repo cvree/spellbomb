@@ -179,10 +179,21 @@
 </section>
 
 <!-- LOBBY -->
+<!-- THE LOBBY FITS THE WINDOW. It used to be a scrolling page: a title, an
+     invite band, a seat meter, five or six "how to play" chips, and then two
+     cards side by side of wildly different heights — a short Players roster
+     next to a tall stack of host controls, which is what made the two columns
+     read as lopsided no matter how they were styled.
+
+     It is one centred column now, sized to the viewport (see "the lobby fits
+     the window" in style.css): head, invite, pulse, the roster, the start bar.
+     The rules chips are gone — nobody reads a manual in a room they are about
+     to play in — and the host controls live in their own sheet behind one
+     button, so the only thing on the page is the room itself. -->
 <section class="screen" id="screen-lobby">
   <div class="lobby-head">
     <div class="lobby-title">
-      <h1 style="font-weight:900">💣 Lobby</h1>
+      <h1 style="font-weight:900">Lobby</h1>
       <!-- Reactive: the mode the host has actually picked, in the room's own
            words. It changes the instant anyone taps Game mode, which is what
            makes the switch feel like it did something. -->
@@ -220,58 +231,65 @@
     <div class="lp-track" id="lobbySeatTrack" aria-hidden="true"></div>
     <div class="lp-state" id="lobbyStateLine">Waiting for one more…</div>
   </div>
-  <!-- Two sets of house rules, one per mode. The lobby shows whichever mode
-       the host has picked (see paintLobby) — a lobby that explains passing a
-       bomb while everybody is about to play Word Rush is worse than one that
-       explains nothing. -->
-  <div class="lobby-rules" id="lobbyRulesBomb" aria-label="Basic rules">
-    <div class="rule-chip"><b>Spell</b><span>Listen, type the word, hit GO.</span></div>
-    <div class="rule-chip"><b>Pass</b><span>Correct spelling throws the bomb to the next player.</span></div>
-    <div class="rule-chip"><b>Boom</b><span>Wrong answer or timeout explodes for -1 heart.</span></div>
-    <div class="rule-chip"><b>👑 Boss Words</b><span>Spell cleanly and fast, and the game serves a rare boss word — slay it for +1 heart. Missing it is just a normal boom.</span></div>
-    <div class="rule-chip"><b>Watch</b><span>Friends can join a running game as spectators.</span></div>
-  </div>
-  <div class="lobby-rules" id="lobbyRulesRush" aria-label="Word Rush rules" style="display:none">
-    <div class="rule-chip"><b>🐝 Rush</b><span>Everyone gets the same 7 letters. 60 seconds. Find as many words as you can.</span></div>
-    <div class="rule-chip"><b>Centre</b><span>Every word must <b>start</b> with the middle letter, and be at least 4 letters long. Letters can repeat.</span></div>
-    <div class="rule-chip"><b>Longer = more</b><span>A 4-letter word is a heartbeat. A 9-letter word is an event.</span></div>
-    <div class="rule-chip"><b>👑 Pangram</b><span>Use all seven letters in one word for a jackpot big enough to steal the match.</span></div>
-    <div class="rule-chip"><b>🔥 Heat</b><span>Words back-to-back build a multiplier, up to ×3. It fades on the clock, never on a mistake.</span></div>
-    <div class="rule-chip"><b>Secrets</b><span>Nobody sees anybody's words until the bomb goes off. Then everybody sees everything.</span></div>
-  </div>
-  <div class="lobby-grid" style="margin-top:14px">
-    <div class="card">
+  <!-- THE ROSTER. The one card on the page, and the only thing between the
+       pulse and the start bar. It is the flexible row of the column: the seats
+       take whatever height is left over and scroll inside themselves rather
+       than pushing the start button off the bottom of the window. -->
+  <div class="card lobby-card">
+    <div class="lobby-card-head">
       <h2>Players</h2>
+      <!-- The host controls, in a sheet, behind one button. Everyone can open
+           it; only the host can move anything in it (see renderSettings), so
+           it doubles as the answer to "what are we actually playing?". -->
+      <button type="button" class="btn ghosty lobby-settings-btn" id="openSettingsBtn" aria-haspopup="dialog">⚙️ Match settings</button>
+    </div>
+    <div class="lobby-seats">
       <div class="lobby-list" id="lobbyList"></div>
-      <div class="bot-bar" id="botBar" style="display:none">
-        <span class="bot-bar-label">🎯 Practice against bots</span>
-        <div class="bot-btns">
-          <button type="button" class="bot-add easy"   data-bot="easy">🤖 Add Durpee Bot<small>EASY</small></button>
-          <button type="button" class="bot-add medium" data-bot="medium">🦾 Add Nerd Bot<small>MEDIUM</small></button>
-          <button type="button" class="bot-add hard"   data-bot="hard">👾 Add Chad Bot<small>HARD</small></button>
-        </div>
-        <span class="bot-full-hint" id="botFullHint" style="display:none">Room is full (8 max).</span>
+    </div>
+    <div class="bot-bar" id="botBar" style="display:none">
+      <span class="bot-bar-label">🎯 Practice against bots</span>
+      <div class="bot-btns">
+        <button type="button" class="bot-add easy"   data-bot="easy">🤖 Add Durpee Bot<small>EASY</small></button>
+        <button type="button" class="bot-add medium" data-bot="medium">🦾 Add Nerd Bot<small>MEDIUM</small></button>
+        <button type="button" class="bot-add hard"   data-bot="hard">👾 Add Chad Bot<small>HARD</small></button>
       </div>
-      <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
-      <div class="spectator-note" id="waitingHostNote">⏳ Waiting for the host to start the rematch — you'll jump in automatically the moment they do.</div>
-      <p class="hint">Eight seats to a room. Everyone who joins lands here, ready for the next game.</p>
+      <span class="bot-full-hint" id="botFullHint" style="display:none">Room is full (8 max).</span>
     </div>
-    <div class="card">
-      <h2>Host settings <span id="notHostNote" class="hint" style="margin:0"></span></h2>
-      <!-- THE TICKET. Every host control above writes into this one line, in
-           plain English, so a setting is never an abstract toggle: you can
-           read the match you are about to play before you start it. Non-hosts
-           read it too — it is how they find out what the host just changed. -->
-      <div class="match-ticket" id="matchTicket" aria-live="polite"></div>
-      <div id="settingsPanel"></div>
-    </div>
+    <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
+    <div class="spectator-note" id="waitingHostNote">⏳ Waiting for the host to start the rematch — you'll jump in automatically the moment they do.</div>
   </div>
   <div class="start-bar">
     <button class="btn" id="backHomeBtn">← Leave</button>
     <button class="btn primary" id="startBtn">🚀 Start game</button>
   </div>
-  <p class="hint start-note" id="startNote" style="text-align:center;margin-top:8px"></p>
+  <p class="hint start-note" id="startNote" style="text-align:center"></p>
 </section>
+
+<!-- MATCH SETTINGS SHEET.
+     These controls used to be a second column in the lobby, permanently open
+     next to the roster and roughly three times its height — the reason the two
+     halves of that page never balanced. They are the same controls, in the
+     same order, driven by the same renderSettings(); the only thing that
+     changed is that they are asked for rather than always on screen. -->
+<div class="vault-sheet settings-sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsSheetTitle" hidden>
+  <div class="vs-veil" id="settingsVeil"></div>
+  <div class="vs-card" id="settingsCard" data-lenis-prevent tabindex="-1">
+    <button type="button" class="vs-close" id="settingsClose" aria-label="Close match settings">✕</button>
+    <div class="vs-head">
+      <h2 id="settingsSheetTitle">⚙️ Match settings</h2>
+      <p class="vs-sub" id="notHostNote"></p>
+    </div>
+    <!-- THE TICKET. Every host control below writes into this one line, in
+         plain English, so a setting is never an abstract toggle: you can
+         read the match you are about to play before you start it. Non-hosts
+         read it too — it is how they find out what the host just changed. -->
+    <div class="match-ticket" id="matchTicket" aria-live="polite"></div>
+    <div id="settingsPanel"></div>
+    <div class="vs-foot">
+      <button type="button" class="btn primary" id="settingsDone">Done</button>
+    </div>
+  </div>
+</div>
 
 <!-- GAME -->
 <section class="screen" id="screen-game">

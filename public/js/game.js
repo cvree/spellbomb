@@ -135,6 +135,10 @@ function showScreen(name){
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
+  // The match settings sheet belongs to the lobby. Leaving for the game with
+  // it still open would leave a modal (and body.settings-open's scroll lock)
+  // sitting over the arena.
+  if(prevName==="lobby" && nextName!=="lobby" && typeof SettingsSheet!=="undefined") SettingsSheet.close();
   if(prevName==="settings" && nextName!=="settings" && unsubBgStatus){ unsubBgStatus(); unsubBgStatus=null; }
   /* The chest shelf's random flourish is a self-re-arming timeout, so leaving
      the shop has to cancel it — otherwise it goes on firing into a screen that
@@ -606,6 +610,7 @@ document.addEventListener("keydown",e=>{
   // should leave you where you were, not somewhere new.
   if((typeof Vault!=="undefined" && Vault.isOpen())
      || (typeof ChestStage!=="undefined" && ChestStage.isOpen())
+     || (typeof SettingsSheet!=="undefined" && SettingsSheet.isOpen())
      || !$("itemDetail").hidden
      || $("shopRail")?.classList.contains("open")
      || Date.now()-ESC_CONSUMED_AT < ESC_GRACE_MS
@@ -2014,7 +2019,11 @@ function renderSettings(settings){
     if(t){ t.classList.remove("bumped"); void t.offsetWidth; t.classList.add("bumped"); }
   }
   lastSettingsSeen={...settings};
-  if(!IS_HOST){ $("notHostNote").textContent="(host controls)"; return; } else $("notHostNote").textContent="";
+  { const note=$("notHostNote");
+    if(note) note.textContent = IS_HOST
+      ? "Change anything — the whole room sees it the moment you do."
+      : "The host sets these. This is what you are about to play."; }
+  if(!IS_HOST) return;
   $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
     const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
     const v=Math.min(def.max,Math.max(def.min,settings[def.key]+ +b.dataset.d));
@@ -2029,6 +2038,50 @@ function renderSettings(settings){
     socket.emit("update_settings",{[key]:v});
   }));
 }
+/* ---- THE MATCH SETTINGS SHEET ----
+   The host controls are no longer a permanent second column in the lobby;
+   they are a sheet, summoned by one button, over a lobby that fits the window
+   without scrolling. Nothing about the controls themselves changed — the sheet
+   is only a container, and renderSettings keeps painting into #settingsPanel
+   on every room_update whether it is open or shut, so opening it is always
+   instant and always current.
+
+   It is deliberately open to EVERYONE. A non-host cannot move anything (the
+   rows render disabled), but "what are we actually playing?" is a question the
+   whole room has, and the ticket at the top of this sheet is the answer. */
+const SettingsSheet=(()=>{
+  const sheet=()=>$("settingsSheet");
+  let lastFocus=null;
+  function open(){
+    const s=sheet(); if(!s||!s.hidden) return;
+    lastFocus=document.activeElement;
+    s.hidden=false;
+    document.body.classList.add("settings-open");
+    AudioFX.play("ui_page_open",{vol:.24})||AudioFX.whoosh();
+    $("settingsCard").focus();
+    if(window.gsap && window.FXE && !FXE.reduced())
+      gsap.fromTo($("settingsCard"),{opacity:0,y:24,scale:.97},
+        {opacity:1,y:0,scale:1,duration:.3,ease:"back.out(1.5)",clearProps:"transform,opacity"});
+  }
+  function close(){
+    const s=sheet(); if(!s||s.hidden) return;
+    s.hidden=true;
+    document.body.classList.remove("settings-open");
+    AudioFX.play("ui_click_lo",{vol:.16});
+    // Focus goes back to the control that opened it, or the sheet leaves the
+    // keyboard stranded on a hidden dialog.
+    try{ (lastFocus&&lastFocus.isConnected ? lastFocus : $("openSettingsBtn"))?.focus(); }catch(e){}
+  }
+  $("openSettingsBtn")?.addEventListener("click",()=>{ AudioFX.ensure(); open(); });
+  $("settingsClose")?.addEventListener("click",close);
+  $("settingsDone")?.addEventListener("click",close);
+  $("settingsVeil")?.addEventListener("click",close);
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && !sheet()?.hidden){ e.preventDefault(); close(); }
+  });
+  return { open, close, isOpen:()=>!sheet()?.hidden };
+})();
+
 /* Pressing start is the biggest moment in the lobby and it used to produce
    nothing at all on the pressing device until the game screen replaced it —
    about a second of a button that looked like it had not registered, which is
@@ -2239,20 +2292,21 @@ function paintLobby(state=ROOM){
   if(window.FXE && window._lobbyN!==state.players.length) FXE.gridReveal("#lobbyList .lobby-item", 8);
   window._lobbyN=state.players.length;
   renderSettings(state.settings);
-  // The house rules follow the mode the host has actually picked.
+  /* The mode tag is the only place the lobby still names the game — the rules
+     chips that used to explain it are gone. It stays reactive, so tapping Game
+     mode in the settings sheet still visibly changes the room behind it. */
   { const rush = !!(state.settings && state.settings.mode==="rush");
-    const b=$("lobbyRulesBomb"), r=$("lobbyRulesRush");
-    if(b) b.style.display = rush ? "none" : "";
-    if(r) r.style.display = rush ? "" : "none";
     const tag=$("lobbyModeTag");
     if(tag){ tag.textContent = rush ? "🐝 Word Rush" : "💣 Spell Bomb"; tag.classList.toggle("rush",rush); }
-    /* Switching mode replaces the entire rule set. Re-dealing the chips is what
-       stops that being a silent swap the eye slides straight over — the screen
-       visibly rebuilds itself around the new game. */
     if(window._lobbyRush!==rush){
       window._lobbyRush=rush;
-      if(window.FXE) FXE.gridReveal(rush ? "#lobbyRulesRush .rule-chip" : "#lobbyRulesBomb .rule-chip", 6);
+      if(window.FXE) FXE.pulse(tag);
     }
+    /* One button, two jobs: the host opens the controls, everybody else opens
+       the same sheet to read what the host has set. Saying which it is up
+       front stops a non-host tapping it expecting to change something. */
+    const sb=$("openSettingsBtn");
+    if(sb) sb.textContent = (IS_HOST && !IS_SPECTATOR) ? "⚙️ Match settings" : "👁️ Match setup";
   }
   updateSpectatorUI(state);
 }
@@ -5695,12 +5749,11 @@ $("shopSearchClear")?.addEventListener("click",()=>{
    answer to one question only: what am I holding, and can I open it right
    now. Store shelves stay where they were.
 
-   Opening from here never leaves the vault behind: the sheet closes, the
-   cinematic runs, and "Open everything" chains one tier into the next
-   through ChestStage's onEmpty hook rather than firing five requests at a
-   server that only ever answers one at a time. */
+   Opening from here never leaves the vault behind: the sheet closes and the
+   cinematic runs. "Open everything" gathers every tier's request in silence
+   and then plays ONE cinematic in which every lid goes on the same frame —
+   see openChestSalvo. */
 const Vault=(()=>{
-  let chain=[];                       // [chestId, count] still to open in an "open everything" run
   const sheet=()=>$("vaultSheet");
 
   function rows(){
@@ -5723,8 +5776,10 @@ const Vault=(()=>{
        really get through in one go, so the button and the run agree. */
     const openable = rs.reduce((sum,{n})=>sum+Math.min(n, ECONOMY.maxOpenBatch||10), 0);
     $("vaultOpenAll").hidden = rs.length===0;
-    $("vaultOpenAll").textContent = openable===1 ? "Open it"
-      : rs.length>1 ? `Open everything (${openable})` : `Open all ${openable}`;
+    /* The button says what the gesture actually does now. It is not "start a
+       run of N openings" any more — it is one opening of N chests, and the
+       label is the promise the cinematic keeps. */
+    $("vaultOpenAll").textContent = openable===1 ? "Open it" : `⚡ Open all ${openable} at once`;
     if(!rs.length){
       list.innerHTML=`<div class="vs-empty"><span aria-hidden="true">🕳️</span>
         <p>No chests yet. Placing 1st–3rd, beating a bot and finishing the Daily all pay one out.</p></div>`;
@@ -5740,41 +5795,36 @@ const Vault=(()=>{
         </div>
         <div class="vs-acts">
           <button type="button" class="btn good vs-open" data-vopen="${c.id}" data-n="1">Open one</button>
-          ${n>1?`<button type="button" class="btn ghosty vs-open-all" data-vopen="${c.id}" data-n="${batch}">Open all ${batch}</button>`:""}
+          ${n>1?`<button type="button" class="btn ghosty vs-open-all" data-vopen="${c.id}" data-n="${batch}">Open all ${batch} at once</button>`:""}
         </div>
       </div>`;
     }).join("");
     list.querySelectorAll("[data-vopen]").forEach(b=>b.addEventListener("click",()=>{
-      chain=[];
-      openFrom(b.dataset.vopen, Math.max(1,Number(b.dataset.n)||1));
+      const id=b.dataset.vopen, n=Math.max(1,Number(b.dataset.n)||1);
+      close();
+      // "Open all 6" of one tier is a salvo too — six lids, one frame.
+      if(n>1) openChestSalvo([[id,n]]); else openChests(id,1);
     }));
     if(window.gsap && window.FXE && !FXE.reduced())
       gsap.fromTo(list.querySelectorAll(".vs-row"),{opacity:0,y:14},
         {opacity:1,y:0,duration:.32,ease:"back.out(1.4)",stagger:.05,clearProps:"opacity,transform"});
   }
-  function openFrom(chestId,count){
-    close();
-    openChests(chestId,count);
-  }
-  /* Chain every tier, richest first, so the run ends on the best thing you
-     owned instead of opening the Ultra Chest and then five Bronzes. */
+  /* EVERYTHING, AT ONCE. This used to chain: open one tier, sit through its
+     whole cinematic, press Open next, repeat — five tiers deep it was about a
+     minute of the same four beats. The requests still go one at a time (the
+     server rolls against one authoritative profile and answers one at a time),
+     but nothing is drawn until they have ALL landed, and then every lid in the
+     vault leaves on the same frame. Richest first, so a capped grid is showing
+     the chests worth looking at. */
   function openEverything(){
     const rs=rows(); if(!rs.length) return;
-    chain=rs.map(({c,n})=>[c.id, Math.min(n, ECONOMY.maxOpenBatch||10)]);
-    ChestStage.setOnEmpty(nextInChain);
-    const [id,n]=chain.shift();
-    openFrom(id,n);
-  }
-  function nextInChain(){
-    if(!chain.length) return;
-    const [id,n]=chain.shift();
-    if(chain.length) ChestStage.setOnEmpty(nextInChain);
-    setTimeout(()=>openChests(id,n),180);
+    ChestStage.setOnEmpty(null);
+    close();
+    openChestSalvo(rs.map(({c,n})=>[c.id, Math.min(n, ECONOMY.maxOpenBatch||10)]));
   }
   function open(){
     AudioFX.ensure();
     if(!PROFILE||!ECONOMY){ toast("Still loading your vault…"); return; }
-    chain=[];
     render();
     const s=sheet(); if(!s) return;
     s.hidden=false;
@@ -5789,12 +5839,12 @@ const Vault=(()=>{
     s.hidden=true;
     document.body.classList.remove("vault-open");
   }
-  $("vaultClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); chain=[]; close(); });
-  $("vaultVeil")?.addEventListener("click",()=>{ chain=[]; close(); });
+  $("vaultClose")?.addEventListener("click",()=>{ AudioFX.play("ui_click_lo",{vol:.16}); close(); });
+  $("vaultVeil")?.addEventListener("click",()=>{ close(); });
   $("vaultOpenAll")?.addEventListener("click",openEverything);
   $("vaultBrowse")?.addEventListener("click",()=>{ close(); showScreen("shop"); setShopTab("chests"); });
   document.addEventListener("keydown",e=>{
-    if(e.key==="Escape" && !sheet()?.hidden){ e.preventDefault(); chain=[]; close(); }
+    if(e.key==="Escape" && !sheet()?.hidden){ e.preventDefault(); close(); }
   });
   return { open, close, render, isOpen:()=>!sheet()?.hidden };
 })();
@@ -6948,6 +6998,16 @@ const ChestStage=(()=>{
   const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:3100};
   let queue=[];            // openings still to be shown
   let batchSize=0;         // how many chests this run started with (the ×N multiplier)
+  /* ---- THE SALVO ----
+     "Open everything" used to be a CHAIN: charge a chest, break it, reveal it,
+     press Open next, and do that five more times — a minute of the same four
+     beats for a haul you already owned. A salvo is the same run collapsed onto
+     one frame: every chest in the vault on stage together, one charge, and
+     every lid leaving on the SAME frame, followed by the whole haul landing at
+     once. salvoIds is what is on stage; salvoN is how many chests the single
+     `current` opening was merged from (0 = an ordinary single-chest run). */
+  let salvoIds=[], salvoN=0;
+  const SALVO_MAX_RIGS=24;   // past this the grid is confetti, not chests
   let current=null;        // the opening being revealed
   let state="COMPLETE";
   // Mirrored onto #chestStage's [data-state] so devtools/QA can observe the
@@ -7125,12 +7185,76 @@ const ChestStage=(()=>{
   function duckFor(ms){ Music.setDuck(.4); AudioFX.duckTicks(true,{to:.4,ms:90}); setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:220}); }, ms); }
 
   function show(openings, chestId){
+    salvoIds=[]; salvoN=0;
     queue=openings.slice();
     batchSize=queue.length;
     const stage=el("chestStage");
     stage.hidden=false;
     stage.dataset.chest=chestId;
     document.body.classList.add("chest-open");
+    next();
+  }
+
+  /* Every chest in the run, drawn at once, sized so the grid stays a grid.
+     One rig per chest, each in its OWN tier art — a mixed haul reads as three
+     bronzes, a golden and an ultra rather than as five identical boxes. The
+     charge/lid/glow variables all live on the container and every rig inherits
+     them, which is what lets one tap heat forty chests and one timeline throw
+     forty lids. */
+  function salvoWidth(n){
+    return n<=3?132 : n<=6?108 : n<=12?86 : n<=20?70 : 58;
+  }
+  function salvoRigHtml(){
+    const ids=salvoIds.slice(0,SALVO_MAX_RIGS), extra=salvoIds.length-ids.length;
+    return `<span class="sv-grid" style="--svw:${salvoWidth(ids.length)}px">`
+      + ids.map((id,i)=>`<span class="sv-chest" data-chest="${id}" style="--i:${i}">${chestRigHtml(id)}</span>`).join("")
+      + (extra>0?`<span class="sv-more">+${extra}</span>`:"")
+      + `</span>`;
+  }
+  /* Where each chest's mouth is, in the particle canvas's own 0..1 space, so a
+     salvo throws sparks out of every chest rather than out of the middle of a
+     grid nothing is standing in. */
+  function salvoBurstPoints(){
+    const arena=el("chestArena"); if(!arena) return [];
+    const ar=arena.getBoundingClientRect(); if(!ar.width||!ar.height) return [];
+    return [...art().querySelectorAll(".sv-chest")].map(n=>{
+      const r=n.getBoundingClientRect();
+      return { x:(r.left+r.width/2-ar.left)/ar.width, y:(r.top+r.height*.42-ar.top)/ar.height };
+    });
+  }
+  function salvoBurst(count,opts){
+    const pts=salvoBurstPoints();
+    if(!pts.length){ Particles.burst(count,opts); return; }
+    // The pool is fixed-size, so the budget is SPLIT across the chests rather
+    // than multiplied by them — forty chests must not starve the first three.
+    const per=Math.max(3,Math.round(count/pts.length));
+    pts.forEach(p=>Particles.burst(per,{...opts,x:p.x,y:p.y}));
+  }
+
+  /* ALL OF IT, AT ONCE. Every opening in the run is merged into one, so the
+     state machine below runs exactly once: one charge, one seal, one opening,
+     and one reveal carrying the entire haul. A one-chest "salvo" is just an
+     ordinary open — there is nothing simultaneous about a single lid. */
+  function showSalvo(openings){
+    const list=(openings||[]).filter(Boolean);
+    if(!list.length) return;
+    if(list.length===1){ show(list, list[0].chestId); return; }
+    // The stage takes its colour and its ceremony from the BEST chest in the
+    // haul: opening an Ultra alongside four Bronzes is an Ultra event.
+    const top=list.reduce((best,o)=>(CHEST_POWER[o.chestId]??0)>(CHEST_POWER[best.chestId]??0)?o:best,list[0]);
+    salvoIds=list.map(o=>o.chestId)
+      .sort((a,b)=>(CHEST_POWER[b]??0)-(CHEST_POWER[a]??0));   // best first, so a capped grid shows the good ones
+    salvoN=list.length;
+    const merged={
+      chestId: top.chestId,
+      rewards: list.flatMap(o=>o.rewards||[]),
+      gold: list.reduce((s,o)=>s+(o.gold||0),0)
+    };
+    const stage=el("chestStage");
+    stage.hidden=false;
+    stage.dataset.chest=merged.chestId;
+    document.body.classList.add("chest-open");
+    queue=[merged]; batchSize=1;
     next();
   }
 
@@ -7159,7 +7283,7 @@ const ChestStage=(()=>{
      (see chest_pending in socket.on("profile_data")). No re-roll, no replay
      of the buildup — the player just lands where they'd have ended up. */
   function showSummary(opening, chestId){
-    queue=[]; batchSize=0; renderBatch();
+    queue=[]; batchSize=0; salvoIds=[]; salvoN=0; renderBatch();
     current=opening;
     current.topRarity=rarityOfOpening(opening);
     const stage=el("chestStage");
@@ -7195,8 +7319,10 @@ const ChestStage=(()=>{
     current.topRarity=rarityOfOpening(current);
     const info=chestInfoOf(current.chestId);
     el("chestStage").dataset.chest=current.chestId;
-    el("chestTitle").textContent=info?info.name:"Chest";
-    el("chestQueue").textContent = batchSize>1 ? `${batchSize-queue.length} of ${batchSize}` : "";
+    const isSalvo=salvoN>1;
+    el("chestTitle").textContent = isSalvo ? `${salvoN} chests` : (info?info.name:"Chest");
+    el("chestQueue").textContent = isSalvo ? "every lid, one frame"
+      : batchSize>1 ? `${batchSize-queue.length} of ${batchSize}` : "";
     renderBatch();
     el("chestRewards").innerHTML=""; el("chestGold").hidden=true;
     el("chestNext").hidden=true; el("chestDone").hidden=true;
@@ -7208,18 +7334,22 @@ const ChestStage=(()=>{
     // blown-out screen chest three earned.
     clearScreenLayers();
     const a=art();
-    a.className="cs-chest"; a.style.opacity="1";
+    a.className="cs-chest" + (isSalvo?" cs-salvo":""); a.style.opacity="1";
     a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
     a.style.setProperty("--open","0"); a.style.setProperty("--heat","0");
     // --rays MUST reset here too: a legendary pull leaves it at 1, and an
     // "open everything" run stages the next chest into this same element —
     // without this a common chest would inherit the previous legendary's sky.
     a.style.setProperty("--rays","0");
-    a.innerHTML = chestRigHtml(current.chestId);
+    a.innerHTML = isSalvo ? salvoRigHtml() : chestRigHtml(current.chestId);
+    a.setAttribute("aria-label", isSalvo
+      ? `Tap, click, or hold Space to open all ${salvoN} chests at once`
+      : "Tap, click, or hold Space to open the chest");
     progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
     el("chestHint").textContent = reduceMotion()
       ? "Settling…"
+      : isSalvo ? "Tap, click, or hold Space — every lid goes together."
       : "Tap, click, or hold Space — it charges on its own too.";
     AudioFX.play("ui_page_open",{vol:.22})||AudioFX.whoosh();
     if(reduceMotion()){
@@ -7300,9 +7430,10 @@ const ChestStage=(()=>{
     setState("BREAKING_SEAL");
     AudioFX.chestSeal(current.chestId);
     duckFor(300);
-    Particles.burst(Math.round(particleCountFor(current.topRarity)*.35),
-      {colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8});
-    const a=art(), lid=a.querySelector(".cs-chest-lidcap");
+    const sealOpts={colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8};
+    const sealN=Math.round(particleCountFor(current.topRarity)*.35);
+    if(salvoN>1) salvoBurst(sealN,sealOpts); else Particles.burst(sealN,sealOpts);
+    const a=art(), lids=a.querySelectorAll(".cs-chest-lidcap");
     if(reduceMotion()){ setTimeout(enterOpening,90); return; }
     const t=tierPower();
     // A short bright bite as the seal gives, and the vignette pulled all the
@@ -7316,8 +7447,9 @@ const ChestStage=(()=>{
       .to(a,{"--rot":"4deg",duration:.08,ease:"power1.inOut"})
       .to(a,{"--rot":"-2deg",duration:.07,ease:"power1.inOut"})
       .to(a,{"--rot":"0deg",duration:.07,ease:"power1.inOut"});
-    // the latch strains against the hinge before it gives
-    if(lid) tl.to(lid,{rotation:-7,transformOrigin:"50% 55%",duration:.14,ease:"power1.out"},0);
+    // the latch strains against the hinge before it gives — every latch, in a
+    // salvo, because the whole grid is one object at this point
+    if(lids.length) tl.to(lids,{rotation:-7,transformOrigin:"50% 55%",duration:.14,ease:"power1.out"},0);
     /* THE HITCH. The better the chest, the longer everything holds dead
        still at maximum tension before the lid goes — up to a fifth of a
        second on an Ultra, nothing at all on a Bronze. It is the cheapest
@@ -7337,15 +7469,20 @@ const ChestStage=(()=>{
     setState("OPENING");
     const rar=current.topRarity;
     const good=isGoodLoot(rar), big=rar==="epic"||rar==="legendary";
-    const t=tierPower(), kick=kickFor(rar);
+    const t=tierPower();
+    /* THE SWELL. A salvo is louder than the best chest in it — twelve lids
+       leaving together is a bigger event than one, whatever they rolled — but
+       it is capped, and capped well short of doubling, so an Ultra legendary
+       opened on its own is still the loudest single thing the game does. */
+    const kick=Math.min(1, kickFor(rar) + (salvoN>1 ? Math.min(.30,(salvoN-1)*.03) : 0));
     // The god rays used to be an Epic-or-better thing only. An Ultra opens the
     // sky whatever it rolled: it is the endgame chest, and the four seconds it
     // spends on stage are most of what it is FOR.
     const rays = big || t>=1;
     AudioFX.chestLid(current.chestId, rar);
     duckFor(big?700:460);
-    const a=art(), lid=a.querySelector(".cs-chest-lidcap");
-    if(window.SHAKE_ON && !reduceMotion() && (good || t>=.9)){
+    const a=art(), lids=a.querySelectorAll(".cs-chest-lidcap");
+    if(window.SHAKE_ON && !reduceMotion() && (good || t>=.9 || salvoN>1)){
       // was a flat 4px/8px; now the whole scale, so an Ultra legendary hits
       // the screen roughly twice as hard as the old maximum
       document.body.style.setProperty("--shake", (3+kick*11).toFixed(1)+"px");
@@ -7357,12 +7494,13 @@ const ChestStage=(()=>{
       a.style.setProperty("--open","1");
       if(rays) a.style.setProperty("--rays","1");   // rarity still reads, it just doesn't move
       setVig(0);
-      Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.1});
+      const quietOpts={colors:particleColorsFor(rar), speed:1.1};
+      if(salvoN>1) salvoBurst(particleCountFor(rar),quietOpts); else Particles.burst(particleCountFor(rar),quietOpts);
       gsap.to(a,{opacity:0,duration:.14,onComplete:()=>enterRevealing(false)});
       return;
     }
     const dur = big?.6 : good?.5 : .4;
-    const tl=gsap.timeline({onComplete:()=>enterRevealing(good)})
+    const tl=gsap.timeline({onComplete:()=>enterRevealing(good||salvoN>1)})
       .to(a,{"--glow":1,"--open":1,"--sc":1.16,duration:dur*.38,ease:"power2.out"})
       .call(()=>{
         /* THE POP. Everything the room can do, on one frame, at whatever
@@ -7376,8 +7514,9 @@ const ChestStage=(()=>{
         shock(kick);
         punch(.035+.085*kick, .5+kick*.3);
         gsap.to(stageEl(),{"--vig":0,duration:.12,ease:"power3.out"});
-        Particles.burst(Math.round(particleCountFor(rar)*(1+kick*.9)),
-          {colors:particleColorsFor(rar), speed:1.7+kick*1.1, size:1.1+kick*.9});
+        const popN=Math.round(particleCountFor(rar)*(1+kick*.9));
+        const popOpts={colors:particleColorsFor(rar), speed:1.7+kick*1.1, size:1.1+kick*.9};
+        if(salvoN>1) salvoBurst(popN,popOpts); else Particles.burst(popN,popOpts);
         lootBurst(rar);
       })
       .to(a,{"--sc":good?1.04:.98,duration:dur*.3,ease:"power2.out"});
@@ -7385,15 +7524,24 @@ const ChestStage=(()=>{
     // so the rays feel like a consequence of the opening, not part of the lid
     // animation itself.
     if(rays) tl.fromTo(a,{"--rays":0},{"--rays":Math.max(.55,kick),duration:dur*.7,ease:"power2.out"}, dur*.25);
-    if(lid){
-      tl.to(lid,{rotation:big?-132:-112, y:big?-14:-5, transformOrigin:"50% 55%",
-                 duration:dur*.55, ease:"back.out(1.5)"},0);
-      // a big roll blows the lid clean off — it tumbles away and is gone
-      if(big) tl.to(lid,{x:-180,y:-300,rotation:-500,opacity:0,duration:.8,ease:"power2.out"}, dur*.55);
+    if(lids.length){
+      /* stagger:0 is the whole feature. Every lid on the same frame is what
+         "they all open at the same time" MEANS — a 30ms stagger across twelve
+         chests reads as a ripple, and a ripple is a queue with better
+         manners. The blow-off scatter is randomised per lid instead, so they
+         leave together and go different ways. */
+      tl.to(lids,{rotation:big?-132:-112, y:big?-14:-5, transformOrigin:"50% 55%",
+                 duration:dur*.55, ease:"back.out(1.5)", stagger:0},0);
+      // a big roll (or any salvo) blows the lids clean off — they tumble away
+      if(big || salvoN>1)
+        tl.to(lids,{x:()=>(Math.random()*2-1)*260, y:()=>-220-Math.random()*180,
+                    rotation:()=>(Math.random()*2-1)*560, opacity:0,
+                    duration:.8, ease:"power2.out", stagger:0}, dur*.55);
     }
     // Only a quiet chest gets faded out; a good one stays on stage, open,
-    // and the rewards fly out of it.
-    if(!good) tl.to(a,{opacity:0,duration:dur*.35,ease:"power1.in"},`+=${.04}`);
+    // and the rewards fly out of it. A salvo always stays: the grid of open
+    // chests IS the picture.
+    if(!good && salvoN<=1) tl.to(a,{opacity:0,duration:dur*.35,ease:"power1.in"},`+=${.04}`);
   }
 
   /* ---- loot burst: the actual reward icons thrown up out of the mouth ----
@@ -7413,6 +7561,14 @@ const ChestStage=(()=>{
     const ar=arena.getBoundingClientRect(), cr=a.getBoundingClientRect();
     if(!ar.width||!cr.width) return;
     const cx=cr.left+cr.width/2-ar.left, cy=cr.top+cr.height*0.42-ar.top;   // the mouth, not the middle
+    /* In a salvo there is no single mouth. Each thrown icon picks one of the
+       chests actually on stage, so the haul comes out of the grid rather than
+       out of a point in the middle of it that nothing is standing on. */
+    const mouths=[...a.querySelectorAll(".sv-chest")].map(n=>{
+      const r=n.getBoundingClientRect();
+      return [r.left+r.width/2-ar.left, r.top+r.height*0.42-ar.top];
+    });
+    const mouth=()=>mouths.length ? mouths[Math.floor(Math.random()*mouths.length)] : [cx,cy];
     const icons=(current.rewards||[]).map(r=>{
       if(r.kind==="gold") return "🪙";
       const it=findShopItem(r.id);
@@ -7428,7 +7584,8 @@ const ChestStage=(()=>{
       // innerHTML — as textContent it printed the raw <span ...> across the
       // stage. The markup is generated from the catalog, never from player input.
       s.innerHTML = i<icons.length ? icons[i] : filler[i%filler.length];
-      s.style.left=cx+"px"; s.style.top=cy+"px";
+      const [mx,my]=mouth();
+      s.style.left=mx+"px"; s.style.top=my+"px";
       arena.appendChild(s); lootNodes.push(s);
       const ang=(-Math.PI/2)+(Math.random()-0.5)*1.5;      // fanning upward out of the lid
       const power=90+Math.random()*130+(rar==="legendary"?70:0);
@@ -7495,18 +7652,56 @@ const ChestStage=(()=>{
     const arena=el("chestArena");
     // measured BEFORE any layout change, so the flight starts at the mouth
     const cr=art().getBoundingClientRect();
-    lootOrigin = (keepChest && cr.width) ? {x:cr.left+cr.width/2, y:cr.top+cr.height*0.45} : null;
+    lootOrigin = (keepChest && salvoN<=1 && cr.width) ? {x:cr.left+cr.width/2, y:cr.top+cr.height*0.45} : null;
     if(keepChest){ arena.classList.add("opened"); }
     else { arena.style.display="none"; arena.classList.remove("opened"); }
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
+    // A haul of forty cards at 132px each is a scrollbar with a game behind
+    // it. Past a dozen the cards tighten so the whole take is one picture.
+    box.classList.toggle("dense", current.rewards.length>12);
     // reward gold rolls up on wheels rather than appearing fully formed
     if(window.FXE) FXE.odometer(el("chestGold"), 0, current.gold, {prefix:"+ 🪙 "});
     else el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
     if(current.gold>0) AudioFX.coinCascade(current.gold>=1500?8:5);
     revealed=0;
+    if(salvoN>1){ revealAllAtOnce(); return; }
     scheduleNextReveal(true);
+  }
+  /* THE WHOLE HAUL, ON ONE FRAME.
+     The one-at-a-time reveal is right for one chest: each card is an event and
+     the stagger is what makes it one. For a salvo it is exactly wrong — the
+     player asked for everything at once and would get forty events in a row
+     instead. So every card lands together, out of a scatter, and the stinger
+     is ONE cue for the best thing in the haul rather than forty overlapping
+     ones fighting for the same 300ms. */
+  function revealAllAtOnce(){
+    const cards=[...el("chestRewards").querySelectorAll(".rw-card")];
+    revealed=cards.length;
+    cards.forEach(c=>c.classList.add("in"));
+    if(!reduceMotion() && window.gsap && cards.length){
+      gsap.fromTo(cards,
+        {scale:.35, opacity:0, rotation:()=>(Math.random()*2-1)*22, y:()=>-18-Math.random()*26},
+        {scale:1, opacity:1, rotation:0, y:0, duration:.66, ease:"back.out(1.7)",
+         stagger:0, clearProps:"transform"});
+    }
+    playHaulStinger();
+    // Long enough for the cards to land, short enough that the summary is the
+    // same gesture as the reveal rather than a second screen after it.
+    clearTimeout(revealTimer);
+    revealTimer=setTimeout(enterSummary, reduceMotion()?140:560);
+  }
+  /* One cue for the best thing in the haul, plus a count of how much of it
+     there was — the loudness comes from the pile, not from forty stingers. */
+  function playHaulStinger(){
+    const rar=current.topRarity;
+    if(rar==="legendary") AudioFX.play("rare_unlock",{vol:.5});
+    else if(rar==="epic") AudioFX.play("personal_best",{vol:.38});
+    else AudioFX.play("ui_success",{vol:.32});
+    AudioFX.chestReveal(rar,0);
+    const n=(current.rewards||[]).length;
+    if(n>1) AudioFX.coinCascade(Math.min(10,3+Math.round(n/3)));
   }
   /* One card, launched from the chest mouth. `.flew` kills the CSS transition
      for the duration — leaving it on would have the stylesheet and GSAP
@@ -7589,6 +7784,10 @@ const ChestStage=(()=>{
     el("chestNext").hidden=queue.length===0;
     el("chestNext").textContent=`Open next \u{1F381} (${queue.length})`;
     el("chestDone").hidden=false;
+    if(salvoN>1){
+      const n=(current.rewards||[]).length;
+      el("chestQueue").textContent = `${salvoN} chests · ${n} reward${n===1?"":"s"} · all at once`;
+    }
     const rar=current.topRarity;
     AudioFX.chestPayoff(rar, current.chestId);
     // The consolation cue is for a chest that produced nothing NEW. A prize is
@@ -7596,8 +7795,12 @@ const ChestStage=(()=>{
     if(!current.rewards.some(r=>r.kind==="cosmetic"||r.kind==="prize")) AudioFX.play("ui_success",{vol:.2});
     // The payoff beat: the whole stage celebrates once, at the end, rather
     // than every card trying to be the finale.
-    const t=tierPower(), kick=kickFor(rar);
-    if(!reduceMotion() && (rar==="epic"||rar==="legendary"||t>=1)){
+    const t=tierPower();
+    const kick=Math.min(1, kickFor(rar) + (salvoN>1 ? Math.min(.30,(salvoN-1)*.03) : 0));
+    // A salvo always gets the finale. Emptying the vault in one gesture is an
+    // ending whatever the individual rolls were, and the pile on screen is
+    // already saying so — the screen should agree with it.
+    if(!reduceMotion() && (rar==="epic"||rar==="legendary"||t>=1||salvoN>1)){
       Particles.burst(Math.round(particleCountFor(rar)*(1+kick*.7)),
         {colors:particleColorsFor(rar), y:.6, speed:1.3+kick*.5, size:1.4+kick*.5});
       // A second, slower bloom under the row of cards — the opening's flash
@@ -7608,8 +7811,8 @@ const ChestStage=(()=>{
       /* Confetti was legendary-only. An Ultra earns it at Epic too: on the
          best chest in the game a purple is a genuinely good day, and the
          tier is exactly the reason it counts. */
-      if(window.FXE && FXE.confetti && (rar==="legendary" || (t>=1 && rar==="epic")))
-        FXE.confetti(Math.round(30+kick*34));
+      if(window.FXE && FXE.confetti && (rar==="legendary" || (t>=1 && rar==="epic") || salvoN>1))
+        FXE.confetti(Math.round(30+kick*34+Math.min(30,salvoN*2)));
     }
     ackPending();
   }
@@ -7627,6 +7830,7 @@ const ChestStage=(()=>{
     // Anything still queued was ALREADY awarded server-side; it just wasn't
     // animated. Nothing is lost by leaving.
     queue=[]; batchSize=0; current=null;
+    salvoIds=[]; salvoN=0;
     renderBatch();
     ackPending();
     if(CURRENT_SCREEN==="shop") renderShop();
@@ -7660,7 +7864,7 @@ const ChestStage=(()=>{
   }
   bindInputs();
 
-  return { show, showSummary, close, isOpen:()=>!el("chestStage").hidden, setOnEmpty:f=>{onEmpty=f;} };
+  return { show, showSalvo, showSummary, close, isOpen:()=>!el("chestStage").hidden, setOnEmpty:f=>{onEmpty=f;} };
 })();
 
 /* Ask the server to open chests. The nonce makes the request idempotent: a
@@ -7712,16 +7916,71 @@ function openChests(chestId, count){
   pendingChestNonce = "op" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   socket.emit("chest_open",{chestId, count: Math.max(1,count|0), nonce: pendingChestNonce});
 }
+
+/* ================= OPEN EVERYTHING, ALL AT ONCE =================
+   "Open all" used to CHAIN: open a chest, watch its cinematic end to end,
+   press Open next, repeat — five tiers deep that is about a minute of the same
+   four beats for loot that was already banked before the first lid moved.
+
+   The server still answers one chest_open at a time (and must: each roll
+   consumes real chests against one authoritative profile), so a whole vault is
+   still N round trips. The difference is that nothing is SHOWN until they have
+   all landed — the requests are gathered in silence and handed to
+   ChestStage.showSalvo as a single run, where every lid leaves on the same
+   frame and the whole haul lands together.
+
+   The run is abandoned-safe in both directions: a refused request shows
+   whatever was already gathered rather than swallowing it, and every reward is
+   banked server-side the instant it is rolled, so closing the tab mid-gather
+   loses nothing at all. */
+let chestSalvo=null;   // {queue:[[chestId,n],…], got:[…openings], milestones:[…]}
+function openChestSalvo(plan){
+  const queue=(plan||[]).filter(([id,n])=>id && n>0);
+  if(!queue.length) return;
+  // One chest is not a salvo — let it have its own cinematic.
+  if(queue.length===1 && queue[0][1]===1){ openChests(queue[0][0],1); return; }
+  AudioFX.ensure();
+  chestSalvo={ queue, got:[], milestones:[] };
+  nextSalvoRequest();
+}
+function nextSalvoRequest(){
+  if(!chestSalvo) return;
+  if(!chestSalvo.queue.length){ finishSalvo(); return; }
+  const [id,n]=chestSalvo.queue.shift();
+  openChests(id,n);
+  // openChests refuses silently when the chest is already gone (a second tab
+  // opened it, say). Without this the run would stall forever waiting for a
+  // response to a request that was never sent.
+  if(!pendingChestNonce) nextSalvoRequest();
+}
+function finishSalvo(){
+  const run=chestSalvo; chestSalvo=null;
+  if(!run || !run.got.length) return;
+  ChestStage.showSalvo(run.got);
+  if(run.milestones.length) setTimeout(()=>queueMilestoneToasts(run.milestones), 900);
+}
 socket.on("chest_opened", res=>{
   const nonce=pendingChestNonce; pendingChestNonce=null;
-  if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest."); return; }
+  if(!res.ok){
+    AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest.");
+    // Never strand a half-gathered salvo: show what the run did get.
+    if(chestSalvo){ chestSalvo.queue=[]; finishSalvo(); }
+    return;
+  }
   PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
   refreshChestButtons();
   window.__chestPendingNonce = res.profile && res.profile.pendingOpening ? res.profile.pendingOpening.nonce : (nonce||null);
   const ids=(res.openings||[]).map(o=>o.openId).filter(Boolean);
   const alreadyShown = ids.length>0 && ids.every(id=>shownChestOpenIds.has(id));
-  if(alreadyShown) return; // a duplicate delivery of an opening already presented — nothing new to animate
+  if(alreadyShown){ if(chestSalvo) nextSalvoRequest(); return; } // a duplicate delivery of an opening already presented — nothing new to animate
   rememberShownOpenIds(res.openings);
+  if(chestSalvo){
+    // Gathering, not showing. The cinematic waits until the last one lands.
+    chestSalvo.got.push(...(res.openings||[]));
+    if(res.milestones && res.milestones.length) chestSalvo.milestones.push(...res.milestones);
+    nextSalvoRequest();
+    return;
+  }
   ChestStage.show(res.openings, res.chestId);
   if(res.milestones && res.milestones.length) setTimeout(()=>queueMilestoneToasts(res.milestones), 900);
 });

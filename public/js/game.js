@@ -332,6 +332,17 @@ const AudioFX = (() => {
        stakes. Samples are layered UNDER the synth (never instead of it) —
        the wav pack has one chest_open hit, and one hit cannot carry a
        twelve-second cinematic on its own. */
+    /* The cursor landing on a chest that is worth a ceremony. Deliberately
+       NOT the shelf's ui_hover click: a low swell on the tier's own root,
+       one octave down, with the fifth ghosted over it. Quiet enough to sit
+       under a conversation, long enough that moving the mouse across the
+       shelf never machine-guns it (the caller throttles too). */
+    chestHover(tier){
+      const root=CHEST_ROOT[tier]||220;
+      tone(root*.5,.9,{type:"sine",vol:.075});
+      tone(root*1.5,.7,{type:"triangle",vol:.028,when:.06,wet:true});
+      noise(.5,{vol:.02,lp:700,rise:true});
+    },
     chestCharge(tier,heat){                       // per-tap/tick blip, climbing with the charge
       const root=CHEST_ROOT[tier]||220;
       const step=Math.floor(heat*7);              // walks a pentatonic ladder as it heats
@@ -5759,11 +5770,20 @@ function chestsTabHtml(){
     const tier = (ECONOMY.chests || []).findIndex(x => x.id === c.id);
     const idle = (4.2 + (tier < 0 ? 0 : tier) * 0.37).toFixed(2);
     const lid  = (15.5 + (tier < 0 ? 0 : tier) * 1.31).toFixed(2);
+    /* cc-rim / cc-halo / cc-pull are the ULTRA hover rig (see "THE ULTRA
+       CHEST ANSWERS A CURSOR" in style.css). They are emitted on every card
+       because the shelf is one template, and they cost nothing on the other
+       four: at opacity 0 with no animation declared, an element is not an
+       animation — the compositor never sees them until an ultra hover turns
+       them on. */
     return `<div class="chest-card" data-chest="${c.id}"
       style="--sb-phase:${ph};--phase:${ph};--idle:${idle}s;--lid:${lid}s">
+      <span class="cc-rim" aria-hidden="true"></span>
       <div class="cc-art-wrap">
         <span class="cc-pool" aria-hidden="true"></span>
+        <i class="cc-halo" aria-hidden="true"></i>
         ${chestArtHtml(c.id)}
+        <i class="cc-pull" aria-hidden="true"></i>
         <span class="cc-motes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <span class="cc-burst" aria-hidden="true"></span>
       </div>
@@ -5810,7 +5830,11 @@ function ownsCosmeticId(id){
    animationend bubbles, so an unfiltered one-shot listener fires on whichever
    finishes first and cuts the other one off half-drawn. */
 let chestPulseTimer = null, chestPulseLast = "";
-function stopChestPulse(){ clearTimeout(chestPulseTimer); chestPulseTimer = null; chestPulseLast = ""; }
+function stopChestPulse(){
+  clearTimeout(chestPulseTimer); chestPulseTimer = null; chestPulseLast = "";
+  // The shelf is going away; anything it was holding on the page goes with it.
+  holdUltraAtmosphere(false);
+}
 function startChestPulse(){
   stopChestPulse();
   if(prefersReducedMotion()) return;
@@ -5875,9 +5899,46 @@ function wireChestCards(){
       const now=Date.now();
       if(wireChestCards._hoverAt && now-wireChestCards._hoverAt<90) return;
       wireChestCards._hoverAt=now;
+      /* The Ultra card does not get the shelf's hover blip. It gets the
+         room: the living backdrop and the page veil take on the ultra
+         atmosphere and HOLD it while the cursor is there (the same hold the
+         item rail uses for an ultra-exclusive cosmetic — see
+         rarityAtmosphereFor), under a low swell instead of a click.
+
+         The CSS half of this hover is in style.css under "THE ULTRA CHEST
+         ANSWERS A CURSOR"; this is the half a stylesheet cannot do, because
+         the fog behind the shop is WebGL. */
+      if(id==="ultra"){
+        holdUltraAtmosphere(true);
+        // Its own throttle: the swell runs the best part of a second, and the
+        // shelf's 90ms guard would let a cursor wandering on and off the card
+        // stack four of them on top of each other.
+        if(now-(wireChestCards._ultraAt||0)>1100){ wireChestCards._ultraAt=now; AudioFX.chestHover("ultra"); }
+        return;
+      }
       AudioFX.play("ui_hover",{vol:.07});
     });
+    if(id==="ultra"){
+      card.addEventListener("mouseleave",()=>holdUltraAtmosphere(false));
+      // A card can be removed mid-hover (a purchase re-renders the shelf), and
+      // mouseleave never fires on a node that is already gone — so the tab
+      // teardown releases the hold too (see stopChestPulse).
+    }
   });
+}
+/* The ultra hover's page-level half. Kept in one place because three things
+   have to agree on whether it is currently held: the card's own pointer
+   events, the shelf teardown, and the item rail — which uses the SAME hold
+   for an ultra-exclusive cosmetic and would otherwise have its atmosphere
+   released out from under it by a stray mouseleave. Only ever releases a
+   hold this function is the one that took. */
+let ultraHoverHeld=false;
+function holdUltraAtmosphere(on){
+  if(!window.FXE || !FXE.rarityHold) return;
+  if(on){ if(ultraHoverHeld) return; ultraHoverHeld=true; FXE.rarityHold("ultra"); return; }
+  if(!ultraHoverHeld) return;
+  ultraHoverHeld=false;
+  if(RAIL_ID===null && FXE.rarityRelease) FXE.rarityRelease();
 }
 socket.on("chest_result", res=>{
   if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't do that."); return; }
@@ -6401,12 +6462,92 @@ const ChestStage=(()=>{
     return { burst, clear };
   })();
 
+  /* ---- HOW LOUD THIS OPEN IS ALLOWED TO BE ----
+     One number, and everything the screen does is multiplied by it: the
+     flash, the shockwave, the camera punch, the shake, the particle count,
+     the god rays, the confetti.
+
+     It is built from BOTH halves of what just happened, because either one
+     alone gets it wrong. Tier alone would give an Ultra full ceremony for
+     four duplicates; rarity alone would open a Bronze exactly as hard as an
+     Ultra for the same legendary, which throws away the one thing that
+     makes the Ultra Chest worth wanting. Tier sets the floor a chest can
+     never open below, the roll decides how far above it this one goes, and
+     an Ultra legendary — the best possible outcome of the best chest in the
+     game — is the only combination that reaches 1.
+
+     Keeping this in one place is what stops the cinematic drifting into
+     "every open is the finale", which is the failure mode that costs the
+     finale its meaning. */
+  const CHEST_POWER={bronze:.24,silver:.4,daily:.5,golden:.68,ultra:1};
+  const ROLL_POWER={common:.22,uncommon:.36,rare:.6,epic:.82,legendary:1};
+  function tierPower(id){ return CHEST_POWER[id||(current&&current.chestId)] ?? .4; }
+  function kickFor(rar){
+    const t=tierPower(), r=ROLL_POWER[rar||"common"]??.22;
+    return Math.min(1, t*.42 + r*.38 + t*r*.20);
+  }
+
   function rarityOfOpening(o){
     const order=RARITY_ORDER;
     return (o.rewards||[]).reduce((best,r)=>{
       if(r.kind==="gold") return best;
       return (!best || order.indexOf(r.rarity)>order.indexOf(best)) ? r.rarity : best;
     }, null) || "common";
+  }
+
+  /* ---- the four screen layers (see "THE SCREEN LAYERS" in style.css) ----
+     Deliberately four tiny functions rather than one big timeline: each beat
+     of the machine below decides for itself how much of the screen it is
+     entitled to, and reads at the call site as exactly that. */
+  function stageEl(){ return el("chestStage"); }
+  function setVig(k){
+    const s=stageEl(); if(s) s.style.setProperty("--vig",Math.max(0,Math.min(1,k)).toFixed(3));
+  }
+  function flash(k,ms){
+    if(reduceMotion()||!window.gsap) return;
+    const f=el("chestFlash"); if(!f||k<=0.02) return;
+    gsap.killTweensOf(f);
+    gsap.set(f,{"--f":Math.min(.95,k)});
+    // power3.out, not power2.in: a flash has to fall off the instant it lands
+    // and then tail away. Holding it near full for the first third of the
+    // tween is not a flash, it is a pink filter you have to wait out.
+    gsap.to(f,{"--f":0,duration:(ms||420)/1000,ease:"power3.out"});
+  }
+  function shock(k){
+    if(reduceMotion()||!window.gsap) return;
+    const s=el("chestShock"); if(!s||k<=0.05) return;
+    gsap.killTweensOf(s);
+    // The ring has to clear the corner of the widest viewport it might be on,
+    // so the end scale is measured rather than guessed.
+    const need=Math.hypot(innerWidth,innerHeight)/220*1.15;
+    gsap.fromTo(s,{scale:.12,opacity:Math.min(1,.45+k*.55),borderWidth:2+k*5},
+      {scale:need,opacity:0,borderWidth:1,duration:.55+k*.5,ease:"expo.out"});
+  }
+  /* The camera punch. Scales the stage's own content, not the chest, so the
+     rewards and the title lurch with it — that is the difference between the
+     chest popping and the SCREEN popping. clearProps on the way out: leaving
+     a transform on a scroll container is how you get a summary you cannot
+     scroll on a short viewport. */
+  function punch(k,dur){
+    if(reduceMotion()||!window.gsap) return;
+    const inner=stageEl()&&stageEl().querySelector(".cs-inner");
+    if(!inner||k<=0.01) return;
+    gsap.killTweensOf(inner);
+    gsap.fromTo(inner,{scale:1+k,transformOrigin:"50% 42%"},
+      {scale:1,duration:dur||.62,ease:"expo.out",clearProps:"transform,transformOrigin"});
+  }
+  function clearScreenLayers(){
+    const st=stageEl(), f=el("chestFlash"), s=el("chestShock");
+    const inner=st&&st.querySelector(".cs-inner");
+    // The stage itself is in this list because the OPENING beat tweens --vig
+    // ON IT: without the kill, chest three of four in a batch would have its
+    // charge vignette overwritten frame by frame by chest two's release.
+    if(window.gsap){ [f,s,inner,st].forEach(n=>n&&gsap.killTweensOf(n)); }
+    if(f) f.style.setProperty("--f","0");
+    if(s){ s.style.opacity="0"; if(window.gsap) gsap.set(s,{scale:.12,clearProps:"borderWidth"}); }
+    if(inner && window.gsap) gsap.set(inner,{clearProps:"transform,transformOrigin"});
+    setVig(0);
+    if(st) st.style.setProperty("--heat","0");
   }
   function tierColor(){ const v=getComputedStyle(art()).getPropertyValue("--ct"); return (v&&v.trim())||"#ffb703"; }
   function particleCountFor(rar){ return {common:22,uncommon:30,rare:44,epic:64,legendary:96}[rar]||22; }
@@ -6471,6 +6612,11 @@ const ChestStage=(()=>{
     stage.hidden=false;
     stage.dataset.chest=chestId;
     document.body.classList.add("chest-open");
+    clearScreenLayers();
+    // A resumed opening skips the buildup by design, so it also skips the pop
+    // — there is nothing to pop out of. It keeps the atmosphere, which is what
+    // tells you at a glance which chest this was.
+    stage.style.setProperty("--heat","1");
     const info=chestInfoOf(chestId);
     el("chestTitle").textContent=info?info.name:"Chest";
     el("chestQueue").textContent="Welcome back — here's what you got";
@@ -6503,6 +6649,10 @@ const ChestStage=(()=>{
     el("chestArena").style.display=""; el("chestArena").classList.remove("opened");
     clearLoot();
     Particles.clear();
+    // Every screen layer goes back to zero between chests in a batch, for the
+    // same reason --rays does below: chest four of four must not inherit the
+    // blown-out screen chest three earned.
+    clearScreenLayers();
     const a=art();
     a.className="cs-chest"; a.style.opacity="1";
     a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
@@ -6560,11 +6710,20 @@ const ChestStage=(()=>{
   function applyCharge(){
     heat=Math.min(1,progress);
     el("chestChargeFill").style.width=(heat*100).toFixed(1)+"%";
+    // The stage reads --heat too, not just the chest: on an Ultra it is what
+    // brings the chromatic atmosphere up under the charge (see .cs-atmo).
+    const st=stageEl(); if(st) st.style.setProperty("--heat",heat.toFixed(3));
     if(reduceMotion()) return;
     const a=art();
     a.style.setProperty("--heat",heat.toFixed(3));
     a.style.setProperty("--glow",(heat*0.85).toFixed(2));
     a.style.setProperty("--sc",(0.92+heat*0.12).toFixed(3));
+    /* The room closes in as the chest fills. This is the half of the charge
+       that makes the bar mean something: the number was always climbing, but
+       nothing was at stake while it did. Scaled by tier, so a Bronze barely
+       dims and an Ultra ends the charge nearly in the dark with one lit
+       object in the middle of it. */
+    setVig(heat*heat*.62*tierPower());
   }
   /* One tap = a real, visible chunk of progress, added — never a restart.
      Same handler drives REVEALING too: there, a tap just advances the next
@@ -6591,6 +6750,13 @@ const ChestStage=(()=>{
       {colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8});
     const a=art(), lid=a.querySelector(".cs-chest-lidcap");
     if(reduceMotion()){ setTimeout(enterOpening,90); return; }
+    const t=tierPower();
+    // A short bright bite as the seal gives, and the vignette pulled all the
+    // way shut behind it. This beat is NOT the payoff — it is the inhale
+    // before it, so the flash here is a fraction of the one enterOpening
+    // spends and the darkness is at its deepest right before the light.
+    flash(.10+.20*t, 260);
+    setVig(Math.min(.86,.5+.38*t));
     const tl=gsap.timeline({onComplete:enterOpening})
       .to(a,{"--rot":"-4deg",duration:.08,ease:"power1.inOut"})
       .to(a,{"--rot":"4deg",duration:.08,ease:"power1.inOut"})
@@ -6598,6 +6764,12 @@ const ChestStage=(()=>{
       .to(a,{"--rot":"0deg",duration:.07,ease:"power1.inOut"});
     // the latch strains against the hinge before it gives
     if(lid) tl.to(lid,{rotation:-7,transformOrigin:"50% 55%",duration:.14,ease:"power1.out"},0);
+    /* THE HITCH. The better the chest, the longer everything holds dead
+       still at maximum tension before the lid goes — up to a fifth of a
+       second on an Ultra, nothing at all on a Bronze. It is the cheapest
+       trick in the file and the one that does the most work: a payoff that
+       arrives a beat later than the ear expects lands twice as hard. */
+    if(t>.5) tl.to({},{duration:.10+.12*t});
   }
 
   /* ---- OPENING: the lid LEAVES the chest, light pours out of the cavity,
@@ -6611,17 +6783,26 @@ const ChestStage=(()=>{
     setState("OPENING");
     const rar=current.topRarity;
     const good=isGoodLoot(rar), big=rar==="epic"||rar==="legendary";
+    const t=tierPower(), kick=kickFor(rar);
+    // The god rays used to be an Epic-or-better thing only. An Ultra opens the
+    // sky whatever it rolled: it is the endgame chest, and the four seconds it
+    // spends on stage are most of what it is FOR.
+    const rays = big || t>=1;
     AudioFX.chestLid(current.chestId, rar);
     duckFor(big?700:460);
     const a=art(), lid=a.querySelector(".cs-chest-lidcap");
-    if(window.SHAKE_ON && !reduceMotion() && good){
-      document.body.style.setProperty("--shake", big?"8px":"4px");
+    if(window.SHAKE_ON && !reduceMotion() && (good || t>=.9)){
+      // was a flat 4px/8px; now the whole scale, so an Ultra legendary hits
+      // the screen roughly twice as hard as the old maximum
+      document.body.style.setProperty("--shake", (3+kick*11).toFixed(1)+"px");
       document.body.classList.add("shaking");
-      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); }, big?260:160);
+      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },
+        Math.round(150+kick*220));
     }
     if(reduceMotion()){
       a.style.setProperty("--open","1");
-      if(big) a.style.setProperty("--rays","1");   // rarity still reads, it just doesn't move
+      if(rays) a.style.setProperty("--rays","1");   // rarity still reads, it just doesn't move
+      setVig(0);
       Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.1});
       gsap.to(a,{opacity:0,duration:.14,onComplete:()=>enterRevealing(false)});
       return;
@@ -6630,14 +6811,26 @@ const ChestStage=(()=>{
     const tl=gsap.timeline({onComplete:()=>enterRevealing(good)})
       .to(a,{"--glow":1,"--open":1,"--sc":1.16,duration:dur*.38,ease:"power2.out"})
       .call(()=>{
-        Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), speed:1.7+(big?.7:0), size:big?1.7:1.2});
+        /* THE POP. Everything the room can do, on one frame, at whatever
+           fraction of full the tier and the roll earned:
+             the screen goes white,
+             a ring leaves the frame in every direction,
+             the stage itself lurches toward you,
+             and the vignette that has been closing for three seconds is
+             blown open in a tenth of a second. */
+        flash(.34+.56*kick, 300+kick*180);
+        shock(kick);
+        punch(.035+.085*kick, .5+kick*.3);
+        gsap.to(stageEl(),{"--vig":0,duration:.12,ease:"power3.out"});
+        Particles.burst(Math.round(particleCountFor(rar)*(1+kick*.9)),
+          {colors:particleColorsFor(rar), speed:1.7+kick*1.1, size:1.1+kick*.9});
         lootBurst(rar);
       })
       .to(a,{"--sc":good?1.04:.98,duration:dur*.3,ease:"power2.out"});
-    // Epic-or-better: the sky opens behind the chest. Ramped in slightly after
-    // the lid lets go so the rays feel like a consequence of the opening,
-    // not part of the lid animation itself.
-    if(big) tl.fromTo(a,{"--rays":0},{"--rays":1,duration:dur*.7,ease:"power2.out"}, dur*.25);
+    // The sky opens behind the chest. Ramped in slightly after the lid lets go
+    // so the rays feel like a consequence of the opening, not part of the lid
+    // animation itself.
+    if(rays) tl.fromTo(a,{"--rays":0},{"--rays":Math.max(.55,kick),duration:dur*.7,ease:"power2.out"}, dur*.25);
     if(lid){
       tl.to(lid,{rotation:big?-132:-112, y:big?-14:-5, transformOrigin:"50% 55%",
                  duration:dur*.55, ease:"back.out(1.5)"},0);
@@ -6798,8 +6991,18 @@ const ChestStage=(()=>{
     const rar=r.rarity||"common";
     if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); AudioFX.chestReveal("common",i); return; }
     AudioFX.chestReveal(rar,i);
-    if(rar==="legendary"){ AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(30,{colors:[rarityColor("legendary"),"#fff"],speed:1.4}); }
-    else if(rar==="epic"){ AudioFX.play("personal_best",{vol:.34}); Particles.burst(18,{colors:[rarityColor("epic"),"#fff"],speed:1.2}); }
+    /* A card LANDING gets its own small piece of the screen, so a run of four
+       rewards is four events rather than one event and three footnotes. Held
+       deliberately far below the opening's numbers — this is punctuation, and
+       punctuation the same size as the sentence is just shouting. */
+    if(rar==="legendary"){
+      AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(30,{colors:[rarityColor("legendary"),"#fff"],speed:1.4});
+      flash(.10+.12*tierPower(), 260); punch(.016+.014*tierPower(), .42);
+    }
+    else if(rar==="epic"){
+      AudioFX.play("personal_best",{vol:.34}); Particles.burst(18,{colors:[rarityColor("epic"),"#fff"],speed:1.2});
+      flash(.06+.07*tierPower(), 220); punch(.010+.010*tierPower(), .38);
+    }
     else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); Particles.burst(10,{colors:[rarityColor("rare"),"#fff"],speed:1}); }
     else AudioFX.play("ui_click_hi",{vol:.22});
     // A duplicate is always converted to gold — a soft coin blip right after
@@ -6839,9 +7042,20 @@ const ChestStage=(()=>{
     if(!current.rewards.some(r=>r.kind==="cosmetic"||r.kind==="prize")) AudioFX.play("ui_success",{vol:.2});
     // The payoff beat: the whole stage celebrates once, at the end, rather
     // than every card trying to be the finale.
-    if(!reduceMotion() && (rar==="epic"||rar==="legendary")){
-      Particles.burst(particleCountFor(rar), {colors:particleColorsFor(rar), y:.6, speed:1.3, size:1.4});
-      if(window.FXE && rar==="legendary") FXE.confetti(38);
+    const t=tierPower(), kick=kickFor(rar);
+    if(!reduceMotion() && (rar==="epic"||rar==="legendary"||t>=1)){
+      Particles.burst(Math.round(particleCountFor(rar)*(1+kick*.7)),
+        {colors:particleColorsFor(rar), y:.6, speed:1.3+kick*.5, size:1.4+kick*.5});
+      // A second, slower bloom under the row of cards — the opening's flash
+      // was a hit, this one is a glow, and having both is what makes the end
+      // of an Ultra open feel like an ending rather than a stop.
+      flash(.12+.26*kick, 620);
+      shock(kick*.55);
+      /* Confetti was legendary-only. An Ultra earns it at Epic too: on the
+         best chest in the game a purple is a genuinely good day, and the
+         tier is exactly the reason it counts. */
+      if(window.FXE && FXE.confetti && (rar==="legendary" || (t>=1 && rar==="epic")))
+        FXE.confetti(Math.round(30+kick*34));
     }
     ackPending();
   }
@@ -6852,6 +7066,7 @@ const ChestStage=(()=>{
   }
   function close(){
     clearTimeout(revealTimer); stopCharging(); stopRevealHold(); Particles.clear(); clearLoot();
+    clearScreenLayers();
     setState("COMPLETE");
     el("chestStage").hidden=true;
     document.body.classList.remove("chest-open");

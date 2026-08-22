@@ -110,6 +110,17 @@
   <radialGradient id="g-ultra-core" cx=".5" cy=".5" r=".5">
     <stop offset="0" stop-color="#fff3e0"/><stop offset=".35" stop-color="#ff5d3c"/><stop offset="1" stop-color="#c8102e" stop-opacity="0"/>
   </radialGradient>
+  <!-- The Ultra's own hardware. Every other tier had something for the light
+       to catch on: the Bronze has iron bands, the Silver a chrome body, the
+       Golden a rim highlight and a gem. The Ultra had a flat violet slab and
+       two thin cracks, which is how the best chest in the game ended up
+       reading as the dimmest thing on the shelf. -->
+  <linearGradient id="g-ultra-iron" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#c08cf0"/><stop offset=".42" stop-color="#6a2f9e"/><stop offset="1" stop-color="#26093c"/>
+  </linearGradient>
+  <linearGradient id="g-ultra-sheen" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity=".42"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
 
   <!-- ============ BRONZE — rugged wood & iron bomb crate, orange sparks ============ -->
   <g id="parts-bronze-base">
@@ -200,16 +211,39 @@
     <circle cx="100" cy="112" r="34" fill="url(#g-ultra-core)" class="chest-core-glow"/>
     <use href="#chest-rig-cavity"/>
     <use href="#chest-rig-body" fill="url(#g-ultra-body)" stroke="#7b2fb0" stroke-width="3"/>
-    <path d="M40,104 L58,116 L44,128 M160,104 L142,116 L156,128" fill="none" stroke="#e2b6ff" stroke-width="1.4" opacity=".8" class="chest-cracks"/>
+    <!-- containment straps and their bolts: the same two-band idiom the Bronze
+         crate is built from, in violet chrome. They are what stop the body
+         reading as one flat purple rectangle. -->
+    <rect x="41" y="98" width="10" height="66" fill="url(#g-ultra-iron)"/>
+    <rect x="149" y="98" width="10" height="66" fill="url(#g-ultra-iron)"/>
+    <circle cx="46" cy="107" r="2.2" fill="#12061f"/><circle cx="46" cy="155" r="2.2" fill="#12061f"/>
+    <circle cx="154" cy="107" r="2.2" fill="#12061f"/><circle cx="154" cy="155" r="2.2" fill="#12061f"/>
+    <!-- the seam the containment is losing, and the stress fractures either
+         side of the lock. Moved inboard of the straps, which now own the
+         edges the chevrons used to sit on. -->
+    <path d="M35,101 H165" stroke="#ff5d8a" stroke-width="1.5" opacity=".5"/>
+    <path d="M56,106 L70,118 L57,130 M144,106 L130,118 L143,130" fill="none" stroke="#e2b6ff" stroke-width="1.4" opacity=".8" class="chest-cracks"/>
     <use href="#chest-rig-lock" fill="#170113" stroke="#c8102e" stroke-width="2"/>
     <ellipse cx="100" cy="111" rx="9" ry="10" fill="url(#g-ultra-core)" class="chest-core-glow"/>
-    <path d="M100,132 q-10,-10 0,-20" stroke="#ff8a63" stroke-width="1.4" opacity=".7" class="chest-tendrils"/>
+    <circle cx="100" cy="111" r="4.4" fill="none" stroke="#ffd9c4" stroke-width="1.1" opacity=".8"/>
   </g>
   <g id="parts-ultra-lid">
     <use href="#chest-rig-lid" fill="url(#g-ultra-lid)" stroke="#7b2fb0" stroke-width="3"/>
+    <!-- the dome catching the room's light from the top left, which is the
+         direction every other chest in this file is lit from -->
+    <path d="M47,93 Q45,61 76,52 Q60,67 57,93 Z" fill="url(#g-ultra-sheen)"/>
+    <path d="M64,51 Q100,42 136,51" fill="none" stroke="#e9c6ff" stroke-width="1.5" opacity=".5"/>
+    <!-- the straps carry over the dome so the hardware wraps the whole object -->
+    <path d="M45,97 Q45,79 57,68" fill="none" stroke="url(#g-ultra-iron)" stroke-width="9" stroke-linecap="round"/>
+    <path d="M155,97 Q155,79 143,68" fill="none" stroke="url(#g-ultra-iron)" stroke-width="9" stroke-linecap="round"/>
     <path d="M62,49 L138,49" stroke="#ff5d8a" stroke-width="3" stroke-dasharray="6 5" opacity=".8"/>
-    <path d="M44,86 L64,90 M156,86 L136,90" stroke="#e2b6ff" stroke-width="1.4" opacity=".7" class="chest-cracks"/>
+    <path d="M70,84 L84,90 M130,84 L116,90" stroke="#e2b6ff" stroke-width="1.4" opacity=".7" class="chest-cracks"/>
     <use href="#chest-rig-hasp" fill="#170113" stroke="#c8102e" stroke-width="2"/>
+    <!-- a keyhole, lit from whatever is behind it: the hasp is the half of
+         the lock that swings away with the lid, so this is the last thing
+         still holding the chest shut and it should look like it -->
+    <circle cx="100" cy="88" r="2" fill="#ff8a63" opacity=".9"/>
+    <path d="M100,90 v5" stroke="#ff8a63" stroke-width="1.8" stroke-linecap="round" opacity=".9"/>
   </g>
 </defs>
 
@@ -455,18 +489,18 @@
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
     .chest-core-glow{animation:cCore 1.8s ease-in-out infinite}
-    .chest-cracks,.chest-tendrils{animation:cCore 2.8s ease-in-out infinite}
+    .chest-cracks{animation:cCore 2.8s ease-in-out infinite}
     @keyframes cCore{0%,100%{opacity:.55}50%{opacity:1}}
-    @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks,.chest-tendrils{animation:none}}
+    @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks{animation:none}}
   </style>
   <g class="chest-body"><use href="#parts-ultra-base"/></g><g class="chest-lid"><use href="#parts-ultra-lid"/></g>
 </symbol>
 <symbol id="chest-ultra-base" viewBox="0 0 200 200">
   <style>
     .chest-core-glow{animation:cCore 1.8s ease-in-out infinite}
-    .chest-cracks,.chest-tendrils{animation:cCore 2.8s ease-in-out infinite}
+    .chest-cracks{animation:cCore 2.8s ease-in-out infinite}
     @keyframes cCore{0%,100%{opacity:.55}50%{opacity:1}}
-    @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks,.chest-tendrils{animation:none}}
+    @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks{animation:none}}
   </style>
   <use href="#parts-ultra-base"/>
 </symbol>

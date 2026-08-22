@@ -173,10 +173,16 @@ t("rays are driven by their OWN --rays property, not --open", () => {
   const rule = (CSS.match(/\.cs-chest \.cs-rays\{[^}]*\}/) || [])[0] || "";
   assert.ok(rule.includes("var(--rays"), "the rays layer must read --rays: " + rule);
 });
-t("only an epic-or-better roll raises the rays", () => {
-  // `big` is the epic/legendary flag in enterOpening.
-  assert.ok(/if\(big\)\s*tl\.fromTo\(a,\{"--rays":0\}/.test(GAME_JS),
-    "the --rays ramp should be gated behind the epic/legendary `big` flag");
+t("the rays are gated — an epic-or-better roll, or the top tier", () => {
+  /* The gate used to be `big` alone (epic/legendary). It is now `big || the
+     chest is the Ultra`, because the endgame chest opens the sky whatever it
+     rolled — the four seconds it spends on stage are most of what it is for.
+     What must NOT come back is an ungated ramp: a Bronze common borrowing a
+     legendary's sky is exactly the thing this layer exists to ration. */
+  assert.ok(/const rays\s*=\s*big\s*\|\|\s*t>=1;/.test(GAME_JS),
+    "the rays gate should be `big || t>=1` (epic-or-better, or the top tier)");
+  assert.ok(/if\(rays\)\s*tl\.fromTo\(a,\{"--rays":0\}/.test(GAME_JS),
+    "the --rays ramp should be gated behind that flag, never unconditional");
 });
 t("--rays is reset when the next chest is staged (no bleed across an open-everything run)", () => {
   assert.ok(/setProperty\("--rays","0"\)/.test(GAME_JS),
@@ -264,6 +270,158 @@ t("the shop hands the rig the numbers it reads", () => {
   assert.ok(/--phase:\$\{ph\}/.test(GAME_JS), "the chest card no longer sets --phase");
   assert.ok(/--idle:\$\{idle\}s/.test(GAME_JS) && /--lid:\$\{lid\}s/.test(GAME_JS),
     "the chest card no longer sets its own cycle lengths");
+});
+
+/* =====================================================================
+   THE ULTRA CHEST
+   The endgame chest got three things the other four did not: a hover built
+   from a different vocabulary, four screen-level layers on the cinematic,
+   and hardware on its artwork. All three are the kind of change that keeps
+   working visually while quietly costing something — a rig that animates on
+   every card instead of only the hovered one, a screen layer that survives
+   into the next chest of a batch, a strobe that ignores reduced motion.
+   Those are what the block below pins.
+   ===================================================================== */
+section("the ultra hover rig");
+
+t("the rig ships on the card but is inert until an ultra hover", () => {
+  for (const cls of ["cc-rim", "cc-halo", "cc-pull"])
+    assert.ok(GAME_JS.includes(`class="${cls}"`), `the chest card no longer emits .${cls}`);
+  /* The whole reason these are allowed on all five cards is that an element
+     at opacity 0 with no animation declared is not an animation. If the base
+     rule ever stops zeroing them, every chest on the shelf starts paying for
+     the Ultra's hover. */
+  const base = (CSS.match(/\.chest-card \.cc-halo,\.chest-card \.cc-pull\{[^}]*\}/) || [])[0] || "";
+  assert.ok(/opacity:0/.test(base), "the halo/pull base rule must start at opacity 0: " + base);
+  const rim = (CSS.match(/\.chest-card \.cc-rim\{[^}]*\}/) || [])[0] || "";
+  assert.ok(/opacity:0/.test(rim), "the rim base rule must start at opacity 0: " + rim);
+  assert.ok(/pointer-events:none/.test(rim), "the rim sits over the card border and must never take a click");
+});
+t("every moving part of the hover is scoped to the ultra card AND to :hover", () => {
+  // A rule that animates one of these without both halves of the selector is
+  // an always-on animation on five cards.
+  const animating = (CSS.match(/^[^\n{]*\.cc-(rim|halo|pull)[^\n{]*\{[^}]*animation:[^}]*\}/gm) || []);
+  assert.ok(animating.length >= 3, "found no hover animations for the ultra rig at all");
+  for (const rule of animating) {
+    const sel = rule.slice(0, rule.indexOf("{"));
+    if (/animation:none/.test(rule)) continue;          // reduced-motion overrides
+    assert.ok(/\[data-chest="ultra"\]/.test(sel) && /:hover/.test(sel),
+      "an ultra-rig animation escaped its selector and now runs on every card: " + sel.trim());
+  }
+});
+t("the ultra hover holds the page atmosphere, and gives it back", () => {
+  assert.ok(/FXE\.rarityHold\("ultra"\)/.test(GAME_JS), "the ultra card no longer holds the page atmosphere");
+  assert.ok(/function holdUltraAtmosphere/.test(GAME_JS), "the hold/release pair should live in one place");
+  // The item rail uses the SAME hold for an ultra-exclusive cosmetic. Releasing
+  // unconditionally on mouseleave would drop the rail's atmosphere too.
+  assert.ok(/RAIL_ID===null && FXE\.rarityRelease/.test(GAME_JS),
+    "the release must not fire while the item rail is holding the same atmosphere");
+  // A card can be removed mid-hover (a purchase re-renders the shelf) and
+  // mouseleave never fires on a node that is already gone.
+  assert.ok(/function stopChestPulse\(\)\{[\s\S]{0,300}?holdUltraAtmosphere\(false\)/.test(GAME_JS),
+    "the shelf teardown must release the hold — otherwise the page stays ultra forever");
+});
+t("reduced motion keeps the ultra hover's colour and drops its motion", () => {
+  for (const sel of ['.chest-card[data-chest="ultra"]:hover .cc-rim',
+                     '.chest-card[data-chest="ultra"]:hover .cc-halo'])
+    assert.ok(reducedBlocks.includes(sel), sel + " keeps spinning under reduced motion");
+  assert.ok(reducedBlocks.includes('.chest-card[data-chest="ultra"]:hover .cc-pull'),
+    "the inward collapse must not run under reduced motion");
+});
+t("the shelf heartbeat composes with the hover instead of fighting it", () => {
+  /* ccKick is written with the independent translate/scale properties, not
+     `transform`. If it goes back to transform, the burst stamps a hovered
+     card's lift back to zero for half a second every time the scheduler
+     happens to pick the card the cursor is on. */
+  const kick = (CSS.match(/@keyframes ccKick\{[^}]*\}[^}]*\}/) || [])[0] || "";
+  assert.ok(kick && !/transform:/.test(kick),
+    "ccKick must use translate/scale, not transform, or it overrides the hover lift: " + kick);
+  assert.ok(/translate:/.test(kick) && /scale:/.test(kick), "ccKick lost its translate/scale: " + kick);
+});
+
+section("the chest cinematic's screen layers");
+
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+const SCREEN_LAYERS = ["cs-atmo", "cs-vig", "cs-shock", "cs-flash"];
+
+t("all four layers are on the stage", () => {
+  for (const cls of SCREEN_LAYERS)
+    assert.ok(new RegExp(`class="${cls}"`).test(INDEX_HTML), `#chestStage no longer carries .${cls}`);
+});
+t("no screen layer can ever take a pointer", () => {
+  const rule = (CSS.match(/\.cs-atmo,\.cs-vig,\.cs-shock,\.cs-flash\{[^}]*\}/) || [])[0] || "";
+  assert.ok(/pointer-events:none/.test(rule),
+    "the layers cover the whole stage — one that takes a click blocks Done: " + rule);
+});
+t("the flash and the shockwave are gone entirely under reduced motion", () => {
+  // Not dimmed, not slowed: removed. A strobe is the single worst thing this
+  // file could do to somebody who asked for less motion.
+  assert.ok(/\.cs-flash,\.cs-shock\{display:none\}/.test(reducedBlocks),
+    "the flash/shockwave must be display:none under reduced motion");
+});
+t("every screen effect is scaled by one multiplier, never fired flat out", () => {
+  assert.ok(/const CHEST_POWER=/.test(GAME_JS) && /const ROLL_POWER=/.test(GAME_JS),
+    "the tier/roll power tables are gone — the cinematic has nothing to scale by");
+  assert.ok(/function kickFor\(rar\)/.test(GAME_JS), "kickFor is what every beat multiplies by");
+  const power = (GAME_JS.match(/const CHEST_POWER=\{([^}]*)\}/) || [])[1] || "";
+  const pairs = [...power.matchAll(/(\w+):([\d.]+)/g)].map(m => [m[1], Number(m[2])]);
+  assert.strictEqual(pairs.length, 5, "every chest tier needs a power: " + power);
+  const ultra = pairs.find(p => p[0] === "ultra");
+  assert.ok(ultra && ultra[1] === 1, "the Ultra must be the top of the scale");
+  assert.ok(pairs.every(p => p[0] === "ultra" || p[1] < 1),
+    "only the Ultra may reach full power — otherwise the finale means nothing: " + power);
+  // The pop itself must read those numbers rather than hard-coding a level.
+  for (const call of ["flash(.34+.56*kick", "shock(kick)", "punch(.035+.085*kick"])
+    assert.ok(GAME_JS.includes(call), "the opening beat no longer scales: missing " + call);
+});
+t("the layers are reset when the next chest of a batch is staged, and on close", () => {
+  assert.ok(/function clearScreenLayers/.test(GAME_JS), "there is no reset at all");
+  /* Same failure the --rays reset exists for: chest four of four inheriting
+     the blown-out screen chest three earned. */
+  const next = (GAME_JS.match(/function next\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(next.includes("clearScreenLayers()"), "staging the next chest must clear the screen layers");
+  // `close` is not a unique name in this file — pin the ChestStage one by the
+  // body class only it removes.
+  const close = (GAME_JS.match(/function close\(\)\{(?:(?!function )[\s\S])*?chest-open[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(close, "could not find ChestStage.close");
+  assert.ok(close.includes("clearScreenLayers()"), "closing the stage must clear the screen layers");
+  // The stage element is tweened during OPENING (--vig) and must be in the kill
+  // list, or chest three's charge vignette is overwritten by chest two's release.
+  const clear = (GAME_JS.match(/function clearScreenLayers\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/killTweensOf/.test(clear) && /\bst\b/.test(clear),
+    "clearScreenLayers must kill the stage's own tweens too: " + clear);
+});
+
+section("the ultra chest's artwork");
+
+t("nothing hangs off the front of the ultra lock any more", () => {
+  /* There used to be a semicircle stroked across the lock plate and hanging
+     8px below it (a `.chest-tendrils` arc from 100,132 back to 100,112). It
+     read as a stray hoop stuck to the front of the lock. It is gone, and so
+     is the now-orphaned class — including from the two style blocks inside
+     the ultra symbols, which is where a dead selector would otherwise sit
+     forever, invisible to every other check in this file. */
+  assert.ok(!/chest-tendrils/.test(CHEST_SVG), "the tendril arc (or its dead class) is back in chests.svg");
+  const ultraBase = (CHEST_SVG.match(/<g id="parts-ultra-base">[\s\S]*?<\/g>/) || [])[0] || "";
+  assert.ok(ultraBase, "parts-ultra-base is gone");
+  assert.ok(!/q-?\d+,-?\d+ 0,-?\d+/.test(ultraBase),
+    "a semicircular arc is drawn on the ultra body again: " + ultraBase);
+});
+t("the ultra has hardware for the light to catch on, like every other tier", () => {
+  const ultraBase = (CHEST_SVG.match(/<g id="parts-ultra-base">[\s\S]*?<\/g>/) || [])[0] || "";
+  const ultraLid = (CHEST_SVG.match(/<g id="parts-ultra-lid">[\s\S]*?<\/g>/) || [])[0] || "";
+  assert.ok(/g-ultra-iron/.test(ultraBase), "the body lost its containment straps");
+  assert.ok(/g-ultra-sheen/.test(ultraLid), "the dome lost the highlight that gives it a form");
+  for (const id of ["g-ultra-iron", "g-ultra-sheen"])
+    assert.ok(new RegExp(`id="${id}"`).test(CHEST_SVG), id + " is referenced but never defined");
+});
+t("the ultra stage is the same magenta as the ultra hover", () => {
+  // Hovering the card and opening the chest should read as one continuous
+  // event, not as two differently-red screens.
+  assert.ok(/\.chest-stage\[data-chest="ultra"\]\{--ct:#ff2e88\}/.test(CSS),
+    "the ultra stage colour drifted away from the ultra signature");
+  assert.ok(/\.chest-stage\[data-chest="ultra"\] \.cs-rays\{[^}]*#ff2e88[^}]*#00e5ff/.test(CSS),
+    "the ultra ray fan is no longer chromatic");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

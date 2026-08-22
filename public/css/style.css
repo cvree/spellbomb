@@ -3213,7 +3213,8 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    button — without it the largest click target on the page looks inert. */
 .chest-card{cursor:pointer;position:relative;background:linear-gradient(160deg,var(--panel),#180f2c);border:2px solid var(--line);
   border-radius:22px;padding:16px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;
-  border-top:3px solid var(--ct,var(--fuse));transition:border-color .18s,transform .18s}
+  border-top:3px solid var(--ct,var(--fuse));
+  transition:border-color .18s,transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s}
 .chest-card:hover{border-color:color-mix(in srgb,var(--ct,var(--fuse)) 55%,var(--line))}
 .chest-card .cc-art-wrap{position:relative;width:100%;display:flex;justify-content:center;padding:6px 0 2px}
 .chest-card .cc-art-wrap .chest-art{position:relative;z-index:1;width:calc(104px + var(--si-grow,0px));height:calc(104px + var(--si-grow,0px))}
@@ -3302,15 +3303,21 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   0%{opacity:0;transform:translate(-50%,-50%) scale(.35)}
   14%{opacity:.95;transform:translate(-50%,-50%) scale(.62)}
   100%{opacity:0;transform:translate(-50%,-50%) scale(1.5)}}
-/* the card itself takes the knock, so the burst has something to have hit */
+/* the card itself takes the knock, so the burst has something to have hit.
+   Written with the INDEPENDENT translate/scale properties rather than
+   `transform` on purpose: hover now lifts the card with a transform of its
+   own, and the two compose instead of the keyframe stamping the lift back
+   down to zero for half a second every time the shelf's heartbeat picks a
+   card the cursor happens to be sitting on. */
 .chest-card.cc-lively{animation:ccKick .5s cubic-bezier(.3,1.6,.4,1) 1}
 @keyframes ccKick{
-  0%,100%{transform:translateY(0) scale(1)}
-  22%{transform:translateY(-4px) scale(1.018)}
-  58%{transform:translateY(1px) scale(.996)}}
+  0%,100%{translate:0 0;scale:1}
+  22%{translate:0 -4px;scale:1.018}
+  58%{translate:0 1px;scale:.996}}
 
 /* hover: the chest leans up into the light and the light comes to meet it */
-.chest-card:hover .chest-art{transform:translateY(-4px) scale(1.04)}
+.chest-card:hover{transform:translateY(-3px)}
+.chest-card:hover .chest-art{transform:translateY(-6px) scale(1.07)}
 .chest-card .chest-art{transition:transform .24s cubic-bezier(.22,1,.36,1)}
 .chest-card:hover .cc-pool{opacity:.9}
 .chest-card .cc-pool{transition:opacity .24s}
@@ -3324,6 +3331,127 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   .chest-card .cc-motes{display:none}
   .chest-card.cc-lively,.chest-card.cc-lively .cc-burst{animation:none}
   .chest-card .chest-art,.chest-card:hover .chest-art{transition:none;transform:none}
+  .chest-card:hover{transform:none}
+}
+
+/* =====================================================================
+   THE ULTRA CHEST ANSWERS A CURSOR
+   The other four chests share one hover: the art leans up a few pixels and
+   the light pool brightens. That is the right answer for a Bronze. It is the
+   WRONG answer for the best object in the game, which on a shelf of five
+   thumbnails was reading as "the purple one".
+
+   So the Ultra card gets a hover built out of a different vocabulary, and
+   the difference is deliberately one of KIND rather than degree:
+
+     · WEIGHT — everything here moves on a ~.5s cubic-bezier(.16,1,.3,1)
+       instead of the shelf's .24s. A heavy thing takes longer to get moving
+       and longer to stop; matching the other cards' timing at a larger
+       amplitude just reads as twitchy. Gravitas is a duration.
+     · PULL — two rings collapse INWARD onto the chest on a slow loop
+       (.cc-pull). Every other flourish in this file expands outward. An
+       object that draws things toward it is the only one on the shelf that
+       looks like it wants something.
+     · CONTAINMENT — a counter-rotating chromatic halo behind the chest
+       (.cc-halo) and a spinning rim around the card itself (.cc-rim), both
+       in the ultra signature (magenta/cyan/violet — the same three colours
+       as body[data-rarity-veil="ultra"], so the card and the room the shop
+       turns into when you hover it are visibly the same event).
+
+   The rig is three elements the card already carries at opacity 0 (see
+   chestsTabHtml). Nothing here animates, paints or composites until the
+   cursor actually lands on the Ultra card.
+
+   The fourth layer — the whole PAGE taking on the ultra atmosphere — is not
+   here: it is FXE.rarityHold("ultra"), driven from wireChestCards, because
+   the fog behind the shop is a WebGL surface a stylesheet cannot reach.
+   ===================================================================== */
+.chest-card[data-chest="ultra"]{--ua:#ff2e88;--ub:#00e5ff;--uc:#7c00ff;
+  transition:border-color .42s ease-out,transform .5s cubic-bezier(.16,1,.3,1),box-shadow .5s ease-out}
+
+/* the two rig layers, inert by default on every card */
+.chest-card .cc-halo,.chest-card .cc-pull{position:absolute;left:50%;top:52%;
+  transform:translate(-50%,-50%);pointer-events:none;opacity:0}
+.chest-card .cc-halo{width:calc(158px + var(--si-grow,0px));aspect-ratio:1;z-index:0;border-radius:50%;
+  background:conic-gradient(from 0deg,
+    transparent 0deg,var(--ua,#ff2e88) 46deg,transparent 104deg,
+    transparent 172deg,var(--ub,#00e5ff) 224deg,transparent 288deg,transparent 360deg);
+  -webkit-mask-image:radial-gradient(closest-side,transparent 44%,#000 60%,#000 78%,transparent 96%);
+  mask-image:radial-gradient(closest-side,transparent 44%,#000 60%,#000 78%,transparent 96%);
+  filter:blur(3px);transition:opacity .5s ease-out}
+.chest-card .cc-pull{width:calc(150px + var(--si-grow,0px));aspect-ratio:1;z-index:2;transition:opacity .5s ease-out}
+.chest-card .cc-pull::before,.chest-card .cc-pull::after{content:"";position:absolute;inset:0;border-radius:50%;
+  border:1.5px solid color-mix(in srgb,var(--ub,#00e5ff) 72%,transparent);
+  box-shadow:0 0 16px color-mix(in srgb,var(--ua,#ff2e88) 45%,transparent);opacity:0}
+/* the rim: one conic ring masked down to the card's own 2px border */
+.chest-card .cc-rim{position:absolute;inset:-2px;border-radius:24px;padding:2px;z-index:0;
+  pointer-events:none;opacity:0;transition:opacity .5s ease-out;
+  background:conic-gradient(from var(--spin,0deg),
+    transparent 0deg,var(--ua,#ff2e88) 58deg,var(--ub,#00e5ff) 132deg,transparent 208deg,transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude}
+
+.chest-card[data-chest="ultra"]:hover{
+  transform:translateY(-9px) scale(1.015);
+  border-color:color-mix(in srgb,var(--ua) 65%,var(--line));
+  box-shadow:0 28px 74px rgba(0,0,0,.66),
+             0 0 0 1px color-mix(in srgb,var(--ua) 42%,transparent),
+             0 0 58px color-mix(in srgb,var(--ua) 26%,transparent),
+             0 0 128px color-mix(in srgb,var(--ub) 16%,transparent)}
+.chest-card[data-chest="ultra"]:hover .cc-rim{opacity:1;animation:rimSpin 4.5s linear infinite}
+.chest-card[data-chest="ultra"]:hover .cc-halo{opacity:.9;animation:ccHalo 9s linear infinite}
+@keyframes ccHalo{to{transform:translate(-50%,-50%) rotate(-360deg)}}
+.chest-card[data-chest="ultra"]:hover .cc-pull{opacity:1}
+.chest-card[data-chest="ultra"]:hover .cc-pull::before{animation:ccInhale 2.4s cubic-bezier(.32,0,.24,1) infinite}
+.chest-card[data-chest="ultra"]:hover .cc-pull::after{animation:ccInhale 2.4s cubic-bezier(.32,0,.24,1) 1.2s infinite}
+@keyframes ccInhale{
+  0%{opacity:0;transform:scale(1.3)}
+  20%{opacity:.8}
+  100%{opacity:0;transform:scale(.26)}}
+
+/* the chest itself: further, slower, and lit from inside rather than above */
+.chest-card[data-chest="ultra"] .chest-art{
+  transition:transform .52s cubic-bezier(.16,1,.3,1),filter .52s ease-out}
+.chest-card[data-chest="ultra"]:hover .chest-art{
+  transform:translateY(-13px) scale(1.18);
+  filter:drop-shadow(0 18px 26px rgba(0,0,0,.6))
+         drop-shadow(0 0 16px color-mix(in srgb,var(--ua) 62%,transparent))
+         drop-shadow(0 0 46px color-mix(in srgb,var(--uc) 55%,transparent))}
+/* the pool goes chromatic and floods the whole card, not just under the chest */
+.chest-card[data-chest="ultra"] .cc-pool{
+  background:radial-gradient(closest-side,
+    color-mix(in srgb,var(--ua) 40%,transparent) 0%,
+    color-mix(in srgb,var(--uc) 30%,transparent) 30%,
+    color-mix(in srgb,var(--ub) 13%,transparent) 56%,
+    transparent 86%);
+  transition:opacity .5s ease-out,width .5s cubic-bezier(.16,1,.3,1)}
+.chest-card[data-chest="ultra"]:hover .cc-pool{opacity:1;width:176%}
+/* embers off a chest that is being looked at rise faster and burn hotter */
+.chest-card[data-chest="ultra"]:hover .cc-motes i{
+  animation-duration:calc(var(--mdur,5.4s) * .55);filter:brightness(1.55)}
+.chest-card[data-chest="ultra"]:hover .cc-name{
+  letter-spacing:.02em;
+  text-shadow:0 0 18px color-mix(in srgb,var(--ua) 70%,transparent),
+              0 0 42px color-mix(in srgb,var(--uc) 55%,transparent)}
+.chest-card[data-chest="ultra"] .cc-name{transition:text-shadow .5s ease-out,letter-spacing .5s ease-out}
+.chest-card[data-chest="ultra"]:hover .cc-tier{color:var(--ub);opacity:.92}
+.chest-card[data-chest="ultra"] .cc-tier{transition:color .5s ease-out,opacity .5s ease-out}
+
+@media(prefers-reduced-motion:reduce){
+  /* Colour is not motion: the ultra card keeps its halo, its rim and its
+     glow, and loses every rotation and the inward collapse. A ring that
+     spins is the effect; a ring that is there is the meaning. */
+  .chest-card[data-chest="ultra"],.chest-card[data-chest="ultra"] .chest-art,
+  .chest-card[data-chest="ultra"] .cc-pool,.chest-card[data-chest="ultra"] .cc-name,
+  .chest-card[data-chest="ultra"] .cc-tier,.chest-card .cc-halo,.chest-card .cc-rim,
+  .chest-card .cc-pull{transition:none}
+  .chest-card[data-chest="ultra"]:hover{transform:none}
+  .chest-card[data-chest="ultra"]:hover .cc-rim,
+  .chest-card[data-chest="ultra"]:hover .cc-halo{animation:none}
+  .chest-card[data-chest="ultra"]:hover .cc-pull{display:none}
+  .chest-card[data-chest="ultra"]:hover .cc-motes i{animation:none}
 }
 .chest-card .cc-body{display:flex;flex-direction:column;gap:4px;width:100%}
 .chest-card .cc-name{font-weight:1000;font-size:1.05rem;color:var(--ct)}
@@ -3410,6 +3538,80 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .chest-stage[hidden]{display:none}
 .cs-veil{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(30,12,60,.86),rgba(4,2,10,.95));
   backdrop-filter:blur(6px)}
+
+/* =====================================================================
+   THE SCREEN LAYERS
+   Everything below belongs to the STAGE, not to the chest. The cinematic
+   already had a good chest — a lid that swings off, a cavity that lights,
+   loot thrown out of the mouth — and it was all happening inside a 220px
+   square in the middle of a dark rectangle that never reacted to any of it.
+   These four surfaces are how the ROOM reacts.
+
+   All four are driven from ChestStage through custom properties, and every
+   one of them is multiplied by the same two numbers: how good the TIER is
+   and how good the ROLL was (see CHEST_POWER / kickFor in game.js). That
+   multiplier is the whole design. A Bronze common must still open exactly
+   as quietly as it did before — if every open blows the screen out, an
+   Ultra legendary has nothing left to say. At the top of the scale the
+   Ultra Chest gets all four at once, and it is the only thing in the game
+   that does.
+
+   Cheap by construction: no element here paints while its property is 0,
+   and none of them is ever in the way of a pointer.
+   ===================================================================== */
+.cs-atmo,.cs-vig,.cs-shock,.cs-flash{position:absolute;pointer-events:none}
+
+/* 1 — the atmosphere. The only layer that is per-TIER rather than per-beat:
+   an Ultra open happens inside a slow chromatic weather system, every other
+   tier gets nothing at all. Sits behind the content, over the veil. */
+.cs-atmo{inset:0;z-index:0;opacity:0;transition:opacity .5s ease-out;
+  background:radial-gradient(58% 46% at 20% 12%,rgba(255,46,136,.15),transparent 62%),
+             radial-gradient(52% 46% at 82% 22%,rgba(0,229,255,.12),transparent 62%),
+             radial-gradient(88% 72% at 50% 108%,rgba(124,0,255,.20),transparent 64%);
+  background-size:180% 180%,180% 180%,200% 200%}
+/* Alpha lives in the gradients, not in this number, so the wash stays a
+   TINT of the dark stage rather than replacing it. An atmosphere you can
+   read the rewards through is atmosphere; one you cannot is a filter. */
+.chest-stage[data-chest="ultra"] .cs-atmo{opacity:calc(.42 + var(--heat,0) * .58);
+  animation:csAtmoDrift 9s ease-in-out infinite alternate}
+@keyframes csAtmoDrift{
+  0%{background-position:0% 0%,100% 0%,50% 100%}
+  100%{background-position:34% 22%,66% 16%,50% 62%}}
+
+/* 2 — the vignette. Closes in while the chest charges, which is what turns a
+   progress bar into pressure, and is blown straight back out on the frame
+   the lid lets go. --vig is the only thing that moves it. */
+.cs-vig{inset:0;z-index:4;opacity:var(--vig,0);
+  background:radial-gradient(closest-side circle at 50% 46%,
+    transparent 34%,rgba(3,1,8,.55) 74%,rgba(3,1,8,.92) 100%)}
+
+/* 3 — the shockwave. One ring, thrown outward past the edges of the screen.
+   Scaled from a fixed 220px so the tween is a pure transform on any
+   viewport and the ring always leaves the frame. */
+.cs-shock{left:50%;top:46%;width:220px;height:220px;margin:-110px 0 0 -110px;z-index:4;
+  border-radius:50%;opacity:0;
+  border:3px solid color-mix(in srgb,var(--ct,#fff) 85%,#fff);
+  box-shadow:0 0 40px color-mix(in srgb,var(--ct,#fff) 55%,transparent),
+             inset 0 0 40px color-mix(in srgb,var(--ct,#fff) 35%,transparent)}
+
+/* 4 — the flash. The whole screen, for a handful of frames. Tier-tinted at
+   the edges rather than flat white, so an Ultra flash is recognisably an
+   ULTRA flash and not a browser repaint. */
+.cs-flash{inset:0;z-index:5;opacity:var(--f,0);mix-blend-mode:screen;
+  background:radial-gradient(circle at 50% 46%,
+    #fff 0%,color-mix(in srgb,var(--ct,#fff) 70%,#fff) 34%,
+    color-mix(in srgb,var(--ct,#fff) 88%,transparent) 68%,transparent 100%)}
+
+@media(prefers-reduced-motion:reduce){
+  /* The flash and the shockwave are pure motion and go entirely — a strobe
+     is the single worst thing this file could do to somebody who asked for
+     less of it. The atmosphere is colour, so it stays, and stops drifting;
+     the vignette is a static gradient and is left to the JS, which holds it
+     at a low constant instead of animating it. */
+  .cs-flash,.cs-shock{display:none}
+  .chest-stage[data-chest="ultra"] .cs-atmo{animation:none}
+  .cs-atmo{transition:none}
+}
 .cs-close{position:absolute;top:14px;right:14px;z-index:3;width:38px;height:38px;border-radius:50%;
   border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.5);color:#fff;font-size:1rem;font-weight:1000;cursor:pointer}
 .cs-close:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
@@ -3446,7 +3648,10 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .chest-stage[data-chest="silver"]{--ct:#c9d4e4}
 .chest-stage[data-chest="golden"]{--ct:#ffb703}
 .chest-stage[data-chest="daily"]{--ct:#4cc9f0}
-.chest-stage[data-chest="ultra"]{--ct:#ff4d6d}
+/* The Ultra stage runs on the same magenta the shelf's ultra hover and the
+   page's ultra atmosphere run on, so hovering the card and opening the chest
+   are visibly one continuous event rather than two red-ish screens. */
+.chest-stage[data-chest="ultra"]{--ct:#ff2e88}
 .cs-arena{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0;width:100%}
 /* the particle canvas sits over the whole arena, sized to it in JS (see
    ChestStage.Particles) — never intercepts input */
@@ -3531,6 +3736,10 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   .shop-toolbar{gap:6px}
   .shop-sort span{display:none}
   .cs-chest{width:168px;height:168px}
+  /* the Ultra keeps its edge over the other four on a phone too, at a size
+     that still leaves room for the reward row underneath it */
+  .chest-stage[data-chest="ultra"] .cs-chest{width:194px;height:194px}
+  .chest-stage[data-chest="ultra"] .cs-title{font-size:1.45rem}
   .rw-card{width:108px}
   .coll-ring{width:78px;height:78px}
 }
@@ -3724,6 +3933,26 @@ body[data-rarity-veil="ultra"]::after{
      hold still like every other motion-sensitive surface in this app */
   .cs-chest .cs-rays{animation:none}
 }
+/* ---- the Ultra stage ----
+   The rest of this cinematic is one ceremony transposed by stakes: same
+   beats, same rig, bigger numbers. These four rules are the exception —
+   the only things in the file that exist for exactly one chest, because
+   "the endgame chest opens like the others but harder" is a description of
+   a bigger Golden, not of the best object in the game. */
+/* the chest stands bigger on stage, so the rays have something to be rays OF */
+.chest-stage[data-chest="ultra"] .cs-chest{width:252px;height:252px}
+/* and the sky it opens is chromatic — magenta and cyan spokes interleaved,
+   the ultra signature, instead of one flat tier colour fanned out */
+.chest-stage[data-chest="ultra"] .cs-rays{
+  opacity:calc(var(--rays,0) * .55);
+  background:repeating-conic-gradient(from 0deg at 50% 50%,
+    #ff2e88 0deg 3deg,transparent 3deg 11deg,
+    #00e5ff 11deg 13deg,transparent 13deg 22deg)}
+.chest-stage[data-chest="ultra"] .cs-title{
+  font-size:1.9rem;letter-spacing:.01em;
+  text-shadow:0 0 26px rgba(255,46,136,.6),0 0 60px rgba(124,0,255,.45)}
+.chest-stage[data-chest="ultra"] .cs-mult{font-size:1.05rem}
+
 .cs-chest .cs-beam{position:absolute;left:50%;bottom:52%;width:64%;height:130%;transform:translateX(-50%) scaleY(var(--open,0));
   transform-origin:50% 100%;
   background:linear-gradient(to top,color-mix(in srgb,var(--ct) 55%,transparent),transparent 78%);

@@ -676,6 +676,21 @@
 <!-- CHEST OPENING -->
 <div class="chest-stage" id="chestStage" role="dialog" aria-modal="true" aria-label="Opening a chest" hidden>
   <div class="cs-veil" id="chestVeil"></div>
+  <!-- THE SCREEN LAYERS. Four decorative surfaces that belong to the whole
+       stage rather than to the chest, so the payoff can happen to the ROOM
+       and not only to the object in the middle of it. All four are inert
+       until ChestStage drives them (see "the screen layers" in style.css):
+         atmo   the moving chromatic backdrop an Ultra open earns
+         vig    a vignette that closes in as the chest charges and blows
+                open the instant the lid goes
+         shock  one ring, thrown outward past the edges of the viewport
+         flash  the whole screen going white for a handful of frames
+       Every one of them is scaled by the tier and the roll, so a Bronze
+       common still opens exactly as quietly as it always did. -->
+  <div class="cs-atmo" id="chestAtmo" aria-hidden="true"></div>
+  <div class="cs-vig" id="chestVig" aria-hidden="true"></div>
+  <i class="cs-shock" id="chestShock" aria-hidden="true"></i>
+  <i class="cs-flash" id="chestFlash" aria-hidden="true"></i>
   <button type="button" class="cs-close" id="chestClose" aria-label="Close — your rewards are already saved">✕</button>
   <div class="cs-inner" data-lenis-prevent>
     <div class="cs-head">

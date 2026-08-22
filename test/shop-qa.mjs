@@ -889,6 +889,49 @@ section("1. Shop boots, tabs render, nothing throws");
   const pityNoteTxt = await page.textContent("#shopContext");
   ok("a one-line bad-luck-protection summary sits above the grid", /guaranteed/i.test(pityNoteTxt), pityNoteTxt);
 
+  /* ---- the Ultra card answers a cursor differently from the other four ----
+     Half of that hover is CSS the static suite already pins; this is the half
+     that can only be seen in a live browser — that the whole PAGE takes on the
+     ultra atmosphere while the cursor is on the card, and reliably gives it
+     back. The failure that matters is the second one: a shop stuck in ultra
+     violet for the rest of the session because a release never fired. */
+  const veil = () => page.evaluate(() => document.body.dataset.rarityVeil || "");
+  const rigLit = () => page.$eval('.chest-card[data-chest="ultra"]', c => {
+    const o = (sel) => Number(getComputedStyle(c.querySelector(sel)).opacity);
+    return { rim: o(".cc-rim"), halo: o(".cc-halo"), pull: o(".cc-pull") };
+  });
+  /* The shelf SCROLLS, and page.hover() scrolls its target into view before
+     it moves the pointer — which slid the card out from under the cursor
+     between the hover and the read, and made CSS :hover disagree with the
+     mouseenter that had already fired. Settle the scroll first (onPage sets
+     scrollTop with scroll-behavior:auto), then point at a fixed coordinate
+     and leave the shelf alone. */
+  await onPage(page, '.chest-card[data-chest="golden"]');
+  await page.hover('.chest-card[data-chest="golden"]'); await sleep(240);
+  ok("hovering an ordinary chest does not touch the page atmosphere", (await veil()) === "", await veil());
+  await onPage(page, '.chest-card[data-chest="ultra"]');
+  const box = await page.$eval('.chest-card[data-chest="ultra"]', c => {
+    const r = c.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(box.x, box.y); await sleep(620);
+  ok("hovering the Ultra Chest turns the whole page ultra", (await veil()) === "ultra", await veil());
+  // The hover rig itself has to actually light up, not just the room.
+  const lit = await rigLit();
+  ok("the rim, halo and inhale rings are all lit while hovered",
+    lit.rim > .5 && lit.halo > .5 && lit.pull > .5, JSON.stringify(lit));
+  await page.mouse.move(4, 4); await sleep(620);
+  ok("moving off the Ultra Chest gives the page back", (await veil()) === "", await veil());
+  const dark = await rigLit();
+  ok("and the rig goes inert again rather than animating forever",
+    dark.rim < .05 && dark.halo < .05 && dark.pull < .05, JSON.stringify(dark));
+  // Leaving the tab must release it too: a card removed mid-hover never fires
+  // mouseleave, so the shelf teardown is the only thing that can.
+  await page.mouse.move(box.x, box.y); await sleep(300);
+  await page.click('#shopTabs [data-tab="bombs"]'); await sleep(320);
+  ok("leaving the chest tab mid-hover releases the atmosphere", (await veil()) === "", await veil());
+  await page.click('#shopTabs [data-tab="chests"]'); await sleep(320);
+
   section("8. Chest contents drawer: full odds, guarantees, pity, sources");
   await onPage(page, '.chest-card[data-chest="golden"]');
   await page.click('.chest-card[data-chest="golden"] [data-chestinfo]'); await sleep(200);

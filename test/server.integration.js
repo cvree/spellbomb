@@ -395,14 +395,21 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(prof.chests.ultra, 0, "the dev chest grant did not fire either");
   });
 
-  await t("the newer dev name cheats (bugatti/jackpot/badluck/chadslayer/onfire/resetme) all stay gated off too", async () => {
+  await t("EVERY dev name cheat stays gated off in production — the whole table, not a copied-out list", async () => {
     // ALLOW_TEST_CHEATS is deleted for this whole file (see the top) — this
     // proves the WHOLE batch is inert in production, not just "rich". The
     // actual ON-behavior of each one is covered in test/dev-cheats.test.js,
     // which requires its own copy of server.js with the flag set (it's a
     // load-time const and can't be toggled after the fact).
+    //
+    // The list is read from server.js's own DEV_CHEATS table rather than
+    // restated here, so a cheat added later is proved inert by this test
+    // without anyone remembering to come back and add it.
+    const names = global.__spellbombTest.DEV_CHEAT_NAMES;
+    assert.ok(names.length >= 12, "sanity: the real cheat table is being read");
+    const emptyChests = ECON.CHEST_IDS.reduce((m, id) => (m[id] = 0, m), {});
     let n = 0;
-    for (const name of ["bugatti", "jackpot", "badluck", "chadslayer", "onfire"]) {
+    for (const name of names) {
       const s = fakeSocket("sock-cheatgate-" + (n++));
       const pid = "testpid_cheatgate_" + name;
       s.fire("profile_hello", { pid, name, avatar: "🧙" });
@@ -410,10 +417,14 @@ const CATALOG = require("../lib/reward-catalog");
       s.fire("create_room", { name, avatar: "🧙", pid, src: "created" });
       const prof = s.last("profile_data").profile;
       assert.strictEqual(prof.coins, 0, `"${name}": coins should be untouched, got ${prof.coins}`);
-      assert.deepStrictEqual(prof.chests, ECON.CHEST_IDS.reduce((m, id) => (m[id] = 0, m), {}), `"${name}": chests should be untouched`);
+      assert.deepStrictEqual(prof.chests, emptyChests, `"${name}": chests should be untouched`);
       assert.strictEqual(prof.pity.sinceEpic, 0, `"${name}": pity should be untouched`);
       assert.strictEqual(prof.botWins.hard, 0, `"${name}": botWins should be untouched`);
       assert.strictEqual(prof.daily.streak, 0, `"${name}": daily streak should be untouched`);
+      assert.strictEqual(prof.lp, 0, `"${name}": LP should be untouched — no cheat ranks on the real board`);
+      assert.strictEqual(prof.wins, 0, `"${name}": lifetime stats should be untouched`);
+      for (const [slot, list] of Object.entries(prof.owned))
+        assert.deepStrictEqual(list, [], `"${name}": owned.${slot} should still be empty`);
     }
   });
 

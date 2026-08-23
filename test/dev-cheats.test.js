@@ -3,8 +3,9 @@
    SPELLBOMB — dev/test name cheats
    Run: node test/dev-cheats.test.js
 
-   Covers applyDevNameCheats (server.js): bugatti / jackpot / badluck /
-   chadslayer / onfire / resetme. These are DEV-ONLY tools gated behind
+   Covers applyDevNameCheats (server.js): bugatti / moneyman / jackpot /
+   bigchest / badluck / chadslayer / onfire / collector / veteran / topdog /
+   broke / resetme. These are DEV-ONLY tools gated behind
    ALLOW_TEST_CHEATS=1 — this file is the one place that flag is actually
    turned ON (test/server.integration.js deliberately deletes it, so it
    only ever proves the OFF/production path). Loads its own copy of
@@ -82,6 +83,7 @@ function fakeSocket(id) {
 const profiles = () => global.__spellbombTest.profiles;
 const RULES = require("../lib/rules");
 const ECON = require("../lib/economy");
+const PERIOD = require("../lib/period");
 
 // Each cheat is exercised with a FRESH socket per call (create_room's 1.5s
 // per-socket cooldown would otherwise make "every time" hard to assert
@@ -167,11 +169,117 @@ t("resetme wipes the CURRENT profile back to brand-new, preserving only id/name"
   assert.deepStrictEqual(after.owned.avatars, []);
 });
 
-t("all six cheat names are reserved — none of them collide with a production NAME_EASTER_EGGS key", () => {
-  const cheatNames = ["bugatti", "jackpot", "badluck", "chadslayer", "onfire", "resetme"];
+t("moneyman grants +50,000 gold, and stacks on every join", () => {
+  const pid = "testpid_moneyman";
+  createAs(pid, "moneyman");
+  assert.strictEqual(profiles().get(pid).coins, 50000, "first join grants exactly 50k");
+  createAs(pid, "moneyman");
+  assert.strictEqual(profiles().get(pid).coins, 100000, "a second join pours another 50k — deliberately repeatable");
+});
+
+t("bigchest grants 2 of every chest type, every time it's invoked", () => {
+  const pid = "testpid_bigchest";
+  createAs(pid, "bigchest");
+  const chests = profiles().get(pid).chests;
+  for (const id of ECON.CHEST_IDS) assert.strictEqual(chests[id], 2, `${id} should be 2, got ${chests[id]}`);
+  createAs(pid, "bigchest");
+  for (const id of ECON.CHEST_IDS) assert.strictEqual(chests[id], 4, `${id} should stack to 4 on a second grant`);
+});
+
+t("bigchest also books the chests as EARNED, so the inventory and the stats agree", () => {
+  const pid = "testpid_bigchest_stats";
+  createAs(pid, "bigchest");
+  const p = profiles().get(pid);
+  for (const id of ECON.CHEST_IDS) assert.strictEqual(p.chestStats.earned[id], 2, `${id} earned-count should match the grant`);
+});
+
+t("collector owns every cosmetic in the catalog and reads as a 100% collection", () => {
+  const pid = "testpid_collector";
+  createAs(pid, "collector");
+  const p = profiles().get(pid);
+  const owned = new Set(Object.values(p.owned).flat());
+  for (const c of ECON.ALL_COSMETICS) assert.ok(owned.has(c.id), `${c.id} (${c.type}) should be owned`);
+  assert.strictEqual(ECON.collectionStats([...owned]).pct, 100, "the tracked collection reads complete");
+});
+
+t("collector settles the collection milestones it just reached (gold + milestone chests)", () => {
+  const pid = "testpid_collector_ms";
+  createAs(pid, "collector");
+  const p = profiles().get(pid);
+  assert.ok(p.milestones.length > 0, "milestones were recorded, not silently skipped");
+  assert.ok(p.coins > 0, "the milestone gold actually landed");
+  // and it is idempotent — a second join must not pay the same milestones twice
+  const coinsAfterFirst = p.coins, msAfterFirst = p.milestones.length;
+  createAs(pid, "collector");
+  assert.strictEqual(p.coins, coinsAfterFirst, "no double payout on a repeat join");
+  assert.strictEqual(p.milestones.length, msAfterFirst);
+});
+
+t("veteran unlocks every stat-gated emote in the game", () => {
+  const pid = "testpid_veteran";
+  createAs(pid, "veteran");
+  const p = profiles().get(pid);
+  for (const em of RULES.EMOTES) {
+    assert.ok(RULES.emoteUnlocked(em, p), `${em.id} (${(em.unlock || {}).label}) should be unlocked`);
+  }
+});
+
+t("veteran never lowers a counter a real profile has already passed", () => {
+  const pid = "testpid_veteran_hi";
+  const s = createAs(pid, "veteran");
+  const p = profiles().get(pid);
+  p.wins = 999; p.totalCorrect = 9999;
+  createAs(pid, "veteran");
+  assert.strictEqual(p.wins, 999, "a bigger real number survives the cheat");
+  assert.strictEqual(p.totalCorrect, 9999);
+  assert.ok(s);
+});
+
+t("topdog credits LP to lifetime AND to both live seasons, so every board agrees", () => {
+  const pid = "testpid_topdog";
+  createAs(pid, "topdog");
+  const p = profiles().get(pid);
+  assert.strictEqual(p.lp, 5000, "lifetime LP — the all-time board");
+  const ids = { daily: PERIOD.periodId("daily"), weekly: PERIOD.periodId("weekly") };
+  assert.strictEqual(p.seasons.daily[ids.daily].lp, 5000, "today's ladder");
+  assert.strictEqual(p.seasons.weekly[ids.weekly].lp, 5000, "this week's ladder");
+  createAs(pid, "topdog");
+  assert.strictEqual(p.lp, 10000, "stacks on a repeat join");
+  assert.strictEqual(p.seasons.daily[ids.daily].lp, 10000);
+});
+
+t("broke zeroes the gold and leaves chests and cosmetics alone", () => {
+  const pid = "testpid_broke";
+  createAs(pid, "bugatti");
+  createAs(pid, "bigchest");
+  const p = profiles().get(pid);
+  assert.ok(p.coins > 0 && p.chests.bronze === 2, "sanity: there is something to take away");
+  createAs(pid, "broke");
+  assert.strictEqual(p.coins, 0, "gold is gone");
+  assert.strictEqual(p.chests.bronze, 2, "chests are untouched — only the wallet is emptied");
+});
+
+t("every cheat name is reserved — none of them collide with a production NAME_EASTER_EGGS key", () => {
+  const cheatNames = global.__spellbombTest.DEV_CHEAT_NAMES;
+  assert.ok(cheatNames.length >= 12, "sanity: the real table is being read, not an empty stand-in");
   for (const n of cheatNames) {
     assert.ok(!Object.prototype.hasOwnProperty.call(RULES.NAME_EASTER_EGGS, n), `"${n}" collides with a production easter egg`);
   }
+});
+
+t("every cheat name is actually typeable — 12 characters or fewer, the name input's maxlength", () => {
+  for (const n of global.__spellbombTest.DEV_CHEAT_NAMES) {
+    assert.ok(n.length <= 12, `"${n}" is ${n.length} chars — the home screen's name box would truncate it`);
+    assert.strictEqual(n, n.toLowerCase(), `"${n}" must be lowercase — lookup lowercases the typed name`);
+  }
+});
+
+t("an inherited Object.prototype key is not a cheat — \"constructor\" is just a player", () => {
+  const pid = "testpid_proto";
+  createAs(pid, "constructor");
+  const p = profiles().get(pid);
+  assert.strictEqual(p.coins, 0, "no grant fired");
+  assert.strictEqual(p.lp, 0);
 });
 
 t("an unrecognized name is a clean no-op — no profile field is touched", () => {

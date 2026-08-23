@@ -294,5 +294,36 @@ t("Automatic means Google UK English Male wherever that voice exists", () => {
     "…and so does the Automatic option itself");
 });
 
+console.log("\n— the UI is not selectable text —");
+
+t("selection is off for the whole document by default", () => {
+  assert.ok(/body\{[^}]*-webkit-user-select:none;user-select:none/.test(css),
+    "body turns selection off, so no drag paints a highlight over the logo, tiles or buttons");
+  assert.ok(/body\{[^}]*-webkit-touch-callout:none/.test(css),
+    "and the iOS long-press copy/define callout is off too — user-select alone does not stop it");
+});
+
+t("…and back on exactly where a caret belongs", () => {
+  const rule = css.match(/input,textarea,select,\[contenteditable="true"\],\.selectable,\.selectable \*\{[^}]*\}/);
+  assert.ok(rule, "the opt-back-in rule exists");
+  assert.ok(/user-select:text/.test(rule[0]), "typed-in fields select normally");
+  assert.ok(/-webkit-touch-callout:default/.test(rule[0]), "…including the phone's own paste menu");
+});
+
+t("the name box and the room-code box are covered by that opt-in", () => {
+  // Both are bare <input>s — if either ever became a div, this rule would stop
+  // covering it and typing into it would feel broken on a phone.
+  assert.ok(/<input id="nameInput"/.test(html), "the name box is still an input");
+  assert.ok(/<input id="codeInput"/.test(html), "the room-code box is still an input");
+  assert.ok(/<input id="transferCode"/.test(html),
+    "the transfer code is still an input — its manual-copy fallback calls .select() on it");
+});
+
+t("the decorative backdrop takes no pointer events and no selection", () => {
+  assert.ok(/\.fx-backdrop,\.fx-backdrop \*\{[^}]*pointer-events:none/.test(css),
+    "the living background never intercepts a tap meant for the screen above it");
+  assert.ok(/img\{-webkit-user-drag:none\}/.test(css), "and no image drags off as a ghost");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

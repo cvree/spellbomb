@@ -107,6 +107,32 @@
   --arena-cap:var(--board-h);
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+/* NOTHING IN THE GAME IS TEXT TO BE SELECTED.
+   Dragging across the home screen — or any screen — used to paint a browser
+   text-selection box over the logo, the tagline, the avatar tiles, the
+   buttons and the divider, because they are all still just DOM text as far as
+   the browser is concerned. On a phone the same gesture is worse: a long
+   press on a heading pops the native selection handles and the copy/define
+   callout over the game.
+
+   So selection is OFF by default for the whole document and turned back ON,
+   below, only where a caret genuinely belongs: the fields the player types
+   into, and anything deliberately marked .selectable. The room code isn't in
+   that list because it never needed to be — it's a button that copies itself
+   (see #roomCode / #copyBtn). -webkit-touch-callout kills the iOS long-press
+   menu, which user-select alone does not.
+
+   This is a display rule only: it never blocks focus, keyboard use, or a
+   screen reader, and ::selection styling still applies wherever selection is
+   re-enabled. */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select,[contenteditable="true"],.selectable,.selectable *{
+  -webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+/* The decorative layers are not content at all — no selection, no callout, no
+   drag-off-as-an-image, and no pointer events to intercept a tap meant for
+   the screen above them. */
+.fx-backdrop,.fx-backdrop *{pointer-events:none;-webkit-user-select:none;user-select:none}
+img{-webkit-user-drag:none}
 /* html is deliberately NOT height:100%.
    It used to be, and that one declaration broke scrolling on every long page
    in the game: pinning the root element's box to the viewport means its

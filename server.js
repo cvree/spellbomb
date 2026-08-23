@@ -1223,12 +1223,19 @@ function getProfile(pid, name, avatar) {
    DEV ONLY, same as the "rich" shortcut above: every one of these is dead
    weight in production unless ALLOW_TEST_CHEATS=1 is set in the env. Each
    name targets ONE specific slow-to-reach state so it can be pulled up on
-   demand while testing, instead of grinding a real match for it:
+   demand while testing, instead of grinding a real match for it. Type the
+   name into the home screen's name box and create (or join) a room:
      bugatti    — +100,000 gold, EVERY join (a flex to bankroll shop/chest
                   testing fast; unlike "rich" this has no upper cap — it is
                   meant to be rejoined-as repeatedly during a test pass)
+     moneyman   — +50,000 gold, EVERY join. The mid-sized pour: one Ultra
+                  Chest's worth of gold at a time, for testing a purchase
+                  that should be affordable ONCE rather than bottomlessly
      jackpot    — +5 of every chest, so every tier's opening cinematic can be
                   driven back-to-back without earning any of them
+     bigchest   — +2 of every chest. The small pour, for when five of each is
+                  more inventory than the case under test wants (chest-count
+                  badges, the "open all" batch, an inventory that empties)
      badluck    — arms BOTH pity counters one below their guarantee, so the
                   very next eligible chest opened is a guaranteed epic+ AND
                   a guaranteed new item — exercises the pity-guarantee path
@@ -1239,44 +1246,108 @@ function getProfile(pid, name, avatar) {
      onfire     — arms the daily streak one below the 30-day milestone, so
                   completing today's Daily immediately pays out the big
                   streak-milestone chest instead of grinding a month of them
+     collector  — grants EVERY cosmetic in the catalog and pays out whatever
+                  collection milestones that reaches. The only way to see the
+                  100%-complete shop, a full wardrobe, and the duplicate path
+                  (with nothing left to find, every chest item is a dupe)
+     veteran    — pumps the lifetime counters (wins, games, words, streak,
+                  eliminations, bot wins and enough lifetime LP) past every
+                  stat-gated unlock, so the full emote tray and a populated
+                  stats page can be read without playing a hundred games for
+                  them. Never lowers a counter a real profile already passed
+     topdog     — +5,000 LP, credited to the live daily AND weekly seasons as
+                  well as lifetime, so the leaderboard, the rank pill and the
+                  reward-tier ladder all have someone at the top of them
+     broke      — sets gold to ZERO (chests and cosmetics untouched). The
+                  counterpart to the pours above: the can't-afford copy in the
+                  shop and the chest buy sheet is otherwise hard to get back to
      resetme    — wipes the CURRENT profile back to brand-new (coins, LP,
                   wins, chests, everything) so first-run onboarding can be
                   tested repeatedly without a private window or clearing
                   storage by hand
-   All six are idempotent to call repeatedly by design — a tester renaming
-   back into the same name mid-session should re-arm the state, not error. */
-function applyDevNameCheats(prof, name) {
-  if (!ALLOW_TEST_CHEATS || !prof) return false;
-  const key = String(name || "").trim().toLowerCase();
-  let changed = false;
-  if (key === "bugatti") {
-    prof.coins += 100000;
-    changed = true;
-  } else if (key === "jackpot") {
-    for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5);
-    changed = true;
-  } else if (key === "badluck") {
+   Every one is idempotent to call repeatedly by design — a tester renaming
+   back into the same name mid-session should re-arm the state, not error.
+   The pours (bugatti, moneyman, jackpot, bigchest, chadslayer, topdog) stack
+   on purpose: joining twice grants twice. The rest are set-to-a-value, so a
+   second join lands on the same state as the first.
+
+   Adding one: put it in DEV_CHEATS below and nowhere else — the call site,
+   the profile push and the collision test all read that table. Names must
+   stay ≤ 12 characters (the name input's maxlength) and must not collide with
+   a production RULES.NAME_EASTER_EGGS key; test/dev-cheats.test.js pins
+   both. */
+const DEV_CHEATS = {
+  bugatti(prof) { prof.coins += 100000; },
+  moneyman(prof) { prof.coins += 50000; },
+  jackpot(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5); },
+  bigchest(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 2); },
+  badluck(prof) {
     prof.pity = prof.pity || { sinceEpic: 0, sinceNew: 0 };
     prof.pity.sinceEpic = Math.max(0, ECON.PITY.epicAfter - 1);
     prof.pity.sinceNew = Math.max(0, ECON.PITY.newItemAfter - 1);
-    changed = true;
-  } else if (key === "chadslayer") {
+  },
+  chadslayer(prof) {
     prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
     prof.botWins.hard = (prof.botWins.hard || 0) + 1;
-    changed = true;
-  } else if (key === "onfire") {
+  },
+  onfire(prof) {
     prof.daily = prof.daily || {};
     prof.daily.streak = 29;
     prof.daily.lastDate = yesterdayKey();
-    changed = true;
-  } else if (key === "resetme") {
+  },
+  /* Ownership is written the same way a real purchase writes it — into
+     prof.owned[OWNED_KEY[type]], by id — and then the collection milestones
+     are settled off it, so this lands on the state a completed collection
+     would actually be in, gold and milestone chests included. */
+  collector(prof) {
+    for (const item of ECON.ALL_COSMETICS) {
+      const bucket = prof.owned[OWNED_KEY[item.type]];
+      if (Array.isArray(bucket) && !bucket.includes(item.id)) bucket.push(item.id);
+    }
+    awardCollectionMilestones(prof);
+  },
+  /* Set-to-at-least, never lower: a tester who is already past one of these
+     (a real 60-win profile) keeps the bigger number. Every threshold in
+     RULES.EMOTES sits well under these, so the whole tray unlocks. */
+  veteran(prof) {
+    prof.wins = Math.max(prof.wins || 0, 50);
+    prof.gamesPlayed = Math.max(prof.gamesPlayed || 0, 100);
+    prof.totalCorrect = Math.max(prof.totalCorrect || 0, 500);
+    prof.bestStreak = Math.max(prof.bestStreak || 0, 25);
+    prof.eliminations = Math.max(prof.eliminations || 0, 25);
+    prof.survivals = Math.max(prof.survivals || 0, 50);
+    // lifetime LP only — enough to clear the LP-gated emote. Season LP (the
+    // daily/weekly ladders) is topdog's job, not this one's.
+    prof.lp = Math.max(prof.lp || 0, 100);
+    prof.goldEarned = Math.max(prof.goldEarned || 0, 500000);
+    prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
+    for (const lvl of ["easy", "medium", "hard"]) prof.botWins[lvl] = Math.max(prof.botWins[lvl] || 0, 1);
+  },
+  /* Lifetime LP alone would rank on the all-time board and nowhere else — the
+     daily and weekly ladders are scored from prof.seasons. RANK.accrue is the
+     same call the real award path makes, so all three boards agree. */
+  topdog(prof) {
+    prof.lp = (prof.lp || 0) + 5000;
+    RANK.accrue(prof, { lp: 5000, win: true, correct: 0, games: 1 }, periodIds(), Date.now());
+  },
+  broke(prof) { prof.coins = 0; },
+  resetme(prof) {
     const fresh = newProfile(prof.id, prof.name, prof.equipped && prof.equipped.avatar);
     for (const k of Object.keys(prof)) delete prof[k];
     Object.assign(prof, fresh);
-    changed = true;
   }
-  if (changed) { saveProfiles(); invalidateLpBoard(); }
-  return changed;
+};
+const DEV_CHEAT_NAMES = Object.keys(DEV_CHEATS);
+function applyDevNameCheats(prof, name) {
+  if (!ALLOW_TEST_CHEATS || !prof) return false;
+  const key = String(name || "").trim().toLowerCase();
+  // hasOwnProperty, not `DEV_CHEATS[key]`: a player named "constructor" or
+  // "toString" must be an ordinary player, not a call into Object.prototype.
+  if (!Object.prototype.hasOwnProperty.call(DEV_CHEATS, key)) return false;
+  DEV_CHEATS[key](prof);
+  saveProfiles();
+  invalidateLpBoard();
+  return true;
 }
 function applyNameEasterEggs(prof, name) {
   if (!prof) return null;
@@ -3940,8 +4011,9 @@ io.on("connection", socket => {
       saveProfiles();
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
-    // bugatti / jackpot / badluck / chadslayer / onfire / resetme — see
-    // applyDevNameCheats for what each one does. DEV ONLY, same gate as "rich".
+    // bugatti / moneyman / jackpot / bigchest / badluck / chadslayer / onfire /
+    // collector / veteran / topdog / broke / resetme — see DEV_CHEATS above for
+    // what each one does. DEV ONLY, same gate as "rich".
     if (applyDevNameCheats(prof, name)) {
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
@@ -5045,6 +5117,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
     grantGameRewards,
     awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
+    DEV_CHEAT_NAMES,   // the dev name cheats, so test/dev-cheats.test.js reads the real list instead of restating it
     forgetProfile,     // erasure, so test/privacy.test.js can prove the delete button really deletes
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     // Pure helpers, exposed so their edge cases can be tested directly rather

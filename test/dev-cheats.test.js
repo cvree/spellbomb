@@ -3,9 +3,15 @@
    SPELLBOMB — dev/test name cheats
    Run: node test/dev-cheats.test.js
 
-   Covers applyDevNameCheats (server.js): bugatti / moneyman / jackpot /
-   bigchest / badluck / chadslayer / onfire / collector / veteran / topdog /
-   broke / resetme. These are DEV-ONLY tools gated behind
+   Covers applyNameCode (server.js): bugatti / moneyman / jackpot /
+   bigchest / badluck / chadslayer / onfire / collector / veteran /
+   broke (all LIVE in production) and resetme (dev-only). This file runs with
+   ALLOW_TEST_CHEATS=1 so it can reach resetme as well; the production-gate
+   half — which codes fire WITHOUT the flag — lives in
+   test/server.integration.js, which deletes it. The rule that no code may
+   move the leaderboard is pinned in BOTH, on both sides of the flag.
+
+   The dev-only half is gated behind
    ALLOW_TEST_CHEATS=1 — this file is the one place that flag is actually
    turned ON (test/server.integration.js deliberately deletes it, so it
    only ever proves the OFF/production path). Loads its own copy of
@@ -215,7 +221,7 @@ t("collector settles the collection milestones it just reached (gold + milestone
   assert.strictEqual(p.milestones.length, msAfterFirst);
 });
 
-t("veteran unlocks every stat-gated emote in the game", () => {
+t("veteran unlocks every emote in the game", () => {
   const pid = "testpid_veteran";
   createAs(pid, "veteran");
   const p = profiles().get(pid);
@@ -224,28 +230,20 @@ t("veteran unlocks every stat-gated emote in the game", () => {
   }
 });
 
-t("veteran never lowers a counter a real profile has already passed", () => {
-  const pid = "testpid_veteran_hi";
-  const s = createAs(pid, "veteran");
-  const p = profiles().get(pid);
-  p.wins = 999; p.totalCorrect = 9999;
+t("…and does it WITHOUT faking the stats those emotes are gated on", () => {
+  // This is the point of the code. Crowned is gated on 30 LP, Popcorn on 15
+  // games, Mind Blown on 100 words — all three are leaderboard fields. The
+  // emotes are granted outright instead, so the tray fills and the board does
+  // not see a thing.
+  const pid = "testpid_veteran_stats";
   createAs(pid, "veteran");
-  assert.strictEqual(p.wins, 999, "a bigger real number survives the cheat");
-  assert.strictEqual(p.totalCorrect, 9999);
-  assert.ok(s);
-});
-
-t("topdog credits LP to lifetime AND to both live seasons, so every board agrees", () => {
-  const pid = "testpid_topdog";
-  createAs(pid, "topdog");
   const p = profiles().get(pid);
-  assert.strictEqual(p.lp, 5000, "lifetime LP — the all-time board");
-  const ids = { daily: PERIOD.periodId("daily"), weekly: PERIOD.periodId("weekly") };
-  assert.strictEqual(p.seasons.daily[ids.daily].lp, 5000, "today's ladder");
-  assert.strictEqual(p.seasons.weekly[ids.weekly].lp, 5000, "this week's ladder");
-  createAs(pid, "topdog");
-  assert.strictEqual(p.lp, 10000, "stacks on a repeat join");
-  assert.strictEqual(p.seasons.daily[ids.daily].lp, 10000);
+  assert.strictEqual(p.lp, 0, "no LP was invented to unlock Crowned");
+  assert.strictEqual(p.gamesPlayed, 0, "no games were invented to unlock Popcorn");
+  assert.strictEqual(p.totalCorrect, 0, "no words were invented to unlock Mind Blown");
+  assert.strictEqual(p.wins, 0);
+  assert.ok(p.owned.emotes.length >= RULES.EMOTES.length,
+    "the emotes are granted outright, through the owned list emoteUnlocked honours");
 });
 
 t("broke zeroes the gold and leaves chests and cosmetics alone", () => {
@@ -259,16 +257,70 @@ t("broke zeroes the gold and leaves chests and cosmetics alone", () => {
   assert.strictEqual(p.chests.bronze, 2, "chests are untouched — only the wallet is emptied");
 });
 
+realLog("\n— the rule: no code may move the leaderboard —");
+
+t("EVERY code leaves every leaderboard field exactly as it found it", () => {
+  // The board is not just LP: gamesPlayed decides all-time ELIGIBILITY, and
+  // wins/totalCorrect are compareRows TIEBREAKERS that move a real rank. A
+  // placement mints real prizes (settleRewards), so "it only nudged a
+  // tiebreaker" would still be paying somebody. Seeded with a live profile's
+  // worth of board state, then every code is fired at it in turn.
+  const SEED = { lp: 1234, wins: 7, gamesPlayed: 22, totalCorrect: 310, bestStreak: 9 };
+  const ids = { daily: PERIOD.periodId("daily"), weekly: PERIOD.periodId("weekly") };
+  const FIELDS = global.__spellbombTest.LEADERBOARD_FIELDS;
+  assert.ok(FIELDS.length >= 5, "sanity: the real field list is being read");
+  for (const name of global.__spellbombTest.NAME_CODE_NAMES) {
+    // resetme is the documented exception: a reset must be able to zero its
+    // own board fields. It only ever erases the player who typed it, and can
+    // never lift anyone UP a ladder — see NAME_CODES in server.js.
+    if (name === "resetme") continue;
+    const pid = "testpid_board_" + name;
+    createAs(pid, "SeedPlayer");
+    const p = profiles().get(pid);
+    Object.assign(p, SEED);
+    // The CURRENT periods, so settlement has nothing closed to act on and the
+    // only thing that could change these is the code itself.
+    p.seasons = {
+      daily: { [ids.daily]: { lp: 50, wins: 1, correct: 5, games: 1, firstAt: 1, lastAt: 1 } },
+      weekly: { [ids.weekly]: { lp: 90, wins: 2, correct: 9, games: 2, firstAt: 1, lastAt: 1 } }
+    };
+    const seasonsBefore = JSON.stringify(p.seasons);
+    createAs(pid, name);   // fire the code at a profile that is ON the boards
+    for (const f of FIELDS)
+      assert.strictEqual(p[f], SEED[f], `"${name}" moved ${f}: ${SEED[f]} → ${p[f]}`);
+    assert.strictEqual(JSON.stringify(p.seasons), seasonsBefore, `"${name}" moved the season ladders`);
+  }
+});
+
+t("…and the codes still did their real work on that same profile", () => {
+  // The guard puts board fields back; it must not put EVERYTHING back.
+  const p = profiles().get("testpid_board_moneyman");
+  assert.strictEqual(p.coins, 50000, "moneyman still paid out");
+  assert.strictEqual(p.lp, 1234, "…while the LP it was fired at is untouched");
+  const c = profiles().get("testpid_board_bigchest");
+  assert.strictEqual(c.chests.ultra, 2, "bigchest still granted chests");
+  const v = profiles().get("testpid_board_veteran");
+  assert.ok(v.owned.emotes.length >= RULES.EMOTES.length, "veteran still unlocked the tray");
+  assert.strictEqual(v.gamesPlayed, 22, "…without inventing a single game");
+});
+
+t("resetme is the ONLY code allowed past the guard, and it is not live", () => {
+  const codes = global.__spellbombTest.NAME_CODE_NAMES;
+  const live = global.__spellbombTest.LIVE_NAME_CODES;
+  assert.ok(!live.includes("resetme"), "resetme must never be live in production");
+  for (const n of codes) if (n !== "resetme") assert.ok(live.includes(n), `"${n}" should be live`);
+});
+
 t("every cheat name is reserved — none of them collide with a production NAME_EASTER_EGGS key", () => {
-  const cheatNames = global.__spellbombTest.DEV_CHEAT_NAMES;
-  assert.ok(cheatNames.length >= 12, "sanity: the real table is being read, not an empty stand-in");
+  const cheatNames = global.__spellbombTest.NAME_CODE_NAMES;
+  assert.ok(cheatNames.length >= 11, "sanity: the real table is being read, not an empty stand-in");
   for (const n of cheatNames) {
     assert.ok(!Object.prototype.hasOwnProperty.call(RULES.NAME_EASTER_EGGS, n), `"${n}" collides with a production easter egg`);
   }
 });
 
 t("every cheat name is actually typeable — 12 characters or fewer, the name input's maxlength", () => {
-  for (const n of global.__spellbombTest.DEV_CHEAT_NAMES) {
+  for (const n of global.__spellbombTest.NAME_CODE_NAMES) {
     assert.ok(n.length <= 12, `"${n}" is ${n.length} chars — the home screen's name box would truncate it`);
     assert.strictEqual(n, n.toLowerCase(), `"${n}" must be lowercase — lookup lowercases the typed name`);
   }

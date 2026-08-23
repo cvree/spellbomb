@@ -1219,135 +1219,163 @@ function getProfile(pid, name, avatar) {
    Returns an array of human-readable labels actually granted THIS call (for a
    client toast), or null. Called wherever a name is set (profile_hello, join,
    create) — all of which flow through getProfile just before this. */
-/* ---------------- dev/test name cheats ----------------
-   DEV ONLY, same as the "rich" shortcut above: every one of these is dead
-   weight in production unless ALLOW_TEST_CHEATS=1 is set in the env. Each
-   name targets ONE specific slow-to-reach state so it can be pulled up on
-   demand while testing, instead of grinding a real match for it. Type the
-   name into the home screen's name box and create (or join) a room:
-     bugatti    — +100,000 gold, EVERY join (a flex to bankroll shop/chest
-                  testing fast; unlike "rich" this has no upper cap — it is
-                  meant to be rejoined-as repeatedly during a test pass)
-     moneyman   — +50,000 gold, EVERY join. The mid-sized pour: one Ultra
-                  Chest's worth of gold at a time, for testing a purchase
-                  that should be affordable ONCE rather than bottomlessly
-     jackpot    — +5 of every chest, so every tier's opening cinematic can be
-                  driven back-to-back without earning any of them
-     bigchest   — +2 of every chest. The small pour, for when five of each is
-                  more inventory than the case under test wants (chest-count
-                  badges, the "open all" batch, an inventory that empties)
-     badluck    — arms BOTH pity counters one below their guarantee, so the
-                  very next eligible chest opened is a guaranteed epic+ AND
-                  a guaranteed new item — exercises the pity-guarantee path
-                  and its UI copy on demand
-     chadslayer — credits a Chad Bot win (botWins.hard) without having to
-                  actually beat one — exercises Ultra Chest eligibility and
-                  the beatBot-gated Ghost Jig emote unlock
-     onfire     — arms the daily streak one below the 30-day milestone, so
-                  completing today's Daily immediately pays out the big
-                  streak-milestone chest instead of grinding a month of them
-     collector  — grants EVERY cosmetic in the catalog and pays out whatever
-                  collection milestones that reaches. The only way to see the
-                  100%-complete shop, a full wardrobe, and the duplicate path
-                  (with nothing left to find, every chest item is a dupe)
-     veteran    — pumps the lifetime counters (wins, games, words, streak,
-                  eliminations, bot wins and enough lifetime LP) past every
-                  stat-gated unlock, so the full emote tray and a populated
-                  stats page can be read without playing a hundred games for
-                  them. Never lowers a counter a real profile already passed
-     topdog     — +5,000 LP, credited to the live daily AND weekly seasons as
-                  well as lifetime, so the leaderboard, the rank pill and the
-                  reward-tier ladder all have someone at the top of them
-     broke      — sets gold to ZERO (chests and cosmetics untouched). The
-                  counterpart to the pours above: the can't-afford copy in the
-                  shop and the chest buy sheet is otherwise hard to get back to
-     resetme    — wipes the CURRENT profile back to brand-new (coins, LP,
-                  wins, chests, everything) so first-run onboarding can be
-                  tested repeatedly without a private window or clearing
-                  storage by hand
-   Every one is idempotent to call repeatedly by design — a tester renaming
-   back into the same name mid-session should re-arm the state, not error.
-   The pours (bugatti, moneyman, jackpot, bigchest, chadslayer, topdog) stack
-   on purpose: joining twice grants twice. The rest are set-to-a-value, so a
-   second join lands on the same state as the first.
+/* ---------------- secret name codes ----------------
+   Type one of these into the home screen's name box and create (or join) a
+   room. Most are LIVE IN PRODUCTION — they are secrets to be found, not dev
+   tools any more — and the rest stay behind ALLOW_TEST_CHEATS=1.
 
-   Adding one: put it in DEV_CHEATS below and nowhere else — the call site,
-   the profile push and the collision test all read that table. Names must
-   stay ≤ 12 characters (the name input's maxlength) and must not collide with
-   a production RULES.NAME_EASTER_EGGS key; test/dev-cheats.test.js pins
-   both. */
-const DEV_CHEATS = {
-  bugatti(prof) { prof.coins += 100000; },
-  moneyman(prof) { prof.coins += 50000; },
-  jackpot(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5); },
-  bigchest(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 2); },
-  badluck(prof) {
-    prof.pity = prof.pity || { sinceEpic: 0, sinceNew: 0 };
-    prof.pity.sinceEpic = Math.max(0, ECON.PITY.epicAfter - 1);
-    prof.pity.sinceNew = Math.max(0, ECON.PITY.newItemAfter - 1);
-  },
-  chadslayer(prof) {
-    prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
-    prof.botWins.hard = (prof.botWins.hard || 0) + 1;
-  },
-  onfire(prof) {
-    prof.daily = prof.daily || {};
-    prof.daily.streak = 29;
-    prof.daily.lastDate = yesterdayKey();
-  },
+   THE ONE RULE: NO CODE MAY MOVE THE LEADERBOARD. That is not a promise made
+   in a comment and then left to each code to keep — it is enforced below in
+   applyNameCode, which snapshots every field a board is built from, runs the
+   code, and puts those fields back. A code that touches one is silently undone.
+   The fields are the real ones, read off lib/ranking.js rather than guessed:
+
+     · lp                       the all-time board's SCORE
+     · seasons                  every period board's score AND its entry bar
+     · gamesPlayed              all-time ELIGIBILITY (alltimeEligible: > 0)
+     · wins, totalCorrect       compareRows TIEBREAKERS — they move a rank
+     · bestStreak               printed on the row
+
+   This matters because a board placement is not just a number: settleRewards
+   mints real prizes from it. A code that could nudge someone onto a ladder
+   would be paying them, which is why "it only bumps a tiebreaker" is not a
+   small thing and is refused too.
+
+   THE CODES:
+     bugatti    — +100,000 gold, EVERY use. No cap and no once-flag: it is
+                  meant to be re-used
+     moneyman   — +50,000 gold, EVERY use. The mid-sized pour — one Ultra
+                  Chest's worth at a time
+     jackpot    — +5 of every chest, so every tier's opening cinematic is
+                  available back-to-back
+     bigchest   — +2 of every chest. The small pour, for when five of each is
+                  more inventory than you want
+     badluck    — arms BOTH pity counters one below their guarantee, so the
+                  very next eligible chest is a guaranteed epic+ AND a
+                  guaranteed new item
+     chadslayer — credits a Chad Bot win (botWins.hard): Ultra Chest
+                  eligibility and the beatBot-gated Ghost Jig emote
+     onfire     — arms the daily streak one below the 30-day milestone, so
+                  today's Daily pays the big streak-milestone chest
+     collector  — grants EVERY cosmetic in the catalog and settles whatever
+                  collection milestones that reaches
+     veteran    — unlocks every emote. It grants them OUTRIGHT, through the
+                  owned list emoteUnlocked already honours, rather than by
+                  faking the wins/games/words those emotes are gated on —
+                  because every one of those counters is a leaderboard field.
+                  This is the whole "no board impact" rule in one code: it
+                  delivers the THING (a full emote tray) without the STATS
+     broke      — sets gold to ZERO, chests and cosmetics untouched, for the
+                  can't-afford copy in the shop and the chest sheet
+
+   DEV ONLY (ALLOW_TEST_CHEATS=1):
+     resetme    — wipes the CURRENT profile back to brand-new. Deliberately
+                  NOT rolled out: it is irreversible, and a real player who
+                  happened to type it as a name would lose everything. It is
+                  also the one code allowed past the leaderboard guard, since
+                  a reset must be able to zero its own board fields — it only
+                  ever erases the player who typed it, and can never lift
+                  anyone up a ladder
+
+   Adding one: put it in NAME_CODES and nowhere else — the call site, the
+   toast, the collision test and the leaderboard-invariant test all read this
+   table. Names must be lowercase, stay ≤ 12 characters (the name input's
+   maxlength) and must not collide with a lib/rules NAME_EASTER_EGGS key;
+   test/dev-cheats.test.js pins all of it. `live:true` means production. */
+const LEADERBOARD_FIELDS = ["lp", "wins", "gamesPlayed", "totalCorrect", "bestStreak"];
+const NAME_CODES = {
+  bugatti: { live: true, label: "🪙 100,000 gold",
+    apply(prof) { prof.coins += 100000; } },
+  moneyman: { live: true, label: "🪙 50,000 gold",
+    apply(prof) { prof.coins += 50000; } },
+  jackpot: { live: true, label: "🎁 5 of every chest",
+    apply(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 5); } },
+  bigchest: { live: true, label: "🎁 2 of every chest",
+    apply(prof) { for (const id of ECON.CHEST_IDS) grantChest(prof, id, 2); } },
+  badluck: { live: true, label: "🍀 Your next chest is a guaranteed epic+ and a new item",
+    apply(prof) {
+      prof.pity = prof.pity || { sinceEpic: 0, sinceNew: 0 };
+      prof.pity.sinceEpic = Math.max(0, ECON.PITY.epicAfter - 1);
+      prof.pity.sinceNew = Math.max(0, ECON.PITY.newItemAfter - 1);
+    } },
+  chadslayer: { live: true, label: "👻 A Chad Bot win, credited",
+    apply(prof) {
+      prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
+      prof.botWins.hard = (prof.botWins.hard || 0) + 1;
+    } },
+  onfire: { live: true, label: "🔥 Daily streak armed to 29",
+    apply(prof) {
+      prof.daily = prof.daily || {};
+      prof.daily.streak = 29;
+      prof.daily.lastDate = yesterdayKey();
+    } },
   /* Ownership is written the same way a real purchase writes it — into
-     prof.owned[OWNED_KEY[type]], by id — and then the collection milestones
-     are settled off it, so this lands on the state a completed collection
+     prof.owned[OWNED_KEY[type]], by id — and the collection milestones are
+     then settled off it, so this lands on the state a completed collection
      would actually be in, gold and milestone chests included. */
-  collector(prof) {
-    for (const item of ECON.ALL_COSMETICS) {
-      const bucket = prof.owned[OWNED_KEY[item.type]];
-      if (Array.isArray(bucket) && !bucket.includes(item.id)) bucket.push(item.id);
-    }
-    awardCollectionMilestones(prof);
-  },
-  /* Set-to-at-least, never lower: a tester who is already past one of these
-     (a real 60-win profile) keeps the bigger number. Every threshold in
-     RULES.EMOTES sits well under these, so the whole tray unlocks. */
-  veteran(prof) {
-    prof.wins = Math.max(prof.wins || 0, 50);
-    prof.gamesPlayed = Math.max(prof.gamesPlayed || 0, 100);
-    prof.totalCorrect = Math.max(prof.totalCorrect || 0, 500);
-    prof.bestStreak = Math.max(prof.bestStreak || 0, 25);
-    prof.eliminations = Math.max(prof.eliminations || 0, 25);
-    prof.survivals = Math.max(prof.survivals || 0, 50);
-    // lifetime LP only — enough to clear the LP-gated emote. Season LP (the
-    // daily/weekly ladders) is topdog's job, not this one's.
-    prof.lp = Math.max(prof.lp || 0, 100);
-    prof.goldEarned = Math.max(prof.goldEarned || 0, 500000);
-    prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
-    for (const lvl of ["easy", "medium", "hard"]) prof.botWins[lvl] = Math.max(prof.botWins[lvl] || 0, 1);
-  },
-  /* Lifetime LP alone would rank on the all-time board and nowhere else — the
-     daily and weekly ladders are scored from prof.seasons. RANK.accrue is the
-     same call the real award path makes, so all three boards agree. */
-  topdog(prof) {
-    prof.lp = (prof.lp || 0) + 5000;
-    RANK.accrue(prof, { lp: 5000, win: true, correct: 0, games: 1 }, periodIds(), Date.now());
-  },
-  broke(prof) { prof.coins = 0; },
-  resetme(prof) {
-    const fresh = newProfile(prof.id, prof.name, prof.equipped && prof.equipped.avatar);
-    for (const k of Object.keys(prof)) delete prof[k];
-    Object.assign(prof, fresh);
-  }
+  collector: { live: true, label: "🖼️ Every cosmetic in the game",
+    apply(prof) {
+      for (const item of ECON.ALL_COSMETICS) {
+        const bucket = prof.owned[OWNED_KEY[item.type]];
+        if (Array.isArray(bucket) && !bucket.includes(item.id)) bucket.push(item.id);
+      }
+      awardCollectionMilestones(prof);
+    } },
+  /* prof.owned.emotes is the list emoteUnlocked() already honours ("legacy
+     purchases honored") — the ONLY route to an unlocked emote that does not
+     run through a stat. Every other route is wins / lp / gamesPlayed /
+     totalCorrect / bestStreak / eliminations, and the first five of those are
+     leaderboard fields the guard below would put straight back. */
+  veteran: { live: true, label: "😀 Every emote unlocked",
+    apply(prof) {
+      if (!Array.isArray(prof.owned.emotes)) prof.owned.emotes = [];
+      for (const em of EMOTES)
+        if (!prof.owned.emotes.includes(em.id)) prof.owned.emotes.push(em.id);
+      prof.botWins = prof.botWins || { easy: 0, medium: 0, hard: 0 };
+      for (const lvl of ["easy", "medium", "hard"])
+        prof.botWins[lvl] = Math.max(prof.botWins[lvl] || 0, 1);
+    } },
+  broke: { live: true, label: "🕳️ Gold emptied to zero",
+    apply(prof) { prof.coins = 0; } },
+  resetme: { live: false, movesBoard: true, label: "♻️ Profile reset to brand new",
+    apply(prof) {
+      const fresh = newProfile(prof.id, prof.name, prof.equipped && prof.equipped.avatar);
+      for (const k of Object.keys(prof)) delete prof[k];
+      Object.assign(prof, fresh);
+    } }
 };
-const DEV_CHEAT_NAMES = Object.keys(DEV_CHEATS);
-function applyDevNameCheats(prof, name) {
-  if (!ALLOW_TEST_CHEATS || !prof) return false;
+const NAME_CODE_NAMES = Object.keys(NAME_CODES);
+const LIVE_NAME_CODES = NAME_CODE_NAMES.filter(n => NAME_CODES[n].live);
+
+/* The leaderboard fields, before and after. seasons is compared as JSON
+   because it is a nested object a code could reach into; the others are
+   plain numbers. Restoring is unconditional and cheap — cheaper than being
+   clever about whether anything changed. */
+function boardStateOf(prof) {
+  const snap = { seasons: JSON.stringify(prof.seasons || {}) };
+  for (const f of LEADERBOARD_FIELDS) snap[f] = prof[f];
+  return snap;
+}
+function restoreBoardState(prof, snap) {
+  for (const f of LEADERBOARD_FIELDS) prof[f] = snap[f];
+  if (JSON.stringify(prof.seasons || {}) !== snap.seasons) prof.seasons = JSON.parse(snap.seasons);
+}
+/* Run the secret code this name spells, if any. Returns the toast label for
+   what was granted, or null when the name is just a name. */
+function applyNameCode(prof, name) {
+  if (!prof) return null;
   const key = String(name || "").trim().toLowerCase();
-  // hasOwnProperty, not `DEV_CHEATS[key]`: a player named "constructor" or
+  // hasOwnProperty, not `NAME_CODES[key]`: a player named "constructor" or
   // "toString" must be an ordinary player, not a call into Object.prototype.
-  if (!Object.prototype.hasOwnProperty.call(DEV_CHEATS, key)) return false;
-  DEV_CHEATS[key](prof);
+  if (!Object.prototype.hasOwnProperty.call(NAME_CODES, key)) return null;
+  const code = NAME_CODES[key];
+  if (!code.live && !ALLOW_TEST_CHEATS) return null;
+  const board = code.movesBoard ? null : boardStateOf(prof);
+  code.apply(prof);
+  if (board) restoreBoardState(prof, board);
   saveProfiles();
   invalidateLpBoard();
-  return true;
+  return code.label;
 }
 function applyNameEasterEggs(prof, name) {
   if (!prof) return null;
@@ -4011,11 +4039,15 @@ io.on("connection", socket => {
       saveProfiles();
       socket.emit("profile_update", { profile: publicProfile(prof) });
     }
-    // bugatti / moneyman / jackpot / bigchest / badluck / chadslayer / onfire /
-    // collector / veteran / topdog / broke / resetme — see DEV_CHEATS above for
-    // what each one does. DEV ONLY, same gate as "rich".
-    if (applyDevNameCheats(prof, name)) {
+    // The secret name codes — bugatti / moneyman / jackpot / bigchest / badluck
+    // / chadslayer / onfire / collector / veteran / broke are LIVE, resetme is
+    // dev-only. See NAME_CODES above. None of them can move the leaderboard.
+    // Announced the same way the older name easter eggs are, because that is
+    // what they are now: a found secret should say what it gave you.
+    const codeLabel = applyNameCode(prof, name);
+    if (codeLabel) {
       socket.emit("profile_update", { profile: publicProfile(prof) });
+      socket.emit("easter_egg", { unlocked: [codeLabel] });
     }
     // Name easter eggs (production): "rich" +1000 coins one-time, "cvree"/"kurbo"
     // unlock secret profile backgrounds. Idempotent — see applyNameEasterEggs.
@@ -5117,7 +5149,9 @@ if (process.env.SPELLBOMB_TEST === "1") {
     grantGameRewards,
     awardDuplicateMilestone,
     invalidateLpBoard, // lets a test seed profiles.set() directly and still see them ranked
-    DEV_CHEAT_NAMES,   // the dev name cheats, so test/dev-cheats.test.js reads the real list instead of restating it
+    // The secret name codes, so the tests read the real table instead of
+    // restating it — including the leaderboard fields no code may move.
+    NAME_CODE_NAMES, LIVE_NAME_CODES, LEADERBOARD_FIELDS,
     forgetProfile,     // erasure, so test/privacy.test.js can prove the delete button really deletes
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
     // Pure helpers, exposed so their edge cases can be tested directly rather

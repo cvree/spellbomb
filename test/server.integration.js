@@ -395,36 +395,79 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(prof.chests.ultra, 0, "the dev chest grant did not fire either");
   });
 
-  await t("EVERY dev name cheat stays gated off in production — the whole table, not a copied-out list", async () => {
-    // ALLOW_TEST_CHEATS is deleted for this whole file (see the top) — this
-    // proves the WHOLE batch is inert in production, not just "rich". The
-    // actual ON-behavior of each one is covered in test/dev-cheats.test.js,
-    // which requires its own copy of server.js with the flag set (it's a
-    // load-time const and can't be toggled after the fact).
-    //
-    // The list is read from server.js's own DEV_CHEATS table rather than
-    // restated here, so a cheat added later is proved inert by this test
-    // without anyone remembering to come back and add it.
-    const names = global.__spellbombTest.DEV_CHEAT_NAMES;
-    assert.ok(names.length >= 12, "sanity: the real cheat table is being read");
-    const emptyChests = ECON.CHEST_IDS.reduce((m, id) => (m[id] = 0, m), {});
+  await t("the LIVE secret name codes fire in production — no flag needed", async () => {
+    // ALLOW_TEST_CHEATS is deleted for this whole file (see the top), which is
+    // exactly the production configuration. These codes are rolled out, so
+    // they must work HERE, with the flag off.
+    const live = global.__spellbombTest.LIVE_NAME_CODES;
+    assert.ok(live.length >= 10, "sanity: the real live list is being read");
     let n = 0;
-    for (const name of names) {
-      const s = fakeSocket("sock-cheatgate-" + (n++));
-      const pid = "testpid_cheatgate_" + name;
+    const seen = {};
+    for (const name of live) {
+      const s = fakeSocket("sock-livecode-" + (n++));
+      const pid = "testpid_livecode_" + name;
       s.fire("profile_hello", { pid, name, avatar: "🧙" });
       await sleep(60);
       s.fire("create_room", { name, avatar: "🧙", pid, src: "created" });
-      const prof = s.last("profile_data").profile;
-      assert.strictEqual(prof.coins, 0, `"${name}": coins should be untouched, got ${prof.coins}`);
-      assert.deepStrictEqual(prof.chests, emptyChests, `"${name}": chests should be untouched`);
-      assert.strictEqual(prof.pity.sinceEpic, 0, `"${name}": pity should be untouched`);
-      assert.strictEqual(prof.botWins.hard, 0, `"${name}": botWins should be untouched`);
-      assert.strictEqual(prof.daily.streak, 0, `"${name}": daily streak should be untouched`);
-      assert.strictEqual(prof.lp, 0, `"${name}": LP should be untouched — no cheat ranks on the real board`);
-      assert.strictEqual(prof.wins, 0, `"${name}": lifetime stats should be untouched`);
-      for (const [slot, list] of Object.entries(prof.owned))
-        assert.deepStrictEqual(list, [], `"${name}": owned.${slot} should still be empty`);
+      // profile_data is emitted when the socket is seated, BEFORE the code
+      // runs — the grant rides on profile_update. Read the authoritative
+      // profile rather than whichever payload happened to be last.
+      seen[name] = profiles().get(pid);
+      assert.ok(s.last("profile_update"), `"${name}": should have pushed a profile_update`);
+      // A found secret announces itself, the same way the older name eggs do.
+      const egg = s.last("easter_egg");
+      assert.ok(egg && Array.isArray(egg.unlocked) && egg.unlocked.length,
+        `"${name}": should have announced what it granted`);
+    }
+    assert.strictEqual(seen.moneyman.coins, 50000, "moneyman paid out in production");
+    assert.strictEqual(seen.bugatti.coins, 100000, "bugatti paid out in production");
+    assert.strictEqual(seen.bigchest.chests.ultra, 2, "bigchest granted chests in production");
+    assert.strictEqual(seen.jackpot.chests.ultra, 5, "jackpot granted chests in production");
+    assert.ok(seen.collector.owned.backgrounds.length > 0, "collector granted cosmetics in production");
+  });
+
+  await t("…but the dev-only codes stay dead without the flag", async () => {
+    const devOnly = global.__spellbombTest.NAME_CODE_NAMES
+      .filter(n => !global.__spellbombTest.LIVE_NAME_CODES.includes(n));
+    assert.deepStrictEqual(devOnly, ["resetme"], "resetme is the only code held back");
+    const s = fakeSocket("sock-devonly-resetme");
+    const pid = "testpid_devonly_resetme";
+    s.fire("profile_hello", { pid, name: "resetme", avatar: "🧙" });
+    await sleep(60);
+    // Give the profile something a reset would destroy, then try to reset it.
+    const prof = profiles().get(pid);
+    prof.coins = 4242;
+    s.fire("create_room", { name: "resetme", avatar: "🧙", pid, src: "created" });
+    assert.strictEqual(profiles().get(pid).coins, 4242,
+      "resetme must not wipe a real player's profile in production");
+  });
+
+  await t("NO name code can move the leaderboard, with the flag off either", async () => {
+    // The same invariant test/dev-cheats.test.js runs with the flag ON. The
+    // board is not just LP: gamesPlayed is all-time ELIGIBILITY and
+    // wins/totalCorrect are compareRows TIEBREAKERS, and a placement mints
+    // real prizes — so a code that nudged any of them would be paying people.
+    const PERIODLIB2 = require("../lib/period");
+    const FIELDS = global.__spellbombTest.LEADERBOARD_FIELDS;
+    const SEED = { lp: 1234, wins: 7, gamesPlayed: 22, totalCorrect: 310, bestStreak: 9 };
+    const ids = { daily: PERIODLIB2.periodId("daily"), weekly: PERIODLIB2.periodId("weekly") };
+    let n = 0;
+    for (const name of global.__spellbombTest.NAME_CODE_NAMES) {
+      const s = fakeSocket("sock-boardguard-" + (n++));
+      const pid = "testpid_boardguard_" + name;
+      s.fire("profile_hello", { pid, name: "SeedPlayer", avatar: "🧙" });
+      await sleep(60);
+      const prof = profiles().get(pid);
+      Object.assign(prof, SEED);
+      prof.seasons = {
+        daily: { [ids.daily]: { lp: 50, wins: 1, correct: 5, games: 1, firstAt: 1, lastAt: 1 } },
+        weekly: { [ids.weekly]: { lp: 90, wins: 2, correct: 9, games: 2, firstAt: 1, lastAt: 1 } }
+      };
+      const seasonsBefore = JSON.stringify(prof.seasons);
+      s.fire("create_room", { name, avatar: "🧙", pid, src: "created" });
+      for (const f of FIELDS)
+        assert.strictEqual(prof[f], SEED[f], `"${name}" moved ${f}: ${SEED[f]} → ${prof[f]}`);
+      assert.strictEqual(JSON.stringify(prof.seasons), seasonsBefore, `"${name}" moved the season ladders`);
     }
   });
 

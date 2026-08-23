@@ -201,12 +201,56 @@ The mode's countdown is drawn from a server timestamp, so a disagreement
 between the two clocks used to freeze the bar at a flat 100% (or 0%) for the
 whole round, and a stubbed single-clock harness cannot see that at all.
 
-### Testing shortcuts (the dev name cheats)
+### Secret name codes
 
-Run the server with `ALLOW_TEST_CHEATS=1` and a handful of names become
-shortcuts to states that otherwise take hours of real play to reach. Type one
-into the home screen's name box and create (or join) a room — the grant lands
-on the profile the moment you're seated, and the header updates on the spot.
+Type one of these into the home screen's name box and create (or join) a room.
+The grant lands the moment you're seated, the header updates on the spot, and
+the game says what it gave you. **These are live in production** — they are
+secrets to be found, not dev tools.
+
+| Name | What it does |
+|---|---|
+| `bugatti` | +100,000 gold. No cap, every time. |
+| `moneyman` | +50,000 gold, every time — one Ultra Chest's worth at a time. |
+| `jackpot` | +5 of every chest type. |
+| `bigchest` | +2 of every chest type. |
+| `badluck` | Arms both pity counters one below their guarantee, so the next eligible chest is a guaranteed epic+ **and** a guaranteed new item. |
+| `chadslayer` | Credits a Chad Bot win — Ultra Chest eligibility and the Ghost Jig emote, without beating one. |
+| `onfire` | Sets the daily streak to 29, dated yesterday, so today's Daily pays the 30-day milestone. |
+| `collector` | Every cosmetic in the catalog, and the collection milestones that reaches — a 100% collection, and a state where every chest item is a duplicate. |
+| `veteran` | Unlocks every emote. |
+| `broke` | Sets gold to zero, chests and cosmetics untouched. |
+
+The pours (`bugatti`, `moneyman`, `jackpot`, `bigchest`, `chadslayer`) stack —
+use one twice, get it twice. The rest set a value, so a second use lands where
+the first one did.
+
+**No code can touch the leaderboard.** That is not a convention each code is
+trusted to keep — `applyNameCode` in `server.js` snapshots every field a board
+is built from, runs the code, and puts those fields back, so a code that
+touched one is silently undone. The fields are read off `lib/ranking.js`
+rather than guessed: `lp` (the all-time score), `seasons` (every period score
+*and* its entry bar), `gamesPlayed` (all-time eligibility), and `wins` /
+`totalCorrect` (the `compareRows` tiebreakers, which move a real rank).
+It matters because a placement is not just a number — `settleRewards` mints
+real prizes from it, so a code that nudged a tiebreaker would be paying
+people.
+
+That rule is why `veteran` grants its emotes outright, through the owned list
+`emoteUnlocked()` already honours, instead of faking the wins, games and words
+they are gated on: it delivers the full tray without inventing a single stat
+the board can see. The old `topdog` code, which existed only to put LP on the
+ladders, is gone for the same reason.
+
+Both halves are pinned by tests. `test/server.integration.js` runs with the
+flag off — the production configuration — and proves the live codes *do* fire,
+that `resetme` does *not*, and that no code moves a board field.
+`test/dev-cheats.test.js` turns the flag on and pins what each code actually
+does, plus the same leaderboard invariant from the other side. To add one, put
+it in `NAME_CODES` in `server.js` — the call site, the toast and both tests all
+read that table.
+
+#### Dev-only (`ALLOW_TEST_CHEATS=1`)
 
 ```
 ALLOW_TEST_CHEATS=1 npm start
@@ -214,26 +258,13 @@ ALLOW_TEST_CHEATS=1 npm start
 
 | Name | What it does |
 |---|---|
-| `bugatti` | +100,000 gold. No cap, every join. |
-| `moneyman` | +50,000 gold, every join — one Ultra Chest's worth at a time. |
-| `jackpot` | +5 of every chest type. |
-| `bigchest` | +2 of every chest type. |
-| `badluck` | Arms both pity counters one below their guarantee, so the next eligible chest is a guaranteed epic+ **and** a guaranteed new item. |
-| `chadslayer` | Credits a Chad Bot win — Ultra Chest eligibility and the Ghost Jig emote, without beating one. |
-| `onfire` | Sets the daily streak to 29, dated yesterday, so today's Daily pays the 30-day milestone. |
-| `collector` | Grants every cosmetic in the catalog and settles the collection milestones that reaches — a 100% collection, and a state where every chest item is a duplicate. |
-| `veteran` | Pumps the lifetime counters past every stat-gated unlock: the whole emote tray, and a stats page with numbers on it. Never lowers a counter you already passed. |
-| `topdog` | +5,000 LP, credited to lifetime **and** to the live daily and weekly ladders, so every board agrees. |
-| `broke` | Sets gold to zero, chests and cosmetics untouched — the can't-afford copy in the shop and the chest sheet. |
 | `resetme` | Wipes the current profile back to brand-new, for testing first-run onboarding again. |
 
-The pours (`bugatti`, `moneyman`, `jackpot`, `bigchest`, `chadslayer`,
-`topdog`) stack — join twice, get twice. The rest set a value, so a second
-join lands where the first one did. With the flag unset every one of these
-names is just a name, which is what `test/server.integration.js` proves;
-`test/dev-cheats.test.js` is the one suite that turns the flag on and pins what
-each name actually does. To add one, put it in `DEV_CHEATS` in `server.js` —
-the call site, the profile push and the collision test all read that table.
+`resetme` is deliberately **not** rolled out: it is irreversible, and a real
+player who happened to type it as a name would lose everything. It is also the
+one code allowed past the leaderboard guard — a reset has to be able to zero
+its own board fields — which is safe because it only ever erases the player who
+typed it and can never lift anyone *up* a ladder.
 
 ## Moving your profile to a new device
 
@@ -562,7 +593,7 @@ dynamic origins) working exactly as before.
 | `DATABASE_URL` | unset (JSON file) | Postgres connection string — see above. |
 | `ALLOWED_ORIGINS` | unset (`*`, wide open) | Comma-separated origin allowlist for Socket.IO's CORS. Set this to your real domain(s) in production. |
 | `ADMIN_TOKEN` | unset (`/api/stats` disabled) | Shared-secret token gating the `/api/stats` operational endpoint (live room/connection counts, join-source counters, storage backend — no third-party analytics SaaS, nothing shipped to a vendor). Query it with `?token=...`. |
-| `ALLOW_TEST_CHEATS` | unset (off) | Dev-only name cheats — see [Testing shortcuts](#testing-shortcuts-the-dev-name-cheats). **Never set this in production:** the gold and chests they hand out are real, and the LP they hand out ranks on the real leaderboard. |
+| `ALLOW_TEST_CHEATS` | unset (off) | Unlocks the dev-only half of the [secret name codes](#secret-name-codes) — currently just `resetme`, which wipes a profile irreversibly. The live codes need no flag. Leave this unset in production. |
 | `PORT` | `3000` | HTTP port. Render/most PaaS set this for you. |
 | `TRUST_PROXY` | unset (off) | **Set this to `1` on any host that terminates TLS in front of the process** (Render, Fly, Railway, a reverse proxy). The per-IP socket cap reads the raw socket address by default, which behind a load balancer is *the balancer* for every player — turning a 40-sockets-per-player cap into a 40-sockets-per-server ceiling that silently disconnects everyone after the fortieth. With it on, `clientIp()` takes the **last** hop of `X-Forwarded-For`, which a client can prepend to but cannot truncate. Leave it unset for LAN/local play, where the socket address is the honest one. |
 | `FORCE_HTTPS` | unset (off) | `1` redirects plain http to https (308) and sends HSTS on secure requests. **Off by default on purpose:** the LAN setup above is plain `http://<your-ip>:3000`, and defaulting this on would break it. Turn it on for a real public deploy. |

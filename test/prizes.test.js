@@ -435,12 +435,12 @@ t("a lobby entrance plays once per arrival, not on every room update", () => {
     "a fresh join must reset the lobby's memory — and a REJOIN must not, or a reconnect re-announces the room to itself");
 });
 
-t("all three leaderboard surfaces render the worn cosmetics", () => {
+t("all four leaderboard surfaces render the worn cosmetics", () => {
   const body = GAME_JS.slice(GAME_JS.indexOf("function renderLeaderboardBoard"));
   const fn = body.slice(0, body.indexOf("socket.on(\"leaderboard_data\""));
-  assert.strictEqual((fn.match(/prizeNameHtml\(/g) || []).length, 3,
-    "podium, row and the out-of-top-50 card must all dress the name");
-  assert.ok((fn.match(/prizeTitleHtml\(/g) || []).length >= 3);
+  assert.strictEqual((fn.match(/prizeNameHtml\(/g) || []).length, 4,
+    "podium, row, the out-of-top-50 card and the speller card must all dress the name");
+  assert.ok((fn.match(/prizeTitleHtml\(/g) || []).length >= 4);
 });
 
 section("the trophy case: prizes are browsable, sets are legible");

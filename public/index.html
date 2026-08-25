@@ -533,14 +533,31 @@
 </section>
 
 <!-- LEADERBOARD -->
+<!-- ============================= LEADERBOARD =============================
+     Every rank on this screen is a control: hover it, arrow-key to it, press
+     it and the speller behind it opens — see "the speller card" in the
+     client script. The meta bar under the tabs always answers the one
+     question a board exists to answer, "where am I", including when the
+     answer is #1,384. Every sound here is a scored cue from the audio core,
+     all in one key, so two that land together make a chord and not a mess. -->
 <section class="screen page" id="screen-leaderboard">
   <div class="page-head"><h1>🏆 Leaderboard</h1><p class="page-sub">See who's on top.</p></div>
   <div class="shop-tabs" id="lbTabs">
     <button data-lb="alltime" class="on">⭐ All-time</button>
     <button data-lb="daily">📅 Today's Daily</button>
   </div>
+  <div class="lb-bar" id="lbBar">
+    <span class="lb-meta" id="lbMeta" aria-live="polite">Reading the ledger…</span>
+    <button type="button" class="btn ghosty lb-jump" id="lbJumpBtn" hidden>📍 Find me</button>
+  </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>
+
+<!-- SPELLER CARD — one ranked player, opened from any row or podium slot -->
+<div class="lb-card-sheet" id="lbCardSheet" role="dialog" aria-modal="true" aria-labelledby="lbCardName" hidden>
+  <div class="lbc-veil" id="lbCardVeil"></div>
+  <div class="lbc-card" id="lbCardBody" data-lenis-prevent tabindex="-1"></div>
+</div>
 
 <!-- ============================ REWARD DROPS ============================
      The trophy room. Five tabs over one payload: what is claimable now, the

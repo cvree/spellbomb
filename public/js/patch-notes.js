@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.5",
+      title: "The trophy room stops sounding like a toy, and every name on it opens",
+      at: "2026-08-25T21:30:00Z",
+      intro: "The Leaderboard was fifty rows of text you could look at and nothing else, under a little arcade jingle that did not sound like the rest of the game. Both halves of that are fixed. Every rank on the board is now something you press \u2014 podium, row, or your own card at the bottom \u2014 and the person behind it opens: their look, their real numbers, how far ahead of you they are and exactly how far they are from the rung above them. And the whole screen was re-scored: a proper fanfare with a room around it, a note pitched to each rank as you run down the list, and a champion whose medal lands last.",
+      notes: [
+        { ico: "\ud83c\udfc6", head: "Press any rank. The speller opens.",
+          text: "Their avatar, frame and title at full size, their Leader Points, wins, games, win rate and best streak, and two lines that are the whole reason you looked: how far they are from the rank above them, and how far they are from you. \u2191 and \u2193 walk the board from inside the card, so \u201cwho is beating them?\u201d never means going back to the list." },
+        { ico: "\ud83d\udccd", head: "Find me.",
+          text: "One button that scrolls the board to you and lights your row up \u2014 whether you are on the podium or #1,384. The line under the tabs always says how many spellers are ranked and where you sit among them, and if you are not on the board at all it says exactly why." },
+        { ico: "\ud83c\udfb5", head: "It sounds like a game now, not a toy.",
+          text: "The old fanfare was three oscillators playing a major chord, with eight copies of the same little blip rattling underneath it. It has been re-scored from scratch: struck bells, a warm bed, a real room around them, and a chord that resolves half a second late instead of announcing itself. The eight blips are three \u2014 bronze, silver, gold \u2014 arriving bottom-up so the medals climb to the champion." },
+        { ico: "\ud83c\udfb9", head: "The board plays as a ladder.",
+          text: "Every rank has its own note, pitched by position, so running the cursor down the list plays a descending run and coming back up climbs. Everything on this screen \u2014 the hovers, the tabs, the card, the Find me ping \u2014 is in one key, which is why two of them landing together sounds like a chord instead of a mess." },
+        { ico: "\u2328\ufe0f", head: "Walkable with a keyboard, readable with a screen reader.",
+          text: "Arrow keys move up and down the board by RANK (the podium is laid out 2\u20131\u20133, so that matters), Home and End jump to the top and the bottom, Enter opens a card and Escape closes it. Every rank reads out as one sentence." },
+        { ico: "\u2728", head: "\u2026and the medal is a toy, on purpose.",
+          text: "The one thing on the card that does nothing useful: press the medal and it throws its own sparks and plays that place\u2019s landing note again. Gold, silver and bronze each sound like themselves." }
+      ]
+    },
+    {
       version: "9.4",
       title: "The lobby holds still, and the whole vault opens on one frame",
       at: "2026-08-22T20:10:00Z",

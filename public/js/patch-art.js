@@ -108,6 +108,14 @@
         '" height="' + lidH + '" ' + fill(PAL.brown) + "/>";
   }
 
+  /* A music note: a filled head and a straight flagged stem. Drawn with a
+     rectangle head rather than an ellipse because Paint's ellipse tool and
+     crispEdges together produce a shape nobody would call a note. */
+  function note(x, y, color) {
+    return '<rect x="' + (x - 7) + '" y="' + (y - 6) + '" width="14" height="12" ' + fill(color || PAL.navy) + "/>" +
+      '<path d="M' + (x + 7) + " " + (y - 6) + "l0 -26 l11 5" + '" ' + INK + "/>";
+  }
+
   /* A player, drawn as the stick figure everyone draws first. */
   function guy(x, y, shirt, opts) {
     const o = opts || {};
@@ -123,6 +131,55 @@
   }
 
   const ART = {
+    /* ---- 9.5 : the trophy room ----
+       Two halves again, because it is two changes. On the left, what the
+       board DOES now: a list of ranks with a cursor on one of them and the
+       card it opens sitting next to it, an arrow between the two so the
+       cause and the effect are both in the picture. On the right, what it
+       SOUNDS like: three notes coming out of a speaker, and the old jingle —
+       drawn as the one thing a 1985 arcade cabinet could play — crossed out
+       in red underneath, because "what is gone" is half of what happened. */
+    "9.5": () => canvas(
+      "A hand-drawn picture split down the middle. On the left, labelled EVERY RANK OPENS, a list of three ranked rows with a mouse cursor pressing the middle one, an arrow pointing right, and a card showing a face, a rank and three lines of statistics. On the right, labelled ONE KEY, a grey speaker with three music notes coming out of it, and below that a small grey box crossed out in red, labelled BEEP BEEP.",
+
+      // --- the line down the middle: two changes, one update ---
+      '<path d="M160 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: EVERY RANK OPENS =================
+      label(78, 24, "EVERY RANK OPENS", 10, PAL.navy) +
+      // three ranked rows, the middle one lit because it is the one being pressed
+      '<rect x="14" y="34" width="76" height="20" ' + fill(PAL.cyan) + "/>" + label(26, 48, "#1", 10) +
+      '<rect x="14" y="60" width="76" height="20" ' + fill(PAL.yellow) + "/>" + label(26, 74, "#2", 10) +
+      '<rect x="14" y="86" width="76" height="20" ' + fill(PAL.cyan) + "/>" + label(26, 100, "#3", 10) +
+      // the mouse pointer, on the row that is about to open
+      '<path d="M70 66 l0 22 l6 -7 l5 10 l5 -3 l-5 -9 l9 -1 z" ' + fill(PAL.white) + "/>" +
+      // the arrow: this row, that card
+      '<path d="M14 128 l64 0" ' + INK + "/>" +
+      '<path d="M78 118 l14 10 l-14 10 z" ' + fill(PAL.black) + "/>" +
+      // the card it opens: a face, a rank, and the numbers
+      '<rect x="98" y="40" width="52" height="112" ' + fill(PAL.white) + "/>" +
+      '<circle cx="124" cy="66" r="13" ' + fill(PAL.skin) + "/>" +
+      '<rect x="118" y="62" width="3" height="3" fill="' + PAL.black + '"/>' +
+      '<rect x="127" y="62" width="3" height="3" fill="' + PAL.black + '"/>' +
+      '<path d="M118 70 q6 7 12 0" ' + INK2 + "/>" +
+      label(124, 96, "#2", 12, PAL.navy) +
+      '<rect x="104" y="104" width="40" height="9" ' + fill(PAL.silver) + "/>" +
+      '<rect x="104" y="118" width="40" height="9" ' + fill(PAL.silver) + "/>" +
+      '<rect x="104" y="132" width="40" height="9" ' + fill(PAL.silver) + "/>" +
+
+      // ================= RIGHT: ONE KEY =================
+      label(242, 24, "ONE KEY", 11, PAL.navy) +
+      // the speaker: a box and a cone, the way everyone draws a speaker
+      '<rect x="176" y="60" width="18" height="30" ' + fill(PAL.grey) + "/>" +
+      '<path d="M194 60 l20 -14 l0 58 l-20 -14 z" ' + fill(PAL.silver) + "/>" +
+      // three notes, climbing — a chord, not a repeat
+      note(238, 92, PAL.navy) + note(266, 74, PAL.navy) + note(294, 58, PAL.navy) +
+      // …and the jingle that used to be there, crossed out
+      '<rect x="212" y="112" width="60" height="30" ' + fill(PAL.silver) + "/>" +
+      '<path d="M212 112 l60 30 M272 112 l-60 30" stroke="' + PAL.red +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(242, 162, "BEEP BEEP", 12)
+    ),
     /* ---- 9.4 : a lobby that fits, and every lid on one frame ----
        Two changes, so two halves and a line down the middle. On the left the
        lobby is drawn as the shape it now has: one window, one centred column,

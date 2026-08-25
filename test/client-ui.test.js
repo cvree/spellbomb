@@ -251,6 +251,7 @@ if (!escapeHandlerMatch) {
   // fake `document.addEventListener` call, and fires it once with Escape.
   function runEscape({ vaultOpen = false, chestOpen = false, itemDetailHidden = true,
                         emoteOpen = false, navSheetOpen = false, caseOpen = false,
+                        spellerCardHidden = true,
                         escConsumedAt = 0, screen = null, room = null } = {}) {
     const calls = { navOpen: [], goNav: [] };
     let captured = null;
@@ -260,7 +261,10 @@ if (!escapeHandlerMatch) {
       emoteTray: { classList: { contains: c => c === "open" && emoteOpen } },
       navSheet: { classList: { contains: c => c === "open" && navSheetOpen } },
       // The shop's display case: another popup that owns its own Escape.
-      shopRail: { classList: { contains: c => c === "open" && caseOpen } }
+      shopRail: { classList: { contains: c => c === "open" && caseOpen } },
+      // The leaderboard's speller card: same contract as the item detail
+      // drawer — it owns its own Escape, so this handler steps aside for it.
+      lbCardSheet: { hidden: spellerCardHidden }
     };
     const $ = id => elements[id];
     const Vault = { isOpen: () => vaultOpen };
@@ -284,6 +288,10 @@ if (!escapeHandlerMatch) {
   });
   t("…same for the item detail panel", () => {
     const calls = runEscape({ itemDetailHidden: false, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the leaderboard's speller card", () => {
+    const calls = runEscape({ spellerCardHidden: false, screen: "leaderboard" });
     assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
   });
   t("…same for the emote tray", () => {
@@ -345,9 +353,15 @@ if (!escapeHandlerMatch) {
   const GAME_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
   console.log("\n— audio: one press, one sound —");
 
-  t("the generic UI click stands aside for the category tabs", () => {
-    assert.ok(/b\.closest\("#shopTabs,#lbTabs"\)/.test(GAME_JS),
-      "the document click handler must skip tabs that play their own tabSwitch flick");
+  t("the generic UI click stands aside for everything that plays its own cue", () => {
+    /* The leaderboard is scored end to end now — its bar, its rows and its
+       speller card each answer a press with their own note — so the flat
+       click sample has to stand aside for the whole screen, not just the
+       tabs. One press, one sound. */
+    assert.ok(/b\.closest\("#shopTabs,#lbTabs,#lbBar,#lbList,#lbCardSheet"\)/.test(GAME_JS),
+      "the document click handler must skip every control that plays a cue of its own");
+    assert.ok(/if\(e\.target\.closest\("#lbList,#lbCardSheet"\)\) return;/.test(GAME_JS),
+      "…and the hover blip must stand aside for the leaderboard's own pitched hover");
   });
   t("the tab flick is two clean notes — the noise burst on top of it is gone", () => {
     const i = GAME_JS.indexOf("tabSwitch(i=0){");
@@ -355,9 +369,15 @@ if (!escapeHandlerMatch) {
     assert.ok(!/noise\(/.test(body), "tabSwitch must not layer a noise burst over the climb: " + body);
     assert.strictEqual((body.match(/tone\(/g) || []).length, 2, "still exactly the two-note climb");
   });
-  t("the leaderboard tabs play the same climb as the shop tabs", () => {
-    assert.ok(/AudioFX\.tabSwitch\(Math\.max\(0,lbTabOrder\.indexOf\(lbTab\)\)\)/.test(GAME_JS),
-      "the leaderboard tabs must fire tabSwitch, or suppressing their click would leave them silent");
+  t("the leaderboard tabs climb, in the leaderboard's own key", () => {
+    /* Was AudioFX.tabSwitch — two bare oscillator tones shared with the shop.
+       The trophy room has a house band now (see SBAudioCore's lbTabCue), so
+       the tab flick is played by the same instruments as the fanfare it so
+       often lands on top of. What must never change is that it plays at all:
+       the generic click is suppressed for these tabs, so a silent cue here
+       would leave them making no sound whatsoever. */
+    assert.ok(/AudioFX\.leaderboardTab\(Math\.max\(0,lbTabOrder\.indexOf\(lbTab\)\)\)/.test(GAME_JS),
+      "the leaderboard tabs must fire their own cue, or suppressing their click would leave them silent");
   });
   t("opening the leaderboard plays a fanfare, not a rattle of row blips", () => {
     assert.ok(/leaderboardOpen\(\)\{/.test(GAME_JS), "AudioFX.leaderboardOpen must exist");

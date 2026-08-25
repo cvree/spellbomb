@@ -392,7 +392,7 @@ window.FXE = (() => {
       G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
       return;
     }
-    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .invite-band, :scope > .lobby-pulse, :scope > .share-box, :scope > .start-bar, :scope > .updates-block");
+    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .lb-bar, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .invite-band, :scope > .lobby-pulse, :scope > .share-box, :scope > .start-bar, :scope > .updates-block");
     const targets = kids.length ? kids : [sec];
     G.killTweensOf(targets);
     G.fromTo(targets,
@@ -497,24 +497,30 @@ window.FXE = (() => {
      Deliberately ONE delegated listener writing TWO custom properties on the
      grid: a per-card listener would mean 40 listeners and 40 layers for the
      same effect (design law L5). rAF-throttled; CSS does the painting. */
+  /* Two surfaces want it now — the shop shelf and the leaderboard's ranked
+     list — and they want the identical behavior, so it is one function over a
+     list of ids rather than a second copy with a different element in it. */
+  const GRID_LIGHT_IDS = ["shopGrid", "lbList"];
   function bootGridLight() {
     if (!G || REDUCED || !FINE_POINTER) return;
-    const grid = document.getElementById("shopGrid");
-    if (!grid) return;
-    let raf = 0, lastX = 0, lastY = 0;
-    const apply = () => {
-      raf = 0;
-      const r = grid.getBoundingClientRect();
-      if (!r.width) return;
-      grid.style.setProperty("--gx", (((lastX - r.left) / r.width) * 100).toFixed(2) + "%");
-      grid.style.setProperty("--gy", (((lastY - r.top) / r.height) * 100).toFixed(2) + "%");
-    };
-    grid.addEventListener("pointermove", e => {
-      lastX = e.clientX; lastY = e.clientY;
-      grid.classList.add("grid-lit");
-      if (!raf) raf = requestAnimationFrame(apply);
-    }, { passive: true });
-    grid.addEventListener("pointerleave", () => grid.classList.remove("grid-lit"), { passive: true });
+    GRID_LIGHT_IDS.forEach(id => {
+      const grid = document.getElementById(id);
+      if (!grid) return;
+      let raf = 0, lastX = 0, lastY = 0;
+      const apply = () => {
+        raf = 0;
+        const r = grid.getBoundingClientRect();
+        if (!r.width) return;
+        grid.style.setProperty("--gx", (((lastX - r.left) / r.width) * 100).toFixed(2) + "%");
+        grid.style.setProperty("--gy", (((lastY - r.top) / r.height) * 100).toFixed(2) + "%");
+      };
+      grid.addEventListener("pointermove", e => {
+        lastX = e.clientX; lastY = e.clientY;
+        grid.classList.add("grid-lit");
+        if (!raf) raf = requestAnimationFrame(apply);
+      }, { passive: true });
+      grid.addEventListener("pointerleave", () => grid.classList.remove("grid-lit"), { passive: true });
+    });
   }
 
   /* Magnet: primary CTAs lean toward the cursor (desktop only, ±5px — subtle) */

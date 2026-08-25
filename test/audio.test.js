@@ -528,5 +528,139 @@ t("word voice volume is resolved through its own core helper — never mixed wit
   assert.ok(!/if\(MASTER_VOLUME<=0\)\s*return;\s*\n\s*if\(MUTED\|\|window\.VOICE_VOLUME<=0/.test(js), "speak() no longer gates on Master Volume");
 });
 
+/* =====================================================================
+   THE TROPHY ROOM'S VOICE — the leaderboard's score, pinned
+   The complaint that produced this section was "the leaderboard sounds
+   corny", and corny is not a taste problem you can leave to taste: it is
+   a triangle-wave arpeggio up a major triad, eight identical blips 60ms
+   apart, and a cue that peaks louder than the game it interrupts. Every
+   one of those is a NUMBER, so every one of them is a test.
+   ===================================================================== */
+console.log("\n— the trophy room's voice —");
+
+/* G major pentatonic (G A B D E) across every octave the screen uses. A
+   pitch is "in key" if it is within 1 cent of one of these — the whole
+   reason cues can overlap freely is that they cannot disagree. */
+const LB_PENTATONIC = ["G", "A", "B", "D", "E"];
+const PITCH_CLASS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function inKey(freq) {
+  // MIDI note number, then pitch class. A4 = 440 = MIDI 69.
+  const midi = 69 + 12 * Math.log2(freq / 440);
+  const nearest = Math.round(midi);
+  if (Math.abs(midi - nearest) > 0.02) return false;          // ~2 cents: not a note at all
+  const pc = ((nearest % 12) + 12) % 12;
+  return LB_PENTATONIC.some(n => PITCH_CLASS[n] === pc);
+}
+function pitchesOf(cue) {
+  const out = [];
+  for (const e of cue) {
+    if (e.v === "bell" || e.v === "pluck") out.push(e.f);
+    else if (e.v === "pad") out.push(...e.f);
+    else if (e.v === "sub") out.push(e.f);
+  }
+  return out;
+}
+
+t("every pitched note on the leaderboard is in one key — collisions are chords", () => {
+  for (const [name, cue] of Object.entries(core.lbAllCues()))
+    for (const f of pitchesOf(cue))
+      assert.ok(inKey(f), `${name} plays ${f.toFixed(2)}Hz, which is not in G pentatonic`);
+});
+
+t("the open cue resolves: root and fifth first, the THIRD arrives late", () => {
+  const cue = core.lbOpenCue();
+  const bells = cue.filter(e => e.v === "bell");
+  const third = bells.find(e => Math.abs(e.f - core.LB_NOTES.B4) < 0.01);
+  const root = bells.find(e => Math.abs(e.f - core.LB_NOTES.G4) < 0.01);
+  assert.ok(root && third, "the cue must contain both a G and a B");
+  assert.ok(third.when - root.when >= 0.4,
+    "the third has to land at least 0.4s after the root, or the cue announces instead of resolving");
+  // and nothing may strike a complete major triad on the first beat
+  const firstBeat = bells.filter(e => e.when <= root.when + 0.05).map(e => e.f);
+  assert.ok(!firstBeat.some(f => Math.abs(f - core.LB_NOTES.B4) < 0.01), "no full triad on beat one");
+});
+
+t("no cue is loud enough to interrupt the game it decorates", () => {
+  const cues = core.lbAllCues();
+  // The open fanfare is the screen's one big moment and carries a transient.
+  assert.ok(core.cuePeak(cues.open) <= 0.7, "open cue peak " + core.cuePeak(cues.open));
+  // Everything else is feedback: it answers a press, it does not perform.
+  for (const [name, cue] of Object.entries(cues)) {
+    if (name === "open") continue;
+    assert.ok(core.cuePeak(cue) <= 0.3, `${name} peaks at ${core.cuePeak(cue).toFixed(3)} — that is a performance, not feedback`);
+  }
+  // Hovering is the one thing that can fire dozens of times a minute.
+  assert.ok(core.cuePeak(cues.hover1) <= 0.05, "a hover must be texture, not an effect");
+});
+
+t("a hover answers instantly and is over quickly — it is feedback, not a jingle", () => {
+  for (const rank of [1, 7, 50]) {
+    const cue = core.lbHoverCue(rank);
+    assert.strictEqual(cue.length, 1, "one note, never a phrase");
+    assert.strictEqual(cue[0].when, 0, "no delay between the pointer landing and the sound");
+    assert.ok(core.cueLength(cue) <= 0.35, "a hover that outlives the hover is a rattle");
+  }
+});
+
+t("hover pitch walks DOWN the board, so the list plays as a ladder", () => {
+  let last = Infinity;
+  for (let rank = 1; rank <= 50; rank++) {
+    const f = core.lbHoverCue(rank)[0].f;
+    assert.ok(f <= last + 1e-9, `rank ${rank} is higher than the rank above it`);
+    last = f;
+  }
+  assert.ok(core.lbHoverCue(1)[0].f > core.lbHoverCue(50)[0].f, "#1 is the top of the ladder");
+  // and the whole board fits inside two octaves — beyond that it stops being music
+  assert.ok(core.lbHoverCue(1)[0].f / core.lbHoverCue(50)[0].f <= 4.01, "the ladder spans at most two octaves");
+});
+
+t("the medals climb to the champion, and only gold gets the floor", () => {
+  const gold = core.lbRowCue(1), silver = core.lbRowCue(2), bronze = core.lbRowCue(3);
+  const at = c => c[0].when, vol = c => c[0].vol, pitch = c => c[0].f;
+  assert.ok(at(bronze) < at(silver) && at(silver) < at(gold), "bronze, then silver, then gold");
+  assert.ok(pitch(bronze) < pitch(silver) && pitch(silver) < pitch(gold), "and the figure rises");
+  assert.ok(vol(gold) > vol(silver) && vol(silver) > vol(bronze), "the champion is the loudest arrival");
+  assert.ok(gold.some(e => e.v === "sub"), "gold lands with weight under it");
+  assert.ok(!silver.some(e => e.v === "sub") && !bronze.some(e => e.v === "sub"),
+    "silver and bronze do not — or all three sound like the winner");
+  assert.deepStrictEqual(core.lbRowCue(4), [], "nothing below the podium makes a sound at all");
+  assert.deepStrictEqual(core.lbRowCue(0), []);
+});
+
+t("the tabs climb with the tab index and stay in key", () => {
+  const f = i => core.lbTabCue(i)[0].f;
+  assert.ok(f(0) < f(1) && f(1) < f(2), "moving right walks up the chord");
+  assert.strictEqual(f(99), f(core.LB_TAB_LADDER.length - 1), "out-of-range clamps rather than throwing");
+  assert.strictEqual(f(-4), f(0));
+});
+
+t("a podium card sounds bigger than a card from the middle of the board", () => {
+  assert.ok(core.lbCardCue(1).length > core.lbCardCue(41).length,
+    "opening #1 and opening #41 must not be the same event");
+  assert.ok(core.cuePeak(core.lbCardCue(1)) > core.cuePeak(core.lbCardCue(41)));
+  // closing is the same gesture, played smaller — never a second fanfare
+  assert.ok(core.cuePeak(core.lbCardCloseCue()) < core.cuePeak(core.lbCardCue(41)) / 2);
+});
+
+t("every event names a voice game.js can actually render", () => {
+  const RENDERABLE = new Set(["bell", "pad", "sub", "pluck", "air", "impact"]);
+  for (const [name, cue] of Object.entries(core.lbAllCues()))
+    for (const e of cue) {
+      assert.ok(RENDERABLE.has(e.v), `${name} asks for a "${e.v}" voice, which AudioFX does not have`);
+      assert.ok((e.when || 0) >= 0, "no event may be scheduled in the past");
+      assert.ok(Number(e.vol) > 0, `${name} has a silent event — dead weight in the score`);
+    }
+});
+
+t("game.js renders the score through the studio voices, not oscillator arpeggios", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  for (const fn of ["function bell(", "function pad(", "function sub(", "function air(", "function impact(", "function pluck(", "function renderCue("])
+    assert.ok(js.includes(fn), "missing studio voice: " + fn);
+  assert.ok(js.includes("createConvolver"), "a delay line is an echo, not a room — the reverb must be convolution");
+  const open = js.slice(js.indexOf("leaderboardOpen(){"), js.indexOf("leaderboardRow(place){"));
+  assert.ok(/renderCue\(SBAudioCore\.lbOpenCue/.test(open), "the fanfare must come from the scored cue");
+  assert.ok(!/tone\(|chord\(/.test(open), "…and must not fall back to the old oscillator arpeggio: " + open);
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

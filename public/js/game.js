@@ -144,6 +144,10 @@ function onScreenLeaving(prevName,nextName){
      the shop has to cancel it — otherwise it goes on firing into a screen that
      is not there, and comes back to a grid whose cards it no longer holds. */
   if(prevName==="shop" && nextName!=="shop") stopChestPulse();
+  /* A speller card is a modal over the board. Walking away from the board
+     with it open would leave it (and its scroll lock) sitting over whatever
+     screen you walked to. */
+  if(prevName==="leaderboard" && nextName!=="leaderboard" && typeof closeSpellerCard!=="undefined") closeSpellerCard(true);
 }
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
@@ -210,6 +214,7 @@ const AudioFX = (() => {
       echo=ctx.createDelay(1); echo.delayTime.value=.17;
       const fb=ctx.createGain(); fb.gain.value=.32; const wet=ctx.createGain(); wet.gain.value=.22;
       echo.connect(fb); fb.connect(echo); echo.connect(wet); wet.connect(master);
+      buildRoom();          // the convolution reverb the scored cues are voiced into
       decodeAll(); }
     if(ctx.state==="suspended") ctx.resume();
   }
@@ -294,6 +299,225 @@ const AudioFX = (() => {
     g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+dur*.28); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
     o.connect(f); f.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.05);
   }
+  /* ================= the studio bus: a room, and instruments ==============
+     Everything above this line is the game's original toolkit — oscillators
+     and noise straight into the master, with one 170ms feedback delay called
+     `echo` standing in for reverb. That toolkit is correct for a fuse tick
+     and a keystroke, and it is exactly why the leaderboard sounded cheap: a
+     delay line REPEATS a sound, it does not surround it, and a bare
+     oscillator playing a major triad is a jingle no matter how it is mixed.
+
+     What follows is a small studio: one convolution reverb on a send, and
+     six voices built the way real instruments are built (a strike, a body, a
+     decay, and something moving underneath). The leaderboard is
+     scored entirely out of these; nothing else in the game is touched, so a
+     regression here can only ever be a leaderboard regression.
+     ===================================================================== */
+
+  /* ---- the room ----
+     A procedurally generated impulse response: exponentially decaying noise
+     with a 14ms pre-delay (so the direct sound always lands first and the
+     room arrives behind it) and the two channels decorrelated, which is the
+     entire reason a convolver sounds wide and a delay does not. Damped at
+     5.2kHz because an undamped IR is a hiss, not a hall.
+
+     Built once, on the same first gesture that builds the AudioContext.
+     Voices reach it through per-voice SEND gains, so each note chooses how
+     wet it is — the alternative (a wet master) drowns the ticks and the
+     typing along with the fanfare. */
+  let verbIn=null;
+  function buildRoom(){
+    if(!ctx || verbIn) return;
+    const secs=2.1, rate=ctx.sampleRate, len=Math.max(1,Math.floor(secs*rate)), pre=Math.floor(.014*rate);
+    const ir=ctx.createBuffer(2,len,rate);
+    for(let ch=0;ch<2;ch++){
+      const d=ir.getChannelData(ch);
+      for(let i=pre;i<len;i++){
+        const t=(i-pre)/(len-pre);
+        // (1-t)^2.6 is the tail; the slow sine on top is early reflections,
+        // offset per channel so the two ears never hear the same room.
+        d[i]=(Math.random()*2-1)*Math.pow(1-t,2.6)*(1+.35*Math.sin(t*90+ch*2.1));
+      }
+    }
+    try{
+      const conv=ctx.createConvolver(); conv.buffer=ir; conv.normalize=true;
+      const damp=ctx.createBiquadFilter(); damp.type="lowpass"; damp.frequency.value=5200;
+      const wet=ctx.createGain(); wet.gain.value=.9;
+      verbIn=ctx.createGain(); verbIn.gain.value=1;
+      verbIn.connect(damp); damp.connect(conv); conv.connect(wet); wet.connect(master);
+    }catch(e){ verbIn=null; }   // no convolver (very old Safari): the voices still play dry
+  }
+  /* One send from a voice's output into the room. Amount is per-note. */
+  function send(node,amount){
+    if(!verbIn || !(amount>0)) return;
+    const s=ctx.createGain(); s.gain.value=Math.min(1,amount);
+    node.connect(s); s.connect(verbIn);
+  }
+  /* Stereo placement. Two bells 0.3 apart stop being one sound in the middle
+     of your head and start being two players on a stage. */
+  function outTo(node,{pan=0,verb=0}={}){
+    let tail=node;
+    if(pan && ctx.createStereoPanner){
+      const p=ctx.createStereoPanner(); p.pan.value=Math.max(-1,Math.min(1,pan));
+      node.connect(p); tail=p;
+    }
+    tail.connect(master); send(tail,verb);
+  }
+
+  /* ---- bell: struck FM metal ----
+     A sine carrier whose frequency is modulated by an INHARMONIC partner
+     (ratio 2.02–3.01, never a whole number), with the modulation index
+     collapsing in the first third of the note. That collapse is the strike:
+     bright and clangy for 200ms, then a pure ringing tone. It is the
+     difference between a bell and a beep, and it is one extra oscillator. */
+  function bell(freq,{dur=1.6,vol=.08,when=0,ratio=2.74,index=1.8,verb=.55,pan=0,tone=1}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const t=ctx.currentTime+when;
+    const car=ctx.createOscillator(), mod=ctx.createOscillator();
+    const mg=ctx.createGain(), g=ctx.createGain(), lp=ctx.createBiquadFilter();
+    car.type="sine"; car.frequency.value=freq;
+    mod.type="sine"; mod.frequency.value=freq*ratio;
+    mg.gain.setValueAtTime(freq*index,t);
+    mg.gain.exponentialRampToValueAtTime(Math.max(1,freq*index*.02),t+Math.min(.55,dur*.34));
+    mod.connect(mg); mg.connect(car.frequency);
+    lp.type="lowpass";
+    lp.frequency.setValueAtTime(Math.min(16000,freq*9*tone),t);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(300,freq*2.2),t+dur);
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+.006);   // struck, not faded in
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    car.connect(lp); lp.connect(g);
+    outTo(g,{pan,verb});
+    car.start(t); mod.start(t); car.stop(t+dur+.06); mod.stop(t+dur+.06);
+  }
+
+  /* ---- pad: the bed ----
+     Two detuned oscillators per note through ONE slowly-opening lowpass.
+     The detune (±6 cents) is what stops a chord sounding like a synth preset:
+     real players are never exactly in tune with each other. `vol` is the
+     peak of the SUMMED pad, so adding notes never makes the bed louder. */
+  function pad(freqs,{dur=2,vol=.05,when=0,detune=6,type="sawtooth",cut=[320,2200],verb=.6,pan=0}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const list=(freqs||[]).filter(f=>f>0); if(!list.length) return;
+    const t=ctx.currentTime+when, g=ctx.createGain(), f=ctx.createBiquadFilter();
+    f.type="lowpass"; f.Q.value=.7;
+    f.frequency.setValueAtTime(cut[0],t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[1]),t+dur*.45);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[0]*.8),t+dur);
+    list.forEach(fr=>[-detune,detune].forEach(d=>{
+      const o=ctx.createOscillator(); o.type=type; o.frequency.value=fr; o.detune.value=d;
+      o.connect(f); o.start(t); o.stop(t+dur+.06);
+    }));
+    const peak=Math.max(.0002,vol/(list.length*2));
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(peak,t+dur*.32);               // a swell, never a stab
+    g.gain.setValueAtTime(peak,t+dur*.62);
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    f.connect(g); outTo(g,{pan,verb});
+  }
+
+  /* ---- sub: the floor ----
+     One sine below the root with a small downward pitch drift, which is what
+     makes a low note read as WEIGHT rather than as a hum. Never sent to the
+     room: reverb on a sub is mud on every speaker smaller than a cinema. */
+  function sub(freq,{dur=1.2,vol=.16,when=0,drop=.9}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
+    o.type="sine"; o.frequency.setValueAtTime(freq,t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20,freq*drop),t+dur);
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+.03);
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.06);
+  }
+
+  /* ---- air: breath ----
+     Band-passed noise swept across the spectrum. `rise` (the default) is the
+     inhale before an arrival; `fall` is the shimmer that comes off the top of
+     a chord once it has landed. Both are quiet by construction — air is felt
+     more than heard, and the moment you can pick it out it is too loud. */
+  function air(dur,{vol=.04,when=0,from=400,to=5200,q=.8,verb=.4,pan=0,fall=false}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const t=ctx.currentTime+when, len=Math.max(1,Math.floor(ctx.sampleRate*dur));
+    const buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const bp=ctx.createBiquadFilter(); bp.type="bandpass"; bp.Q.value=q;
+    bp.frequency.setValueAtTime(Math.max(40,from),t);
+    bp.frequency.exponentialRampToValueAtTime(Math.max(40,to),t+dur);
+    const g=ctx.createGain();
+    if(fall){ g.gain.setValueAtTime(Math.max(.0002,vol),t); g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
+    else { g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+dur*.82);
+           g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
+    src.connect(bp); bp.connect(g); outTo(g,{pan,verb}); src.start(t);
+  }
+
+  /* ---- impact: the arrival ----
+     A felt mallet on a big drum, not an explosion: a short filtered noise
+     transient for the contact, a sine body that drops a fifth as it decays
+     for the weight. The leaderboard's one loud moment, and it lasts 250ms. */
+  function impact({vol=.24,when=0,f=88,verb=.3}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const t=ctx.currentTime+when;
+    noise(.075,{vol:vol*.42,lp:1300,when});                        // contact
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.type="sine"; o.frequency.setValueAtTime(f,t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(24,f*.62),t+.26);
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+.008);
+    g.gain.exponentialRampToValueAtTime(.0001,t+.30);
+    o.connect(g); outTo(g,{verb}); o.start(t); o.stop(t+.36);
+  }
+
+  /* ---- pluck: the mallet ----
+     Marimba-ish: a triangle body plus a noise chiff at the very front,
+     through a lowpass that slams shut. Short, warm, and — unlike the game's
+     old `tone()` blip — it has an attack you can hear, which is what makes
+     fifty of them in a row read as an instrument being played rather than a
+     UI repeating itself. `tone` opens the filter for the brighter ranks. */
+  function pluck(freq,{dur=.4,vol=.06,when=0,verb=.35,pan=0,tone=6}={}){
+    if(muted) return; ensure(); if(!ctx) return;
+    const t=ctx.currentTime+when;
+    const o=ctx.createOscillator(), o2=ctx.createOscillator();
+    const g=ctx.createGain(), lp=ctx.createBiquadFilter();
+    o.type="triangle"; o.frequency.value=freq;
+    o2.type="sine"; o2.frequency.value=freq*2.01; o2.detune.value=4;      // a touch of shell
+    const g2=ctx.createGain(); g2.gain.value=.28; o2.connect(g2);
+    lp.type="lowpass";
+    lp.frequency.setValueAtTime(Math.min(15000,freq*tone),t);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(240,freq*1.4),t+dur*.7);
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+.004);
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    o.connect(lp); g2.connect(lp); lp.connect(g);
+    outTo(g,{pan,verb});
+    o.start(t); o2.start(t); o.stop(t+dur+.05); o2.stop(t+dur+.05);
+    if(vol>.03) noise(.02,{vol:vol*.5,hp:2400,when});                     // the chiff of the strike
+  }
+
+  /* ---- the conductor ----
+     Renders one scored cue — an ordered list of {v, when, …} events from
+     SBAudioCore — through the voices above. The score lives in audio-core.js
+     precisely so it can be asserted in Node without a browser; this is the
+     only place that turns it into sound. An unknown voice name is ignored
+     rather than thrown: a cue is decoration, and decoration must never be
+     able to take a screen down with it. */
+  function renderCue(events){
+    if(muted || !events || !events.length) return;
+    ensure(); if(!ctx) return;
+    for(const e of events){
+      switch(e && e.v){
+        case "bell":   bell(e.f,e); break;
+        case "pad":    pad(e.f,e); break;
+        case "sub":    sub(e.f,e); break;
+        case "pluck":  pluck(e.f,e); break;
+        case "air":    air(e.dur,e); break;
+        case "impact": impact(e); break;
+        default: break;
+      }
+    }
+  }
+
   /* ---- chest scoring ----
      One place decides what a chest SOUNDS like at each beat, so the cinematic
      never has to hand-pick frequencies inline. Every tier and rarity is the
@@ -450,26 +674,31 @@ const AudioFX = (() => {
       // (The generic UI click is suppressed for these tabs too — see the
       // document-level click handler.)
     },
-    /* Opening the Leaderboard. This is the trophy room, and it used to open on
-       eight copies of the same little row blip firing 60ms apart — a rattle,
-       not an entrance. It gets a proper herald now: a rising three-note brass
-       call over a low swell, resolving on a wide major chord. Falls back to the
-       synth alone if the sample pack isn't loaded (it always is, in practice,
-       but the fanfare must never depend on it). */
-    leaderboardOpen(){
-      const G4=392;
-      // the call — three steps up, each a touch louder, like a trumpet winding up
-      [1, 1.25, 1.5].forEach((m,i)=>{
-        tone(G4*m,.17,{type:"triangle",vol:.075+i*.015,when:i*.1,wet:true});
-        tone(G4*m*2,.13,{type:"sine",vol:.03+i*.008,when:i*.1,wet:true});
-      });
-      // the landing — a full, wide chord with the octave on top
-      chord([G4,G4*1.25,G4*1.5,G4*2],{type:"triangle",vol:.07,dur:1.25,spread:.045,when:.32,wet:true});
-      chord([G4*2,G4*2.5,G4*3],{type:"sine",vol:.035,dur:1.4,spread:.075,when:.55,wet:true});
-      tone(G4*.5,1.2,{type:"sine",vol:.11,when:.32});          // the floor under it
-      noise(.55,{vol:.05,lp:1100,rise:true});                   // a swell INTO the chord
-      noise(.35,{vol:.045,hp:4200,when:.34});                   // a little shimmer off the top
-    },
+    /* ---- the leaderboard, scored ----
+       Every sound the trophy room can make is a cue from SBAudioCore (one
+       key, one band, written to be consonant when two of them collide)
+       rendered through the studio voices above. The old versions of these
+       were oscillator arpeggios; see the long note on the score in
+       audio-core.js for why that had to go.
+
+       All six are no-ops when SBAudioCore is missing, which it never is —
+       but a screen must not depend on a decoration to render. */
+    leaderboardOpen(){ renderCue(SBAudioCore.lbOpenCue && SBAudioCore.lbOpenCue()); },
+    /* One podium place landing. Called bronze→silver→gold so the medals are
+       a rising figure that ends on the champion. */
+    leaderboardRow(place){ renderCue(SBAudioCore.lbRowCue && SBAudioCore.lbRowCue(place)); },
+    /* A hovered/focused row. Pitched by rank, so running down the board
+       plays a descending pentatonic run. Throttled by the caller. */
+    leaderboardHover(rank){ renderCue(SBAudioCore.lbHoverCue && SBAudioCore.lbHoverCue(rank)); },
+    /* Opening and closing somebody's speller card. */
+    leaderboardCard(place){ renderCue(SBAudioCore.lbCardCue && SBAudioCore.lbCardCue(place)); },
+    leaderboardCardClose(){ renderCue(SBAudioCore.lbCardCloseCue && SBAudioCore.lbCardCloseCue()); },
+    /* "Find me" — the board scrolling to your own row. */
+    leaderboardLocate(){ renderCue(SBAudioCore.lbLocateCue && SBAudioCore.lbLocateCue()); },
+    /* The board's tabs. The shop keeps tabSwitch's two bare tones; here the
+       same gesture is played by the same instruments as everything else on
+       the screen, which is the entire point of a house band. */
+    leaderboardTab(i){ renderCue(SBAudioCore.lbTabCue && SBAudioCore.lbTabCue(i)); },
     explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
       tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
@@ -578,7 +807,10 @@ window.TickEngine=TickEngine;
    just muddied the note. One press, one sound. */
 document.addEventListener("click",e=>{
   const b=e.target.closest("button"); if(!b || b.id==="menuBtn") return;
-  if(b.closest("#shopTabs,#lbTabs")) return;
+  /* The leaderboard is scored end to end — a row, a podium slot, a tab, the
+     speller card's own controls each play their own cue — so the flat click
+     sample would land on top of every one of them. */
+  if(b.closest("#shopTabs,#lbTabs,#lbBar,#lbList,#lbCardSheet")) return;
   AudioFX.pop();
 },true);
 document.addEventListener("keydown",e=>{
@@ -612,6 +844,7 @@ document.addEventListener("keydown",e=>{
      || (typeof ChestStage!=="undefined" && ChestStage.isOpen())
      || (typeof SettingsSheet!=="undefined" && SettingsSheet.isOpen())
      || !$("itemDetail").hidden
+     || !$("lbCardSheet").hidden
      || $("shopRail")?.classList.contains("open")
      || Date.now()-ESC_CONSUMED_AT < ESC_GRACE_MS
      || $("emoteTray")?.classList.contains("open")) return;
@@ -4208,6 +4441,9 @@ if(matchMedia("(hover: hover) and (pointer: fine)").matches){
   let lastHover=0;
   document.addEventListener("mouseover",e=>{
     if(!e.target.closest("button")) return;
+    // …except on the leaderboard, where a row's hover is a note pitched by
+    // rank (AudioFX.leaderboardHover) and the flat blip would double it.
+    if(e.target.closest("#lbList,#lbCardSheet")) return;
     const n=performance.now(); if(n-lastHover<90) return; lastHover=n;
     AudioFX.play("ui_hover",{vol:.1});
   },true);
@@ -8204,8 +8440,39 @@ $("linkCodeBtn").addEventListener("click",()=>{
    lib/rules.js) or ever finished TODAY's daily — connection status never
    enters into it. Each response now also carries a `you` object with your
    TRUE rank against the FULL board (not just whatever fit in the top-50
-   slice), so falling outside the top 50 still tells you where you stand. */
+   slice), so falling outside the top 50 still tells you where you stand.
+
+   V11.8 — THE TROPHY ROOM BECOMES A PLACE, NOT A PRINTOUT.
+   The board was fifty rows of read-only text under a jingle. Three things
+   changed, and they are really one thing: every name on this screen is a
+   PERSON you can look at.
+
+     * Every rank is a control. Podium slots, ranked rows and the
+       out-of-top-50 card are real buttons: hover them, focus them, walk
+       them with the arrow keys, press one and their speller card opens —
+       full stats, how far ahead of you they are, and how far they are from
+       the rung above them. The card walks the board with ↑/↓ too, so
+       "who's above them?" never costs a trip back to the list.
+     * The board says where YOU are, always. A live entrant count, your own
+       rank in the meta line, and a Find me button that scrolls to your row
+       and lights it — including when your row is the #137 card at the very
+       bottom.
+     * It has a house band. Everything audible here is a scored cue from
+       SBAudioCore (see "THE TROPHY ROOM'S VOICE" there), rendered through
+       real instruments in AudioFX — one key, so the hover you land on top
+       of the fanfare is a note IN the fanfare rather than a collision.
+
+   The numbers are still entirely the server's: this file formats a payload
+   and never computes a rank, a gap or an eligibility. */
 let lbTab="alltime";
+/* The last board the server sent. Kept because the speller card, the meta
+   line, the Find me button and the gap lines all read the SAME payload —
+   re-deriving any of them from the DOM is how two parts of one screen start
+   disagreeing about who is winning. */
+let LB_BOARD={tab:"alltime",rows:[],you:null,total:7,entrants:0,missing:null};
+let LB_CARD_RANK=null, lbCardPrevFocus=null, lbHoverAt=0;
+const LB_MEDAL=["🥇","🥈","🥉"];
+const lbNum=n=>Math.round(Number(n)||0).toLocaleString("en-US");
 function fmtSolveTime(ms){
   if(ms==null) return "—";
   const s=ms/1000;
@@ -8213,85 +8480,344 @@ function fmtSolveTime(ms){
   const m=Math.floor(s/60), rem=Math.round(s%60);
   return m+"m "+String(rem).padStart(2,"0")+"s";
 }
+
+/* ---- one view per tab ----
+   The two boards rank different things out of different payloads, but they
+   are the same SCREEN: same rows, same podium, same card, same sounds. So
+   everything that differs between them is gathered here — the headline
+   number, the small secondary line, the card's fact table, and the two
+   comparison sentences — and every renderer below reads whichever one is
+   live. Adding a third board (weekly is already ranked server-side) is a
+   new entry in this object and nothing else. */
+const LB_VIEW={
+  alltime:{
+    stat:r=>`⭐ ${lbNum(r.lp)}`,
+    flair:r=>`${lbNum(r.wins)}W${r.bestStreak>2?` · 🔥${r.bestStreak}`:""}`,
+    countable:r=>Number(r.lp)||0,
+    countFmt:n=>`⭐ ${lbNum(n)}`,
+    emptyMsg:"No spellers ranked yet — win games to earn ⭐ Leader Points!",
+    neverMsg:"Play a game to join the ranks!",
+    metaWord:"spellers ranked",
+    facts:r=>[
+      ["⭐","Leader Points",lbNum(r.lp)],
+      ["🏆","Wins",lbNum(r.wins)],
+      ["🎮","Games",lbNum(r.gamesPlayed)],
+      ["📈","Win rate",r.gamesPlayed>0?Math.round((r.wins/r.gamesPlayed)*100)+"%":"—"],
+      ["🔥","Best streak",r.bestStreak?lbNum(r.bestStreak)+" in a row":"—"]
+    ],
+    gap:(r,you)=>{
+      const d=(Number(r.lp)||0)-(Number(you.lp)||0);
+      if(!d) return "Dead level with you on ⭐ Leader Points.";
+      return d>0 ? `⭐ <b>${lbNum(d)}</b> ahead of you.` : `You are ⭐ <b>${lbNum(-d)}</b> ahead of them.`;
+    },
+    chase:(r,above)=>`⭐ <b>${lbNum((Number(above.lp)||0)-(Number(r.lp)||0))}</b> behind #${above.rank}${above.you?" (you)":""}.`
+  },
+  daily:{
+    stat:r=>`${r.correct}/${LB_BOARD.total||7}`,
+    flair:r=>`⚡ ${fmtSolveTime(r.ms)}${r.streak>1?` · 🔥${r.streak}`:""}`,
+    countable:r=>Number(r.correct)||0,
+    countFmt:n=>`${Math.round(n)}/${LB_BOARD.total||7}`,
+    emptyMsg:"Nobody's finished today's daily yet — be the first! ⚡ Ties are broken by speed.",
+    neverMsg:"Finish today's Daily to get ranked!",
+    metaWord:"finished today",
+    facts:r=>[
+      ["✅","Words right",`${r.correct} of ${LB_BOARD.total||7}`],
+      ["⚡","Solve time",fmtSolveTime(r.ms)],
+      ["🔥","Daily streak",r.streak?lbNum(r.streak)+" days":"—"]
+    ],
+    gap:(r,you)=>{
+      const dc=(Number(r.correct)||0)-(Number(you.correct)||0);
+      if(dc>0) return `<b>${dc}</b> more word${dc===1?"":"s"} than you today.`;
+      if(dc<0) return `<b>${-dc}</b> fewer word${dc===-1?"":"s"} than you today.`;
+      if(r.ms==null||you.ms==null) return "Same score as you today.";
+      const dm=(Number(r.ms)||0)-(Number(you.ms)||0);
+      if(!dm) return "Same score, same time. Uncanny.";
+      return dm<0 ? `Same score, <b>${fmtSolveTime(-dm)}</b> faster than you.`
+                  : `Same score, <b>${fmtSolveTime(dm)}</b> slower than you.`;
+    },
+    chase:(r,above)=>{
+      const dc=(Number(above.correct)||0)-(Number(r.correct)||0);
+      if(dc>0) return `<b>${dc}</b> word${dc===1?"":"s"} behind #${above.rank}${above.you?" (you)":""}.`;
+      const dm=(Number(r.ms)||0)-(Number(above.ms)||0);
+      return dm>0 ? `<b>${fmtSolveTime(dm)}</b> off #${above.rank}${above.you?" (you)":""} on speed.`
+                  : `Level with #${above.rank}${above.you?" (you)":""}.`;
+    }
+  }
+};
+function lbView(){ return LB_VIEW[lbTab]||LB_VIEW.alltime; }
+function lbIsYou(r){ return !!(r && (r.you || (LB_BOARD.you && LB_BOARD.you.rank===r.rank))); }
+
+/* A board is a network round trip away, and an empty card for that half
+   second reads as "broken", not as "loading". Skeleton rows hold the shape
+   the real rows will take. */
+function lbSkeletonHtml(n=6){
+  return '<div class="lb-skel" aria-hidden="true">'+
+    Array.from({length:n},(_,i)=>`<div class="lb-skel-row" style="--i:${i}"></div>`).join("")+"</div>";
+}
 function loadLeaderboard(){
-  $("lbList").innerHTML='<div class="empty-note">Loading rankings…</div>';
+  $("lbList").innerHTML=lbSkeletonHtml();
+  $("lbMeta").textContent="Reading the ledger…";
+  $("lbJumpBtn").hidden=true;
   socket.emit(lbTab==="daily" ? "daily_leaderboard_get" : "leaderboard_get");
 }
 const lbTabOrder=[...$("lbTabs").querySelectorAll("button")].map(b=>b.dataset.lb);
 $("lbTabs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
   lbTab=b.dataset.lb;
   $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
-  // Same climbing flick the shop tabs use — these are tabs, so they sound like
-  // tabs, and the generic click is suppressed for them for the same reason.
-  AudioFX.ensure(); AudioFX.tabSwitch(Math.max(0,lbTabOrder.indexOf(lbTab)));
+  /* Tabs sound like tabs: the same climbing flick the shop uses, but played
+     by this screen's own band so it sits in the same key as the fanfare it
+     often lands on top of. The generic click is suppressed for them (see the
+     document-level handler) for the same reason it always was — one press,
+     one sound. */
+  AudioFX.ensure(); AudioFX.leaderboardTab(Math.max(0,lbTabOrder.indexOf(lbTab)));
+  closeSpellerCard(true);        // a card from the other board is not this board's
+  LB_BOARD={tab:lbTab,rows:[],you:null,total:LB_BOARD.total,entrants:0,missing:null};
   loadLeaderboard();
 }));
-const LB_MEDAL=["🥇","🥈","🥉"];
-/* One renderer for both tabs — `stat(r)` formats the row's headline number
-   (⭐LP for all-time, N/total words for daily), `flair(r)` formats the small
-   secondary line (wins/games vs. solve time), both shared between the
-   podium cards and the plain rows so the two views never drift apart. */
-function renderLeaderboardBoard({rows,you,emptyMsg,neverMsg},stat,flair){
-  const list=$("lbList");
-  if(!rows||!rows.length){ list.innerHTML=`<div class="empty-note">${emptyMsg}</div>`; return; }
-  /* Only the PODIUM gets a sound now. This used to fire the same row blip
-     eight times, 60ms apart, on top of the screen-open cue — a rattle that
-     buried the fanfare it was competing with. Three rows, spaced far enough
-     apart to read as three separate arrivals, is the whole point: the medals
-     land, everything below them is just a list. */
-  const podiumRows=rows.filter(r=>r.rank<=3).length;
-  for(let i=0;i<podiumRows;i++)
-    AudioFX.playV("leaderboard_row",{vol:.2-i*.03, when:.42+i*.14});
-  const top3=rows.filter(r=>r.rank<=3), rest=rows.filter(r=>r.rank>3);
+
+/* The line under the tabs: how many people are on this board, and where you
+   are on it. Both numbers come from the payload — the client never counts a
+   board it only received the top 50 of. */
+function paintLbMeta(){
+  const you=LB_BOARD.you, n=LB_BOARD.entrants||(LB_BOARD.rows||[]).length;
+  const v=lbView();
+  $("lbMeta").innerHTML = n
+    ? `<b>${lbNum(n)}</b> ${v.metaWord}${you?` · you're <b>#${lbNum(you.rank)}</b>`:""}`
+    : (LB_BOARD.missing ? escapeHtml(LB_BOARD.missing.text) : "Nobody here yet.");
+  $("lbJumpBtn").hidden=!you;
+}
+
+/* One renderer for both tabs, reading the live LB_VIEW: `stat` formats the
+   row's headline number (⭐LP for all-time, N/total words for daily) and
+   `flair` the small secondary line (wins/games vs. solve time), both shared
+   between the podium cards, the plain rows and the speller card so the
+   surfaces can never drift apart. */
+function renderLeaderboardBoard(){
+  const v=lbView(), rows=LB_BOARD.rows||[], you=LB_BOARD.you, list=$("lbList");
+  paintLbMeta();
+  wireLeaderboard();
+  if(!rows.length){
+    list.innerHTML=`<div class="empty-note">${escapeHtml(v.emptyMsg)}</div>`;
+    return;
+  }
+  /* Only the PODIUM gets a sound. This used to fire the same row blip eight
+     times, 60ms apart, on top of the screen-open cue — a rattle that buried
+     the fanfare it was competing with. Three medals, played BOTTOM UP
+     (bronze, silver, gold) so the arrivals climb to the champion instead of
+     counting away from them; everything below them is just a list. */
+  const podiumRows=rows.filter(r=>r.rank<=3);
+  [...podiumRows].sort((a,b)=>b.rank-a.rank).forEach(r=>AudioFX.leaderboardRow(r.rank));
+  const rest=rows.filter(r=>r.rank>3);
   // Podium order is visual (2nd–1st–3rd), not DOM/rank order.
-  const podiumOrder=[2,1,3].map(n=>top3.find(r=>r.rank===n)).filter(Boolean);
+  const podiumOrder=[2,1,3].map(n=>podiumRows.find(r=>r.rank===n)).filter(Boolean);
   const podiumHtml = podiumOrder.length ? `<div class="lb-podium">${podiumOrder.map(r=>`
-    <div class="lb-podium-slot place-${r.rank} ${r.you?"you":""}" style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s">
-      ${r.rank===1?'<div class="lb-crown">👑</div>':""}
+    <button type="button" class="lb-podium-slot place-${r.rank} ${lbIsYou(r)?"you":""}" data-rank="${r.rank}"
+      ${lbIsYou(r)?'data-you="1"':""} style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s"
+      aria-label="${escapeHtml(lbRowLabel(r))}">
+      ${r.rank===1?'<span class="lb-crown" aria-hidden="true">👑</span>':""}
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-podium-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <div class="lb-podium-name">${prizeNameHtml(r,{name:r.name,suffix:r.you?" (you)":""})}</div>
+      <span class="lb-podium-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}</span>
       ${prizeTitleHtml(r)}
-      <div class="lb-podium-stat">${stat(r)}</div>
-      <div class="lb-podium-flair">${flair(r)}</div>
-      <div class="lb-podium-base">${LB_MEDAL[r.rank-1]}</div>
-    </div>`).join("")}</div>` : "";
+      <span class="lb-podium-stat" data-count="${v.countable(r)}">${v.stat(r)}</span>
+      <span class="lb-podium-flair">${v.flair(r)}</span>
+      <span class="lb-podium-base">${LB_MEDAL[r.rank-1]}</span>
+    </button>`).join("")}</div>` : "";
   const listHtml = rest.map(r=>`
-    <div class="lb-row ${r.you?"you":""}">
+    <button type="button" class="lb-row ${lbIsYou(r)?"you":""}" data-rank="${r.rank}" ${lbIsYou(r)?'data-you="1"':""}
+      aria-label="${escapeHtml(lbRowLabel(r))}">
       <span class="lb-rank">#${r.rank}</span>
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <span class="lb-name">${prizeNameHtml(r,{name:r.name,suffix:r.you?" (you)":""})}${prizeTitleHtml(r)}</span>
-      <span class="lb-flair">${flair(r)}</span>
-      <span class="lb-stat">${stat(r)}</span>
-    </div>`).join("");
+      <span class="lb-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}${prizeTitleHtml(r)}</span>
+      <span class="lb-flair">${v.flair(r)}</span>
+      <span class="lb-stat">${v.stat(r)}</span>
+      <span class="lb-chev" aria-hidden="true">›</span>
+    </button>`).join("");
   // Outside the top 50 entirely: a distinct "your rank" card below everything,
   // separated by a gap marker so it visibly reads as "…and way down here, you".
   const youCard = (you && you.rank>50) ? `
-    <div class="lb-gap">⋯</div>
-    <div class="lb-row lb-you-card you">
+    <div class="lb-gap" aria-hidden="true">⋯</div>
+    <button type="button" class="lb-row lb-you-card you" data-rank="${you.rank}" data-you="1"
+      aria-label="${escapeHtml(lbRowLabel(you))}">
       <span class="lb-rank">#${you.rank}</span>
       ${AV.avatarMarkup({avatarId:you.avatar, className:"lb-avatar", frameClass:frameClass(you.frame), decorative:true})}
       <span class="lb-name">${prizeNameHtml(you,{name:you.name,suffix:" (you)"})}${prizeTitleHtml(you)}</span>
-      <span class="lb-flair">${flair(you)}</span>
-      <span class="lb-stat">${stat(you)}</span>
-    </div>` : (!you && neverMsg ? `<div class="empty-note">${neverMsg}</div>` : "");
+      <span class="lb-flair">${v.flair(you)}</span>
+      <span class="lb-stat">${v.stat(you)}</span>
+      <span class="lb-chev" aria-hidden="true">›</span>
+    </button>` : (!you ? `<div class="empty-note">${escapeHtml((LB_BOARD.missing&&LB_BOARD.missing.text)||v.neverMsg)}</div>` : "");
   list.innerHTML = `${podiumHtml}<div class="lb-list-inner">${listHtml}</div>${youCard}`;
   if(window.FXE) FXE.gridReveal("#lbList .lb-row", 8);
+  /* The podium's headline number rolls up from zero rather than appearing.
+     Three numbers only — a fifty-row board of counters is a slot machine. */
+  if(window.FXE) list.querySelectorAll("[data-count]").forEach(el=>{
+    const to=Number(el.dataset.count);
+    if(Number.isFinite(to)) FXE.countTo(el,0,to,900,n=>v.countFmt(n));
+  });
+  if(LB_CARD_RANK!=null) openSpellerCard(LB_CARD_RANK,{quiet:true});  // keep an open card in sync
 }
-socket.on("leaderboard_data", ({rows,you})=>{
-  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
-  renderLeaderboardBoard(
-    {rows, you, emptyMsg:"No spellers ranked yet — win games to earn ⭐ Leader Points!", neverMsg:"Play a game to join the ranks!"},
-    r=>`⭐ ${r.lp}`,
-    r=>`${r.wins}W${r.bestStreak>2?` · 🔥${r.bestStreak}`:""}`
-  );
+/* The accessible name for a rank — a screen reader gets the whole row as one
+   sentence, in the order a person would say it. */
+function lbRowLabel(r){
+  const v=lbView();
+  return `Rank ${r.rank}, ${r.name||"player"}${lbIsYou(r)?", you":""}, `+
+    `${v.stat(r).replace(/[⭐]/g,"")} ${lbTab==="daily"?"words":"leader points"}. Open their card.`;
+}
+
+/* ---- the board's own wiring ----
+   ONE delegated listener set on #lbList, wired once for the life of the page
+   (the element is never replaced, only its contents are). Fifty rows must
+   never mean fifty listeners — see design law L5. */
+function wireLeaderboard(){
+  const list=$("lbList");
+  if(list.dataset.wired) return;
+  list.dataset.wired="1";
+  list.addEventListener("click",e=>{
+    const el=e.target.closest("[data-rank]");
+    if(el) openSpellerCard(Number(el.dataset.rank));
+  });
+  /* Arrow keys walk the board BY RANK, which is not DOM order: the podium is
+     laid out 2nd–1st–3rd, so a naive walk would jump sideways at the top. */
+  list.addEventListener("keydown",e=>{
+    if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key)) return;
+    const items=[...list.querySelectorAll("[data-rank]")]
+      .sort((a,b)=>Number(a.dataset.rank)-Number(b.dataset.rank));
+    if(!items.length) return;
+    const active=document.activeElement && document.activeElement.closest
+      ? document.activeElement.closest("[data-rank]") : null;
+    const cur=items.indexOf(/** @type {any} */(active));
+    let next = e.key==="Home" ? 0
+      : e.key==="End" ? items.length-1
+      : cur<0 ? 0 : cur + (e.key==="ArrowDown" ? 1 : -1);
+    next=Math.max(0,Math.min(items.length-1,next));
+    e.preventDefault();
+    items[next].focus();
+    AudioFX.leaderboardHover(Number(items[next].dataset.rank)||1);
+  });
+  if(matchMedia("(hover: hover) and (pointer: fine)").matches){
+    list.addEventListener("pointerover",e=>{
+      const el=e.target.closest("[data-rank]"); if(!el) return;
+      const now=performance.now(); if(now-lbHoverAt<70) return; lbHoverAt=now;
+      AudioFX.leaderboardHover(Number(el.dataset.rank)||1);
+    },{passive:true});
+  }
+}
+/* Find me: the one question a leaderboard exists to answer. Works whether
+   your row is in the top 50 or is the lone card at the very bottom. */
+$("lbJumpBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  const el=/** @type {HTMLElement|null} */(document.querySelector('#lbList [data-you="1"]'));
+  if(!el){
+    toast((LB_BOARD.missing&&LB_BOARD.missing.text)||"You're not on this board yet.");
+    AudioFX.deny(); return;
+  }
+  AudioFX.leaderboardLocate();
+  const reduced=!!(window.FXE&&FXE.reduced&&FXE.reduced());
+  el.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"});
+  el.classList.remove("lb-found"); void el.offsetWidth; el.classList.add("lb-found");
+  el.focus({preventScroll:true});
 });
-socket.on("daily_leaderboard_data", ({rows,you,total})=>{
+
+/* ---- the speller card ----
+   Press any rank and the person behind it opens: their look (avatar, frame,
+   title, badge — the same cosmetics they wear everywhere else), their real
+   numbers, exactly how far ahead of you they are, and exactly how far they
+   are from the rung above. ↑/↓ walk the board from inside the card, so
+   "who's beating them?" is one press and never a trip back to the list.
+
+   Built from LB_BOARD, so it costs no round trip and can never show a number
+   the list disagrees with. */
+function lbRowByRank(rank){
+  const you=LB_BOARD.you;
+  return (LB_BOARD.rows||[]).find(r=>r.rank===rank) || (you && you.rank===rank ? you : null);
+}
+function openSpellerCard(rank,{quiet=false}={}){
+  const r=lbRowByRank(rank); if(!r) return;
+  const v=lbView(), you=LB_BOARD.you;
+  AudioFX.ensure();
+  if(LB_CARD_RANK==null) lbCardPrevFocus=document.activeElement;
+  LB_CARD_RANK=r.rank;
+  if(!quiet) AudioFX.leaderboardCard(r.rank);
+  const place=r.rank<=3?r.rank:0;
+  const entrants=LB_BOARD.entrants||(LB_BOARD.rows||[]).length;
+  const above=(LB_BOARD.rows||[]).find(x=>x.rank===r.rank-1);
+  const below=(LB_BOARD.rows||[]).find(x=>x.rank===r.rank+1);
+  const lines=[
+    r.rank===1 ? "Top of the board. Nobody above." : (above?v.chase(r,above):""),
+    lbIsYou(r) ? "This is you. 👋" : (you?v.gap(r,you):"")
+  ].filter(Boolean);
+  $("lbCardBody").innerHTML=`
+    <button type="button" class="lbc-close" id="lbCardClose" aria-label="Close">✕</button>
+    <div class="lbc-hero place-${place}">
+      ${place?`<button type="button" class="lbc-medal" data-medal="${place}" aria-label="${escapeHtml(["Gold","Silver","Bronze"][place-1])} — press to celebrate">${LB_MEDAL[place-1]}</button>`:""}
+      ${AV.avatarMarkup({avatarId:r.avatar, className:"lbc-avatar", frameClass:frameClass(r.frame), decorative:true})}
+      <h2 id="lbCardName">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}</h2>
+      ${prizeTitleHtml(r)}
+      <div class="lbc-rank">#${lbNum(r.rank)}${entrants?` <small>of ${lbNum(entrants)}</small>`:""}</div>
+      <div class="lbc-head-stat" data-card-count="${v.countable(r)}">${v.stat(r)}</div>
+    </div>
+    <div class="lbc-facts">${v.facts(r).map(f=>
+      `<div class="lbc-fact"><span>${f[0]} ${escapeHtml(f[1])}</span><b>${escapeHtml(String(f[2]))}</b></div>`).join("")}</div>
+    ${lines.length?`<div class="lbc-lines">${lines.map(t=>`<p class="lbc-line">${t}</p>`).join("")}</div>`:""}
+    <div class="lbc-nav">
+      <button type="button" class="btn ghosty" data-step="${above?above.rank:""}" ${above?"":"disabled"}>↑ ${above?"#"+above.rank:"Top"}</button>
+      <button type="button" class="btn ghosty" data-step="${below?below.rank:""}" ${below?"":"disabled"}>${below?"#"+below.rank:"Bottom"} ↓</button>
+    </div>`;
+  $("lbCardSheet").hidden=false;
+  document.body.classList.add("lbc-open");
+  $("lbCardBody").focus();
+  $("lbCardClose").addEventListener("click",()=>closeSpellerCard());
+  $("lbCardBody").querySelectorAll("[data-step]").forEach(b=>b.addEventListener("click",()=>{
+    const to=Number(b.dataset.step); if(!Number.isFinite(to)) return;
+    AudioFX.leaderboardHover(to);
+    openSpellerCard(to,{quiet:true});
+  }));
+  /* The medal is a toy, and it is meant to be: the one thing on this screen
+     that does nothing but feel good when you press it. Plays that place's own
+     landing cue and throws its sparks from wherever the medal actually is. */
+  const medal=$("lbCardBody").querySelector("[data-medal]");
+  if(medal) medal.addEventListener("click",()=>{
+    const b=medal.getBoundingClientRect();
+    AudioFX.leaderboardRow(place);
+    if(window.FXE) FXE.sparkBurst(b.left+b.width/2,b.top+b.height/2,10,["#ffd253","#dfe6ee","#d68c54"][place-1]);
+    if(window.FXE) FXE.pulse(medal,1.25);
+  });
+  if(window.FXE){
+    const head=$("lbCardBody").querySelector("[data-card-count]");
+    if(head) FXE.countTo(head,0,Number(head.dataset.cardCount)||0,750,n=>v.countFmt(n));
+  }
+}
+function closeSpellerCard(silent){
+  if(LB_CARD_RANK==null) return;
+  LB_CARD_RANK=null;
+  $("lbCardSheet").hidden=true;
+  $("lbCardBody").innerHTML="";
+  document.body.classList.remove("lbc-open");
+  if(!silent) AudioFX.leaderboardCardClose();
+  if(lbCardPrevFocus && lbCardPrevFocus.focus) lbCardPrevFocus.focus();
+  lbCardPrevFocus=null;
+}
+$("lbCardVeil").addEventListener("click",()=>closeSpellerCard());
+/* Escape closes the card. Registered in the capture phase and stopped here,
+   exactly like the item-detail drawer: the press that dismissed something
+   must never also do the next thing on the way out. */
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape" || $("lbCardSheet").hidden) return;
+  e.preventDefault(); e.stopPropagation();
+  consumeEscape();
+  closeSpellerCard();
+},true);
+
+socket.on("leaderboard_data", d=>{
+  if(lbTab!=="alltime") return; // ignore stale responses after a tab switch
+  LB_BOARD={tab:"alltime", rows:d.rows||[], you:d.you||null, total:LB_BOARD.total,
+    entrants:d.entrants||0, missing:d.youMissing||null};
+  renderLeaderboardBoard();
+});
+socket.on("daily_leaderboard_data", d=>{
   if(lbTab!=="daily") return;
-  renderLeaderboardBoard(
-    {rows, you, emptyMsg:"Nobody's finished today's daily yet — be the first! ⚡ Ties are broken by speed.", neverMsg:"Finish today's Daily to get ranked!"},
-    r=>`${r.correct}/${total||7}`,
-    r=>`⚡ ${fmtSolveTime(r.ms)}${r.streak>1?` · 🔥${r.streak}`:""}`
-  );
+  LB_BOARD={tab:"daily", rows:d.rows||[], you:d.you||null, total:d.total||7,
+    entrants:(d.rows||[]).length, missing:null};
+  renderLeaderboardBoard();
 });
 
 /* ---- daily challenge (untimed, accuracy-focused, resumable) ---- */

@@ -1476,41 +1476,96 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .arrow-swatch.as-toxic{color:#3ddc97;text-shadow:0 0 12px rgba(61,220,151,.8)}
 .arrow-swatch.as-candy{color:#ff8fab;text-shadow:0 0 12px rgba(255,143,171,.8)}
 .arrow-swatch.as-royal{color:#ffd253;text-shadow:0 0 12px rgba(124,92,255,.9)}
-/* ---- leaderboard: podium (top 3) + ranked list (4–50) + your-rank card ---- */
-.lb-list{display:flex;flex-direction:column}
+/* ---- leaderboard: the meta bar, an interactive podium + list, the speller card ----
+   Every rank on this screen is a real <button>, so the base rules below carry
+   the button resets the old <div> rows never needed (font/colour/width/text-
+   align). Feedback is transform + opacity only and lands inside 200ms —
+   design laws L2/L4 — because fifty rows hovering is the one place on this
+   page where a lazy transition would actually be felt. */
+
+/* where the board stands, and where YOU stand on it */
+.lb-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-2px 0 10px;padding:0 2px}
+.lb-meta{font-size:.74rem;font-weight:800;color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-meta b{color:var(--text)}
+.lb-jump{flex:none;padding:6px 13px;font-size:.74rem;border-radius:999px}
+
+/* One spotlight tracks the cursor across the whole board (FXE bootGridLight
+   writes --gx/--gy), so rows brighten as it approaches instead of each row
+   lighting itself in isolation. The layer is absolutely positioned, so it is
+   never a flex item of the column it sits in. */
+.lb-list{display:flex;flex-direction:column;position:relative}
+.lb-list::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:0;
+  transition:opacity .22s ease-out;border-radius:18px;
+  background:radial-gradient(360px circle at var(--gx,50%) var(--gy,50%),
+    rgba(76,201,240,.13),rgba(124,92,255,.06) 45%,transparent 70%)}
+.lb-list.grid-lit::before{opacity:1}
+.lb-list > *{position:relative;z-index:1}
 .lb-list-inner{display:flex;flex-direction:column;gap:8px}
-.lb-row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:800}
+
+.lb-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:800;
+  transition:transform .18s cubic-bezier(.2,1.2,.4,1),border-color .18s ease-out,background-color .18s ease-out}
+.lb-row:hover{transform:translateX(3px);border-color:rgba(124,92,255,.75);background:#281a47}
+.lb-row:active{transform:translateX(1px) scale(.995)}
+.lb-row:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .lb-row .lb-rank{width:34px;text-align:center;font-weight:1000;color:var(--dim);flex:none}
 .lb-row .lb-avatar{width:36px;height:36px;border-radius:50%;background:#120a22;border:2px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex:none}
 .lb-row .lb-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lb-row .lb-flair{color:var(--dim);font-size:.7rem;flex:none;white-space:nowrap}
 .lb-row .lb-stat{color:var(--lp);font-weight:1000;flex:none;white-space:nowrap}
 .lb-row.you{border-color:var(--sky);background:rgba(76,201,240,.08)}
+/* the affordance: a chevron that only commits once you are actually on the row */
+.lb-chev{flex:none;color:var(--dim);font-weight:1000;opacity:.3;transform:translateX(-3px);
+  transition:opacity .18s ease-out,transform .18s cubic-bezier(.2,1.2,.4,1)}
+.lb-row:hover .lb-chev,.lb-row:focus-visible .lb-chev{opacity:1;transform:none}
+
+/* "Find me": a ring that expands off the row and fades. Drawn on a pseudo
+   element so the pulse is transform+opacity and never a box-shadow spread. */
+.lb-found{position:relative}
+.lb-found::after{content:"";position:absolute;inset:-2px;border-radius:16px;border:2px solid var(--sky);
+  pointer-events:none;animation:lbFoundRing .85s cubic-bezier(.2,.9,.3,1) forwards}
+@keyframes lbFoundRing{from{opacity:.95;transform:scale(1)}to{opacity:0;transform:scale(1.055)}}
+
+/* the board is a round trip away; hold its shape rather than flashing empty */
+.lb-skel{display:flex;flex-direction:column;gap:8px}
+.lb-skel-row{height:56px;border-radius:14px;background:linear-gradient(100deg,
+  rgba(255,255,255,.04) 20%,rgba(255,255,255,.1) 40%,rgba(255,255,255,.04) 60%);
+  background-size:240% 100%;animation:skShimmer 1.5s ease-in-out infinite;
+  animation-delay:calc(var(--i,0) * .09s)}
+.lb-skel-row:first-child{height:96px}
+@media(prefers-reduced-motion:reduce){.lb-skel-row{animation:none;background:rgba(255,255,255,.06)}}
 
 /* the podium: 2nd–1st–3rd, first place tallest and brightest so the top
    of the board feels like an actual achievement, not just row #1 */
 .lb-podium{display:flex;align-items:flex-end;justify-content:center;gap:8px;margin-bottom:18px}
 .lb-podium-slot{flex:1;max-width:148px;min-width:0;display:flex;flex-direction:column;align-items:center;
+  background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;
   opacity:0;transform:translateY(16px) scale(.94);animation:lbPodiumIn .5s cubic-bezier(.2,1.4,.3,1) forwards;animation-delay:var(--pop-delay,0s)}
 .lb-podium-slot.place-1{order:2}
 .lb-podium-slot.place-2{order:1}
 .lb-podium-slot.place-3{order:3}
+.lb-podium-slot:focus-visible{outline:2px solid var(--sky);outline-offset:4px;border-radius:16px}
 @keyframes lbPodiumIn{to{opacity:1;transform:translateY(0) scale(1)}}
 .lb-crown{font-size:1.5rem;margin-bottom:-2px;filter:drop-shadow(0 0 10px rgba(255,210,83,.85));animation:lbCrownFloat 2.4s ease-in-out infinite}
 @keyframes lbCrownFloat{0%,100%{transform:translateY(0) rotate(-5deg)}50%{transform:translateY(-4px) rotate(5deg)}}
 .lb-podium-avatar{width:56px;height:56px;border-radius:50%;background:#120a22;border:3px solid rgba(255,255,255,.22);
-  display:flex;align-items:center;justify-content:center;font-size:1.6rem;flex:none}
+  display:flex;align-items:center;justify-content:center;font-size:1.6rem;flex:none;
+  transition:transform .2s cubic-bezier(.2,1.3,.4,1)}
+.lb-podium-slot:hover .lb-podium-avatar,
+.lb-podium-slot:focus-visible .lb-podium-avatar{transform:translateY(-4px) scale(1.06)}
+.lb-podium-slot:active .lb-podium-avatar{transform:translateY(-1px) scale(1.01)}
 .lb-podium-slot.place-1 .lb-podium-avatar{width:78px;height:78px;font-size:2.1rem;border-width:4px;
   box-shadow:0 0 0 4px rgba(255,210,83,.16),0 0 28px rgba(255,196,0,.55)}
 .lb-podium-slot.place-2 .lb-podium-avatar{box-shadow:0 0 0 3px rgba(210,220,232,.16),0 0 16px rgba(200,212,224,.4)}
 .lb-podium-slot.place-3 .lb-podium-avatar{box-shadow:0 0 0 3px rgba(214,140,84,.16),0 0 16px rgba(214,140,84,.42)}
-.lb-podium-name{margin-top:8px;font-weight:1000;font-size:.82rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-podium-name{display:block;margin-top:8px;font-weight:1000;font-size:.82rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lb-podium-slot.place-1 .lb-podium-name{font-size:.98rem}
-.lb-podium-stat{margin-top:1px;font-weight:1000;color:var(--lp);font-size:.88rem}
+.lb-podium-stat{display:block;margin-top:1px;font-weight:1000;color:var(--lp);font-size:.88rem}
 .lb-podium-slot.place-1 .lb-podium-stat{font-size:1.1rem;color:#ffd253;text-shadow:0 0 12px rgba(255,196,0,.4)}
-.lb-podium-flair{margin-top:1px;font-size:.64rem;color:var(--dim);font-weight:800;min-height:1em}
+.lb-podium-flair{display:block;margin-top:1px;font-size:.64rem;color:var(--dim);font-weight:800;min-height:1em}
 .lb-podium-base{margin-top:9px;width:100%;border-radius:12px 12px 0 0;display:flex;align-items:flex-start;justify-content:center;
-  padding-top:6px;font-size:1.15rem}
+  padding-top:6px;font-size:1.15rem;transition:transform .2s cubic-bezier(.2,1.2,.4,1)}
+.lb-podium-slot:hover .lb-podium-base{transform:translateY(-2px)}
 .lb-podium-slot.place-1 .lb-podium-base{height:58px;background:linear-gradient(180deg,#3d2c10,#1e1508);
   border:1px solid rgba(255,210,83,.55);box-shadow:0 0 26px rgba(255,196,0,.22),inset 0 1px 0 rgba(255,255,255,.08)}
 .lb-podium-slot.place-2 .lb-podium-base{height:42px;background:linear-gradient(180deg,#2a2c34,#16171b);border:1px solid rgba(200,212,224,.38)}
@@ -1521,7 +1576,13 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
 .lb-gap{text-align:center;color:var(--dim);font-weight:1000;letter-spacing:.35em;padding:4px 0;opacity:.55}
 .lb-you-card{margin-top:2px;border-color:var(--sky);background:rgba(76,201,240,.12);box-shadow:0 0 22px rgba(76,201,240,.14)}
 .lb-you-card .lb-rank{color:var(--sky)}
-@media(prefers-reduced-motion:reduce){.lb-podium-slot{animation:none;opacity:1;transform:none}.lb-crown{animation:none}}
+@media(prefers-reduced-motion:reduce){
+  .lb-podium-slot{animation:none;opacity:1;transform:none}
+  .lb-crown{animation:none}
+  .lb-row,.lb-chev,.lb-podium-avatar,.lb-podium-base{transition:none}
+  .lb-row:hover,.lb-row:active{transform:none}
+  .lb-found::after{animation:none;opacity:0}
+}
 @media(max-width:480px){
   .lb-podium{gap:5px}
   .lb-podium-avatar{width:46px;height:46px;font-size:1.35rem}
@@ -1534,6 +1595,57 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
   .lb-podium-slot.place-1 .lb-podium-base{height:46px}
   .lb-podium-slot.place-2 .lb-podium-base{height:34px}
   .lb-podium-slot.place-3 .lb-podium-base{height:26px}
+  .lb-chev{display:none}
+  .lb-bar{margin-bottom:8px}
+}
+
+/* ---- the speller card ----
+   One ranked player, opened from any row or podium slot. Same shell language
+   as the item-detail drawer (veil + popped card) so the game has one modal,
+   not five; what differs is the hero, which is tinted by placement. */
+.lb-card-sheet{position:fixed;inset:0;z-index:122;display:flex;align-items:center;justify-content:center;padding:16px}
+.lb-card-sheet[hidden]{display:none}
+.lbc-veil{position:absolute;inset:0;background:rgba(6,3,14,.78);backdrop-filter:blur(5px)}
+.lbc-card{position:relative;width:min(420px,94vw);max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;
+  background:linear-gradient(160deg,var(--panel),#160e28);border:2px solid var(--line);border-radius:24px;padding:18px;
+  box-shadow:0 30px 70px rgba(0,0,0,.6);scrollbar-width:none;animation:idPop .22s cubic-bezier(.3,1.5,.5,1)}
+.lbc-card::-webkit-scrollbar{display:none}
+.lbc-close{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:50%;border:1px solid var(--line);
+  background:#180f2c;color:var(--text);font-weight:1000;cursor:pointer;z-index:2}
+.lbc-hero{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;
+  padding:16px 8px 14px;border-radius:18px;
+  background:radial-gradient(circle at 50% 22%,var(--lbc-tint,rgba(124,92,255,.22)),transparent 68%)}
+.lbc-hero.place-1{--lbc-tint:rgba(255,196,0,.28)}
+.lbc-hero.place-2{--lbc-tint:rgba(210,220,232,.22)}
+.lbc-hero.place-3{--lbc-tint:rgba(214,140,84,.24)}
+.lbc-avatar{width:88px;height:88px;border-radius:50%;background:#120a22;border:3px solid rgba(255,255,255,.22);
+  display:flex;align-items:center;justify-content:center;font-size:2.4rem}
+.lbc-hero.place-1 .lbc-avatar{box-shadow:0 0 0 4px rgba(255,210,83,.18),0 0 30px rgba(255,196,0,.5)}
+/* the medal is the one control here that exists purely to be pressed */
+.lbc-medal{position:absolute;top:10px;left:10px;font-size:1.7rem;line-height:1;background:none;border:0;padding:4px;
+  cursor:pointer;filter:drop-shadow(0 0 10px rgba(255,210,83,.6));
+  transition:transform .18s cubic-bezier(.2,1.3,.4,1)}
+.lbc-medal:hover{transform:scale(1.12) rotate(-6deg)}
+.lbc-medal:active{transform:scale(1.02)}
+.lbc-card h2{font-size:1.25rem;font-weight:1000;margin-top:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.lbc-rank{font-size:.72rem;font-weight:1000;letter-spacing:.06em;color:var(--dim);margin-top:4px}
+.lbc-rank small{font-weight:800;opacity:.75}
+.lbc-head-stat{font-size:1.5rem;font-weight:1000;color:var(--lp);margin-top:2px}
+.lbc-hero.place-1 .lbc-head-stat{color:#ffd253;text-shadow:0 0 14px rgba(255,196,0,.45)}
+.lbc-facts{display:flex;flex-direction:column;gap:7px;margin:14px 0 10px}
+.lbc-fact{display:flex;justify-content:space-between;gap:10px;font-size:.76rem;font-weight:800;
+  background:#180f2c;border:1px solid var(--line);border-radius:12px;padding:8px 11px}
+.lbc-fact span{color:var(--dim)}
+.lbc-fact b{text-align:right}
+.lbc-lines{display:flex;flex-direction:column;gap:6px}
+.lbc-line{font-size:.78rem;font-weight:700;color:var(--dim);text-align:center;line-height:1.5}
+.lbc-line b{color:var(--text)}
+.lbc-nav{display:flex;gap:8px;margin-top:14px}
+.lbc-nav .btn{flex:1;padding:9px 10px;font-size:.78rem}
+.lbc-nav .btn[disabled]{opacity:.4;cursor:default}
+@media(prefers-reduced-motion:reduce){
+  .lbc-card{animation:none}
+  .lbc-medal{transition:none}
 }
 .daily-hero{text-align:center;padding:20px 14px}
 .daily-hero .dh-ico{font-size:44px}

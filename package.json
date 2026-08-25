@@ -23,7 +23,8 @@
     "test:fit": "node test/shop-fit.mjs",
     "test:lobby": "node test/lobby-live.mjs",
     "test:salvo": "node test/chest-salvo.mjs",
-    "test:feed": "node test/feed-scroll.mjs"
+    "test:feed": "node test/feed-scroll.mjs",
+    "test:lb": "node test/leaderboard-qa.mjs"
   },
   "engines": {
     "node": ">=18"

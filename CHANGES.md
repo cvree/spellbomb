@@ -1,3 +1,172 @@
+# SpellBomb V11.8 — the trophy room gets a house band, and every rank becomes a control
+
+_Shipped 2026-08-25. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The report was three words: **the leaderboard sounds corny**. That is a taste
+complaint with a technical cause, and the cause is worth writing down because
+it is the same mistake in two places.
+
+## 0. Why the old screen read as cheap
+
+`AudioFX.leaderboardOpen()` was a rising triangle-wave arpeggio up a G major
+triad, plus a `chord()` of the same triad, over a 170 ms feedback delay. Every
+one of those choices is the sound of a 1985 coin-op cabinet:
+
+* **A delay line is not a room.** `echo` (delay 0.17 s, feedback 0.32, wet
+  0.22) *repeats* a sound. Reverb *surrounds* one. Repeats are what make a cue
+  sound like it is coming out of a small box.
+* **A bare oscillator is not an instrument.** A triangle wave with an
+  exponential gain decay has no attack, no inharmonic content, no body. There
+  is nothing in it that a listener can identify as a thing being struck.
+* **A full major triad on beat one is an announcement, not a cue.** Nothing
+  resolves, because nothing was ever unresolved.
+* **Eight copies of one blip 60 ms apart is a rattle.** That had already been
+  cut back to three, but the three were still the wav pack's `leaderboard_row`
+  fired top-down — a countdown *away* from the champion.
+
+And the screen itself was a printout: fifty `<div>` rows that could not be
+hovered, focused, pressed or walked. A leaderboard whose rows do nothing is a
+scoreboard photo.
+
+## 1. The score moved into `audio-core.js`
+
+The house rule in this codebase is that *every number a player hears is a
+number a test can assert* — which is why the mix lives in `public/js/audio-core.js`
+as pure data. The leaderboard's music now lives there too, under **THE TROPHY
+ROOM'S VOICE**: `lbOpenCue()`, `lbRowCue(place)`, `lbHoverCue(rank)`,
+`lbCardCue(place)`, `lbCardCloseCue()`, `lbLocateCue()` and `lbTabCue(i)` each
+return an ordered list of `{v, when, dur, vol, …}` events. `game.js` owns the
+instruments; the core owns the music.
+
+Four rules, all of them audible, all of them pinned by `test/audio.test.js`:
+
+1. **One key.** Every pitch on the screen is G major pentatonic. This screen
+   fires cues *on top of each other* constantly — you can hover a row while
+   the fanfare is still ringing — so the fix is not fewer sounds, it is sounds
+   that cannot clash. `inKey()` in the test converts every event's frequency to
+   a MIDI number and rejects anything more than 2 cents off a G/A/B/D/E.
+2. **Sus before major.** `lbOpenCue()` puts the root (G4), the fifth (D5) and
+   the ninth (A5) down at 0.50–0.69 s and only lands the third (B4) at 1.03 s.
+   The test asserts the gap is ≥ 0.4 s and that no full triad exists on beat
+   one.
+3. **No voice plays alone.** A note is a bell *plus* a bed *plus* air *plus* a
+   floor.
+4. **Quiet.** `cuePeak(events)` — the loudest instant in a cue, computed as the
+   sum of everything still sounding at each event start — is capped at 0.7 for
+   the open fanfare (which carries a transient) and **0.3 for everything else**,
+   because everything else is feedback, not a performance. A hover is capped at
+   0.05: it is the one cue that can fire dozens of times a minute.
+
+`cueLength`, `cuePeak` and `lbAllCues()` are exported for exactly this.
+
+## 2. The studio bus in `game.js`
+
+Six new voices and a room, added *beside* the existing toolkit rather than
+replacing it. Nothing outside the leaderboard is touched, so a regression here
+can only ever be a leaderboard regression.
+
+* **`buildRoom()`** — a real `ConvolverNode`. The impulse response is generated
+  on the first gesture: 2.1 s of noise decaying on `(1-t)^2.6`, a 14 ms
+  pre-delay so the direct sound always lands first, an early-reflection ripple
+  offset per channel (**the two channels are decorrelated — that is the whole
+  reason a convolver sounds wide and a delay does not**), damped at 5.2 kHz so
+  the tail is a hall and not a hiss. Voices reach it through per-note *send*
+  gains; a wet master would drown the fuse ticks and the typing.
+  Wrapped in `try/catch` — a browser with no convolver plays everything dry
+  rather than nothing.
+* **`bell()`** — FM: a sine carrier modulated by an inharmonic partner (ratios
+  2.02–3.01, never a whole number) whose index collapses over the first third
+  of the note. That collapse *is* the strike.
+* **`pad()`** — two oscillators per note, ±6 cents apart, through one slowly
+  opening lowpass. `vol` is the peak of the **summed** pad, so adding notes
+  never makes the bed louder.
+* **`sub()`** — one sine below the root with a downward pitch drift. Never sent
+  to the room: reverb on a sub is mud on every speaker smaller than a cinema.
+* **`air()`** — band-passed noise swept up (breath) or down (`fall`, shimmer).
+* **`impact()`** — a felt mallet: noise transient for contact, a sine body
+  dropping a fifth for weight. The screen's one loud moment, 300 ms long.
+* **`pluck()`** — marimba-ish: triangle body, noise chiff, a lowpass that slams
+  shut. Rows, tabs and hovers are played on this.
+* **`renderCue(events)`** — the conductor. An unknown voice name is ignored
+  rather than thrown: a cue is decoration, and decoration must never be able to
+  take a screen down with it.
+
+The seven `AudioFX.leaderboard*` methods are each one line: render the cue.
+
+**The medals now climb.** `lbRowCue` is called bronze → silver → gold, the
+pitches rise D5 → G5 → B5, the gains rise, and only gold gets a sub and a
+shimmer. Silver and bronze deliberately do not, or all three sound like the
+winner. Nothing below the podium makes a sound at all (`lbRowCue(4) === []`).
+
+## 3. Every rank is a control
+
+`renderLeaderboardBoard()` was rewritten around `LB_BOARD` — the last payload
+the server sent — and `LB_VIEW`, one entry per tab holding the headline stat,
+the flair line, the card's fact table and the two comparison sentences. The
+two boards rank different things out of different payloads but they are the
+same *screen*, so everything that differs between them is in one object.
+Adding weekly (already ranked server-side) is a new entry in it and nothing
+else.
+
+* Podium slots, ranked rows and the out-of-top-50 card are `<button>`s with
+  `data-rank`, an `aria-label` that reads as one sentence, a hover chevron and
+  a 180 ms transform-only lift.
+* **One delegated listener set** on `#lbList`, wired once for the life of the
+  page (the element is never replaced, only its contents are). Fifty rows must
+  never mean fifty listeners — design law L5.
+* **Arrow keys walk by RANK, not by DOM order.** The podium is laid out
+  2nd–1st–3rd, so a naive walk jumps sideways at the top; the handler sorts by
+  `data-rank` first. `Home` lands on #1, and the QA suite asserts exactly that.
+* **The speller card** (`#lbCardSheet`, built on the item-detail shell) shows
+  the cosmetics they wear everywhere else, their real numbers, `chase(r, above)`
+  — how far they are from the rung above — and `gap(r, you)` — how far they are
+  from you. `↑`/`↓` walk the board from inside it. Escape is owned here and
+  registered in the capture phase, exactly like the item-detail drawer, so the
+  press that dismisses it cannot also open the nav behind it.
+* **The medal is a toy, on purpose**: one control on the screen that exists
+  only to feel good when pressed. `FXE.sparkBurst` from its measured rect,
+  plus that place's own landing cue.
+* **`#lbBar`** finally reads the payload fields the client had been throwing
+  away: `entrants` (the true board size, not the length of the top-50 slice)
+  and `youMissing` (the server's own reason you are not on it, printed
+  verbatim). **Find me** scrolls to your row, rings it with a pseudo-element
+  (transform + opacity, never an animated `box-shadow` spread — L4) and focuses
+  it so the keyboard carries on from there.
+* `FXE.bootGridLight` now serves `#lbList` as well as `#shopGrid` — one
+  function over a list of ids rather than a second copy, one spotlight across
+  the whole board.
+* A skeleton holds the board's shape during the round trip. An empty card for
+  half a second reads as *broken*, not as *loading*.
+
+**One press, one sound**, extended: the generic click sample and the flat hover
+blip both stand aside for `#lbBar`, `#lbList` and `#lbCardSheet`, because every
+control in there answers with a cue of its own.
+
+## 4. What proves it
+
+* `test/audio.test.js` — ten new assertions under *the trophy room's voice*:
+  one key, the late third, the peak ceilings, the hover ladder's monotonicity
+  and two-octave span, the medals' order/pitch/gain, the tab climb and its
+  clamping, and a source check that `leaderboardOpen` renders the scored cue
+  and contains no `tone(`/`chord(` fallback.
+* `test/leaderboard-qa.mjs` (`npm run test:lb`) — **44 assertions** driving the
+  real client through Playwright against the stubbed socket. Seven sections:
+  the board paints as controls, pressing a rank opens the speller, the board is
+  walkable with a keyboard alone, Find me, the empty/unranked/daily payload
+  shapes, one finger on a 390 px phone, and — the one that could not be faked —
+  **section 7 patches `AudioContext.prototype` before any client script runs
+  and counts the nodes the cues actually build.** A screen whose cues silently
+  stopped firing looks identical to a perfect one in every other kind of test.
+  It asserts `createConvolver` ran at least once (a delay line is not a room)
+  and that hover, card-open, card-close and tab each add oscillators.
+* `test/client-ui.test.js` gains the speller card to the Escape-routing spec.
+* `test/prizes.test.js` counts four leaderboard surfaces dressing a name now,
+  not three.
+
+---
+
 # SpellBomb V11.7 — a lobby that fits the window, and a vault that opens on one frame
 
 _Shipped 2026-08-22. Player-facing notes live in the Updates section of the

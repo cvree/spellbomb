@@ -262,6 +262,192 @@
     return (h > 0 ? h + ":" + mm : mm) + ":" + String(sec).padStart(2, "0");
   }
 
+  /* =====================================================================
+     THE TROPHY ROOM'S VOICE — the leaderboard, scored
+     ---------------------------------------------------------------------
+     The leaderboard used to open on a triangle-wave arpeggio up a major
+     triad, and eight copies of one row blip 60ms apart underneath it. That
+     is the exact shape of a 1985 coin-op jingle: three oscillators, one
+     chord, no room. It is why the trophy room sounded like a toy while the
+     rest of the game sounded produced.
+
+     What replaces it is scored the way a real cue is scored, and the SCORE
+     LIVES HERE — as data, in this pure module — so every note, every gain
+     and every entry time is a number a test can assert without a browser.
+     game.js owns the instruments; this owns the music.
+
+     THE RULES OF THE ROOM (all of them are audible):
+
+     1. ONE KEY. Everything the leaderboard can play — the open fanfare, a
+        podium landing, a hovered row, a tab, an opened speller card, the
+        "find me" ping — is drawn from G major pentatonic. The screen fires
+        several of these on top of each other constantly (you can hover a
+        row while the fanfare is still ringing), so they are written to be
+        CONSONANT WHEN THEY COLLIDE. That is the whole trick: not fewer
+        sounds, sounds that cannot clash.
+
+     2. SUS BEFORE MAJOR. The open cue puts the root, the fifth and the
+        ninth down first and only lands the third half a second later, so
+        the cue RESOLVES instead of announcing. Nothing here strikes a full
+        major triad on beat one — that single habit is most of the
+        difference between a fanfare and a jingle.
+
+     3. NO VOICE PLAYS ALONE. A note is a bell PLUS a bed PLUS air PLUS a
+        floor. A bare oscillator is what a cheap cue sounds like.
+
+     4. QUIET. Peak sum of any cue stays well under the master's headroom
+        (see cuePeak, pinned by test/audio.test.js). This screen is read,
+        not watched — it must be able to play twenty times in a session
+        without becoming something to turn off.
+
+     Voice names below are rendered by AudioFX in game.js:
+       air     band-passed noise sweep — breath (rise, or `fall` for shimmer)
+       pad     detuned unison bed through a moving lowpass
+       sub     the floor: a sine below the root, with a slight pitch drop
+       impact  the arrival transient — a felt mallet, never an explosion
+       bell    struck FM metal: the notes you actually hear
+       pluck   a short mallet (marimba-ish) for rows, tabs and hovers
+     Every event is {v, when, dur, vol, …voice options}; `f` is the note
+     (or notes, for a pad). Times are seconds from the moment the cue fires.
+     ===================================================================== */
+  const LB_NOTES = {
+    G1: 48.999, G2: 97.999, D3: 146.832, G3: 195.998, B3: 246.942,
+    D4: 293.665, G4: 391.995, A4: 440.000, B4: 493.883,
+    D5: 587.330, E5: 659.255, G5: 783.991, A5: 880.000, B5: 987.767
+  };
+  const N = LB_NOTES;
+
+  /* Opening the screen. ~2.4s, three movements: breath in, the arrival
+     (impact + floor + the sus chord), then the third resolving late over a
+     shimmer. The old cue was 8 notes in 0.6s; this is 4 notes in 2.4s and
+     reads as bigger, because a room is what makes something sound big. */
+  function lbOpenCue() {
+    return [
+      { v: "air",    when: 0,    dur: 0.62, vol: 0.042, from: 380,  to: 5200, q: 0.75, verb: 0.35 },
+      { v: "pad",    when: 0.02, dur: 2.30, vol: 0.055, f: [N.G2, N.D3, N.G3], cut: [300, 2100], detune: 7, verb: 0.55 },
+      { v: "impact", when: 0.50,            vol: 0.240, f: 88, verb: 0.30 },
+      { v: "sub",    when: 0.50, dur: 1.55, vol: 0.155, f: N.G1, drop: 0.92 },
+      { v: "bell",   when: 0.50, dur: 2.40, vol: 0.085, f: N.G4, ratio: 2.02, index: 1.9, verb: 0.60, pan: -0.14 },
+      { v: "bell",   when: 0.60, dur: 2.20, vol: 0.066, f: N.D5, ratio: 2.74, index: 1.6, verb: 0.62, pan:  0.16 },
+      /* the ninth — colour, not resolution. It is deliberately the quietest
+         note in the chord: loud enough to hear, never loud enough to be the
+         thing you remember. */
+      { v: "bell",   when: 0.69, dur: 1.90, vol: 0.040, f: N.A5, ratio: 3.01, index: 1.2, verb: 0.66, pan: -0.08 },
+      /* the third, half a beat late: this is the resolution, and the reason
+         the cue has a shape instead of a shout */
+      { v: "bell",   when: 1.03, dur: 2.30, vol: 0.058, f: N.B4, ratio: 2.31, index: 1.5, verb: 0.64, pan: 0.10 },
+      { v: "pad",    when: 1.03, dur: 1.60, vol: 0.030, f: [N.D4, N.G4, N.B4], cut: [900, 3400], type: "triangle", detune: 5, verb: 0.70 },
+      { v: "air",    when: 1.06, dur: 0.85, vol: 0.026, from: 5200, to: 9000, q: 0.6, verb: 0.50, fall: true }
+    ];
+  }
+
+  /* A podium place landing. Called once per medal, and deliberately BOTTOM
+     UP (bronze, silver, gold) so the three arrivals are a rising figure that
+     culminates in the champion rather than a countdown away from them.
+     Everything below the podium is a list and stays silent — the old code
+     fired this eight times and the medals stopped meaning anything. */
+  function lbRowCue(place) {
+    const P = { 3: { f: N.D5, when: 0.46, vol: 0.052, tone: 5 },
+                2: { f: N.G5, when: 0.62, vol: 0.058, tone: 6 },
+                1: { f: N.B5, when: 0.80, vol: 0.068, tone: 7 } }[place];
+    if (!P) return [];
+    const out = [{ v: "pluck", f: P.f, when: P.when, dur: place === 1 ? 1.10 : 0.75, vol: P.vol, tone: P.tone, verb: 0.50 }];
+    if (place === 1) {                     // gold gets a floor and a shimmer; the others do not
+      out.push({ v: "sub", f: N.G2, when: P.when, dur: 0.70, vol: 0.075, drop: 0.90 });
+      out.push({ v: "air", when: P.when + 0.03, dur: 0.50, vol: 0.022, from: 5400, to: 9500, q: 0.6, verb: 0.50, fall: true });
+    }
+    return out;
+  }
+
+  /* Hovering a row. The pitch walks DOWN the board — #1 is the top of the
+     ladder — so running the cursor down the list plays a descending
+     pentatonic run and running it back up climbs. Grouped in threes so a
+     fifty-row board still fits inside two octaves, and quiet enough
+     (0.028) that it reads as texture rather than as a sound effect. */
+  const LB_HOVER_LADDER = [1, 0.8909, 0.7937, 0.6674, 0.5946, 0.5];   // B5 A5 G5 E5 D5 B4
+  function lbHoverCue(rank) {
+    const r = Math.max(1, Math.floor(Number(rank) || 1));
+    const i = Math.min(LB_HOVER_LADDER.length - 1, Math.floor((r - 1) / 3));
+    return [{ v: "pluck", f: N.B5 * LB_HOVER_LADDER[i], when: 0, dur: 0.22, vol: 0.028, tone: 4, verb: 0.28 }];
+  }
+
+  /* Opening somebody's speller card. A card is a small event, so this is a
+     small cue: one mallet, one bell, a floor under it, and the top of the
+     chord only for the podium — the card for #41 should not sound like the
+     card for #1. */
+  function lbCardCue(place) {
+    const p = Number(place) || 0;
+    const out = [
+      { v: "air",   when: 0,    dur: 0.26, vol: 0.030, from: 900, to: 5200, q: 0.7, verb: 0.30 },
+      { v: "sub",   f: N.G2,  when: 0.02, dur: 0.50, vol: 0.070, drop: 0.92 },
+      { v: "pluck", f: N.G4,  when: 0.02, dur: 0.60, vol: 0.055, tone: 6, verb: 0.40 },
+      { v: "bell",  f: N.D5,  when: 0.07, dur: 1.10, vol: 0.040, ratio: 2.40, index: 1.4, verb: 0.55 }
+    ];
+    if (p >= 1 && p <= 3) out.push({ v: "bell", f: N.B5, when: 0.13, dur: 1.30, vol: 0.030, ratio: 2.10, index: 1.1, verb: 0.60 });
+    return out;
+  }
+  /* Closing one. A fourth below the open, half the level: the same gesture
+     played backwards, which is what "it went away" sounds like. */
+  function lbCardCloseCue() {
+    return [{ v: "pluck", f: N.D4, when: 0, dur: 0.30, vol: 0.035, tone: 3, verb: 0.25 }];
+  }
+
+  /* "Find me" — the board scrolling to your row. Two notes UP a fourth (the
+     only rising interval on this screen that is not the fanfare) plus a
+     floor, so it reads as arriving somewhere rather than as another blip. */
+  function lbLocateCue() {
+    return [
+      { v: "air",   when: 0,    dur: 0.34, vol: 0.035, from: 600, to: 6200, q: 0.7, verb: 0.35 },
+      { v: "sub",   f: N.G2, when: 0,    dur: 0.45, vol: 0.080, drop: 0.90 },
+      { v: "pluck", f: N.D5, when: 0,    dur: 0.40, vol: 0.050, tone: 6, verb: 0.40 },
+      { v: "pluck", f: N.G5, when: 0.11, dur: 0.70, vol: 0.055, tone: 7, verb: 0.50 }
+    ];
+  }
+
+  /* The board's own tabs. The shop's tabSwitch is two bare oscillator tones;
+     on this screen they get the room's instruments instead, pitched by tab
+     index so moving right walks up the chord and moving left walks back
+     down. Same idea, played by the same band as everything else here. */
+  const LB_TAB_LADDER = [N.G4, N.B4, N.D5, N.G5];
+  function lbTabCue(i) {
+    const f = LB_TAB_LADDER[Math.max(0, Math.min(LB_TAB_LADDER.length - 1, Math.floor(Number(i) || 0)))];
+    return [
+      { v: "pluck", f,       when: 0,     dur: 0.28, vol: 0.050, tone: 6, verb: 0.35 },
+      { v: "bell",  f: f * 2, when: 0.045, dur: 0.55, vol: 0.022, ratio: 2.40, index: 1.1, verb: 0.50 }
+    ];
+  }
+
+  /* ---- cue analysis (for tests, and for anyone tuning by ear) ----
+     cuePeak is the loudest instant in a cue: for every event start, the sum
+     of every event still sounding at that moment. It is the number that
+     decides whether a cue is "produced" or "clipped", and audio.test.js
+     pins a ceiling on it for all six of the cues above. */
+  function cueLength(events) {
+    return (events || []).reduce((m, e) => Math.max(m, (e.when || 0) + (e.dur || 0.12)), 0);
+  }
+  function cuePeak(events) {
+    const evs = events || [];
+    let peak = 0;
+    for (const at of evs.map(e => e.when || 0)) {
+      let sum = 0;
+      for (const e of evs) {
+        const s = e.when || 0, d = e.dur || 0.12;
+        if (at >= s && at < s + d) sum += Math.abs(Number(e.vol) || 0);
+      }
+      peak = Math.max(peak, sum);
+    }
+    return peak;
+  }
+  /* Every pitch any leaderboard cue can play, for the "one key" test. */
+  function lbAllCues() {
+    return {
+      open: lbOpenCue(), card: lbCardCue(1), cardPlain: lbCardCue(0), cardClose: lbCardCloseCue(),
+      locate: lbLocateCue(), tab0: lbTabCue(0), tab1: lbTabCue(1),
+      row1: lbRowCue(1), row2: lbRowCue(2), row3: lbRowCue(3),
+      hover1: lbHoverCue(1), hover50: lbHoverCue(50)
+    };
+  }
+
   return {
     MASTER_MAX, MUSIC_VOL_MAX, DEFAULT_MASTER, DEFAULT_MUSIC_VOL, DEFAULT_MUSIC_VOL_MOBILE,
     VOICE_VOL_MIN, VOICE_VOL_MAX, DEFAULT_VOICE_VOL,
@@ -271,6 +457,10 @@
     TICKS_STORAGE_KEY, TICK_CUTOFF_FRAC, TICK_MIN_FRAC,
     ticksEnabled, tickInterval, tickVolume, tickRate,
     DUCK, pickMusicKey, TickScheduler, clamp01,
-    applyMusicLevel, roundTimerElapsed, formatElapsed
+    applyMusicLevel, roundTimerElapsed, formatElapsed,
+    /* the trophy room's score — pure data, rendered by AudioFX in game.js */
+    LB_NOTES, LB_HOVER_LADDER, LB_TAB_LADDER,
+    lbOpenCue, lbRowCue, lbHoverCue, lbCardCue, lbCardCloseCue, lbLocateCue, lbTabCue,
+    lbAllCues, cueLength, cuePeak
   };
 });

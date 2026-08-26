@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.9",
+      title: "Opening a chest, cleaned up and played live",
+      at: "2026-08-26T23:15:00Z",
+      intro: "Opening a chest is the best thirty seconds the game has, and it had a black bar sitting across the bottom of it and a soundtrack you had already heard. Both are fixed. The bar is gone \u2014 it only appears now if there is genuinely something scrolling underneath it, and when it does it is a small piece of glass under the button rather than a slab across the screen. And every chest is now PLAYED rather than replayed: the key, the chord, the instrument the cards land on, what the seal is made of, which way the gold pours \u2014 all of it is rolled fresh for every single opening.",
+      notes: [
+        { ico: "\uD83E\uDDF9", head: "The black bar is gone.",
+          text: "The Done button had a near-black scrim painted behind it on every open, whether or not there was anything to scroll \u2014 a piece of furniture parked in the middle of the best moment in the game. It now appears only when the haul is actually taller than the window, and it is a rounded piece of frosted glass hugging the button instead of a bar spanning the stage." },
+        { ico: "\uD83C\uDFB5", head: "No two chests sound the same any more.",
+          text: "Every opening picks its own performance before the first frame: which degree of the scale the payoff sits on, whether the final chord is struck from the bottom, dropped from the top, spread wide or hit all at once, whether the cards land on a mallet, on glass or on a harp, and whether the seal is wood, metal or something crystalline shearing. About one opening in eight adds a high shimmer at the end that the others do not get." },
+        { ico: "\uD83C\uDFC6", head: "The chest now tells you what you actually got.",
+          text: "The line under the chest title spent the whole cinematic saying \u201C1 of 3\u201D and then went on saying it through the payoff. At the end it now names the best thing in the chest \u2014 LEGENDARY PULL, PRIZE PULL, or plainly \u201Cduplicates, paid out in gold\u201D when that is what happened \u2014 in that thing's own colour." },
+        { ico: "\u23F3", head: "The good cards make you wait for them.",
+          text: "A common card follows the last one straight away. A legendary is held back nearly a quarter of a second longer, so it lands a beat after your ear expects it. The reveal takes exactly as long as it always did \u2014 it just spends its time where the value is." },
+        { ico: "\uD83D\uDCF3", head: "Your phone feels the lid come off.",
+          text: "The seal, the lid, every rare-or-better card and the finale each get their own pulse on a phone, scaled by the same number the flash and the screen shake are \u2014 a bronze common is a tap, an ultra legendary is a three-beat thump. Rides the Screen shake setting, so turning that off turns this off too." },
+        { ico: "\uD83C\uDF11", head: "And the room actually goes dark now.",
+          text: "You could read the home screen's buttons straight through the chest cinematic. Everything behind the stage is now pushed down to a suggestion of a room, so for those few seconds the chest is the only thing on screen. Rare and better cards also catch one pass of light as they land." }
+      ]
+    },
+    {
       version: "9.8",
       title: "The Gauntlet leaves the menu, arrives like a film, and pays in chests",
       at: "2026-08-26T21:30:00Z",

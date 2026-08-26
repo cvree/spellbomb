@@ -3735,8 +3735,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 /* ---- CHEST OPENING CINEMATIC ---- */
 .chest-stage{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:14px}
 .chest-stage[hidden]{display:none}
-.cs-veil{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(30,12,60,.86),rgba(4,2,10,.95));
-  backdrop-filter:blur(6px)}
+/* The room the ceremony happens in. Deliberately deeper than an ordinary
+   modal veil: at .86 the home screen's logo and buttons were still legible
+   THROUGH the best moment in the game, and a payoff you can read a "Create
+   room" button through is a payoff sharing the stage. Everything behind is
+   pushed down to a suggestion of a room, and the blur finishes the job. */
+.cs-veil{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(26,10,54,.94),rgba(3,1,8,.985));
+  -webkit-backdrop-filter:blur(11px) saturate(.85);backdrop-filter:blur(11px) saturate(.85)}
 
 /* =====================================================================
    THE SCREEN LAYERS
@@ -3820,7 +3825,28 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .cs-head{display:flex;flex-direction:column;gap:3px}
 .cs-title{font-family:var(--font-display);font-size:1.5rem;font-weight:1000;color:var(--ct,var(--fuse));
   text-shadow:0 0 22px color-mix(in srgb,var(--ct,var(--fuse)) 45%,transparent)}
-.cs-queue{font-size:.68rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.cs-queue{font-size:.68rem;font-weight:1000;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);
+  transition:color .25s ease}
+/* ---- THE VERDICT ----
+   The same line, at SUMMARY, saying what actually came out (see verdictText
+   in game.js). It takes the colour of the best thing in the chest — the stage
+   carries [data-top] for exactly this — and lifts off the page a little,
+   because "LEGENDARY PULL" printed in the same grey as "1 of 3" is a headline
+   set as a footnote. The words always say the rarity too: colour is never the
+   only carrier of meaning here. */
+.cs-queue.cs-verdict{font-size:.78rem;letter-spacing:.14em;color:var(--rar-common);
+  text-shadow:0 0 18px color-mix(in srgb,currentColor 45%,transparent);
+  animation:csVerdict .42s cubic-bezier(.2,1.5,.35,1)}
+.chest-stage[data-top="uncommon"] .cs-verdict{color:var(--rar-uncommon)}
+.chest-stage[data-top="rare"] .cs-verdict{color:var(--rar-rare)}
+.chest-stage[data-top="epic"] .cs-verdict{color:var(--rar-epic)}
+.chest-stage[data-top="legendary"] .cs-verdict{color:var(--rar-legendary)}
+/* A prize outranks the rarity that carried it — it is the one thing in the
+   chest that was never for sale — so it takes the prize colour, not the
+   colour of whichever cosmetic happened to be the rarest card in the haul. */
+.cs-verdict.is-prize,.chest-stage[data-top] .cs-verdict.is-prize{color:var(--gold,#ffb703)}
+@keyframes csVerdict{0%{transform:translateY(6px) scale(.94);opacity:0}100%{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.cs-queue,.cs-queue.cs-verdict{animation:none;transition:none}}
 /* ---- batch multiplier ----
    Shown ONLY when a run holds more than one chest (see ChestStage.renderBatch).
    The ×N is deliberately loud and tier-coloured: opening four chests should
@@ -3923,6 +3949,26 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .rw-card[data-rarity="legendary"]{--rar:var(--rar-legendary)}
 .rw-card[data-rarity="rare"],.rw-card[data-rarity="epic"],.rw-card[data-rarity="legendary"]{box-shadow:0 0 24px color-mix(in srgb,var(--rar) 34%,transparent)}
 .rw-card[data-rarity="legendary"]{border-width:3px;animation:rwLegend 2.2s ease-in-out infinite alternate}
+/* ---- THE SHINE ----
+   One pass of light across a card the moment it lands, and only on the cards
+   worth looking at twice. It is a ::before so the NEW/PRIZE ribbon (::after)
+   keeps its own element, it is clipped to the card's own radius, and it runs
+   exactly once — a card that keeps glinting is a slot machine, and this is a
+   reward you already own. */
+.rw-card[data-rarity="rare"]::before,.rw-card[data-rarity="epic"]::before,
+.rw-card[data-rarity="legendary"]::before,.rw-card.is-prize::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;overflow:hidden;
+  background:linear-gradient(105deg,transparent 38%,
+    color-mix(in srgb,var(--rar) 26%,rgba(255,255,255,.55)) 50%,transparent 62%);
+  background-size:280% 100%;background-position:180% 0;opacity:0}
+.rw-card.in[data-rarity="rare"]::before,.rw-card.in[data-rarity="epic"]::before,
+.rw-card.in[data-rarity="legendary"]::before,.rw-card.in.is-prize::before{
+  animation:rwShine .9s cubic-bezier(.3,.6,.2,1) .12s 1}
+@keyframes rwShine{
+  0%{background-position:180% 0;opacity:0}
+  18%{opacity:.9}
+  100%{background-position:-80% 0;opacity:0}}
+@media(prefers-reduced-motion:reduce){.rw-card::before{animation:none!important;opacity:0!important}}
 @keyframes rwLegend{from{box-shadow:0 0 20px rgba(255,183,3,.3)}to{box-shadow:0 0 40px rgba(255,183,3,.75)}}
 .rw-card .rw-ico{font-size:2.1rem;line-height:1;display:flex;align-items:center;justify-content:center;height:52px}
 .rw-card .rw-name{font-weight:1000;font-size:.8rem;margin-top:6px;line-height:1.2}
@@ -3942,11 +3988,24 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 /* A vault-sized haul is taller than the window, and the ONE control that ends
    it must never be the thing you have to go looking for. Sticky costs nothing
    on a single chest (there is no scroll to stick to) and keeps Done on the
-   glass for a fifty-chest salvo. */
+   glass for a fifty-chest salvo.
+
+   What it must NOT cost is a black bar across the bottom of the cinematic.
+   The scrim used to be unconditional and full-width: a hard-edged 620px
+   rectangle of near-black sitting under the rewards of every open, including
+   the four-card ones with nothing behind it to hide. Now the dock only
+   appears when #chestArt's container is ACTUALLY scrolling (ChestStage adds
+   .is-scrollable), and when it does it is a rounded piece of glass that hugs
+   the buttons rather than a bar that spans the stage. */
 .cs-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;
-  position:sticky;bottom:0;z-index:3;width:100%;padding:10px 0 4px;
-  background:linear-gradient(to top,rgba(9,5,18,.92) 45%,rgba(9,5,18,0))}
+  position:sticky;bottom:0;z-index:3;width:auto;max-width:100%;padding:8px 0 2px;
+  border-radius:999px;background:none;transition:background .2s ease,box-shadow .2s ease,padding .2s ease}
+.cs-inner.is-scrollable .cs-actions{padding:8px 14px;margin-bottom:2px;
+  background:color-mix(in srgb,#0b0618 86%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);
+  box-shadow:0 12px 34px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.09)}
 .cs-actions .btn{padding:10px 16px;font-size:.85rem}
+@media(prefers-reduced-motion:reduce){.cs-actions{transition:none}}
 .cs-foot{display:flex;flex-direction:column;gap:5px;align-items:center;font-size:.68rem;color:var(--dim);font-weight:800}
 .cs-safe{opacity:.8}
 @media(prefers-reduced-motion:reduce){

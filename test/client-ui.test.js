@@ -166,6 +166,27 @@ t("V5.5: locked emote styling is a dimmed real icon, never a blacked-out silhoue
   assert.ok(/grayscale/.test(lockedRule), "dimmed via grayscale so the emoji stays recognizable");
 });
 
+t("the chest cinematic has no black bar in it — the dock only exists when it is needed", () => {
+  /* Regression pin for "REMOVE THE BLACK UGLY BAR FROM THE CHEST PROCESS":
+     the Done/Open-next row is sticky so a fifty-chest haul can always be
+     ended, and it used to pay for that with an unconditional near-black
+     scrim painted across the full width of the stage — visible on every
+     open, including the three-card ones with nothing scrolling behind it.
+     The surface is now gated on the scroll container actually scrolling
+     (ChestStage.syncDock adds .is-scrollable), and hugs the buttons. */
+  const css = require("fs").readFileSync(__dirname + "/../public/css/style.css", "utf8");
+  const rule = css.slice(css.indexOf(".cs-actions{"), css.indexOf(".cs-actions .btn"));
+  assert.ok(/position:sticky/.test(rule), "the one control that ends a haul must stay reachable");
+  assert.ok(/background:none/.test(rule), "the unconditional scrim is back: " + rule);
+  assert.ok(!/[;{]width:100%/.test(rule), "the dock must hug the buttons, not span the stage");
+  const docked = css.slice(css.indexOf(".cs-inner.is-scrollable .cs-actions"));
+  assert.ok(/backdrop-filter/.test(docked.slice(0, 400)),
+    "…and when it IS needed it is glass, not a bar");
+  const js = require("fs").readFileSync(__dirname + "/../public/js/game.js", "utf8");
+  assert.ok(/is-scrollable", inner\.scrollHeight > inner\.clientHeight/.test(js),
+    "nothing decides whether the dock is needed");
+});
+
 console.log("\n— client UI: emote equip toggle (V6 progression) —");
 
 function makeEmoteCard(dom, opts = {}) {

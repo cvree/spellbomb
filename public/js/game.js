@@ -402,13 +402,17 @@ const AudioFX = (() => {
      collapsing in the first third of the note. That collapse is the strike:
      bright and clangy for 200ms, then a pure ringing tone. It is the
      difference between a bell and a beep, and it is one extra oscillator. */
-  function bell(freq,{dur=1.6,vol=.08,when=0,ratio=2.74,index=1.8,verb=.55,pan=0,tone=1}={}){
+  function bell(freq,{dur=1.6,vol=.08,when=0,ratio=2.74,index=1.8,verb=.55,pan=0,tone=1,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
     const car=ctx.createOscillator(), mod=ctx.createOscillator();
     const mg=ctx.createGain(), g=ctx.createGain(), lp=ctx.createBiquadFilter();
-    car.type="sine"; car.frequency.value=freq;
-    mod.type="sine"; mod.frequency.value=freq*ratio;
+    /* `det` is CENTS, and it is deliberately not a change of frequency: a
+       struck instrument is never twice struck identically, and ±11 cents is
+       that — the note is the note (see the in-key test in audio.test.js), it
+       just stops two performances of one cue phasing into each other. */
+    car.type="sine"; car.frequency.value=freq; car.detune.value=det;
+    mod.type="sine"; mod.frequency.value=freq*ratio; mod.detune.value=det;
     mg.gain.setValueAtTime(freq*index,t);
     mg.gain.exponentialRampToValueAtTime(Math.max(1,freq*index*.02),t+Math.min(.55,dur*.34));
     mod.connect(mg); mg.connect(car.frequency);
@@ -507,13 +511,13 @@ const AudioFX = (() => {
      old `tone()` blip — it has an attack you can hear, which is what makes
      fifty of them in a row read as an instrument being played rather than a
      UI repeating itself. `tone` opens the filter for the brighter ranks. */
-  function pluck(freq,{dur=.4,vol=.06,when=0,verb=.35,pan=0,tone=6}={}){
+  function pluck(freq,{dur=.4,vol=.06,when=0,verb=.35,pan=0,tone=6,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
     const o=ctx.createOscillator(), o2=ctx.createOscillator();
     const g=ctx.createGain(), lp=ctx.createBiquadFilter();
-    o.type="triangle"; o.frequency.value=freq;
-    o2.type="sine"; o2.frequency.value=freq*2.01; o2.detune.value=4;      // a touch of shell
+    o.type="triangle"; o.frequency.value=freq; o.detune.value=det;        // `det` is cents — see bell()
+    o2.type="sine"; o2.frequency.value=freq*2.01; o2.detune.value=4+det;  // a touch of shell
     const g2=ctx.createGain(); g2.gain.value=.28; o2.connect(g2);
     lp.type="lowpass";
     lp.frequency.setValueAtTime(Math.min(15000,freq*tone),t);
@@ -557,6 +561,28 @@ const AudioFX = (() => {
      re-voiced rather than reinvented, which is what makes a Bronze open and
      an Ultra open feel like the same ceremony at different stakes. */
   const CHEST_ROOT={bronze:196,silver:220,daily:233.08,golden:261.63,ultra:174.61}; // G3 A3 A#3 C4 F3
+  /* ---- the performance of THIS opening ----
+     One seed, chosen when the chest goes on stage (ChestStage.next), decides
+     how every beat of the ceremony is played: which degree of the scale the
+     payoff sits on, how the chord is voiced, what the seal is MADE of, which
+     way the gold runs. See "ONE OPENING, ONE PERFORMANCE" in audio-core.js
+     for why, and for the one thing it is never allowed to touch (the level).
+
+     Nothing here is required: with no performance set, every cue falls back
+     to the house arrangement, which is the score exactly as it was. */
+  let chestPerf=null;
+  function perf(){
+    if(chestPerf) return chestPerf;
+    if(!SBAudioCore.chestPerformance) return null;
+    return (chestPerf=SBAudioCore.chestPerformance(Math.random()));
+  }
+  /* The physical half of the chest is noise and sweeps rather than notes, so
+     it varies by MATERIAL and GESTURE instead of by key — the tier's root is
+     the tier's identity and a performance must never move it, or an Ultra
+     would sometimes open in a Bronze's voice. A few cents of detune is all
+     the pitch variance it gets. */
+  function chestDet(){ const p=perf(); return p?p.drift:0; }
+  function chestBend(){ return Math.pow(2,chestDet()/1200); }
   const RARITY_CHORD={
     common:    [1, 1.5, 2],                 // root–fifth–octave: plain, resolved
     uncommon:  [1, 1.25, 1.5, 2],           // major triad
@@ -606,36 +632,99 @@ const AudioFX = (() => {
        under a conversation, long enough that moving the mouse across the
        shelf never machine-guns it (the caller throttles too). */
     chestHover(tier){
-      const root=CHEST_ROOT[tier]||220;
+      const root=(CHEST_ROOT[tier]||220)*(1+(Math.random()-.5)*.008);
       tone(root*.5,.9,{type:"sine",vol:.075});
       tone(root*1.5,.7,{type:"triangle",vol:.028,when:.06,wet:true});
       noise(.5,{vol:.02,lp:700,rise:true});
     },
+    /* Start a new performance. Seeded by the opening's own id, so a chest
+       sounds the way that chest sounds — a reconnect resumes into the same
+       ceremony rather than a different one — and every beat below reads from
+       the same choice. */
+    chestPerform(seed){ chestPerf=SBAudioCore.chestPerformance?SBAudioCore.chestPerformance(seed):null; return chestPerf; },
     chestCharge(tier,heat){                       // per-tap/tick blip, climbing with the charge
-      const root=CHEST_ROOT[tier]||220;
+      const root=(CHEST_ROOT[tier]||220)*chestBend();
       const step=Math.floor(heat*7);              // walks a pentatonic ladder as it heats
-      const ladder=[1,1.125,1.25,1.5,1.6875,2,2.25,2.5];
+      /* Three ladders up the same pentatonic, not one. The chest still
+         CLIMBS on every performance — that is the promise the bar is making
+         — but a run of taps is a different phrase each time rather than the
+         same eight notes played back. */
+      const p=perf();
+      const LADDERS=[[1,1.125,1.25,1.5,1.6875,2,2.25,2.5],      // straight up
+                     [1,1.25,1.5,1.6875,2,2.25,2.5,3],          // wider strides
+                     [1,1.125,1.5,1.6875,1.875,2.25,2.5,2.8125]];// pentatonic skips
+      const ladder=LADDERS[p?p.seed%LADDERS.length:0];
       tone(root*ladder[Math.min(step,ladder.length-1)]*2,.09,{type:"triangle",vol:.05+heat*.05,wet:true});
       if(heat>.55) tone(root*4,.05,{type:"sine",vol:.02+heat*.03,when:.02});
+      /* Near the top a tap sometimes answers an octave up. Never at the
+         bottom of the charge, never on every tap — it is the chest starting
+         to give, not a second layer of blip. */
+      if(heat>.72 && Math.random()<.35) tone(root*ladder[7]*4,.07,{type:"sine",vol:.018+heat*.02,when:.03,wet:true});
     },
-    chestRiser(tier,ms){                          // the bed under CHARGING: air pulling inward
-      const root=CHEST_ROOT[tier]||220, s=Math.max(.4,ms/1000);
-      noise(s,{vol:.055,lp:1200,hp:200,rise:true});
-      sweep(root*.5,root*3,s,{vol:.05,type:"sawtooth",lp:1800});
+    /* The bed under CHARGING. One swell under the whole charge, in one of
+       three shapes: air pulled inward, a slow breath, or a swarm gathering. */
+    chestRiser(tier,ms){
+      const root=(CHEST_ROOT[tier]||220)*chestBend(), s=Math.max(.4,ms/1000);
+      const p=perf(), shape=p?p.riser:"pull";
+      if(shape==="breath"){
+        noise(s,{vol:.05,lp:900,hp:150,rise:true});
+        sweep(root*.75,root*2,s*.62,{vol:.045,type:"triangle",lp:1500});
+        sweep(root*.5,root*2.5,s,{vol:.03,type:"sine",lp:1200,when:s*.34});
+      } else if(shape==="swarm"){
+        noise(s*.7,{vol:.04,lp:1600,hp:400,rise:true});
+        sweep(root*.5,root*2.6,s*.5,{vol:.036,type:"sawtooth",lp:1700});
+        sweep(root*.75,root*3.2,s*.5,{vol:.032,type:"sawtooth",lp:2000,when:s*.5});
+      } else {
+        noise(s,{vol:.055,lp:1200,hp:200,rise:true});
+        sweep(root*.5,root*3,s,{vol:.05,type:"sawtooth",lp:1800});
+      }
     },
-    chestSeal(tier){                              // the seal giving way — wood/metal, not a click
-      const root=CHEST_ROOT[tier]||220;
-      noise(.16,{vol:.34,lp:2200,hp:120});
-      tone(root*.5,.22,{type:"square",vol:.16,slide:root*.34});
-      tone(root*1.5,.1,{type:"triangle",vol:.09,when:.04});
-      noise(.09,{vol:.14,lp:5200,when:.07});
+    /* The seal giving way. Same gesture every time — strain, crack, debris —
+       played on one of three materials, so the moment before the lid is not
+       a recording you have already heard tonight. */
+    chestSeal(tier){
+      const root=(CHEST_ROOT[tier]||220)*chestBend();
+      const p=perf(), mat=p?p.seal:"wood";
+      const j=()=>1+(Math.random()-.5)*.12;                    // the strike is never twice the same
+      if(mat==="metal"){                                       // a latch snapping off a hasp
+        noise(.10,{vol:.30,lp:6000,hp:900});
+        tone(root*2*j(),.13,{type:"square",vol:.12,slide:root*1.1});
+        tone(root*.5,.24,{type:"sine",vol:.14,slide:root*.36,when:.02});
+        noise(.13,{vol:.10,lp:8000,hp:2600,when:.06});         // the ring off the metal
+      } else if(mat==="crystal"){                              // something set into the lid shearing
+        noise(.07,{vol:.20,lp:9000,hp:3000});
+        tone(root*4*j(),.16,{type:"sine",vol:.10,slide:root*3});
+        tone(root*6*j(),.11,{type:"triangle",vol:.06,when:.03,wet:true});
+        tone(root*.5,.26,{type:"sine",vol:.13,slide:root*.4,when:.01});
+        noise(.16,{vol:.07,lp:11000,hp:4200,when:.08});        // shards falling back in
+      } else {                                                 // wood: the original, and still the best
+        noise(.16,{vol:.34,lp:2200,hp:120});
+        tone(root*.5*j(),.22,{type:"square",vol:.16,slide:root*.34});
+        tone(root*1.5,.1,{type:"triangle",vol:.09,when:.04});
+        noise(.09,{vol:.14,lp:5200,when:.07});
+      }
     },
-    chestLid(tier,rar){                           // the lid leaves the chest
-      const root=CHEST_ROOT[tier]||220, big=rar==="epic"||rar==="legendary";
-      if(!play("chest_open",{vol:big?.5:.4})) noise(.3,{vol:.3,lp:3000});
-      sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"sawtooth",lp:3200});   // the whoomph of it swinging
-      tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});                  // body thump
-      if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,spread:.03,wet:true});
+    /* The lid leaves the chest. The sample is the hit; the sweep under it is
+       HOW it left — heaved, blown off, or simply unlatched and swung. */
+    chestLid(tier,rar){
+      const root=(CHEST_ROOT[tier]||220)*chestBend(), big=rar==="epic"||rar==="legendary";
+      const p=perf(), shape=p?p.lid:"heave";
+      // the pack has ONE chest_open hit, so it is pitched a little each time
+      if(!play("chest_open",{vol:big?.5:.4,rate:.93+Math.random()*.16})) noise(.3,{vol:.3,lp:3000});
+      if(shape==="burst"){          // straight up and gone: short, bright, no swing
+        sweep(root*.75,root*5,big?.34:.26,{vol:big?.17:.11,type:"sawtooth",lp:5200});
+        noise(.26,{vol:big?.16:.1,lp:7000,hp:800,when:.02});
+        tone(root*.5,.46,{type:"sine",vol:big?.28:.17,slide:root*.3});
+      } else if(shape==="unlatch"){ // the hinge takes it: slower, heavier, further down
+        sweep(root*3,root*.6,big?.62:.44,{vol:big?.19:.12,type:"triangle",lp:2600});
+        tone(root*.5,.6,{type:"sine",vol:big?.3:.18,slide:root*.28,when:.03});
+        noise(.2,{vol:.09,lp:1800,when:.12});                  // the lid meeting its own weight
+      } else {                      // heave: the original whoomph
+        sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"sawtooth",lp:3200});
+        tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});
+      }
+      if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,
+        spread:shape==="burst"?.018:.03,wet:true});
     },
     /* One card landing, and the summary sting once the whole haul has. These
        were the last two raw-oscillator moments in the game's biggest payoff,
@@ -646,8 +735,16 @@ const AudioFX = (() => {
        different stakes. (`tier` no longer transposes the payoff: rarity
        already says what this was worth, and two things saying it disagreed
        whenever a Bronze coughed up a legendary.) */
-    chestReveal(rar,i=0){ renderCue(SBAudioCore.chestRevealCue && SBAudioCore.chestRevealCue(rar,i)); },
-    chestPayoff(rar){ renderCue(SBAudioCore.chestPayoffCue && SBAudioCore.chestPayoffCue(rar)); },
+    chestReveal(rar,i=0){
+      const p=perf();
+      renderCue(SBAudioCore.chestRevealCue && SBAudioCore.chestRevealCue(rar,i,
+        p?{key:p.key,shape:p.reveal,drift:p.drift}:null));
+    },
+    chestPayoff(rar){
+      const p=perf();
+      renderCue(SBAudioCore.chestPayoffCue && SBAudioCore.chestPayoffCue(rar,
+        p?{key:p.key,shape:p.payoff,flourish:p.flourish}:null));
+    },
     /* ---- victory fanfare ----
        The match payoff. Placement drives KEY and SHAPE, not just loudness —
        first place is the only cue in the game that plays a full resolved
@@ -666,10 +763,16 @@ const AudioFX = (() => {
        samples is a xylophone, the samples without the ladder are a jar of
        change being shaken. */
     coinCascade(n=6){
-      renderCue(SBAudioCore.coinCue && SBAudioCore.coinCue(n));
+      const p=perf();
+      renderCue(SBAudioCore.coinCue && SBAudioCore.coinCue(n, p?{key:p.key,shape:p.coins}:null));
       for(let i=0;i<n;i++){
-        const when=i*.055+Math.random()*.02;
-        if(!play("coin"+(i%3===1?"_hi":i%3===2?"_lo":""),{vol:.115,when,rate:.94+Math.random()*.2}))
+        /* The metal is deliberately looser than the melody under it: coins
+           land when they land. Jitter and pitch spread are both wider than
+           they were — a cascade is a handful of change, and a handful of
+           change is never evenly spaced. */
+        const when=i*.052+Math.random()*.034;
+        const v=Math.random();
+        if(!play("coin"+(v<.34?"_hi":v<.67?"_lo":""),{vol:.10+Math.random()*.035,when,rate:.88+Math.random()*.3}))
           tone(880+Math.random()*500,.08,{type:"triangle",vol:.05,when,wet:true});
       }
     },
@@ -7470,6 +7573,44 @@ const ChestStage=(()=>{
   }
   function duckFor(ms){ Music.setDuck(.4); AudioFX.duckTicks(true,{to:.4,ms:90}); setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:220}); }, ms); }
 
+  /* ---- what this opening SOUNDS like ----
+     One seed per opening, handed to the audio core before the first frame,
+     and every beat of the ceremony is played by the performance it picks
+     (see "ONE OPENING, ONE PERFORMANCE" in audio-core.js). Derived from the
+     HAUL rather than from the clock, so the same chest always sounds like
+     itself: a reconnect that lands straight on SUMMARY resumes into the same
+     performance it would have had, and a bug report can be reproduced.
+     Falls back to the openId where the server gave us one. */
+  function perfSeed(o){
+    if(!o) return "chest";
+    if(o.openId) return o.openId;
+    return [o.chestId, o.gold||0, (o.rewards||[]).map(r=>r.id||r.kind||"?").join(",")].join("|");
+  }
+
+  /* ---- the physical answer ----
+     A phone in a hand can do something a screen cannot, and the chest is the
+     one moment in the game worth spending it on. Rides the SAME preference as
+     the screen shake (Settings → Screen shake), because that is the switch a
+     player reaches for when they want the game to stop hitting them, and it
+     is silently absent on every device without a motor. */
+  function haptic(pattern){
+    if(!navigator.vibrate || window.SHAKE_ON===false || reduceMotion()) return;
+    try{ navigator.vibrate(pattern); }catch(e){}
+  }
+
+  /* The Done button only needs a surface UNDER it when there is something
+     scrolling behind it. A vault-sized haul is taller than the window and the
+     one control that ends it must stay on the glass; a three-card open is not,
+     and painting a black bar across the bottom of a chest cinematic for it —
+     which is what this used to do, unconditionally — is a piece of furniture
+     sitting in the middle of the best moment in the game. */
+  function syncDock(){
+    const inner=stageEl() && stageEl().querySelector(".cs-inner");
+    if(!inner) return;
+    inner.classList.toggle("is-scrollable", inner.scrollHeight > inner.clientHeight + 2);
+  }
+  window.addEventListener("resize",()=>{ if(!el("chestStage").hidden) syncDock(); });
+
   function show(openings, chestId){
     salvoIds=[]; salvoN=0;
     queue=openings.slice();
@@ -7572,9 +7713,12 @@ const ChestStage=(()=>{
     queue=[]; batchSize=0; salvoIds=[]; salvoN=0; renderBatch();
     current=opening;
     current.topRarity=rarityOfOpening(opening);
+    current.chestId=current.chestId||chestId;
+    AudioFX.chestPerform(perfSeed(current));
     const stage=el("chestStage");
     stage.hidden=false;
     stage.dataset.chest=chestId;
+    stage.dataset.top=current.topRarity;
     document.body.classList.add("chest-open");
     clearScreenLayers();
     // A resumed opening skips the buildup by design, so it also skips the pop
@@ -7583,7 +7727,7 @@ const ChestStage=(()=>{
     stage.style.setProperty("--heat","1");
     const info=chestInfoOf(chestId);
     el("chestTitle").textContent=info?info.name:"Chest";
-    el("chestQueue").textContent="Welcome back — here's what you got";
+    el("chestQueue").textContent=`Welcome back · ${verdictText()}`;
     el("chestArena").style.display="none";
     const box=el("chestRewards");
     box.innerHTML=current.rewards.map(rewardCardHtml).join("");
@@ -7593,8 +7737,10 @@ const ChestStage=(()=>{
     else el("chestGold").textContent=`+ ${gold(current.gold)}`;
     el("chestGold").hidden=false;
     setState("SUMMARY");
+    markVerdict();
     el("chestNext").hidden=true;
     el("chestDone").hidden=false;
+    syncDock();
     ackPending();
   }
 
@@ -7603,15 +7749,23 @@ const ChestStage=(()=>{
     current=queue.shift()||null;
     if(!current){ finishAll(); return; }
     current.topRarity=rarityOfOpening(current);
+    AudioFX.chestPerform(perfSeed(current));   // this haul's own performance of the score
     const info=chestInfoOf(current.chestId);
     el("chestStage").dataset.chest=current.chestId;
+    /* The stage carries the best thing in the chest from the first frame, so
+       the summary can name it without a second element and the reward row can
+       be lit in its colour. Set here (not at SUMMARY) so chest four of four
+       never inherits chest three's verdict for the length of its charge. */
+    el("chestStage").dataset.top=current.topRarity;
     const isSalvo=salvoN>1;
     el("chestTitle").textContent = isSalvo ? `${salvoN} chests` : (info?info.name:"Chest");
     el("chestQueue").textContent = isSalvo ? "every lid, one frame"
       : batchSize>1 ? `${batchSize-queue.length} of ${batchSize}` : "";
     renderBatch();
     el("chestRewards").innerHTML=""; el("chestGold").hidden=true;
+    el("chestQueue").classList.remove("cs-verdict","is-prize");
     el("chestNext").hidden=true; el("chestDone").hidden=true;
+    syncDock();          // a new chest is a short stage again — the dock goes
     el("chestArena").style.display=""; el("chestArena").classList.remove("opened");
     clearLoot();
     Particles.clear();
@@ -7637,7 +7791,7 @@ const ChestStage=(()=>{
       ? "Settling…"
       : isSalvo ? "Tap, click, or hold Space — every lid goes together."
       : "Tap, click, or hold Space — it charges on its own too.";
-    AudioFX.play("ui_page_open",{vol:.22})||AudioFX.whoosh();
+    AudioFX.play("ui_page_open",{vol:.20+Math.random()*.05,rate:.93+Math.random()*.14})||AudioFX.whoosh();
     if(reduceMotion()){
       gsap.set(a,{opacity:0});
       gsap.to(a,{opacity:1,duration:.25,onComplete:startCharging});
@@ -7715,6 +7869,7 @@ const ChestStage=(()=>{
     stopCharging();
     setState("BREAKING_SEAL");
     AudioFX.chestSeal(current.chestId);
+    haptic(16);                     // the latch, in the hand
     duckFor(300);
     const sealOpts={colors:particleColorsFor(current.topRarity), x:.5, y:.46, speed:.7, size:.8};
     const sealN=Math.round(particleCountFor(current.topRarity)*.35);
@@ -7766,6 +7921,12 @@ const ChestStage=(()=>{
     // spends on stage are most of what it is FOR.
     const rays = big || t>=1;
     AudioFX.chestLid(current.chestId, rar);
+    /* The pop, felt. Scaled by the same `kick` the flash and the shake are —
+       a Bronze common is a tap, an Ultra legendary is a three-beat thump —
+       so the phone agrees with the screen instead of buzzing identically for
+       everything. */
+    haptic(big || salvoN>1 ? [0,Math.round(24+kick*30),48,Math.round(16+kick*26),40,Math.round(10+kick*18)]
+                           : Math.round(14+kick*34));
     duckFor(big?700:460);
     const a=art(), lids=a.querySelectorAll(".cs-chest-lidcap");
     if(window.SHAKE_ON && !reduceMotion() && (good || t>=.9 || salvoN>1)){
@@ -7952,6 +8113,7 @@ const ChestStage=(()=>{
     el("chestGold").hidden=false;
     if(current.gold>0) AudioFX.coinCascade(current.gold>=1500?8:5);
     revealed=0;
+    syncDock();
     if(salvoN>1){ revealAllAtOnce(); return; }
     scheduleNextReveal(true);
   }
@@ -7982,9 +8144,10 @@ const ChestStage=(()=>{
      there was — the loudness comes from the pile, not from forty stingers. */
   function playHaulStinger(){
     const rar=current.topRarity;
-    if(rar==="legendary") AudioFX.play("rare_unlock",{vol:.5});
-    else if(rar==="epic") AudioFX.play("personal_best",{vol:.38});
-    else AudioFX.play("ui_success",{vol:.32});
+    const r=()=>.95+Math.random()*.1;
+    if(rar==="legendary") AudioFX.play("rare_unlock",{vol:.5,rate:r()});
+    else if(rar==="epic") AudioFX.play("personal_best",{vol:.38,rate:r()});
+    else AudioFX.play("ui_success",{vol:.32,rate:r()});
     AudioFX.chestReveal(rar,0);
     const n=(current.rewards||[]).length;
     if(n>1) AudioFX.coinCascade(Math.min(10,3+Math.round(n/3)));
@@ -8008,7 +8171,17 @@ const ChestStage=(()=>{
   function scheduleNextReveal(first){
     const cards=el("chestRewards").querySelectorAll(".rw-card");
     if(revealed>=cards.length){ enterSummary(); return; }
-    const stepMs=reduceMotion()?70:230;
+    /* THE HITCH, AGAIN — the same trick the seal plays, one layer down. The
+       gap before a card is set by what that card IS: a common follows the
+       last one straight away, a legendary is held back nearly a quarter of a
+       second longer. A reveal that arrives a beat after the ear expects it
+       lands twice as hard, and this is the cheapest anticipation in the file:
+       the run is still exactly as long as the rewards it is showing, it just
+       spends its time where the value is. The jitter on top is what stops
+       four commons in a row reading as a metronome. */
+    const nextRar=((current.rewards||[])[revealed]||{}).rarity||"common";
+    const hold={common:0,uncommon:24,rare:95,epic:155,legendary:235}[nextRar]||0;
+    const stepMs=reduceMotion()?70:Math.round(200+hold+Math.random()*46);
     clearTimeout(revealTimer);
     revealTimer=setTimeout(revealStep, first?(reduceMotion()?60:180):stepMs);
   }
@@ -8032,14 +8205,17 @@ const ChestStage=(()=>{
        punctuation the same size as the sentence is just shouting. */
     if(rar==="legendary"){
       AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(30,{colors:[rarityColor("legendary"),"#fff"],speed:1.4});
-      flash(.10+.12*tierPower(), 260); punch(.016+.014*tierPower(), .42);
+      flash(.10+.12*tierPower(), 260); punch(.016+.014*tierPower(), .42); haptic([0,20,44,28]);
     }
     else if(rar==="epic"){
       AudioFX.play("personal_best",{vol:.34}); Particles.burst(18,{colors:[rarityColor("epic"),"#fff"],speed:1.2});
-      flash(.06+.07*tierPower(), 220); punch(.010+.010*tierPower(), .38);
+      flash(.06+.07*tierPower(), 220); punch(.010+.010*tierPower(), .38); haptic(18);
     }
-    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); Particles.burst(10,{colors:[rarityColor("rare"),"#fff"],speed:1}); }
-    else AudioFX.play("ui_click_hi",{vol:.22});
+    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); Particles.burst(10,{colors:[rarityColor("rare"),"#fff"],speed:1}); haptic(11); }
+    /* A common card is a sample, not a whole cue — but it is still a CARD
+       landing, so it is pitched a little differently every time rather than
+       playing the same click four times in a row. */
+    else AudioFX.play("ui_click_hi",{vol:.20+Math.random()*.05,rate:.94+Math.random()*.16});
     // A duplicate is always converted to gold — a soft coin blip right after
     // its rarity stinger marks that conversion without stacking two big cues.
     if(r.kind==="duplicate") AudioFX.play("coin",{vol:.16,when:.12});
@@ -8055,6 +8231,33 @@ const ChestStage=(()=>{
     gsap.ticker.add(revealHoldTick);
   }
   function stopRevealHold(){ if(revealHoldTick){ gsap.ticker.remove(revealHoldTick); revealHoldTick=null; } }
+
+  /* ---- what just happened, in three words ----
+     The line under the chest title spent the whole cinematic saying "1 of 3"
+     or nothing at all, and then the best moment in the game arrived and it
+     went on saying it. At SUMMARY it becomes the VERDICT instead: the single
+     most valuable thing that came out, named, in its own colour (the stage
+     carries [data-top] for that). Rarity is spelled out in words here for the
+     same reason it is on the cards — colour alone is not a label. */
+  function verdictText(){
+    const rewards=current.rewards||[];
+    if(rewards.some(r=>r.kind==="prize")) return "PRIZE PULL · not sold in the shop";
+    const rar=current.topRarity;
+    const isNew=rewards.some(r=>r.kind==="cosmetic");
+    if(rar==="legendary") return isNew?"LEGENDARY PULL":"Legendary duplicate";
+    if(rar==="epic")      return isNew?"EPIC PULL":"Epic duplicate";
+    if(rar==="rare")      return isNew?"RARE PULL":"Rare duplicate";
+    if(isNew)             return "New for your collection";
+    /* Nothing new. Say so plainly and say what you got instead — a chest that
+       paid out in gold is not a chest that gave you nothing, and pretending
+       otherwise with a cheerful line is how a reward screen loses trust. */
+    return current.gold>0 ? "Duplicates — paid out in gold" : "Opened";
+  }
+  function markVerdict(){
+    const q=el("chestQueue");
+    q.classList.add("cs-verdict");
+    q.classList.toggle("is-prize", (current.rewards||[]).some(r=>r.kind==="prize"));
+  }
 
   /* ---- SUMMARY ---- */
   // Tell the server this opening has actually been shown, so pendingOpening
@@ -8072,8 +8275,12 @@ const ChestStage=(()=>{
     el("chestDone").hidden=false;
     if(salvoN>1){
       const n=(current.rewards||[]).length;
-      el("chestQueue").textContent = `${salvoN} chests · ${n} reward${n===1?"":"s"} · all at once`;
+      el("chestQueue").textContent = `${salvoN} chests · ${n} reward${n===1?"":"s"} · ${verdictText()}`;
+    } else {
+      const done=batchSize-queue.length;
+      el("chestQueue").textContent = batchSize>1 ? `${done} of ${batchSize} · ${verdictText()}` : verdictText();
     }
+    markVerdict();
     const rar=current.topRarity;
     AudioFX.chestPayoff(rar, current.chestId);
     // The consolation cue is for a chest that produced nothing NEW. A prize is
@@ -8099,7 +8306,10 @@ const ChestStage=(()=>{
          tier is exactly the reason it counts. */
       if(window.FXE && FXE.confetti && (rar==="legendary" || (t>=1 && rar==="epic") || salvoN>1))
         FXE.confetti(Math.round(30+kick*34+Math.min(30,salvoN*2)));
+      // the ending, in the hand: a roll rather than the lid's single thump
+      haptic([0,Math.round(18+kick*22),60,Math.round(12+kick*20),50,Math.round(8+kick*16)]);
     }
+    syncDock();
     ackPending();
   }
 
@@ -8112,6 +8322,10 @@ const ChestStage=(()=>{
     clearScreenLayers();
     setState("COMPLETE");
     el("chestStage").hidden=true;
+    delete el("chestStage").dataset.top;
+    el("chestQueue").classList.remove("cs-verdict","is-prize");
+    const inner=stageEl() && stageEl().querySelector(".cs-inner");
+    if(inner) inner.classList.remove("is-scrollable");
     document.body.classList.remove("chest-open");
     // Anything still queued was ALREADY awarded server-side; it just wasn't
     // animated. Nothing is lost by leaving.

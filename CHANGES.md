@@ -1,3 +1,154 @@
+# SpellBomb V12.2 — the chest opening loses its furniture and gains a band
+
+_Shipped 2026-08-26. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The chest cinematic was already the most carefully built thirty seconds in the
+game — seven states, four screen layers, a pooled particle system, a salvo that
+throws forty lids on one frame. It also had a **black bar painted across the
+bottom of it on every single open**, and it played **exactly the same score
+every time**, so the tenth chest of an evening was a recording of the first.
+
+Both of those are the same failure in different materials: a ceremony that
+does not vary is a notification, and a notification is allowed to have
+furniture in it.
+
+## 0. THE BAR — a scrim that only exists when it is load-bearing
+
+`.cs-actions` is `position:sticky` for a good reason: a fifty-chest salvo is
+taller than the window and the one control that ENDS it must never be the
+thing you have to go looking for. It paid for that with:
+
+```css
+background:linear-gradient(to top,rgba(9,5,18,.92) 45%,rgba(9,5,18,0))
+```
+
+…unconditionally, at `width:100%`. On a three-card open — which is most opens
+— that is a 620px near-black rectangle with a hard edge, sitting under a
+payoff that has nothing scrolling behind it. It was hiding nothing and it was
+the only rectangle on the stage.
+
+Now:
+
+* `.cs-actions` is `width:auto` with **no background at all** by default;
+* `ChestStage.syncDock()` sets `.is-scrollable` on `.cs-inner` when
+  `scrollHeight > clientHeight + 2`, and only then does the row become a
+  rounded, blurred **dock that hugs the buttons** —
+  `.cs-inner.is-scrollable .cs-actions`;
+* `syncDock()` runs at every point the stage's height can change (reveal,
+  summary, resumed summary) and on resize.
+
+Pinned by `test/client-ui.test.js` — "the chest cinematic has no black bar in
+it" asserts the sticky positioning survives, the unconditional scrim does not,
+and that the decision is made from a real measurement rather than a guess.
+
+## 1. THE VEIL — the room actually goes dark
+
+At `rgba(30,12,60,.86)` you could read the home screen's SpellBomb wordmark
+and its "Create room" button THROUGH the payoff. A moment you can read a
+button through is a moment sharing the stage. `.cs-veil` is now
+`.94 → .985` with `blur(11px) saturate(.85)`: for those few seconds the chest
+is the only thing on screen.
+
+## 2. ONE OPENING, ONE PERFORMANCE
+
+The chest score lived in `audio-core.js` as a fixed sequence — right for a UI
+click you will hear four thousand times, wrong for the one thing in the game
+that is supposed to feel like an event.
+
+`SBAudioCore.chestPerformance(seed)` now returns the performance for an
+opening, and every beat of that opening is played by it:
+
+| field | what it moves |
+|---|---|
+| `key` | which degree of the game's pentatonic the ceremony sits on |
+| `payoff` | `rise` / `bloom` / `swell` / `spark` — how the summary chord is voiced |
+| `reveal` | `mallet` / `glass` / `harp` — what a landing card is played on |
+| `coins` | `climb` / `tumble` / `scatter` / `roll` — which way the gold runs |
+| `seal` | `wood` / `metal` / `crystal` — what the seal is made of |
+| `lid` | `heave` / `burst` / `unlatch` — how the lid left |
+| `riser` | `pull` / `breath` / `swarm` — the bed under the charge |
+| `drift` | ±11 **cents of detune** — never a different note |
+| `flourish` | ~1 opening in 8 gets a high answer off the top of the chord |
+
+Three rules hold the whole thing together, and each of them is a test:
+
+1. **A key is a rotation WITHIN the scale, never a chromatic transpose.**
+   Every pitched cue in the game is in G pentatonic so that any two of them
+   landing together is a chord rather than an accident (`shiftHz` walks
+   `SCALE` by degrees). The sweeping "every pitched note IN THE GAME is in one
+   key" test now covers every key × every shape × every rarity.
+2. **Variance never touches the level.** How loud a chest is allowed to be is
+   decided by the tier and the roll (`CHEST_POWER` / `kickFor`) and by nothing
+   else. `chestPayoffCue` keeps the rarity's tower and the rarity's volumes
+   whichever way it is struck; the test asserts the rarity ladder stays
+   monotonic for all 24 key/shape combinations and that no variant exceeds the
+   house arrangement by more than 25%.
+3. **Deterministic in the seed.** `ChestStage.perfSeed()` derives it from the
+   HAUL (`openId`, else chest + gold + reward ids), so a given chest always
+   sounds like itself, a reconnect that lands straight on `SUMMARY` resumes
+   into the ceremony it would have had, and a report can be reproduced.
+
+The drift is a `det` field in **cents**, applied as `oscillator.detune` by
+`bell()` and `pluck()` in game.js — an instrument struck slightly differently,
+not a note off the scale. That distinction is what lets the in-key sweep stay
+strict.
+
+### The physical half varies too, without moving the tier
+
+`chestSeal`, `chestLid`, `chestRiser` and `chestCharge` are noise and sweeps
+rather than notes, so they vary by **material and gesture** instead of by key —
+`CHEST_ROOT` is the tier's identity and a performance must never move it, or
+an Ultra would sometimes open in a Bronze's voice. They get the same few cents
+of bend and nothing more. `chest_open` (the pack's single hit) is pitched
+±8% per play, the coin cascade's jitter and pitch spread are both wider, and
+the common-card click is no longer the same click four times in a row.
+
+## 3. THE VERDICT — the chest says what came out of it
+
+`#chestQueue` spent the entire cinematic saying `1 of 3` (or nothing), and
+then the payoff arrived and it went on saying it. At `SUMMARY` it becomes the
+verdict: `LEGENDARY PULL`, `PRIZE PULL · not sold in the shop`, or plainly
+`Duplicates — paid out in gold` when that is what happened. Coloured from
+`.chest-stage[data-top]`, gold when a prize is in the haul whatever rarity
+carried it — and always spelled out in words, because colour is never the only
+carrier of meaning here.
+
+## 4. THE HITCH, ONE LAYER DOWN
+
+`BREAKING_SEAL` already holds still longer the better the chest is. The reveal
+now does the same per CARD: the gap before a card is set by what that card IS
+(0ms for a common, 235ms extra for a legendary, plus jitter so four commons do
+not read as a metronome). The run is exactly as long as the rewards it is
+showing — it just spends its time where the value is.
+
+## 5. HAPTICS — the phone agrees with the screen
+
+The seal, the lid, every rare-or-better card and the finale each get a pulse,
+scaled by the same `kick` the flash, the shockwave and the screen shake are.
+Gated on `window.SHAKE_ON` and `prefers-reduced-motion` — the switch a player
+reaches for when they want the game to stop hitting them — and silently absent
+on any device without a motor.
+
+## 6. THE SHINE
+
+One pass of light across a card the moment it lands, on rare-or-better and on
+prizes only. A `::before` (the NEW/PRIZE ribbon keeps `::after`), clipped to
+the card's radius, run exactly once — a card that keeps glinting is a slot
+machine, and this is a reward you already own.
+
+## Tests
+
+* `test/audio.test.js` — three new suites: the performance is deterministic
+  and every field is a real choice; a performance changes how the chest is
+  played and never how loud it is; every instrument still plays the same climb
+  and the coins still pour. `allCues()` now emits every key × shape variant, so
+  the existing in-key, level and length sweeps cover all of them (84 → 87).
+* `test/client-ui.test.js` — the black bar cannot come back.
+* `npm test`, `npm run test:salvo` and `npm run test:screens` all green.
+
+
 # SpellBomb V12.1 — the Gauntlet leaves the menu, arrives like a film, and pays in chests
 
 _Shipped 2026-08-26. Player-facing notes live in the Updates section of the

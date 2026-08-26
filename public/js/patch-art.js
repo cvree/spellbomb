@@ -145,6 +145,46 @@
   }
 
   const ART = {
+    /* ---- 9.9 : the chest opening, cleaned up and played live ----
+       Two panels, because the update is two halves of one moment.
+
+       LEFT is what LEFT the screen: the haul, drawn as three cards under an
+       open chest, and the black bar that used to sit across the bottom of it
+       drawn in and then crossed out in red. Drawing the thing you deleted is
+       the only way a picture can say "this is gone" — an empty space says
+       nothing at all.
+
+       RIGHT is the sound: one chest, and three different notes coming out of
+       it at three different heights in three different colours. Not louder
+       notes — DIFFERENT ones. That is the whole change, and it is the one
+       thing a still picture can actually show about audio. */
+    "9.9": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled NO BAR IN THE WAY, an open treasure chest with three reward cards in a row beneath it, and below them a long black bar with a big red cross drawn through it. On the right, labelled PLAYED, NOT REPLAYED, an open treasure chest with three musical notes rising out of it at different heights, each a different colour.",
+
+      // one dividing line: two halves of one moment
+      '<path d="M150 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: WHAT LEFT =================
+      label(76, 26, "NO BAR IN THE WAY", 10, PAL.navy) +
+      chest(76, 92) +
+      // the haul: three cards in a row, the middle one the good one
+      '<rect x="22" y="102" width="30" height="34" ' + fill(PAL.white) + "/>" +
+      '<rect x="61" y="98" width="30" height="38" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="100" y="102" width="30" height="34" ' + fill(PAL.white) + "/>" +
+      // …and the bar that used to sit under them, crossed out
+      '<rect x="18" y="146" width="116" height="16" ' + fill(PAL.black) + "/>" +
+      '<path d="M18 146 l116 16 M18 162 l116 -16" stroke="' + PAL.red +
+        '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+
+      // ================= RIGHT: THE SOUND =================
+      label(238, 26, "PLAYED, NOT REPLAYED", 10, PAL.navy) +
+      chest(238, 150) +
+      // three notes, three heights, three colours — the same chest, played
+      note(196, 96, PAL.teal) +
+      note(238, 74, PAL.magenta) +
+      note(280, 104, PAL.blue)
+    ),
+
     /* ---- 9.8 : the Gauntlet leaves the menu, and pays in chests ----
        Two panels, because the update is two things wearing one coat.
 

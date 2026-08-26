@@ -802,6 +802,89 @@ t("a chest pays out in proportion to what was in it", () => {
   assert.strictEqual(core.chestRevealCue("rare", 99)[0].f, core.chestRevealCue("rare", 6)[0].f, "…and then stops");
 });
 
+t("one opening, one performance — the chest is played, not replayed", () => {
+  // Deterministic in the seed: the same haul always sounds like itself, which
+  // is what lets a resumed opening resume into the ceremony it would have had.
+  const a = core.chestPerformance("op_abc"), b = core.chestPerformance("op_abc");
+  assert.deepStrictEqual(a, b, "the same seed must give the same performance");
+  // …and every field is a real choice, not an undefined that silently
+  // falls back to the house arrangement for ever.
+  for (const seed of ["op_1", "op_2", 7, "golden|120|av_bee", ""]) {
+    const p = core.chestPerformance(seed);
+    assert.ok(core.CHEST_KEYS.includes(p.key), seed + " picked a key off the scale: " + p.key);
+    assert.ok(core.PAYOFF_SHAPES[p.payoff], seed + " has no payoff voicing");
+    assert.ok(core.REVEAL_SHAPES[p.reveal], seed + " has no reveal instrument");
+    assert.ok(core.COIN_SHAPES[p.coins], seed + " has no coin run");
+    assert.ok(core.SEAL_MATERIALS.includes(p.seal), seed + " has no seal material");
+    assert.ok(core.LID_SHAPES.includes(p.lid), seed + " has no lid gesture");
+    assert.ok(core.RISER_SHAPES.includes(p.riser), seed + " has no riser shape");
+    assert.ok(Math.abs(p.drift) <= 11, "drift is cents of detune, not a different note: " + p.drift);
+  }
+  // There is actually variance — a "performance" that always picks the same
+  // arrangement is the bug this exists to fix.
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const p = core.chestPerformance("op" + i);
+    seen.add([p.key, p.payoff, p.reveal, p.coins, p.seal, p.lid, p.riser].join("/"));
+  }
+  assert.ok(seen.size > 100, "200 openings produced only " + seen.size + " distinct performances");
+  // The flourish is a surprise, not the norm.
+  let flourishes = 0;
+  for (let i = 0; i < 400; i++) if (core.chestPerformance("f" + i).flourish) flourishes++;
+  assert.ok(flourishes > 10 && flourishes < 120, "the flourish fires on " + flourishes + "/400 openings");
+});
+
+t("a performance changes how the chest is played, never how loud it is", () => {
+  const order = ["common", "uncommon", "rare", "epic", "legendary"];
+  const house = core.cuePeak(core.chestPayoffCue("legendary"));
+  for (const shape of Object.keys(core.PAYOFF_SHAPES))
+    for (const key of core.CHEST_KEYS) {
+      let last = 0;
+      for (const r of order) {
+        const cue = core.chestPayoffCue(r, { shape, key, flourish: true });
+        const p = core.cuePeak(cue);
+        assert.ok(p > last, `${shape}/${key}: ${r} does not land bigger than the rarity below it`);
+        last = p;
+        assert.ok(cue.some(e => e.v === "impact"), `${shape}/${key}/${r} stopped landing`);
+        assert.ok(core.cueLength(cue) <= 3.6, `${shape}/${key}/${r} outstays the summary`);
+      }
+      assert.ok(last <= house * 1.25,
+        `${shape}/${key} is ${last.toFixed(3)} against the house arrangement's ${house.toFixed(3)} — ` +
+        "variance must never become a louder chest");
+    }
+  // the tower is the rarity's tower whichever way it is struck
+  const notes = c => c.filter(e => e.v === "bell").map(e => Math.round(e.f)).sort((x, y) => x - y).join(",");
+  assert.strictEqual(notes(core.chestPayoffCue("epic", { shape: "bloom" })),
+                     notes(core.chestPayoffCue("epic", { shape: "rise" })),
+                     "a bloom is the same chord falling, not a different chord");
+  assert.notStrictEqual(core.chestPayoffCue("epic", { shape: "bloom" })[2].f,
+                        core.chestPayoffCue("epic", { shape: "rise" })[2].f,
+                        "…but it does not strike them in the same order");
+});
+
+t("every instrument still plays the same climb, and the coins still pour", () => {
+  for (const shape of Object.keys(core.REVEAL_SHAPES))
+    for (const key of core.CHEST_KEYS) {
+      const run = [0, 1, 2, 3].map(i => core.chestRevealCue("rare", i, { shape, key })[0].f);
+      for (let i = 1; i < run.length; i++)
+        assert.ok(run[i] >= run[i - 1], `${shape}/${key} stopped climbing: ` + run);
+      assert.ok(run[3] > run[0], `${shape}/${key} is flat: ` + run);
+      // drift is detune, never pitch — the in-key sweep depends on this
+      const drifted = core.chestRevealCue("rare", 2, { shape, key, drift: 11 });
+      assert.strictEqual(drifted[0].f, core.chestRevealCue("rare", 2, { shape, key })[0].f,
+        "drift moved the note instead of detuning the instrument");
+      assert.strictEqual(drifted[0].det, 11, "…and the detune never reached the voice");
+    }
+  for (const shape of Object.keys(core.COIN_SHAPES)) {
+    const cue = core.coinCue(9, { shape, key: 2 });
+    assert.strictEqual(cue.filter(e => e.v === "pluck").length, 9, shape + " lost a coin");
+    assert.strictEqual(cue[cue.length - 1].v, "bell", shape + " does not ring at the end");
+    assert.ok(core.cuePeak(cue) <= 0.2, shape + " turned the change into an event");
+  }
+  const runOf = sh => core.coinCue(8, { shape: sh }).filter(e => e.v === "pluck").map(e => Math.round(e.f)).join(",");
+  assert.notStrictEqual(runOf("climb"), runOf("tumble"), "every coin run travels the same way");
+});
+
 t("gold pours: one note per coin, and the last one rings", () => {
   for (const n of [1, 5, 12]) {
     const cue = core.coinCue(n);

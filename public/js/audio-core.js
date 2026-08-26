@@ -725,11 +725,14 @@
   }
 
   /* ---- the chest ----
-     The game's single biggest dopamine moment, and the last one still
-     built out of raw oscillators. Rarity decides how much of the overtone
-     tower is voiced and how long the room is allowed to ring; the shape
-     is identical every time, which is what makes a common drop and a
-     legendary read as the same ritual at different stakes. */
+     The game's single biggest dopamine moment. Rarity decides how much of
+     the overtone tower is voiced and how long the room is allowed to ring;
+     the RITUAL is identical every time, which is what makes a common drop
+     and a legendary read as the same ceremony at different stakes.
+
+     What is NOT identical every time is the performance of it — see "ONE
+     OPENING, ONE PERFORMANCE" below. A fixed score is exactly what made the
+     tenth chest of an evening sound like a recording of the first one. */
   const RARITY_TOWER = {
     common:    ["G4", "D5"],
     uncommon:  ["G4", "B4", "D5"],
@@ -738,46 +741,197 @@
     legendary: ["G4", "B4", "D5", "G5", "B5", "D6"]
   };
   const RARITY_HEAT = { common: 0, uncommon: 0.25, rare: 0.5, epic: 0.75, legendary: 1 };
+
+  /* ================= ONE OPENING, ONE PERFORMANCE =================
+     Every cue above this line is a fixed score: the same notes, in the same
+     order, at the same instants, for ever. That is right for a UI click you
+     will hear four thousand times and wrong for the chest, which is a
+     CEREMONY — and a ceremony that is bit-identical on the tenth run stops
+     being an event and becomes a notification sound.
+
+     So an opening now picks a PERFORMANCE of the score before the first
+     frame plays, and every beat of that opening is played by it:
+
+       key       which degree of the game's pentatonic the ceremony sits on.
+                 A rotation WITHIN the scale, never a chromatic transpose —
+                 every other cue in the game is in G pentatonic and two cues
+                 in different keys colliding is the one thing the house band
+                 exists to prevent.
+       payoff    how the summary chord is voiced: struck bottom-up, falling
+                 from the top, spread wide and slow, or all at once.
+       reveal    what a landing card is played ON — mallet, glass or harp.
+       coins     which way the gold run travels.
+       seal/lid/riser   what the physical half of the chest is MADE of
+                 (rendered by AudioFX; the names live here so one seed
+                 decides the whole performance).
+       flourish  a rare extra shimmer, about one opening in six, so that
+                 something occasionally happens that did not happen last
+                 time. It is quiet by construction — a surprise, not a
+                 louder ending.
+
+     Deliberately DETERMINISTIC in `seed`: the caller seeds it with the
+     opening's own id, so a given chest sounds the way it sounds, a resumed
+     opening resumes into the same performance, and a test can assert any of
+     it without stubbing Math.random.
+
+     Volumes are the one thing a performance never touches. How LOUD a chest
+     is allowed to be is decided by the tier and the roll (see CHEST_POWER /
+     kickFor in game.js) and nothing else — variance that changed the level
+     would turn "which chest was that" into a coin flip. */
+  const CHEST_KEYS = [0, 1, 2, 3, -1, -2];   // scale degrees, not semitones
+  const PAYOFF_SHAPES = {
+    /* struck bottom-up, one note at a time — the original ceremony */
+    rise:  { dir:  1, spread: 0.055, ratio: 0.24, index: 1.60, tail: 1.00, air: 0.00 },
+    /* the top of the tower first, falling into the root: a chandelier lighting */
+    bloom: { dir: -1, spread: 0.050, ratio: 0.20, index: 1.45, tail: 1.12, air: 0.10 },
+    /* wide and slow, the room itself answering rather than the chest */
+    swell: { dir:  1, spread: 0.086, ratio: 0.17, index: 1.28, tail: 1.26, air: 0.16 },
+    /* struck almost together and bright: a fistful of glass */
+    spark: { dir:  1, spread: 0.030, ratio: 0.31, index: 1.86, tail: 0.86, air: 0.06 }
+  };
+  const REVEAL_SHAPES = {
+    mallet: { v: "pluck", tone: 5, dur: 0.30, verb: 0.35, lift: 0 },
+    glass:  { v: "pluck", tone: 9, dur: 0.24, verb: 0.46, lift: 2 },
+    harp:   { v: "pluck", tone: 7, dur: 0.38, verb: 0.40, lift: 1 }
+  };
+  /* Which step of the scale coin `i` lands on. Same number of coins, same
+     level, four different ways down the stairs. */
+  const COIN_SHAPES = {
+    climb:   i => 3 + (i % 5) + Math.floor(i / 5),
+    tumble:  i => 8 - (i % 5) - Math.floor(i / 6),
+    scatter: i => 3 + [0, 3, 1, 4, 2, 5][i % 6],
+    roll:    i => 3 + (i % 3) + Math.floor(i / 3)
+  };
+  /* Named here, rendered by AudioFX — the physical half of the chest is
+     noise and sweeps rather than notes, so it varies by MATERIAL and
+     GESTURE instead of by key. */
+  const SEAL_MATERIALS = ["wood", "metal", "crystal"];
+  const LID_SHAPES = ["heave", "burst", "unlatch"];
+  const RISER_SHAPES = ["pull", "breath", "swarm"];
+
+  /* Note names → a position on the game's scale, so a cue can be rotated
+     into another degree of the same pentatonic without leaving it. */
+  const SCALE_INDEX = SCALE.reduce((m, n, i) => { m[n] = i; return m; }, {});
+  function shiftHz(note, k) {
+    const d = Math.round(Number(k) || 0);
+    if (!d) return hz(note);
+    const i = SCALE_INDEX[note];
+    if (i != null) return step(i + d);
+    /* The sub sits an octave below the scale's floor: rotate it up there,
+       then drop the octave back. */
+    const up = String(note).replace(/(-?\d)$/, m2 => String(Number(m2) + 1));
+    const j = SCALE_INDEX[up];
+    return j != null ? step(j + d) / 2 : hz(note);
+  }
+  const bellK = (k, n, when, dur, vol, o) => Object.assign(bell(n, when, dur, vol, o), { f: shiftHz(n, k) });
+  const subK  = (k, n, when, dur, vol, o) => Object.assign(subOf(n, when, dur, vol, o), { f: shiftHz(n, k) });
+  const padK  = (k, ns, when, dur, vol, o) => Object.assign(padOf(ns, when, dur, vol, o), { f: ns.map(n => shiftHz(n, k)) });
+
+  /* FNV-1a. Any seed — an openId, a number, undefined — becomes one stable
+     32-bit number, and every choice below is a different slice of it. */
+  function chestHash(seed) {
+    const s = String(seed == null ? Math.random() : seed);
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
+  }
+  function chestPerformance(seed) {
+    const h = chestHash(seed);
+    const pick = (list, shift) => list[(h >>> shift) % list.length];
+    const payoffs = Object.keys(PAYOFF_SHAPES), reveals = Object.keys(REVEAL_SHAPES);
+    const coins = Object.keys(COIN_SHAPES);
+    return {
+      seed: h,
+      key: CHEST_KEYS[(h >>> 3) % CHEST_KEYS.length],
+      payoff: pick(payoffs, 7),
+      reveal: pick(reveals, 11),
+      coins: pick(coins, 14),
+      seal: pick(SEAL_MATERIALS, 17),
+      lid: pick(LID_SHAPES, 20),
+      riser: pick(RISER_SHAPES, 23),
+      /* Cents, not notes. ±11 cents is an instrument being struck slightly
+         differently, not a different pitch — it never leaves the key (see
+         "every pitched note IN THE GAME is in one key"), it just stops two
+         openings phasing against each other identically. */
+      drift: Math.round(((((h >>> 26) & 63) / 63) - 0.5) * 22),
+      flourish: ((h >>> 5) & 7) === 0
+    };
+  }
+
   /* One card landing. `i` is its position in the run, so a haul of twelve
-     climbs instead of hammering the same note twelve times. */
-  function chestRevealCue(rarity, i) {
+     climbs instead of hammering the same note twelve times. `opts` is the
+     performance: which instrument it is played on, which degree of the
+     scale it climbs from, and a hair of drift so two identical cards are
+     never bit-identical. */
+  function chestRevealCue(rarity, i, opts) {
+    const o = opts || {};
     const heat = RARITY_HEAT[rarity] != null ? RARITY_HEAT[rarity] : 0;
+    const key = Math.round(Number(o.key) || 0);
+    const sh = REVEAL_SHAPES[o.shape] || REVEAL_SHAPES.mallet;
+    const det = Math.round(Number(o.drift) || 0);
     const lift = Math.min(Number(i) || 0, 6);
-    const out = [{ v: "pluck", f: step(TAB_BASE + lift + heat * 4), when: 0, dur: 0.30 + heat * 0.3,
-      vol: 0.040 + heat * 0.018, tone: 5 + heat * 3, verb: 0.35 + heat * 0.25 }];
+    const out = [{ v: sh.v, f: step(TAB_BASE + lift + heat * 4 + key), when: 0, det,
+      dur: sh.dur + heat * 0.3, vol: 0.040 + heat * 0.018,
+      tone: sh.tone + heat * 3, verb: sh.verb + heat * 0.25 }];
     if (heat >= 0.75) {
-      out.push({ v: "bell", f: step(TAB_BASE + 7 + lift), when: 0.05, dur: 1.0 + heat,
+      out.push({ v: "bell", f: step(TAB_BASE + 7 + lift + key + sh.lift), when: 0.05, dur: 1.0 + heat,
         vol: 0.024, ratio: 2.4, index: 1.3, verb: 0.62 });
       out.push({ v: "air", when: 0.04, dur: 0.45, vol: 0.018, from: 5400, to: 9200, q: 0.6, verb: 0.5, fall: true });
     }
     return out;
   }
-  /* The summary sting once the whole haul has landed. */
-  function chestPayoffCue(rarity) {
+  /* The summary sting once the whole haul has landed. The tower is always
+     the rarity's tower and the level is always the rarity's level; `opts`
+     decides how it is PLAYED. */
+  function chestPayoffCue(rarity, opts) {
+    const o = opts || {};
     const heat = RARITY_HEAT[rarity] != null ? RARITY_HEAT[rarity] : 0;
+    const key = Math.round(Number(o.key) || 0);
+    const sh = PAYOFF_SHAPES[o.shape] || PAYOFF_SHAPES.rise;
     const tower = RARITY_TOWER[rarity] || RARITY_TOWER.common;
+    const order = sh.dir < 0 ? tower.slice().reverse() : tower;
     const out = [
-      subOf("G1", 0, 0.9 + heat * 0.8, 0.085 + heat * 0.055, { drop: 0.92 }),
+      subK(key, "G1", 0, 0.9 + heat * 0.8, 0.085 + heat * 0.055, { drop: 0.92 }),
       { v: "impact", when: 0, vol: 0.10 + heat * 0.11, f: 88, verb: 0.3 }
     ];
-    tower.forEach((n, k) => out.push(bell(n, 0.02 + k * 0.055, 1.1 + heat * 1.2 - k * 0.06,
-      (0.052 - k * 0.006) * (0.7 + heat * 0.5), { ratio: 2.02 + k * 0.24, index: 1.6 - k * 0.08,
-        verb: 0.55 + heat * 0.12, pan: (k % 2 ? 0.12 : -0.12) })));
-    if (heat >= 0.5) out.push(airOf(0.06, 0.8, 0.018 + heat * 0.012, 5200, 9600, { fall: true, verb: 0.5 }));
-    if (heat >= 0.75) out.push(padOf(["G3", "B3", "D4"], 0.02, 1.6, 0.030, { cut: [420, 2600], detune: 7 }));
+    /* k walks the ORDER the shape strikes in; the voicing (how bright, how
+       long, which side of the room) still walks the TOWER, so a bloom is the
+       same chord falling rather than a different chord. */
+    order.forEach((n, k) => {
+      const rank = sh.dir < 0 ? order.length - 1 - k : k;
+      out.push(bellK(key, n, 0.02 + k * sh.spread, (1.1 + heat * 1.2 - rank * 0.06) * sh.tail,
+        (0.052 - rank * 0.006) * (0.7 + heat * 0.5),
+        { ratio: 2.02 + rank * sh.ratio, index: sh.index - rank * 0.08,
+          verb: 0.55 + heat * 0.12, pan: (k % 2 ? 0.12 : -0.12) }));
+    });
+    if (heat >= 0.5) out.push(airOf(0.06 + sh.air, 0.8, 0.018 + heat * 0.012, 5200, 9600, { fall: true, verb: 0.5 }));
+    if (heat >= 0.75) out.push(padK(key, ["G3", "B3", "D4"], 0.02, 1.6, 0.030, { cut: [420, 2600], detune: 7 }));
+    /* The flourish: one high answer off the top of the chord, a beat after
+       the room has stopped expecting anything. Rare, and quiet enough that
+       it can only ever be a detail — never a second ending. */
+    if (o.flourish) {
+      out.push(bellK(key, "D6", 0.34 + sh.air, 1.5, 0.018 + heat * 0.010,
+        { ratio: 3.01, index: 1.1, verb: 0.68, pan: sh.dir < 0 ? -0.2 : 0.2 }));
+      out.push(airOf(0.40, 0.9, 0.014, 6200, 11000, { fall: true, verb: 0.55 }));
+    }
     return out;
   }
 
   /* ---- gold ----
      Coins pouring, not one flat blip N times: every coin is a step on the
-     scale, the run climbs, and the last one is allowed to ring. */
-  function coinCue(n) {
+     scale, the run travels, and the last one is allowed to ring. Which WAY
+     it travels is the performance's (see COIN_SHAPES) — same count, same
+     level, a different handful of change every time. */
+  function coinCue(n, opts) {
+    const o = opts || {};
+    const key = Math.round(Number(o.key) || 0);
+    const walk = COIN_SHAPES[o.shape] || COIN_SHAPES.climb;
     const count = Math.max(1, Math.min(12, Math.floor(Number(n) || 1)));
     const out = [];
     for (let i = 0; i < count; i++)
-      out.push({ v: "pluck", f: step(TAB_BASE + 3 + (i % 5) + Math.floor(i / 5)), when: i * 0.052,
+      out.push({ v: "pluck", f: step(TAB_BASE + key + walk(i)), when: i * 0.052,
         dur: 0.22, vol: 0.030, tone: 7, verb: 0.3 });
-    out.push({ v: "bell", f: step(TAB_BASE + 8), when: count * 0.052, dur: 1.0,
+    out.push({ v: "bell", f: step(TAB_BASE + 8 + key), when: count * 0.052, dur: 1.0,
       vol: 0.026, ratio: 2.4, index: 1.2, verb: 0.55 });
     return out;
   }
@@ -810,8 +964,19 @@
       out["reveal:" + r] = chestRevealCue(r, 0);
       out["payoff:" + r] = chestPayoffCue(r);
     }
+    /* EVERY performance of the chest, not just the house arrangement — the
+       sweeping tests (level, length, key) have to hold for the version a
+       player actually gets, and three quarters of them are variants. */
+    for (const r of Object.keys(RARITY_HEAT))
+      for (const k of CHEST_KEYS) {
+        for (const sh of Object.keys(PAYOFF_SHAPES))
+          out["payoff:" + r + ":" + sh + ":" + k] = chestPayoffCue(r, { shape: sh, key: k, flourish: true });
+        for (const sh of Object.keys(REVEAL_SHAPES))
+          out["reveal:" + r + ":" + sh + ":" + k] = chestRevealCue(r, 3, { shape: sh, key: k, drift: 9 });
+      }
     out["tab:0"] = tabCue(0); out["tab:5"] = tabCue(5);
     out["coin:6"] = coinCue(6);
+    for (const sh of Object.keys(COIN_SHAPES)) out["coin:12:" + sh] = coinCue(12, { shape: sh, key: 2 });
     out["tier:up"] = tierCue(true); out["tier:down"] = tierCue(false);
     return out;
   }
@@ -834,6 +999,9 @@
     hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
     SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
     RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
+    /* one opening, one performance — see the long note above chestPerformance */
+    CHEST_KEYS, PAYOFF_SHAPES, REVEAL_SHAPES, COIN_SHAPES,
+    SEAL_MATERIALS, LID_SHAPES, RISER_SHAPES, chestPerformance, shiftHz,
     allCues
   };
 });

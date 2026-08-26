@@ -2110,6 +2110,121 @@ const CATALOG = require("../lib/reward-catalog");
     assert.strictEqual(s.last("chest_opened").ok, false, "opening with an empty inventory is refused");
   });
 
+  /* ---- OPEN EVERYTHING, IN ONE REQUEST ----
+     "Open all at once" used to be one chest_open per tier, fired back to back
+     from the client. The flood guard below drops a second chest_open inside
+     200ms — and it used to drop it SILENTLY, with no reply at all, so on any
+     connection faster than that the run stalled after the first tier: the
+     client sat waiting on an answer that never came and never drew the
+     cinematic. The rewards were banked the whole time, which is exactly why
+     they turned up on the next page refresh. Both halves are pinned here. */
+  await t("a whole vault opens in ONE request, every tier, in one reply", async () => {
+    const pid = "testpid_salvo1";
+    const s = seedPlayer(pid, "Salvo");
+    await sleep(200);
+    const p = profiles().get(pid);
+    Object.assign(p.chests, { bronze: 3, silver: 2, golden: 2, daily: 1, ultra: 1 });
+    const goldBefore = p.coins;
+    s.fire("chest_open", { plan: [
+      { chestId: "bronze", count: 3 }, { chestId: "silver", count: 2 },
+      { chestId: "golden", count: 2 }, { chestId: "daily", count: 1 }, { chestId: "ultra", count: 1 }
+    ], nonce: "salvo-nonce-1" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.ok, true, res.error);
+    assert.strictEqual(res.salvo, true, "the reply says this was a salvo, so the client shows one cinematic");
+    assert.strictEqual(res.opened, 9, "every chest in the vault was opened: " + res.opened);
+    assert.strictEqual(res.openings.length, 9);
+    assert.deepStrictEqual([...new Set(res.openings.map(o => o.chestId))].sort(),
+      ["bronze", "daily", "golden", "silver", "ultra"], "every tier is in the haul");
+    const left = profiles().get(pid).chests;
+    for (const id of ["bronze", "silver", "golden", "daily", "ultra"])
+      assert.strictEqual(left[id], 0, id + " was not fully consumed");
+    assert.ok(res.profile.coins > goldBefore, "the whole haul's gold is banked before the client is told anything");
+    // The headline tier is the best chest in the run — the client dresses the
+    // stage from it, and an Ultra alongside four Bronzes is an Ultra event.
+    assert.strictEqual(res.chestId, "ultra", "the run is named after its best chest");
+  });
+
+  await t("…and ONE pendingOpening covers the whole haul, so a refresh shows all of it", async () => {
+    const pid = "testpid_salvo2";
+    const s = seedPlayer(pid, "Salvo2");
+    await sleep(200);
+    Object.assign(profiles().get(pid).chests, { bronze: 2, ultra: 1 });
+    s.fire("chest_open", { plan: [{ chestId: "bronze", count: 2 }, { chestId: "ultra", count: 1 }], nonce: "salvo-nonce-2" });
+    await sleep(50);
+    const pending = profiles().get(pid).pendingOpening;
+    assert.ok(pending, "nothing was parked for a refresh to recover");
+    /* THE OLD BUG, PINNED. pendingOpening is a single slot, and one request
+       per tier overwrote it each time — so the refresh a stalled player
+       inevitably reached for surfaced only the LAST tier's rewards. */
+    assert.strictEqual(pending.openings.length, 3, "the pending opening lost part of the haul");
+    assert.strictEqual(pending.nonce, "salvo-nonce-2");
+    // And it is retired once the client says it showed it.
+    s.fire("chest_ack", { nonce: "salvo-nonce-2" });
+    await sleep(20);
+    assert.strictEqual(profiles().get(pid).pendingOpening, null, "ack did not clear the flag");
+  });
+
+  await t("a plan is clamped by what you own, per tier and overall — it can never mint a chest", async () => {
+    const pid = "testpid_salvo3";
+    const s = seedPlayer(pid, "Salvo3");
+    await sleep(200);
+    Object.assign(profiles().get(pid).chests, { bronze: 1, ultra: 2 });
+    // Asks for more than it holds, more than the per-tier cap, and the same
+    // tier twice — none of which may produce a single extra opening.
+    s.fire("chest_open", { plan: [
+      { chestId: "bronze", count: 99 }, { chestId: "ultra", count: 99 }, { chestId: "ultra", count: 99 }
+    ], nonce: "salvo-nonce-3" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.opened, 3, "opened more than the player owned: " + res.opened);
+    const left = profiles().get(pid).chests;
+    assert.strictEqual(left.bronze, 0);
+    assert.strictEqual(left.ultra, 0);
+    assert.ok(!Object.values(left).some(n => n < 0), "an inventory went negative: " + JSON.stringify(left));
+  });
+
+  await t("a plan naming an unknown chest is refused outright", async () => {
+    const pid = "testpid_salvo4";
+    const s = seedPlayer(pid, "Salvo4");
+    await sleep(200);
+    profiles().get(pid).chests.bronze = 2;
+    await sleep(250);
+    s.fire("chest_open", { plan: [{ chestId: "bronze", count: 1 }, { chestId: "diamond", count: 1 }], nonce: "salvo-nonce-4" });
+    await sleep(50);
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.ok, false, "an unknown tier was accepted");
+    assert.strictEqual(profiles().get(pid).chests.bronze, 2, "nothing was consumed by a refused plan");
+  });
+
+  await t("a request inside the flood window is REFUSED OUT LOUD, never dropped in silence", async () => {
+    const pid = "testpid_salvo5";
+    const s = seedPlayer(pid, "Salvo5");
+    await sleep(300);
+    profiles().get(pid).chests.bronze = 4;
+    s.fire("chest_open", { chestId: "bronze", count: 1, nonce: "flood-a" });
+    await sleep(10);
+    const before = s.sent.filter(m => m.ev === "chest_opened").length;
+    s.fire("chest_open", { chestId: "bronze", count: 1, nonce: "flood-b" });   // well inside 200ms
+    await sleep(20);
+    const after = s.sent.filter(m => m.ev === "chest_opened").length;
+    /* THE STALL. Silence here is what broke "open all": the client blocks on
+       the reply, so a dropped request is a run that never finishes and a
+       player who only sees the loot after refreshing the page. */
+    assert.strictEqual(after, before + 1, "the throttled request got no reply at all");
+    const res = s.last("chest_opened");
+    assert.strictEqual(res.ok, false);
+    assert.strictEqual(res.throttled, true, "the client cannot tell this apart from a real refusal");
+    assert.strictEqual(profiles().get(pid).chests.bronze, 3, "the throttled request must not have opened anything");
+    // The same nonce, re-sent after the window, is honoured rather than lost.
+    await sleep(250);
+    s.fire("chest_open", { chestId: "bronze", count: 1, nonce: "flood-b" });
+    await sleep(50);
+    assert.strictEqual(s.last("chest_opened").ok, true, "the re-send was not honoured");
+    assert.strictEqual(profiles().get(pid).chests.bronze, 2, "the re-send opened exactly one chest");
+  });
+
   await t("a finished goal mints a reward drop, once, with gold or chests", async () => {
     const pid = "testpid_goals";
     const s = seedPlayer(pid, "Goalie");

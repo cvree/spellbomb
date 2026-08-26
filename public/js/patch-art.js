@@ -158,6 +158,53 @@
        it at three different heights in three different colours. Not louder
        notes — DIFFERENT ones. That is the whole change, and it is the one
        thing a still picture can actually show about audio. */
+    /* ---- 10.0 : one gesture opens the vault, and the Ultra gets a ceremony ----
+       Two panels, because the update is a fix and a feature.
+
+       LEFT is the fix: five chests, all with their lids in the air at the same
+       height, over one big arrow — the whole vault leaving on one frame
+       instead of one at a time.
+
+       RIGHT is the Ultra: a chest inside a letterbox, with three locks down
+       the side of it and the last one already snapped. */
+    "10.0": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled ALL OF IT AT ONCE, five treasure chests in a row with every lid floating in the air at the same height, above one thick arrow pointing right. On the right, labelled THE ULTRA ARRIVES, a treasure chest between two thick black letterbox bars, with three padlocks stacked beside it — the top two crossed out in red and the bottom one still shut.",
+
+      '<path d="M150 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE WHOLE VAULT, ONE FRAME =================
+      label(76, 26, "ALL OF IT AT ONCE", 10, PAL.navy) +
+      // five chests, one row. The lids are deliberately all at the SAME y —
+      // that IS the feature, and a staggered row would be drawing the bug.
+      [20, 46, 72, 98, 124].map((x, i) =>
+        '<rect x="' + x + '" y="' + 88 + '" width="18" height="16" ' +
+          fill([PAL.brown, PAL.silver, PAL.yellow, PAL.cyan, PAL.magenta][i]) + "/>" +
+        // and the lid, off, at the SAME height as every other lid in the row
+        '<rect x="' + (x - 2) + '" y="' + 64 + '" width="22" height="8" ' + fill(PAL.brown) + "/>"
+      ).join("") +
+      // one arrow under all five: one gesture, not five
+      '<path d="M20 128 l100 0" stroke="' + PAL.red + '" stroke-width="6" stroke-linecap="square" fill="none"/>' +
+      '<path d="M112 118 l16 10 l-16 10 z" ' + fill(PAL.red) + "/>" +
+      label(76, 152, "ONE TAP", 11, PAL.red) +
+
+      // ================= RIGHT: THE CEREMONY =================
+      label(238, 26, "THE ULTRA ARRIVES", 10, PAL.navy) +
+      // the letterbox: the screen changing shape is the whole tell
+      '<rect x="160" y="34" width="152" height="14" ' + fill(PAL.black) + "/>" +
+      '<rect x="160" y="148" width="152" height="14" ' + fill(PAL.black) + "/>" +
+      chest(256, 132) +
+      // three locks down the side; the top two are gone, the last one holds
+      [64, 92, 120].map((y, i) =>
+        '<rect x="176" y="' + y + '" width="18" height="16" ' +
+          fill(i < 2 ? PAL.silver : PAL.red) + "/>" +
+        '<path d="M180 ' + y + " q5 -10 10 0" + '" ' + INK2 + "/>" +
+        (i < 2
+          ? '<path d="M174 ' + (y - 2) + " l22 20 M174 " + (y + 18) + " l22 -20" +
+            '" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square" fill="none"/>'
+          : "")
+      ).join("")
+    ),
+
     "9.9": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled NO BAR IN THE WAY, an open treasure chest with three reward cards in a row beneath it, and below them a long black bar with a big red cross drawn through it. On the right, labelled PLAYED, NOT REPLAYED, an open treasure chest with three musical notes rising out of it at different heights, each a different colour.",
 

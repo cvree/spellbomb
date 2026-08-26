@@ -964,7 +964,23 @@
   <div class="cs-atmo" id="chestAtmo" aria-hidden="true"></div>
   <div class="cs-vig" id="chestVig" aria-hidden="true"></div>
   <i class="cs-shock" id="chestShock" aria-hidden="true"></i>
+  <i class="cs-shock cs-shock2" id="chestShock2" aria-hidden="true"></i>
   <i class="cs-flash" id="chestFlash" aria-hidden="true"></i>
+  <!-- THE CEREMONY LAYERS. Three more surfaces, and unlike the four above
+       they are not scaled down for lesser chests — they simply never appear.
+       The Ultra Chest is the only thing in the game that gets an ARRIVAL, and
+       a beat that every tier gets a small version of is a beat no tier owns.
+         bars    letterbox, in and out — the frame telling you this is a scene
+         herald  the arrival card: what this is, and what it is worth
+         slam    one word, thrown at the screen, when an Epic or better lands
+       All three are inert (and unpainted) until ChestStage drives them. -->
+  <div class="cs-bars" id="chestBars" aria-hidden="true"><i></i><i></i></div>
+  <div class="cs-herald" id="chestHerald" aria-hidden="true">
+    <b class="cs-herald-kicker" id="chestHeraldKicker"></b>
+    <b class="cs-herald-word" id="chestHeraldWord"></b>
+    <span class="cs-herald-sub" id="chestHeraldSub"></span>
+  </div>
+  <div class="cs-slam" id="chestSlam" aria-hidden="true"><b id="chestSlamWord"></b></div>
   <button type="button" class="cs-close" id="chestClose" aria-label="Close — your rewards are already saved">✕</button>
   <div class="cs-inner" data-lenis-prevent>
     <div class="cs-head">
@@ -981,6 +997,11 @@
       <canvas class="cs-particles" id="chestParticles" aria-hidden="true"></canvas>
       <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest"></button>
       <div class="cs-charge" aria-hidden="true"><i id="chestChargeFill"></i></div>
+      <!-- THE SEALS. The Ultra charge is not a bar filling, it is three locks
+           breaking one at a time — this is the count, directly under the bar,
+           so "how much longer" has an answer you can read at a glance instead
+           of a percentage. Nothing below the endgame chest ever shows it. -->
+      <div class="cs-seals" id="chestSeals" hidden aria-hidden="true"><i></i><i></i><i></i></div>
       <p class="cs-hint" id="chestHint">Tap, click, or hold <kbd>Space</kbd> — it charges on its own too.</p>
     </div>
     <div class="cs-rewards" id="chestRewards" aria-live="polite"></div>

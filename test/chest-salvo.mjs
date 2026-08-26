@@ -125,36 +125,50 @@ async function bootVault(page, chests) {
 
 /* Answer whatever chest_open requests the client has sent but not yet been
    answered for. Returns how many it answered. Rolls come from the REAL
-   economy module, so the cards on stage are cards the server could send. */
+   economy module, so the cards on stage are cards the server could send.
+
+   A salvo is ONE request carrying a plan of [{chestId,count}, …] — see
+   chest_open in server.js. It used to be one request per tier, fired back to
+   back, which the server's 200ms flood guard silently dropped after the
+   first: the run stalled, nothing was drawn, and the rewards only surfaced on
+   the next page refresh. One request has no such window, so this answers the
+   whole plan in one reply the way the real server does. */
 async function answerPending(page, seen) {
   const reqs = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "chest_open").map(e => e.payload));
   let answered = 0;
   for (let i = seen.n; i < reqs.length; i++) {
-    const { chestId, count, nonce } = reqs[i];
+    const req = reqs[i];
+    const entries = Array.isArray(req.plan) && req.plan.length
+      ? req.plan.map(e => [e.chestId, e.count])
+      : [[req.chestId, req.count]];
     const openings = [];
-    for (let k = 0; k < count; k++) {
-      const roll = E.openChest(chestId, { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } },
-        E.seededRng(1000 + i * 37 + k));
-      openings.push({ openId: `${chestId}-${i}-${k}`, chestId, gold: roll.gold, rewards: roll.rewards,
-        guarantees: [], collectionComplete: false });
+    let k = 0;
+    for (const [chestId, count] of entries) {
+      for (let j = 0; j < count; j++, k++) {
+        const roll = E.openChest(chestId, { owned: [], pity: { sinceEpic: 0, sinceNew: 0 } },
+          E.seededRng(1000 + i * 37 + k));
+        openings.push({ openId: `${chestId}-${i}-${k}`, chestId, gold: roll.gold, rewards: roll.rewards,
+          guarantees: [], collectionComplete: false });
+      }
+      // The echoed profile must SPEND only what this request consumed — the
+      // client refuses to ask for a chest its own profile says it no longer
+      // holds, so returning an empty vault here would quietly test nothing.
+      seen.chests[chestId] = Math.max(0, (seen.chests[chestId] || 0) - count);
     }
     seen.n++;
-    // The echoed profile must SPEND only what this request consumed — the
-    // client refuses to ask for a chest its own profile says it no longer
-    // holds, so returning an empty vault here would stall the run after one
-    // tier and quietly test nothing.
-    seen.chests[chestId] = Math.max(0, (seen.chests[chestId] || 0) - count);
-    await page.evaluate(({ chestId, count, nonce, openings, profile }) => {
-      window.__mock.server("chest_opened", { ok: true, action: "open", chestId, opened: count, nonce,
-        openings, milestones: [], profile });
-    }, { chestId, count, nonce, openings, profile: makeProfile({ ...seen.chests }) });
+    await page.evaluate(({ topId, opened, nonce, salvo, openings, profile }) => {
+      window.__mock.server("chest_opened", { ok: true, action: "open", chestId: topId, opened, nonce,
+        salvo, openings, milestones: [], profile });
+    }, { topId: entries[0][0], opened: openings.length, nonce: req.nonce, salvo: entries.length > 1 || openings.length > 1,
+         openings, profile: makeProfile({ ...seen.chests }) });
     answered++;
     await sleep(60);
   }
   return answered;
 }
-/* Drain the whole run: the requests are sequential, so each answer unlocks the
-   next one. */
+/* Drain the whole run. A salvo is a single round trip now, but the loop is
+   kept so a run that somehow issues a second request is answered rather than
+   left hanging — a stalled run is exactly the bug this suite exists for. */
 async function drain(page, chests) {
   const seen = { n: 0, chests: { ...chests } };
   for (let i = 0; i < 12; i++) {
@@ -182,7 +196,15 @@ section("1. Open everything is ONE cinematic, not a chain of them");
     await page.$eval("#chestStage", e => e.hidden));
 
   const requests = await drain(page, VAULT1);
-  ok("one request per tier held, and no more", requests === 5, "requests=" + requests);
+  ok("the whole vault goes out as ONE request, not one per tier",
+    requests === 1, "requests=" + requests);
+  const plan = await page.evaluate(() =>
+    window.__mock.emits.filter(e => e.ev === "chest_open").map(e => e.payload)[0]);
+  ok("…and that request carries every tier the vault holds",
+    Array.isArray(plan.plan) && plan.plan.length === 5, JSON.stringify(plan.plan || plan));
+  ok("…with the count each tier is owed",
+    (plan.plan || []).reduce((n, e) => n + e.count, 0) === 9,
+    JSON.stringify(plan.plan));
 
   await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
   const head = await page.evaluate(() => ({
@@ -291,20 +313,61 @@ section("3. One chest is still one chest");
 }
 
 /* ===================================================================== */
-section("4. A refused request never swallows what was already gathered");
+section("4. A run is never left hanging — refused or throttled");
 {
   const { ctx, page, errors } = await newPage();
   await bootVault(page, { bronze: 2, ultra: 1 });
   await page.$eval("#vaultOpenAll", el => el.click());
-  const seen = { n: 0, chests: { bronze: 2, ultra: 1 } };
-  await answerPending(page, seen);          // the first tier lands
   await sleep(120);
-  // …and the second is refused, the way a second tab that already spent it would
-  await page.evaluate(() => window.__mock.server("chest_opened", { ok: false, error: "You don't have that chest." }));
+  /* THE BUG THIS SUITE EXISTS FOR. The server's flood guard used to drop a
+     too-quick chest_open without replying at all, and the client blocks on
+     the reply — so the run stopped dead, the stage never opened, and the
+     rewards (already banked) only turned up on the next page refresh. The
+     guard answers out loud now, and the client re-sends the same idempotent
+     nonce rather than sitting there. */
+  await page.evaluate(() => window.__mock.server("chest_opened", { ok: false, throttled: true, error: "One chest at a time." }));
+  // Waited for, not slept through: the re-send is on a short timer in the
+  // page, and a fixed host-side sleep races it on a loaded machine.
+  await page.waitForFunction(() => window.__mock.emits.filter(e => e.ev === "chest_open").length >= 2,
+    null, { timeout: 4000 }).catch(() => {});
+  const resent = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "chest_open").map(e => e.payload));
+  ok("a throttled reply is re-sent rather than swallowed", resent.length >= 2, "requests=" + resent.length);
+  ok("…under the SAME nonce, so the server replays instead of re-rolling",
+    resent.length >= 2 && resent[1].nonce === resent[0].nonce, JSON.stringify(resent.map(r => r.nonce)));
+
+  const seen = { n: resent.length - 1, chests: { bronze: 2, ultra: 1 } };
+  await answerPending(page, seen);
   await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
   const got = await page.evaluate(() => document.querySelectorAll("#chestArt .sv-chest").length
     || (document.getElementById("chestArt").innerHTML ? 1 : 0));
-  ok("the cinematic still runs for what did land", got >= 1, "rigs=" + got);
+  ok("…and the cinematic runs once the retry lands", got >= 1, "rigs=" + got);
+  ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+/* ===================================================================== */
+section("4b. A hard refusal ends the run instead of stranding it");
+{
+  const { ctx, page, errors } = await newPage();
+  await bootVault(page, { bronze: 2, ultra: 1 });
+  await page.$eval("#vaultOpenAll", el => el.click());
+  await sleep(120);
+  await page.evaluate(() => window.__mock.server("chest_opened", { ok: false, error: "You don't have that chest." }));
+  await sleep(300);
+  const after = await page.evaluate(() => ({
+    stage: document.getElementById("chestStage").hidden,
+    toast: !!document.querySelector(".toast, #toast, .toast-item"),
+  }));
+  ok("nothing is drawn for a run that never landed", after.stage === true);
+  // The vault can be opened again straight away — the client is not still
+  // holding a nonce for a request that will never be answered.
+  await page.$eval("#shopVaultPill", el => el.click());
+  await page.waitForSelector("#vaultSheet:not([hidden])", { timeout: 5000 });
+  await page.$eval("#vaultOpenAll", el => el.click());
+  await page.waitForFunction(() => window.__mock.emits.filter(e => e.ev === "chest_open").length >= 2,
+    null, { timeout: 4000 }).catch(() => {});
+  const retried = await page.evaluate(() => window.__mock.emits.filter(e => e.ev === "chest_open").length);
+  ok("…and the next attempt is allowed to ask again", retried >= 2, "requests=" + retried);
   ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }

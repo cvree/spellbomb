@@ -370,9 +370,17 @@ t("every screen effect is scaled by one multiplier, never fired flat out", () =>
   assert.ok(ultra && ultra[1] === 1, "the Ultra must be the top of the scale");
   assert.ok(pairs.every(p => p[0] === "ultra" || p[1] < 1),
     "only the Ultra may reach full power — otherwise the finale means nothing: " + power);
-  // The pop itself must read those numbers rather than hard-coding a level.
-  for (const call of ["flash(.34+.56*kick", "shock(kick)", "punch(.035+.085*kick"])
-    assert.ok(GAME_JS.includes(call), "the opening beat no longer scales: missing " + call);
+  /* The pop itself must read those numbers rather than hard-coding a level.
+     Pinned by SHAPE rather than by literal: the Ultra takes a louder branch
+     of the flash and the punch (see "THE RELEASE, out of the silence"), and
+     what matters is that every branch is still multiplied by `kick` — a beat
+     fired at a constant is a beat the tier and the roll cannot reach. */
+  const pop = (GAME_JS.match(/THE POP\.[\s\S]*?lootBurst\(rar\);/) || [])[0] || "";
+  assert.ok(pop, "could not find the opening beat");
+  for (const beat of ["flash(", "shock(", "punch("])
+    assert.ok(pop.includes(beat), "the opening beat no longer fires " + beat);
+  for (const m of pop.matchAll(/\b(flash|punch|shock)\(([^;]*)\);/g))
+    assert.ok(m[2].includes("kick"), "fired flat out, not scaled by kick: " + m[0]);
 });
 t("the layers are reset when the next chest of a batch is staged, and on close", () => {
   assert.ok(/function clearScreenLayers/.test(GAME_JS), "there is no reset at all");
@@ -422,6 +430,113 @@ t("the ultra stage is the same magenta as the ultra hover", () => {
     "the ultra stage colour drifted away from the ultra signature");
   assert.ok(/\.chest-stage\[data-chest="ultra"\] \.cs-rays\{[^}]*#ff2e88[^}]*#00e5ff/.test(CSS),
     "the ultra ray fan is no longer chromatic");
+});
+
+section("THE ULTRA CEREMONY — a switch, not a dial");
+/* The four screen layers above are a DIAL: every tier gets all of them,
+   scaled by how good the chest and the roll were. Everything here is
+   different in kind — an arrival, three seals, a silence — and the whole
+   argument for it is that nothing below the endgame chest ever gets a
+   cheaper version of it. A ceremony every tier gets a little of is a
+   ceremony no tier owns, and the Ultra would have nothing left to say.
+   The live behaviour is driven in a browser by test/ultra-chest.mjs
+   (`npm run test:ultra`); these are the structural pins. */
+t("every ceremony layer exists on the stage and is inert until it is driven", () => {
+  for (const id of ["chestBars", "chestHerald", "chestHeraldKicker", "chestHeraldWord",
+                    "chestHeraldSub", "chestSlam", "chestSlamWord", "chestSeals", "chestShock2"])
+    assert.ok(new RegExp(`id="${id}"`).test(INDEX_HTML), id + " is missing from the stage");
+  // display:none / height:0 until a class or a property turns them on — no
+  // ceremony layer may paint over an ordinary Bronze open.
+  assert.ok(/\.cs-herald\{[^}]*display:none/.test(CSS), "the herald paints before it is summoned");
+  assert.ok(/\.cs-slam\{[^}]*display:none/.test(CSS), "the slam paints before anything lands");
+  assert.ok(/\.cs-bars i\{[^}]*height:var\(--bars,0\)/.test(CSS), "the letterbox is not driven by --bars");
+  assert.ok(/id="chestSeals"[^>]*hidden/.test(INDEX_HTML), "the seal count ships visible");
+});
+t("nothing but the top tier can reach the ceremony", () => {
+  assert.ok(/function isUltra\(\)\{ return tierPower\(\)>=1; \}/.test(GAME_JS),
+    "the gate is gone, or is no longer the top of the power scale");
+  // CHEST_POWER already pins that only the Ultra reaches 1 (see the screen
+  // layers section), so gating on tierPower()>=1 is gating on the Ultra.
+  const next = (GAME_JS.match(/function next\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/if\(isUltra\(\)\)\{ enterSummoning\(\); return; \}/.test(next),
+    "staging a chest no longer routes the Ultra through its arrival");
+  assert.ok(/row\.hidden=!isUltra\(\)/.test(GAME_JS), "the seal count is no longer Ultra-only");
+});
+t("the arrival happens once, however many times it is skipped", () => {
+  const end = (GAME_JS.match(/function endSummoning\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/if\(state!=="SUMMONING"\|\|summonEnded\) return;/.test(end),
+    "endSummoning is re-entrant again — every tap would start another landing, "
+    + "and every landing calls startCharging, so the chest would reach full once per tap");
+  assert.ok(/function startCharging\(\)\{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*stopCharging\(\);/.test(GAME_JS),
+    "startCharging no longer stops any charge already running");
+});
+t("the seals are counted, one beat each, and the lid waits for them", () => {
+  assert.ok(/const ULTRA_SEAL_AT=\[[\d.,]+\]/.test(GAME_JS), "the seal thresholds are gone");
+  assert.ok(/const SEAL_MIN_GAP=\d+/.test(GAME_JS), "two seals can land on one frame again");
+  const seal = (GAME_JS.match(/function enterBreakingSeal\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/if\(!current\|\|state!=="CHARGING"\) return;/.test(seal),
+    "the seal can break twice, or after the stage has been closed");
+  assert.ok(/if\(isUltra\(\) && sealsBroken<ULTRA_SEAL_AT\.length\) return;/.test(seal),
+    "hammering the chest can now outrun its own locks");
+});
+t("the silence is a real beat, and the release gives the screen back", () => {
+  const seal = (GAME_JS.match(/function enterBreakingSeal\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/AudioFX\.chestHush\(/.test(seal) && /hold\(true\)/.test(seal),
+    "the hush before an Ultra lid is gone — the room no longer stops");
+  const open = (GAME_JS.match(/function enterOpening\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/bars\(0\)/.test(open), "the letterbox is never released, so the screen never opens back up");
+  assert.ok(/shock2\(/.test(open), "the Ultra's second shell is gone");
+});
+t("a big pull is named and held — from ANY chest, not only the Ultra", () => {
+  const stinger = (GAME_JS.match(/function playRarityStinger\([\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/slamWord\(/.test(stinger), "high-rarity cards are no longer named on the screen");
+  assert.ok(/impactFrame\(/.test(stinger), "the impact frame is gone");
+  /* The gate is RARITY, not tier: a legendary out of a Bronze is still the
+     rarest thing that player has seen today. The tier only scales it. */
+  assert.ok(/rar==="legendary"[\s\S]{0,900}?slamWord\(/.test(stinger), "a legendary is not named");
+  assert.ok(/rar==="epic"[\s\S]{0,900}?slamWord\(/.test(stinger), "an epic is not named");
+  assert.ok(!/rar==="common"[\s\S]{0,200}?slamWord\(/.test(stinger),
+    "a common gets the word too — if every pull is the finale, none of them is");
+  assert.ok(/REVEAL_BEFORE=|REVEAL_AFTER=/.test(GAME_JS),
+    "the per-rarity reveal weighting is gone: every card would land in the same gap again");
+});
+t("the whole cinematic survives being abandoned halfway", () => {
+  /* Every beat below is a gsap callback or a timer that reads `current`, and
+     closing the stage nulls it. Without these guards, closing mid-open threw
+     out of the ticker and left the room held, dark and unusable. */
+  for (const fn of ["enterOpening", "enterRevealing", "revealAllAtOnce", "enterSummary",
+                    "scheduleNextReveal", "revealStep"]) {
+    const body = (GAME_JS.match(new RegExp(`function ${fn}\\([^)]*\\)\\{`)) || [])[0] || "";
+    assert.ok(body, fn + " is gone");
+    const after = GAME_JS.slice(GAME_JS.indexOf(body) + body.length, GAME_JS.indexOf(body) + body.length + 90);
+    assert.ok(/if\(!current\)\s*return;/.test(after), fn + " no longer guards against an abandoned run");
+  }
+  const close = (GAME_JS.match(/function close\(\)\{(?:(?!function )[\s\S])*?chest-open[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/stageTl\.kill\(\)/.test(close), "closing the stage leaves the lid timeline running");
+  assert.ok(/clearCeremony\(\)/.test(close) && /releaseImpact\(\)/.test(close),
+    "closing the stage leaves the ceremony on screen");
+});
+t("reduced motion keeps the words and drops the motion", () => {
+  const reduced = (CSS.match(/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*?\n\}/g) || []).join("\n");
+  assert.ok(/\.cs-bars\{display:none\}/.test(reduced), "the screen still changes shape under reduced motion");
+  assert.ok(/\.cs-herald-kicker,\.cs-herald-word,\.cs-herald-sub\{opacity:1/.test(reduced),
+    "the arrival's words never appear under reduced motion — they are animated in from opacity 0");
+});
+
+section("the Ultra Chest is bought, not negotiated");
+t("no modal stands in front of the Ultra Chest", () => {
+  assert.ok(/function isUltraChest\(id\)\{ return id==="ultra"; \}/.test(GAME_JS),
+    "the rule is gone, or has been inlined into the call sites again");
+  /* Every chest-buy path that can raise a confirm() must exempt it. The
+     "not enough gold" check above each of these is the only guard that ever
+     protected anybody; the modal only ever stood between a player and the
+     thing they had been saving 60,000 gold for. */
+  const buys = [...GAME_JS.matchAll(/cost>=BIG_PURCHASE[\s\S]{0,40}?window\.confirm/g)];
+  assert.ok(buys.length >= 2, "the chest-buy confirms have moved — this test is looking at nothing");
+  for (const m of buys) {
+    const line = GAME_JS.slice(Math.max(0, m.index - 120), m.index + 20);
+    assert.ok(/isUltraChest\(/.test(line), "a chest-buy path still confirms the Ultra: " + line.trim());
+  }
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

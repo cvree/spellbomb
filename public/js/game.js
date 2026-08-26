@@ -661,6 +661,72 @@ const AudioFX = (() => {
          to give, not a second layer of blip. */
       if(heat>.72 && Math.random()<.35) tone(root*ladder[7]*4,.07,{type:"sine",vol:.018+heat*.02,when:.03,wet:true});
     },
+    /* ---- THE ULTRA CEREMONY ----
+       Four cues that only the endgame chest ever spends, because the whole
+       point of them is that most opens do NOT get them. Every other tier
+       walks straight from the shelf into CHARGING; an Ultra gets an arrival,
+       three seals struck one at a time, a silence, and a detonation.
+
+       1 — THE ARRIVAL. Under a black screen with nothing on it: the tier root
+       two octaves down, held long enough to be felt rather than heard, a slow
+       inhale over the top of it, and the chest's own chord ghosted in behind.
+       It is three seconds of the game refusing to get on with it, which is the
+       only way to make the next ten feel expensive. */
+    chestSummon(tier){
+      const root=CHEST_ROOT[tier]||220;
+      tone(root*.25,2.6,{type:"sine",vol:.36});
+      tone(root*.5,2.0,{type:"sine",vol:.15,when:.06});
+      tone(root*.2495,2.6,{type:"sine",vol:.20,when:.02});   // a hair flat: the beating IS the dread
+      sweep(root*.25,root*.6,1.9,{vol:.10,type:"sawtooth",lp:520});
+      noise(2.1,{vol:.075,lp:640,hp:50,rise:true});
+      chord([root,root*1.5,root*2,root*3],{type:"sine",vol:.035,dur:2.4,spread:.16,wet:true});
+      play("rare_unlock",{vol:.14,rate:.5});
+    },
+    /* 2 — A SEAL GIVING. Three of these across the charge, each a semitone
+       band higher and louder than the last, so the build is a COUNT and not a
+       ramp: you can hear how many are left. The last one is nearly the lid. */
+    chestLock(tier,i,total){
+      const root=(CHEST_ROOT[tier]||220)*chestBend();
+      const k=(i+1)/Math.max(1,total);                 // 1/3, 2/3, 1
+      const up=Math.pow(2,i*2/12);
+      noise(.13,{vol:.22+k*.16,lp:3400+k*3200,hp:260});
+      tone(root*.5*up,.30,{type:"square",vol:.15+k*.10,slide:root*.3});
+      tone(root*2*up,.16,{type:"triangle",vol:.07+k*.05,when:.02,wet:true});
+      tone(root*.25,.5,{type:"sine",vol:.16+k*.16,when:.01});     // the floor drops a little each time
+      if(i+1>=total){ // the last seal rings the room
+        chord([root*2,root*3,root*4],{type:"sine",vol:.05,dur:.9,spread:.03,wet:true});
+        noise(.32,{vol:.09,lp:9000,hp:3000,when:.05});
+      }
+    },
+    /* 3 — THE SILENCE. Not an absence of cues: an actual, audible vacuum. The
+       music ducks to nothing, a sub tone falls away under it, and one heart
+       beats twice in the gap. Three quarters of a second of this is worth more
+       than another layer of riser, because the ear has spent four and a half
+       seconds being filled and the only thing left that can surprise it is
+       emptiness. */
+    chestHush(tier,ms){
+      const root=CHEST_ROOT[tier]||220, s=Math.max(.2,(ms||500)/1000);
+      Music.setDuck(0); AudioFX.duckTicks(true,{to:0,ms:60});
+      sweep(root*.5,root*.16,s*.9,{vol:.13,type:"sine",lp:340});
+      tone(58,.16,{type:"sine",vol:.30,when:s*.18});
+      tone(52,.18,{type:"sine",vol:.24,when:s*.34});
+      setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:260}); }, Math.round(ms||500)+60);
+    },
+    /* 4 — THE WORD. An Epic or better landing off a chest good enough to
+       deserve saying so out loud. A struck bell over the rarity's own chord,
+       with the whole overtone tower voiced for a legendary and a short, hard
+       stack for an epic. Deliberately louder than a card stinger and quieter
+       than the lid: this is the sentence, not the paragraph. */
+    chestSlam(rar,tier){
+      const root=(CHEST_ROOT[tier]||220)*chestBend();
+      const leg=rar==="legendary";
+      noise(.09,{vol:leg?.26:.18,lp:8000,hp:1400});
+      tone(root*.25,leg?.85:.6,{type:"sine",vol:leg?.34:.24});
+      tone(root*4,leg?.5:.34,{type:"sine",vol:leg?.11:.07,wet:true});
+      chord((RARITY_CHORD[rar]||RARITY_CHORD.epic).map(m=>root*m*2),
+        {type:"sine",vol:leg?.075:.055,dur:leg?1.3:.85,spread:leg?.035:.022,wet:true});
+      play(leg?"rare_unlock":"personal_best",{vol:leg?.42:.32,rate:.98});
+    },
     /* The bed under CHARGING. One swell under the whole charge, in one of
        three shapes: air pulled inward, a slow breath, or a swarm gathering. */
     chestRiser(tier,ms){
@@ -6163,7 +6229,8 @@ const Vault=(()=>{
        maxOpenBatch, so a vault holding more than the cap advertised a number
        the run would never reach. `openable` is what "open everything" will
        really get through in one go, so the button and the run agree. */
-    const openable = rs.reduce((sum,{n})=>sum+Math.min(n, ECONOMY.maxOpenBatch||10), 0);
+    const openable = Math.min(ECONOMY.maxOpenSalvo||60,
+      rs.reduce((sum,{n})=>sum+Math.min(n, ECONOMY.maxOpenBatch||10), 0));
     $("vaultOpenAll").hidden = rs.length===0;
     /* The button says what the gesture actually does now. It is not "start a
        run of N openings" any more — it is one opening of N chests, and the
@@ -6684,6 +6751,10 @@ function toggleEmoteEquip(it,card){
 function shakeCard(card){ if(!card) return; card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake"); }
 /* Expensive purchases get a confirm — elegant, one line, not a nag screen. */
 const BIG_PURCHASE = 25000;
+/* The one chest that never asks twice. Kept as a function rather than an
+   `id==="ultra"` sprinkled through three call sites, so the rule is stated
+   once and reads as a rule. */
+function isUltraChest(id){ return id==="ultra"; }
 /* Where a purchase was launched from, captured as a POINT rather than an
    element: confirming a buy re-renders the grid, so by the time the chip
    flies, the card that was clicked is a detached node with a zeroed rect.
@@ -6868,7 +6939,16 @@ function wireChestCards(){
       lastSpendPt = spendOrigin(buy);
       const cost=info.price;
       if(PROFILE.coins<cost){ shakeCard(card); AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
-      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
+      /* No modal in front of the Ultra Chest. It is the endgame purchase, the
+         one thing on the shelf a player saves 60,000 gold FOR, and a browser
+         confirm() is the least ceremonious object a computer can put on a
+         screen — it took the biggest moment in the shop and made it feel like
+         a permissions prompt. The price is on the button, the wallet is in the
+         header, and the "not enough gold" check above is the only guard that
+         ever actually protected anybody. Every other chest keeps the receipt
+         because a ×10 Golden is a slip of the finger, not a decision. */
+      if(!isUltraChest(id) && cost>=BIG_PURCHASE
+         && !window.confirm(`Buy ${info.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.\nChests go to your vault — nothing opens automatically.`)) return;
       socket.emit("chest_buy",{chestId:id, qty:1});
     });
     const open=card.querySelector("[data-open]");
@@ -7227,7 +7307,9 @@ function openChestDetail(id){
       lastSpendPt = spendOrigin($("idBuyChest"));
       const cost=c.price*qty;
       if(!PROFILE || PROFILE.coins<cost){ AudioFX.play("shop_broke",{vol:.32})||AudioFX.deny(); toast(`Not enough gold — that's ${gold(cost)}.`); return; }
-      if(cost>=BIG_PURCHASE && !window.confirm(`Buy ${qty} × ${c.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.`)) return;
+      // Same rule as the shelf: the Ultra Chest is bought, not negotiated.
+      if(!isUltraChest(id) && cost>=BIG_PURCHASE
+         && !window.confirm(`Buy ${qty} × ${c.name} for ${gold(cost)}?\n\nYou'll have ${gold(PROFILE.coins-cost)} left.`)) return;
       socket.emit("chest_buy",{chestId:id, qty});
       closeItemDetail();
     });
@@ -7384,7 +7466,11 @@ const ChestStage=(()=>{
   const el=id=>$(id);
   const art=()=>el("chestArt");
   const reduceMotion=()=>window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:3100};
+  /* An Ultra charge is longer than everything else by half again — three
+     seals have to break inside it and each one needs room to land. The
+     others are unchanged: a Bronze must still be over before you have
+     finished deciding whether to tap. */
+  const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:4600};
   let queue=[];            // openings still to be shown
   let batchSize=0;         // how many chests this run started with (the ×N multiplier)
   /* ---- THE SALVO ----
@@ -7405,6 +7491,13 @@ const ChestStage=(()=>{
   let progress=0, heat=0, holding=false;
   let revealed=0, revealTimer=0;
   let chargeTick=null, revealHoldTick=null;
+  /* The seal/lid timeline, kept so it can be KILLED. Its beats are gsap
+     callbacks that all read `current`, and closing the stage sets `current` to
+     null — so a stage closed mid-open used to throw out of enterRevealing on
+     the next frame, from inside gsap's own ticker. Every entry point below
+     guards on `current` as well: between a timer, a ticker and a timeline
+     there is no single place that can promise the run is still alive. */
+  let stageTl=null;
   let onEmpty=null;
 
   /* ---- pooled canvas particle burst — the ONLY particle system in the
@@ -7539,18 +7632,244 @@ const ChestStage=(()=>{
     gsap.fromTo(inner,{scale:1+k,transformOrigin:"50% 42%"},
       {scale:1,duration:dur||.62,ease:"expo.out",clearProps:"transform,transformOrigin"});
   }
+  /* THE SECOND SHELL. Only an Ultra release throws it: the same ring, a beat
+     behind the first and wider, so the detonation has depth instead of just
+     size. A single bigger ring reads as one loud thing; two read as an
+     event that is still happening. */
+  function shock2(k,delay){
+    if(reduceMotion()||!window.gsap) return;
+    const s=el("chestShock2"); if(!s||k<=0.05) return;
+    gsap.killTweensOf(s);
+    const need=Math.hypot(innerWidth,innerHeight)/220*1.55;
+    gsap.fromTo(s,{scale:.10,opacity:Math.min(.85,.30+k*.45),borderWidth:1+k*4},
+      {scale:need,opacity:0,borderWidth:1,duration:.85+k*.5,ease:"expo.out",delay:delay||.16});
+  }
+  /* The letterbox. One number, applied to both bars, transitioned in CSS —
+     the frame changing shape is the cheapest way there is to tell somebody
+     they have stopped playing and started watching. */
+  function bars(h){
+    const b=el("chestBars"); if(b) b.style.setProperty("--bars", h?h+"vh":"0px");
+  }
+  /* The stage holds its breath: ambient motion stops, the chest desaturates,
+     and nothing on screen moves until it is let go. Used for the hush before
+     an Ultra lid and for the impact frame after a big card. */
+  function hold(on){ const st=stageEl(); if(st) st.classList.toggle("is-held",!!on); }
+
   function clearScreenLayers(){
-    const st=stageEl(), f=el("chestFlash"), s=el("chestShock");
+    const st=stageEl(), f=el("chestFlash"), s=el("chestShock"), s2=el("chestShock2");
     const inner=st&&st.querySelector(".cs-inner");
     // The stage itself is in this list because the OPENING beat tweens --vig
     // ON IT: without the kill, chest three of four in a batch would have its
     // charge vignette overwritten frame by frame by chest two's release.
-    if(window.gsap){ [f,s,inner,st].forEach(n=>n&&gsap.killTweensOf(n)); }
+    if(window.gsap){ [f,s,s2,inner,st].forEach(n=>n&&gsap.killTweensOf(n)); }
     if(f) f.style.setProperty("--f","0");
-    if(s){ s.style.opacity="0"; if(window.gsap) gsap.set(s,{scale:.12,clearProps:"borderWidth"}); }
+    [s,s2].forEach(n=>{ if(!n) return; n.style.opacity="0"; if(window.gsap) gsap.set(n,{scale:.12,clearProps:"borderWidth"}); });
     if(inner && window.gsap) gsap.set(inner,{clearProps:"transform,transformOrigin"});
     setVig(0);
     if(st) st.style.setProperty("--heat","0");
+  }
+
+  /* ================= THE ULTRA CEREMONY =================
+     Everything below belongs to ONE chest. The four screen layers are a dial
+     every tier turns a little way; these beats are a switch nothing but the
+     endgame chest ever throws — an arrival before the charge, three seals
+     struck one at a time during it, a silence at the top of it, and a
+     two-shell detonation out of the silence.
+
+     The argument for keeping it exclusive is the same argument for the chest
+     costing 60,000 gold: a ceremony every tier gets a cheaper version of is a
+     ceremony no tier owns, and the moment a Bronze starts announcing itself
+     the Ultra has nothing left to say. */
+  function isUltra(){ return tierPower()>=1; }
+  /* One stable number per opening, from the same seed the audio performance
+     uses — so the arrival a chest gets is the arrival that chest gets, every
+     time, including after a reconnect, and two Ultras opened back to back
+     never announce themselves with the same words. */
+  function seedOf(str){
+    let h=2166136261;
+    for(let i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619); }
+    return h>>>0;
+  }
+  function pickBy(list,seed,salt){ return list[((seed>>>salt)>>>0)%list.length]; }
+  /* VARIANCE. The line above the word is different every open. It is the
+     cheapest possible variety — six strings — and it is the difference
+     between a cutscene you watch and a cutscene you skip, because the second
+     time you see it you are reading rather than waiting. */
+  const ULTRA_KICKERS=["THE VAULT ANSWERS","SOMETHING IS AWAKE IN THERE","SEALED THREE TIMES OVER",
+    "OUT OF THE CHAD BOT'S OWN TABLE","IT HAS BEEN WAITING FOR THIS","THE DEEP TABLE OPENS"];
+  const ULTRA_SUBS=["four slots · rare guaranteed","the best table in the game","nothing in here is for sale",
+    "best legendary odds in SpellBomb","it cannot roll a common"];
+  const ULTRA_SEAL_AT=[.34,.63,.88];
+  const SEAL_MIN_GAP=150;              // ms between locks, however hard you tap
+  let sealsBroken=0, lastSealAt=0, summonTl=null, summonEnded=false;
+
+  /* ---- SUMMONING: the arrival ----
+     Three seconds in which the game refuses to get on with it. The room goes
+     black, the frame changes shape, and the chest is NAMED before it is
+     shown. Skippable with any tap or key — the whole beat is a gift, and a
+     gift you cannot put down is a tax. */
+  function enterSummoning(){
+    summonEnded=false;
+    setState("SUMMONING");
+    const st=stageEl(), h=el("chestHerald");
+    const sd=seedOf(perfSeed(current));
+    el("chestHeraldKicker").textContent = salvoN>1 ? "OPENING EVERYTHING" : pickBy(ULTRA_KICKERS,sd,0);
+    el("chestHeraldWord").textContent   = salvoN>1 ? String(salvoN) : "ULTRA";
+    el("chestHeraldSub").textContent    = salvoN>1 ? "every lid · one frame" : pickBy(ULTRA_SUBS,sd,7);
+    h.classList.add("on");
+    st.classList.add("is-summoning");
+    hold(true);
+    art().style.opacity="0";
+    AudioFX.chestSummon(current.chestId);
+    haptic([0,30,90,30,90,60]);
+    if(reduceMotion()||!window.gsap){
+      // The words still arrive; they just are not thrown. revealTimer is the
+      // stage's one timer and every teardown already clears it.
+      [el("chestHeraldKicker"),el("chestHeraldWord"),el("chestHeraldSub")].forEach(n=>n&&(n.style.opacity="1"));
+      summonTl=null;
+      revealTimer=setTimeout(endSummoning, 1100);
+      return;
+    }
+    bars(12);
+    const k=el("chestHeraldKicker"), w=el("chestHeraldWord"), sub=el("chestHeraldSub");
+    summonTl=gsap.timeline({onComplete:endSummoning})
+      .fromTo(k,{opacity:0,y:10,letterSpacing:"0.9em"},{opacity:1,y:0,letterSpacing:"0.42em",duration:.7,ease:"power2.out"},.15)
+      /* THE WORD lands out of a blur at three times its own size, and the
+         room answers on the frame it arrives. This is the beat the whole
+         arrival exists to pay for. No camera punch in it: the content column
+         is faded out, so there is nothing on stage for it to lurch — the word
+         does its own. */
+      .call(()=>{ flash(.30,420); shock(.35); haptic(40); },null,.85)
+      .fromTo(w,{opacity:0,scale:3.1,filter:"blur(22px)"},
+                {opacity:1,scale:1,filter:"blur(0px)",duration:.5,ease:"expo.out"},.85)
+      .to(w,{scale:1.03,duration:1.4,ease:"sine.inOut"},1.35)
+      .fromTo(sub,{opacity:0,y:8},{opacity:1,y:0,duration:.5,ease:"power2.out"},1.25)
+      // The words HOLD to the end; it is the whole card — black and all — that
+      // dissolves, in endSummoning, as the chest drops through it.
+      .to({},{duration:.6},2.4);
+  }
+  /* ONCE. Every input during the arrival lands here — a tap on the herald, a
+     tap on the chest, Space, Enter — and the arrival's own timeline finishes
+     into it as well. Without this guard a player tapping to hurry it along
+     started a fresh landing for every tap, each of which called startCharging
+     on the way out, and four charge tickers on one chest reach full four
+     times: four seals, four hushes, four lids, one of them still running
+     after the stage had been closed. */
+  function endSummoning(){
+    if(state!=="SUMMONING"||summonEnded) return;
+    summonEnded=true;
+    if(summonTl){ summonTl.kill(); summonTl=null; }
+    clearTimeout(revealTimer);
+    const st=stageEl(), h=el("chestHerald");
+    st.classList.remove("is-summoning");
+    hold(false);
+    if(window.gsap && !reduceMotion()){
+      gsap.killTweensOf(h);
+      gsap.to(h,{opacity:0,duration:.26,ease:"power2.in",
+        onComplete:()=>{ h.classList.remove("on"); h.style.opacity=""; }});
+    } else { h.classList.remove("on"); h.style.opacity=""; }
+    // The frame stays on through the charge. It is released by the lid — see
+    // enterOpening — which is what makes the release feel like the screen
+    // itself opening rather than a box on it.
+    const a=art();
+    a.style.opacity="1";
+    if(reduceMotion()||!window.gsap){ startCharging(); return; }
+    /* THE LANDING. The chest does not fade in; it arrives, from above, and
+       hits. The thud is the last thing before the charge starts, so the
+       player's first tap answers an object that is already on the floor. */
+    /* --drop, not GSAP's `y`: the chest's transform is assembled in CSS out of
+       --drop/--sc/--rot, and a tween that writes `transform` directly would
+       take the scale and the shake with it the moment it landed. */
+    gsap.timeline({onComplete:startCharging})
+      .fromTo(a,{opacity:0,"--drop":"-160px","--sc":1.5},
+                {opacity:1,"--drop":"0px","--sc":1,duration:.46,ease:"power3.in"})
+      .call(()=>{
+        AudioFX.chestSeal(current.chestId);
+        flash(.14,240); shock(.28); punch(.045,.5); haptic(26);
+        Particles.burst(26,{colors:particleColorsFor(current.topRarity),y:.58,speed:.9,size:1.1});
+        if(window.SHAKE_ON){
+          document.body.style.setProperty("--shake","7px"); document.body.classList.add("shaking");
+          setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },190);
+        }
+      })
+      .to(a,{"--sc":1,duration:.22,ease:"back.out(2)"});
+  }
+
+  /* ---- THE SEALS ----
+     An Ultra charge is not a bar filling. It is three locks giving way, one
+     at a time, each lower and louder than the last, with the room getting
+     darker between them. The bar was always climbing; this is what makes the
+     climb a COUNT — the player can hear how many are left. */
+  function resetSeals(){
+    sealsBroken=0; lastSealAt=0;
+    const row=el("chestSeals"); if(!row) return;
+    row.hidden=!isUltra();
+    [...row.children].forEach((n,i)=>{ n.className=i===0?"lit":""; });
+  }
+  function breakSeal(i){
+    const row=el("chestSeals");
+    if(row){
+      const pips=[...row.children];
+      if(pips[i]) pips[i].className="broke";
+      if(pips[i+1]) pips[i+1].className="lit";
+    }
+    AudioFX.chestLock(current.chestId,i,ULTRA_SEAL_AT.length);
+    haptic([0,18+i*10,40,12+i*8]);
+    const left=ULTRA_SEAL_AT.length-(i+1);
+    el("chestHint").textContent = left>0
+      ? (left===1?"ONE SEAL HOLDS":`${left} SEALS HOLD`)
+      : "NOTHING IS HOLDING IT NOW";
+    if(reduceMotion()) return;
+    flash(.07+i*.05, 200+i*40);
+    punch(.018+i*.014, .34);
+    shock(.14+i*.10);
+    const opts={colors:particleColorsFor(current.topRarity), y:.5, speed:.9+i*.35, size:.9+i*.25};
+    const n=14+i*10;
+    if(salvoN>1) salvoBurst(n,opts); else Particles.burst(n,opts);
+    if(window.SHAKE_ON){
+      document.body.style.setProperty("--shake",(3+i*2).toFixed(1)+"px");
+      document.body.classList.add("shaking");
+      setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },120+i*40);
+    }
+  }
+
+  /* ---- THE WORD ----
+     An Epic or better, named across the whole screen, in its own colour, on
+     the frame it lands. Rarity was always on the card; the card is 132px in a
+     row of eight. This is the difference between being told what you got and
+     being SHOWN it. Scaled by the tier: the same legendary out of an Ultra
+     hangs on the screen half a second longer than out of a Bronze, because
+     the tier is the thing that says how unlikely it was. */
+  function slamWord(text,color,power){
+    const s=el("chestSlam"), b=el("chestSlamWord");
+    if(!s||!b) return;
+    b.textContent=text;
+    s.style.setProperty("--slam",color||"#fff");
+    s.classList.add("on");
+    if(reduceMotion()||!window.gsap){
+      b.style.opacity="1";
+      clearTimeout(slamWord._t);
+      slamWord._t=setTimeout(()=>{ s.classList.remove("on"); b.style.opacity="0"; }, 900);
+      return;
+    }
+    gsap.killTweensOf(b);
+    gsap.timeline({onComplete:()=>s.classList.remove("on")})
+      .fromTo(b,{opacity:0,scale:2.4+power*.9,filter:"blur(18px)"},
+                {opacity:1,scale:1,filter:"blur(0px)",duration:.24,ease:"expo.out"})
+      .to(b,{scale:1.05,duration:.42+power*.5,ease:"sine.out"})
+      .to(b,{opacity:0,scale:1.28,filter:"blur(6px)",duration:.30,ease:"power2.in"});
+  }
+  function clearCeremony(){
+    if(summonTl){ summonTl.kill(); summonTl=null; }
+    bars(0);
+    hold(false);
+    const st=stageEl();
+    if(st) st.classList.remove("is-summoning");
+    const h=el("chestHerald");
+    if(h){ if(window.gsap) gsap.killTweensOf(h); h.classList.remove("on"); h.style.opacity=""; }
+    const sl=el("chestSlam");
+    if(sl){ sl.classList.remove("on"); const b=el("chestSlamWord"); if(b){ if(window.gsap) gsap.killTweensOf(b); b.style.opacity="0"; } }
+    const row=el("chestSeals"); if(row) row.hidden=true;
   }
   function tierColor(){ const v=getComputedStyle(art()).getPropertyValue("--ct"); return (v&&v.trim())||"#ffb703"; }
   function particleCountFor(rar){ return {common:22,uncommon:30,rare:44,epic:64,legendary:96}[rar]||22; }
@@ -7710,6 +8029,8 @@ const ChestStage=(()=>{
      (see chest_pending in socket.on("profile_data")). No re-roll, no replay
      of the buildup — the player just lands where they'd have ended up. */
   function showSummary(opening, chestId){
+    if(stageTl){ stageTl.kill(); stageTl=null; }
+    releaseImpact();
     queue=[]; batchSize=0; salvoIds=[]; salvoN=0; renderBatch();
     current=opening;
     current.topRarity=rarityOfOpening(opening);
@@ -7721,6 +8042,7 @@ const ChestStage=(()=>{
     stage.dataset.top=current.topRarity;
     document.body.classList.add("chest-open");
     clearScreenLayers();
+    clearCeremony();
     // A resumed opening skips the buildup by design, so it also skips the pop
     // — there is nothing to pop out of. It keeps the atmosphere, which is what
     // tells you at a glance which chest this was.
@@ -7746,6 +8068,8 @@ const ChestStage=(()=>{
 
   function next(){
     clearTimeout(revealTimer); stopCharging(); stopRevealHold();
+    if(stageTl){ stageTl.kill(); stageTl=null; }
+    releaseImpact();
     current=queue.shift()||null;
     if(!current){ finishAll(); return; }
     current.topRarity=rarityOfOpening(current);
@@ -7773,10 +8097,12 @@ const ChestStage=(()=>{
     // same reason --rays does below: chest four of four must not inherit the
     // blown-out screen chest three earned.
     clearScreenLayers();
+    clearCeremony();
     const a=art();
     a.className="cs-chest" + (isSalvo?" cs-salvo":""); a.style.opacity="1";
     a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
     a.style.setProperty("--open","0"); a.style.setProperty("--heat","0");
+    a.style.setProperty("--drop","0px");   // the Ultra arrival tweens this; nothing else may inherit it
     // --rays MUST reset here too: a legendary pull leaves it at 1, and an
     // "open everything" run stages the next chest into this same element —
     // without this a common chest would inherit the previous legendary's sky.
@@ -7787,10 +8113,16 @@ const ChestStage=(()=>{
       : "Tap, click, or hold Space to open the chest");
     progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
+    resetSeals();
     el("chestHint").textContent = reduceMotion()
       ? "Settling…"
+      : isUltra() ? "THREE SEALS HOLD — tap, click, or hold Space."
       : isSalvo ? "Tap, click, or hold Space — every lid goes together."
       : "Tap, click, or hold Space — it charges on its own too.";
+    /* THE ARRIVAL, or the ordinary walk-on. Everything below the endgame
+       chest simply appears and starts charging, exactly as it always has.
+       An Ultra is announced first — see enterSummoning. */
+    if(isUltra()){ enterSummoning(); return; }
     AudioFX.play("ui_page_open",{vol:.20+Math.random()*.05,rate:.93+Math.random()*.14})||AudioFX.whoosh();
     if(reduceMotion()){
       gsap.set(a,{opacity:0});
@@ -7806,6 +8138,9 @@ const ChestStage=(()=>{
   /* ---- CHARGING: auto-drifts to completion on its own; input just adds
      more per frame. One progress value, one driver — nothing restarts it. ---- */
   function startCharging(){
+    // Idempotent by construction: one chest may only ever have one driver, and
+    // two of them race to full and fire the seal twice.
+    stopCharging();
     setState("CHARGING");
     art().focus();
     if(reduceMotion()){ // short, deliberate — not a blank instant skip
@@ -7837,6 +8172,22 @@ const ChestStage=(()=>{
     // The stage reads --heat too, not just the chest: on an Ultra it is what
     // brings the chromatic atmosphere up under the charge (see .cs-atmo).
     const st=stageEl(); if(st) st.style.setProperty("--heat",heat.toFixed(3));
+    /* THE SEALS GIVE. Three discrete events inside what used to be one smooth
+       ramp, and discrete is the whole point: a bar that fills is information,
+       a lock that breaks is a beat.
+
+       One lock per beat, never two on the same frame. Hammering the chest gets
+       you there faster; it does not get you fewer locks, and two cracks inside
+       one frame is one crack with two sounds stacked on it. Reduced motion has
+       no ticker to come back on, so it takes all three at once — quietly, in
+       words: breakSeal drops its own flash and shake. */
+    if(isUltra() && sealsBroken<ULTRA_SEAL_AT.length && heat>=ULTRA_SEAL_AT[sealsBroken]){
+      if(reduceMotion()){ while(sealsBroken<ULTRA_SEAL_AT.length){ breakSeal(sealsBroken); sealsBroken++; } }
+      else {
+        const now=performance.now();
+        if(now-lastSealAt>=SEAL_MIN_GAP){ lastSealAt=now; breakSeal(sealsBroken); sealsBroken++; }
+      }
+    }
     if(reduceMotion()) return;
     const a=art();
     a.style.setProperty("--heat",heat.toFixed(3));
@@ -7853,6 +8204,10 @@ const ChestStage=(()=>{
      Same handler drives REVEALING too: there, a tap just advances the next
      card instead of waiting out its stagger. */
   function bump(){
+    /* A tap during the arrival ends the arrival. The beat is a gift; a gift
+       you cannot put down is a tax, and the second time a player sees it they
+       are reading rather than waiting. */
+    if(state==="SUMMONING"){ endSummoning(); return; }
     if(state==="CHARGING"){
       progress=Math.min(1, progress+0.15);
       chargeSfx(); applyCharge();
@@ -7866,6 +8221,18 @@ const ChestStage=(()=>{
 
   /* ---- BREAKING_SEAL: short, automatic, non-interruptible crack beat ---- */
   function enterBreakingSeal(){
+    // The seal breaks once. Both drivers of the charge (the ticker and a tap)
+    // can cross the line on the same frame, and a second crack beat over the
+    // top of the first is a chest that opens twice.
+    if(!current||state!=="CHARGING") return;
+    /* THE LOCKS COME FIRST. A tap adds 15% of the whole charge, so a player
+       hammering the chest can cross the last two thresholds and the finish
+       line inside a single frame — and then the crack would arrive before the
+       chest had finished being unlocked. Hold the charge open until every seal
+       has had its beat; the ticker is still running, and each one lands
+       SEAL_MIN_GAP later. It costs a third of a second at most, and only to
+       somebody who was trying to skip the part that is worth watching. */
+    if(isUltra() && sealsBroken<ULTRA_SEAL_AT.length) return;
     stopCharging();
     setState("BREAKING_SEAL");
     AudioFX.chestSeal(current.chestId);
@@ -7883,7 +8250,7 @@ const ChestStage=(()=>{
     // spends and the darkness is at its deepest right before the light.
     flash(.10+.20*t, 260);
     setVig(Math.min(.86,.5+.38*t));
-    const tl=gsap.timeline({onComplete:enterOpening})
+    const tl=stageTl=gsap.timeline({onComplete:enterOpening})
       .to(a,{"--rot":"-4deg",duration:.08,ease:"power1.inOut"})
       .to(a,{"--rot":"4deg",duration:.08,ease:"power1.inOut"})
       .to(a,{"--rot":"-2deg",duration:.07,ease:"power1.inOut"})
@@ -7892,11 +8259,35 @@ const ChestStage=(()=>{
     // salvo, because the whole grid is one object at this point
     if(lids.length) tl.to(lids,{rotation:-7,transformOrigin:"50% 55%",duration:.14,ease:"power1.out"},0);
     /* THE HITCH. The better the chest, the longer everything holds dead
-       still at maximum tension before the lid goes — up to a fifth of a
-       second on an Ultra, nothing at all on a Bronze. It is the cheapest
-       trick in the file and the one that does the most work: a payoff that
-       arrives a beat later than the ear expects lands twice as hard. */
-    if(t>.5) tl.to({},{duration:.10+.12*t});
+       still at maximum tension before the lid goes — nothing at all on a
+       Bronze. It is the cheapest trick in the file and the one that does the
+       most work: a payoff that arrives a beat later than the ear expects
+       lands twice as hard. */
+    if(t>=1){
+      /* THE SILENCE. On an Ultra the hitch stops being a pause and becomes an
+         event: the music ducks to NOTHING, the room stops moving, the vignette
+         shuts all the way, and a heart beats twice in the gap. Three quarters
+         of a second of deliberate emptiness.
+
+         It is the single most valuable three quarters of a second in the
+         cinematic, and the reason is that the ear has just spent four and a
+         half seconds being filled. Another layer of riser adds nothing to a
+         full room. Taking the room away is the only move left. */
+      const HUSH=760;
+      tl.call(()=>{
+        if(!current) return;        // the stage was closed inside the hitch
+        // The vignette shuts FIRST, then the room stops: a hold that lands a
+        // frame before the dark reads as a stutter rather than a held breath.
+        setVig(1);
+        hold(true);
+        AudioFX.chestHush(current.chestId,HUSH);
+        haptic([0,10,120,10]);
+        const a2=art(); if(a2 && window.gsap) gsap.to(a2,{"--glow":.25,duration:.22,ease:"power2.out"});
+      })
+       .to({},{duration:HUSH/1000})
+       .call(()=>{ hold(false); });   // released even if the run was abandoned
+    }
+    else if(t>.5) tl.to({},{duration:.10+.12*t});
   }
 
   /* ---- OPENING: the lid LEAVES the chest, light pours out of the cavity,
@@ -7907,10 +8298,11 @@ const ChestStage=(()=>{
      off the stage entirely and never comes back, which is only legible
      because the rig has exactly one lid to throw (see chestRigHtml). ---- */
   function enterOpening(){
+    if(!current) return;
     setState("OPENING");
     const rar=current.topRarity;
     const good=isGoodLoot(rar), big=rar==="epic"||rar==="legendary";
-    const t=tierPower();
+    const t=tierPower(), ultra=isUltra();
     /* THE SWELL. A salvo is louder than the best chest in it — twelve lids
        leaving together is a bigger event than one, whatever they rolled — but
        it is capped, and capped well short of doubling, so an Ultra legendary
@@ -7940,14 +8332,14 @@ const ChestStage=(()=>{
     if(reduceMotion()){
       a.style.setProperty("--open","1");
       if(rays) a.style.setProperty("--rays","1");   // rarity still reads, it just doesn't move
-      setVig(0);
+      setVig(0); bars(0); hold(false);
       const quietOpts={colors:particleColorsFor(rar), speed:1.1};
       if(salvoN>1) salvoBurst(particleCountFor(rar),quietOpts); else Particles.burst(particleCountFor(rar),quietOpts);
       gsap.to(a,{opacity:0,duration:.14,onComplete:()=>enterRevealing(false)});
       return;
     }
     const dur = big?.6 : good?.5 : .4;
-    const tl=gsap.timeline({onComplete:()=>enterRevealing(good||salvoN>1)})
+    const tl=stageTl=gsap.timeline({onComplete:()=>enterRevealing(good||salvoN>1)})
       .to(a,{"--glow":1,"--open":1,"--sc":1.16,duration:dur*.38,ease:"power2.out"})
       .call(()=>{
         /* THE POP. Everything the room can do, on one frame, at whatever
@@ -7957,14 +8349,33 @@ const ChestStage=(()=>{
              the stage itself lurches toward you,
              and the vignette that has been closing for three seconds is
              blown open in a tenth of a second. */
-        flash(.34+.56*kick, 300+kick*180);
+        flash(ultra ? Math.min(.95,.62+.33*kick) : .34+.56*kick, 300+kick*180);
         shock(kick);
-        punch(.035+.085*kick, .5+kick*.3);
+        punch((ultra?.075:.035)+.085*kick, .5+kick*.3);
         gsap.to(stageEl(),{"--vig":0,duration:.12,ease:"power3.out"});
-        const popN=Math.round(particleCountFor(rar)*(1+kick*.9));
+        const popN=Math.round(particleCountFor(rar)*(1+kick*.9)*(ultra?1.6:1));
         const popOpts={colors:particleColorsFor(rar), speed:1.7+kick*1.1, size:1.1+kick*.9};
         if(salvoN>1) salvoBurst(popN,popOpts); else Particles.burst(popN,popOpts);
         lootBurst(rar);
+        if(ultra){
+          /* THE RELEASE, out of the silence. The letterbox snaps back and the
+             screen physically gets bigger on the frame the lid leaves — after
+             three quarters of a second of nothing, the room opening is the
+             payoff, not the box. A second shell follows the first so the
+             detonation is still happening a beat later, and the ceremony
+             names the chest one last time on the way out. */
+          bars(0);
+          shock2(kick,.14);
+          setTimeout(()=>flash(.22+.2*kick,520),150);
+          if(window.FXE && FXE.rarityFlash) FXE.rarityFlash("ultra",1500);
+          if(window.SHAKE_ON && !reduceMotion()){
+            setTimeout(()=>{
+              document.body.style.setProperty("--shake",(4+kick*7).toFixed(1)+"px");
+              document.body.classList.add("shaking");
+              setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },200);
+            },170);
+          }
+        }
       })
       .to(a,{"--sc":good?1.04:.98,duration:dur*.3,ease:"power2.out"});
     // The sky opens behind the chest. Ramped in slightly after the lid lets go
@@ -8002,7 +8413,7 @@ const ChestStage=(()=>{
     lootNodes=[];
   }
   function lootBurst(rar){
-    if(reduceMotion()||!window.gsap) return;
+    if(!current||reduceMotion()||!window.gsap) return;
     const arena=el("chestArena"), a=art();
     if(!arena||!a) return;
     const ar=arena.getBoundingClientRect(), cr=a.getBoundingClientRect();
@@ -8095,6 +8506,7 @@ const ChestStage=(()=>{
      quiet roll the chest steps aside and the cards simply arrive. ---- */
   let lootOrigin=null;
   function enterRevealing(keepChest){
+    if(!current) return;
     setState("REVEALING");
     const arena=el("chestArena");
     // measured BEFORE any layout change, so the flight starts at the mouth
@@ -8125,6 +8537,7 @@ const ChestStage=(()=>{
      is ONE cue for the best thing in the haul rather than forty overlapping
      ones fighting for the same 300ms. */
   function revealAllAtOnce(){
+    if(!current) return;
     const cards=[...el("chestRewards").querySelectorAll(".rw-card")];
     revealed=cards.length;
     cards.forEach(c=>c.classList.add("in"));
@@ -8135,10 +8548,23 @@ const ChestStage=(()=>{
          stagger:0, clearProps:"transform"});
     }
     playHaulStinger();
+    /* The best thing in the pile still gets named. A salvo deliberately does
+       NOT play forty stingers — the loudness comes from the pile — but a
+       legendary buried in a grid of sixty cards is a legendary nobody saw, so
+       the one word goes up over the whole haul instead of over one card. */
+    const top=current.topRarity;
+    if(top==="legendary"||top==="epic"){
+      const isNew=(current.rewards||[]).some(r=>(r.kind==="cosmetic"||r.kind==="prize")&&r.rarity===top);
+      AudioFX.chestSlam(top,current.chestId);
+      slamWord(top==="legendary"?(isNew?"LEGENDARY":"LEGENDARY DUPE"):(isNew?"EPIC":"EPIC DUPE"),
+               rarityColor(top), top==="legendary"?.8:.45);
+      flash(.14+.18*tierPower(),380); punch(.026,.55);
+    }
     // Long enough for the cards to land, short enough that the summary is the
-    // same gesture as the reveal rather than a second screen after it.
+    // same gesture as the reveal rather than a second screen after it — plus
+    // whatever room the word above needs to finish saying itself.
     clearTimeout(revealTimer);
-    revealTimer=setTimeout(enterSummary, reduceMotion()?140:560);
+    revealTimer=setTimeout(enterSummary, reduceMotion()?140:(top==="legendary"?1180:top==="epic"?900:560));
   }
   /* One cue for the best thing in the haul, plus a count of how much of it
      there was — the loudness comes from the pile, not from forty stingers. */
@@ -8161,31 +8587,68 @@ const ChestStage=(()=>{
     const r=c.getBoundingClientRect();
     if(!r.width) return;
     c.classList.add("flew");
-    const dx=lootOrigin.x-(r.left+r.width/2), dy=lootOrigin.y-(r.top+r.height/2);
+    /* WEIGHT. A common is flicked out of the chest; a legendary is HEAVED —
+       it starts smaller, travels slower, and settles with less bounce, which
+       is what a heavy object looks like. Same tween, three numbers, and the
+       difference between the two is legible without reading a word on the
+       card. */
+    const rar=(c.dataset.rarity)||"common";
+    const w={common:0,uncommon:.15,rare:.4,epic:.72,legendary:1}[rar]||0;
     gsap.fromTo(c,
-      {x:dx, y:dy, scale:.25, rotation:(Math.random()*80-40), opacity:0},
-      {x:0, y:0, scale:1, rotation:0, opacity:1, duration:.66, ease:"back.out(1.5)",
+      {x:dx0(), y:dy0(), scale:.25-w*.12, rotation:(Math.random()*80-40)*(1-w*.5), opacity:0},
+      {x:0, y:0, scale:1, rotation:0, opacity:1, duration:.66+w*.42,
+       ease:w>=.7?"power3.out":"back.out(1.5)",
        delay:Math.min(.12,i*.03), clearProps:"transform",
        onComplete:()=>c.classList.remove("flew")});
+    function dx0(){ return lootOrigin.x-(r.left+r.width/2); }
+    function dy0(){ return lootOrigin.y-(r.top+r.height/2); }
+  }
+  /* HOW MUCH ROOM A CARD IS WORTH.
+     Two numbers, and a reveal spends its time on whichever is bigger.
+
+       BEFORE — anticipation. The gap in front of a card is set by what that
+       card IS: a common follows the last one straight away, a legendary is
+       held back most of half a second longer. A reveal that arrives a beat
+       after the ear expects it lands twice as hard.
+
+       AFTER — weight. The gap behind a card is set by what it just WAS. A
+       legendary landing gets a word thrown across the screen and the card
+       held alone at 116%; running the next common in on top of that throws
+       both away. So the big card keeps the stage until it is done with it.
+
+     Both scale with the tier, because the tier is the thing that says how
+     unlikely the pull was: the same legendary out of an Ultra is a rarer
+     event than out of a Bronze, and the screen should agree. The run is
+     still exactly as long as the rewards it is showing — it just spends its
+     time where the value is. */
+  const REVEAL_BEFORE={common:0,uncommon:26,rare:120,epic:270,legendary:430};
+  const REVEAL_AFTER ={common:0,uncommon:0, rare:60, epic:430,legendary:760};
+  function revealGap(rar,table){
+    return Math.round((table[rar||"common"]||0)*(1+tierPower()*.55));
   }
   function scheduleNextReveal(first){
+    if(!current) return;
     const cards=el("chestRewards").querySelectorAll(".rw-card");
-    if(revealed>=cards.length){ enterSummary(); return; }
-    /* THE HITCH, AGAIN — the same trick the seal plays, one layer down. The
-       gap before a card is set by what that card IS: a common follows the
-       last one straight away, a legendary is held back nearly a quarter of a
-       second longer. A reveal that arrives a beat after the ear expects it
-       lands twice as hard, and this is the cheapest anticipation in the file:
-       the run is still exactly as long as the rewards it is showing, it just
-       spends its time where the value is. The jitter on top is what stops
-       four commons in a row reading as a metronome. */
-    const nextRar=((current.rewards||[])[revealed]||{}).rarity||"common";
-    const hold={common:0,uncommon:24,rare:95,epic:155,legendary:235}[nextRar]||0;
-    const stepMs=reduceMotion()?70:Math.round(200+hold+Math.random()*46);
+    if(revealed>=cards.length){
+      // The last card gets its weight too — a legendary must not be cut off
+      // by the summary arriving on top of its own word.
+      const lastR=((current.rewards||[])[revealed-1]||{});
+      const tail=reduceMotion()?0:revealGap(lastR.kind==="gold"?"common":lastR.rarity,REVEAL_AFTER);
+      clearTimeout(revealTimer);
+      revealTimer=setTimeout(enterSummary, Math.max(reduceMotion()?60:120, tail));
+      return;
+    }
+    const nextR=((current.rewards||[])[revealed]||{});
+    const prevR=((current.rewards||[])[revealed-1]||{});
+    const before=revealGap(nextR.rarity,REVEAL_BEFORE);
+    const after =first?0:revealGap(prevR.kind==="gold"?"common":prevR.rarity,REVEAL_AFTER);
+    // The jitter is what stops four commons in a row reading as a metronome.
+    const stepMs=reduceMotion()?70:Math.round(200+Math.max(before,after)+Math.random()*46);
     clearTimeout(revealTimer);
     revealTimer=setTimeout(revealStep, first?(reduceMotion()?60:180):stepMs);
   }
   function revealStep(){
+    if(!current) return;
     const cards=[...el("chestRewards").querySelectorAll(".rw-card")];
     const c=cards[revealed];
     if(!c){ enterSummary(); return; }
@@ -8194,24 +8657,67 @@ const ChestStage=(()=>{
     revealed++;
     scheduleNextReveal(false);
   }
+  /* THE IMPACT FRAME. The card that just landed is held, alone and enormous,
+     while its word is still on the screen and the room has stopped moving.
+     Everything else about a reward row is built to show you eight things at
+     once; this is the one beat that shows you exactly one. */
+  function impactFrame(card,ms){
+    if(!card||reduceMotion()) return;
+    releaseImpact();
+    card.classList.add("impact");
+    hold(true);
+    impactFrame._t=setTimeout(releaseImpact, ms);
+  }
+  function releaseImpact(){
+    clearTimeout(impactFrame._t); impactFrame._t=0;
+    const box=el("chestRewards");
+    if(box) box.querySelectorAll(".rw-card.impact").forEach(n=>n.classList.remove("impact"));
+    hold(false);
+  }
+  /* WHAT A CARD IS WORTH, SAID OUT LOUD.
+     A card LANDING gets its own piece of the screen, so a run of four rewards
+     is four events rather than one event and three footnotes. Below Epic that
+     piece stays deliberately small — punctuation the same size as the
+     sentence is just shouting, and if every card is the finale none of them
+     is. At Epic and above it stops being punctuation: the rarity is thrown
+     across the whole screen in its own colour, the card is held alone, and
+     the room stops. Those two tiers are rare enough to carry it — an Epic is
+     2.5% out of a Silver — and a prize is rarer than either, because it
+     cannot be bought at any price. */
   function playRarityStinger(r,i){
     if(!r) return;
     const rar=r.rarity||"common";
+    const t=tierPower(), card=[...el("chestRewards").querySelectorAll(".rw-card")][i];
     if(r.kind==="gold"){ AudioFX.playV("coin",{vol:.22}); AudioFX.chestReveal("common",i); return; }
     AudioFX.chestReveal(rar,i);
-    /* A card LANDING gets its own small piece of the screen, so a run of four
-       rewards is four events rather than one event and three footnotes. Held
-       deliberately far below the opening's numbers — this is punctuation, and
-       punctuation the same size as the sentence is just shouting. */
+    const isPrize=r.kind==="prize", isNew=r.kind==="cosmetic"||isPrize;
     if(rar==="legendary"){
-      AudioFX.play("rare_unlock",{vol:.45}); Particles.burst(30,{colors:[rarityColor("legendary"),"#fff"],speed:1.4});
-      flash(.10+.12*tierPower(), 260); punch(.016+.014*tierPower(), .42); haptic([0,20,44,28]);
+      AudioFX.play("rare_unlock",{vol:.45});
+      AudioFX.chestSlam("legendary",current.chestId);
+      Particles.burst(Math.round(44+t*36),{colors:[rarityColor("legendary"),tierColor(),"#fff"],speed:1.6+t*.6,size:1.2+t*.5});
+      flash(.20+.24*t, 420); punch(.034+.030*t, .62); shock(.30+.30*t);
+      haptic([0,34,50,26,60,40]);
+      slamWord(isPrize?"PRIZE":(isNew?"LEGENDARY":"LEGENDARY DUPE"), rarityColor("legendary"), .6+t*.4);
+      impactFrame(card, Math.round(420+t*260));
+      if(window.FXE && FXE.confetti && isNew) FXE.confetti(Math.round(18+t*26));
     }
     else if(rar==="epic"){
-      AudioFX.play("personal_best",{vol:.34}); Particles.burst(18,{colors:[rarityColor("epic"),"#fff"],speed:1.2});
-      flash(.06+.07*tierPower(), 220); punch(.010+.010*tierPower(), .38); haptic(18);
+      AudioFX.play("personal_best",{vol:.34});
+      AudioFX.chestSlam("epic",current.chestId);
+      Particles.burst(Math.round(26+t*20),{colors:[rarityColor("epic"),tierColor(),"#fff"],speed:1.3+t*.4,size:1+t*.3});
+      flash(.11+.14*t, 300); punch(.020+.018*t, .48); shock(.16+.18*t);
+      haptic([0,22,40,18]);
+      slamWord(isPrize?"PRIZE":(isNew?"EPIC":"EPIC DUPE"), rarityColor("epic"), .3+t*.3);
+      impactFrame(card, Math.round(280+t*180));
     }
-    else if(rar==="rare"){ AudioFX.play("ui_success",{vol:.3}); Particles.burst(10,{colors:[rarityColor("rare"),"#fff"],speed:1}); haptic(11); }
+    else if(rar==="rare"){
+      AudioFX.play("ui_success",{vol:.3});
+      Particles.burst(Math.round(12+t*8),{colors:[rarityColor("rare"),"#fff"],speed:1});
+      flash(.03+.04*t,180); haptic(11);
+      // A prize is never sold, at any price, so it is named whatever tier it
+      // wore in — that is the entire reason it is worth having.
+      if(isPrize){ slamWord("PRIZE", rarityColor("rare"), .3); impactFrame(card, 260); }
+    }
     /* A common card is a sample, not a whole cue — but it is still a CARD
        landing, so it is pitched a little differently every time rather than
        playing the same click four times in a row. */
@@ -8269,6 +8775,12 @@ const ChestStage=(()=>{
     window.__chestPendingNonce=null;
   }
   function enterSummary(){
+    if(!current) return;
+    /* The impact frame belongs to the REVEAL. A player who tapped through the
+       last card asked to move on, and a card still held at 116% under a
+       summary is the reveal refusing to end — so the summary takes the stage
+       back whether or not the hold had run itself out. */
+    releaseImpact();
     setState("SUMMARY");
     el("chestNext").hidden=queue.length===0;
     el("chestNext").textContent=`Open next \u{1F381} (${queue.length})`;
@@ -8308,6 +8820,20 @@ const ChestStage=(()=>{
         FXE.confetti(Math.round(30+kick*34+Math.min(30,salvoN*2)));
       // the ending, in the hand: a roll rather than the lid's single thump
       haptic([0,Math.round(18+kick*22),60,Math.round(12+kick*20),50,Math.round(8+kick*16)]);
+      /* AN ULTRA DOES NOT STOP, IT ENDS. Two more shells behind the bloom,
+         a second wave of confetti a beat later, and the atmosphere held at
+         full so the summary is read inside the same weather the charge was.
+         The whole argument for the tier is that it behaves like nothing else
+         in the game right up to the last frame. */
+      if(t>=1){
+        shock2(kick*.7,.22);
+        const st2=stageEl(); if(st2) st2.style.setProperty("--heat","1");
+        setTimeout(()=>{
+          flash(.10+.16*kick,760);
+          Particles.burst(Math.round(40+kick*40),{colors:particleColorsFor(rar),y:.66,speed:1.1,size:1.5});
+          if(window.FXE && FXE.confetti && rar!=="common") FXE.confetti(Math.round(22+kick*26));
+        },340);
+      }
     }
     syncDock();
     ackPending();
@@ -8319,7 +8845,12 @@ const ChestStage=(()=>{
   }
   function close(){
     clearTimeout(revealTimer); stopCharging(); stopRevealHold(); Particles.clear(); clearLoot();
+    // Before anything else: the cinematic itself. Its beats are gsap callbacks
+    // that read `current`, and `current` is nulled out at the bottom of here.
+    if(stageTl){ stageTl.kill(); stageTl=null; }
     clearScreenLayers();
+    clearCeremony();
+    releaseImpact();
     setState("COMPLETE");
     el("chestStage").hidden=true;
     delete el("chestStage").dataset.top;
@@ -8349,7 +8880,15 @@ const ChestStage=(()=>{
     el("chestNext").addEventListener("click",()=>{ AudioFX.ensure(); next(); });
     el("chestDone").addEventListener("click",finishAll);
     el("chestClose").addEventListener("click",close);
-    el("chestVeil").addEventListener("click",close);
+    /* The arrival covers the whole screen and takes the pointer while it is
+       up, so a tap during it SKIPS it rather than reaching the veil and
+       closing the stage — leaving a player who tapped to hurry it along
+       staring at a shop and wondering where their chest went. */
+    el("chestHerald")?.addEventListener("pointerdown",e=>{
+      e.preventDefault(); e.stopPropagation(); AudioFX.ensure();
+      if(state==="SUMMONING") endSummoning();
+    });
+    el("chestVeil").addEventListener("click",()=>{ if(state!=="SUMMONING") close(); });
     document.addEventListener("keydown",e=>{
       if(el("chestStage").hidden) return;
       if(e.key==="Escape"){ e.preventDefault(); close(); return; }
@@ -8409,12 +8948,16 @@ function refreshChestButtons(){
   });
 }
 
+function newChestNonce(){
+  return "op" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+}
 function openChests(chestId, count){
   AudioFX.ensure();
   if(!PROFILE || !(chestsOwned()[chestId]>0)){ toast("No chests of that type yet."); return; }
   if(pendingChestNonce) return; // one request in flight at a time
-  pendingChestNonce = "op" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
-  socket.emit("chest_open",{chestId, count: Math.max(1,count|0), nonce: pendingChestNonce});
+  pendingChestNonce = newChestNonce();
+  chestRequest = {chestId, count: Math.max(1,count|0), nonce: pendingChestNonce};
+  socket.emit("chest_open", chestRequest);
 }
 
 /* ================= OPEN EVERYTHING, ALL AT ONCE =================
@@ -8422,66 +8965,74 @@ function openChests(chestId, count){
    press Open next, repeat — five tiers deep that is about a minute of the same
    four beats for loot that was already banked before the first lid moved.
 
-   The server still answers one chest_open at a time (and must: each roll
-   consumes real chests against one authoritative profile), so a whole vault is
-   still N round trips. The difference is that nothing is SHOWN until they have
-   all landed — the requests are gathered in silence and handed to
-   ChestStage.showSalvo as a single run, where every lid leaves on the same
-   frame and the whole haul lands together.
+   Then it chained one layer down instead: still one chest_open per TIER, fired
+   back to back, with nothing drawn until the last one landed. That is the
+   version that did not work. The server's flood guard drops a second
+   chest_open inside 200ms WITHOUT REPLYING, so on any connection quicker than
+   that the run stopped dead after the first tier — the client sat holding a
+   nonce, waiting on an answer that was never coming, and the stage never
+   opened. The rewards were real and banked the whole time, which is exactly
+   why they turned up on the next page refresh: `pendingOpening` handed them
+   back on load. "See items on page refresh" was the symptom; a swallowed
+   request was the cause.
 
-   The run is abandoned-safe in both directions: a refused request shows
-   whatever was already gathered rather than swallowing it, and every reward is
-   banked server-side the instant it is rolled, so closing the tab mid-gather
-   loses nothing at all. */
-let chestSalvo=null;   // {queue:[[chestId,n],…], got:[…openings], milestones:[…]}
+   So the salvo is now ONE request carrying the whole plan (see chest_open in
+   server.js). One round trip, one roll pass, one answer, one pendingOpening
+   covering the entire haul — there is no window left in which a run can be
+   half-sent, half-answered or half-recovered. */
 function openChestSalvo(plan){
-  const queue=(plan||[]).filter(([id,n])=>id && n>0);
-  if(!queue.length) return;
+  const entries=(plan||[]).filter(([id,n])=>id && n>0);
+  if(!entries.length) return;
   // One chest is not a salvo — let it have its own cinematic.
-  if(queue.length===1 && queue[0][1]===1){ openChests(queue[0][0],1); return; }
+  if(entries.length===1 && entries[0][1]===1){ openChests(entries[0][0],1); return; }
   AudioFX.ensure();
-  chestSalvo={ queue, got:[], milestones:[] };
-  nextSalvoRequest();
+  if(!PROFILE){ toast("Still loading your vault…"); return; }
+  if(pendingChestNonce) return;
+  pendingChestNonce = newChestNonce();
+  chestRequest = { plan: entries.map(([chestId,count])=>({chestId, count})), nonce: pendingChestNonce };
+  socket.emit("chest_open", chestRequest);
 }
-function nextSalvoRequest(){
-  if(!chestSalvo) return;
-  if(!chestSalvo.queue.length){ finishSalvo(); return; }
-  const [id,n]=chestSalvo.queue.shift();
-  openChests(id,n);
-  // openChests refuses silently when the chest is already gone (a second tab
-  // opened it, say). Without this the run would stall forever waiting for a
-  // response to a request that was never sent.
-  if(!pendingChestNonce) nextSalvoRequest();
-}
-function finishSalvo(){
-  const run=chestSalvo; chestSalvo=null;
-  if(!run || !run.got.length) return;
-  ChestStage.showSalvo(run.got);
-  if(run.milestones.length) setTimeout(()=>queueMilestoneToasts(run.milestones), 900);
+/* The flood guard answers a too-quick request with {throttled:true} rather
+   than silence, precisely so this can exist: the nonce makes the request
+   idempotent, so re-sending it verbatim after the guard's window either rolls
+   it once or replays the roll it already made. Bounded, so a server that is
+   throttling for some other reason ends in a toast rather than a loop. */
+let chestRequest=null, chestRetries=0;
+const CHEST_RETRY_MAX=4;
+function retryChestRequest(){
+  if(!chestRequest || chestRetries>=CHEST_RETRY_MAX){
+    chestRequest=null; chestRetries=0;
+    AudioFX.play("ui_error",{vol:.3})||AudioFX.deny();
+    toast("Couldn't open that — try again in a second.");
+    return;
+  }
+  chestRetries++;
+  pendingChestNonce = chestRequest.nonce;      // same nonce: the server replays rather than re-rolls
+  setTimeout(()=>{ if(pendingChestNonce===chestRequest.nonce) socket.emit("chest_open", chestRequest); }, 240);
 }
 socket.on("chest_opened", res=>{
   const nonce=pendingChestNonce; pendingChestNonce=null;
   if(!res.ok){
+    if(res.throttled){ retryChestRequest(); return; }
+    chestRequest=null; chestRetries=0;
     AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't open that chest.");
-    // Never strand a half-gathered salvo: show what the run did get.
-    if(chestSalvo){ chestSalvo.queue=[]; finishSalvo(); }
     return;
   }
+  chestRequest=null; chestRetries=0;
   PROFILE=res.profile; renderHeader(); renderAvatarPicker(); saveProfileBackup();
   refreshChestButtons();
   window.__chestPendingNonce = res.profile && res.profile.pendingOpening ? res.profile.pendingOpening.nonce : (nonce||null);
   const ids=(res.openings||[]).map(o=>o.openId).filter(Boolean);
   const alreadyShown = ids.length>0 && ids.every(id=>shownChestOpenIds.has(id));
-  if(alreadyShown){ if(chestSalvo) nextSalvoRequest(); return; } // a duplicate delivery of an opening already presented — nothing new to animate
+  if(alreadyShown) return;   // a duplicate delivery of an opening already presented — nothing new to animate
   rememberShownOpenIds(res.openings);
-  if(chestSalvo){
-    // Gathering, not showing. The cinematic waits until the last one lands.
-    chestSalvo.got.push(...(res.openings||[]));
-    if(res.milestones && res.milestones.length) chestSalvo.milestones.push(...res.milestones);
-    nextSalvoRequest();
-    return;
-  }
-  ChestStage.show(res.openings, res.chestId);
+  /* A salvo is anything the run asked to open together — the server says so
+     outright, and a haul spanning more than one tier says it on its own even
+     if an older server did not. Everything else is the ordinary one-at-a-time
+     cinematic, batch counter and all. */
+  const multiTier = new Set((res.openings||[]).map(o=>o.chestId)).size>1;
+  if(res.salvo || multiTier) ChestStage.showSalvo(res.openings);
+  else ChestStage.show(res.openings, res.chestId);
   if(res.milestones && res.milestones.length) setTimeout(()=>queueMilestoneToasts(res.milestones), 900);
 });
 /* Refresh/reconnect mid-opening: the reward was already banked before the

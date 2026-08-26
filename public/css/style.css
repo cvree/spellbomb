@@ -3806,7 +3806,107 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
     #fff 0%,color-mix(in srgb,var(--ct,#fff) 70%,#fff) 34%,
     color-mix(in srgb,var(--ct,#fff) 88%,transparent) 68%,transparent 100%)}
 
+/* 5 — the second ring. Only an Ultra release ever throws it, a beat behind
+   the first and wider, so the detonation reads as two shells rather than one
+   bigger one. Same element, same tween, different timing — which is the only
+   honest way to make a shockwave feel like it has depth. */
+.cs-shock2{border-width:2px;opacity:0}
+
+/* =====================================================================
+   THE ULTRA CEREMONY
+   The four layers above are a DIAL: every tier gets all of them, scaled by
+   how good the chest and the roll were. These three are a SWITCH. Nothing
+   below the endgame chest ever draws them at all, because a beat every tier
+   gets a small version of is a beat no tier owns — and the entire argument
+   for saving 60,000 gold is that the thing you save it for behaves like
+   nothing else in the game.
+   ===================================================================== */
+
+/* THE FRAME. Letterbox bars slide in for the arrival and stay until the lid
+   goes. They do almost nothing mechanically and everything tonally: the
+   moment a screen changes shape, a player stops playing and starts watching. */
+.cs-bars{position:absolute;inset:0;z-index:6;pointer-events:none}
+.cs-bars i{position:absolute;left:0;right:0;height:var(--bars,0);background:#000;
+  box-shadow:0 0 30px rgba(0,0,0,.9);transition:height .5s cubic-bezier(.22,1,.36,1)}
+.cs-bars i:first-child{top:0}
+.cs-bars i:last-child{bottom:0}
+
+/* While the arrival is playing there is nothing on stage but the words. The
+   content column, the close button and the chest all step out for it — a
+   title card with a progress bar and a Done button visible behind it is not
+   a title card, it is a loading screen. */
+.chest-stage.is-summoning .cs-inner{opacity:0;transition:opacity .28s ease}
+.chest-stage.is-summoning .cs-close{opacity:0;pointer-events:none}
+.cs-herald.on{pointer-events:auto;cursor:pointer}
+
+/* THE ARRIVAL CARD. Three lines, centred, over a black screen with the chest
+   not yet on it. The word is the tier; the kicker and the sub-line are the
+   variance — a different epithet every open, off the same seed the audio
+   performance uses, so two Ultras never announce themselves identically. */
+.cs-herald{position:absolute;inset:0;z-index:7;display:none;pointer-events:none;
+  flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:0 20px;
+  /* The arrival takes the room with it. The stage's own veil is deliberately
+     see-through — it is a modal backdrop, and you are meant to know where you
+     are — but for these three seconds there is nowhere else to be, so the
+     herald carries its own near-black and dissolves it as the chest lands. */
+  background:radial-gradient(circle at 50% 44%,rgba(10,3,24,.93),#000 76%)}
+.cs-herald.on{display:flex}
+.cs-herald-kicker{font-size:.66rem;font-weight:1000;letter-spacing:.42em;text-transform:uppercase;
+  color:color-mix(in srgb,var(--ct,#00e5ff) 70%,#fff);opacity:0;transform:translateY(8px)}
+.cs-herald-word{font-family:var(--font-display);font-weight:1000;line-height:.92;
+  font-size:clamp(2.6rem,11vw,5.4rem);letter-spacing:-.02em;color:#fff;opacity:0;
+  text-shadow:0 0 40px color-mix(in srgb,var(--ct,#00e5ff) 80%,transparent),
+              0 0 120px color-mix(in srgb,var(--ct,#00e5ff) 50%,transparent)}
+.cs-herald-sub{font-size:.72rem;font-weight:900;letter-spacing:.18em;text-transform:uppercase;
+  color:rgba(255,255,255,.62);opacity:0;transform:translateY(6px)}
+
+/* THE WORD. One rarity, thrown at the screen, when an Epic or better lands
+   out of a chest good enough to deserve saying so. Sits above everything
+   except the flash — a payoff you read THROUGH the flash is a payoff that
+   happened to somebody else. */
+.cs-slam{position:absolute;inset:0;z-index:7;display:none;pointer-events:none;
+  align-items:center;justify-content:center}
+.cs-slam.on{display:flex}
+.cs-slam b{font-family:var(--font-display);font-weight:1000;line-height:.9;
+  font-size:clamp(2.2rem,9.5vw,4.6rem);letter-spacing:-.01em;
+  color:var(--slam,#fff);opacity:0;
+  -webkit-text-stroke:1px rgba(255,255,255,.5);
+  text-shadow:0 0 30px var(--slam,#fff),0 0 90px color-mix(in srgb,var(--slam,#fff) 55%,transparent)}
+
+/* THE IMPACT FRAME. The card that just landed is held, alone and enormous,
+   for a fifth of a second while the word is still on the screen. Everything
+   about a reward row is designed to show you eight things at once; this is
+   the one moment that shows you exactly one. */
+.rw-card.impact{transform:scale(1.16);z-index:3;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--rar) 80%,#fff),
+             0 0 48px color-mix(in srgb,var(--rar) 70%,transparent),
+             0 0 120px color-mix(in srgb,var(--rar) 35%,transparent)}
+
+/* THE SEALS. Three pips under the charge bar, struck out one at a time. The
+   bar says how far along the charge is; these say how many locks are LEFT,
+   which is the number a player can actually feel counting down. */
+.cs-seals{display:flex;gap:10px;align-items:center;justify-content:center;margin:2px 0 -2px}
+.cs-seals i{width:26px;height:5px;border-radius:3px;background:rgba(255,255,255,.13);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);transition:background .18s ease,box-shadow .18s ease,transform .18s ease}
+.cs-seals i.lit{background:color-mix(in srgb,var(--ct,#00e5ff) 80%,#fff);
+  box-shadow:0 0 14px color-mix(in srgb,var(--ct,#00e5ff) 85%,transparent);transform:scaleY(1.5)}
+.cs-seals i.broke{background:rgba(255,255,255,.07);box-shadow:none;transform:scaleY(.4) scaleX(.72);opacity:.5}
+
+/* The stage holds its breath. One class, set for the length of the hush and
+   the length of an impact frame, that stops every ambient animation on the
+   stage dead — a room that is still moving is a room that is not holding
+   anything back. */
+.chest-stage.is-held .cs-atmo{animation-play-state:paused}
+.chest-stage.is-held .cs-chest{filter:saturate(.5) brightness(.62)}
+
 @media(prefers-reduced-motion:reduce){
+  /* The ceremony keeps its WORDS and loses its motion: the herald and the
+     slam still say what happened, they just arrive without being thrown, and
+     the letterbox stops changing the shape of the screen mid-open. */
+  .cs-bars{display:none}
+  .cs-herald-kicker,.cs-herald-word,.cs-herald-sub{opacity:1;transform:none}
+  .cs-seals i{transition:none}
+  .chest-stage.is-held .cs-chest{filter:none}
   /* The flash and the shockwave are pure motion and go entirely — a strobe
      is the single worst thing this file could do to somebody who asked for
      less of it. The atmosphere is colour, so it stays, and stops drifting;

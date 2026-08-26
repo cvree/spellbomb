@@ -1,3 +1,198 @@
+# SpellBomb V12.3 — open everything actually opens everything, and the Ultra Chest arrives
+
+_Shipped 2026-08-27. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Two things, and they are opposite kinds of work. One is a bug that had been
+quietly eating the best feature in the vault. The other is the argument that
+the endgame chest should not behave like the entry chest.
+
+## 0. THE BUG — "open all at once" opened one pile and stopped
+
+`Vault.openEverything` gathered the whole vault and handed it to
+`openChestSalvo`, which fired **one `chest_open` per tier, back to back**, and
+showed nothing until they had all landed. On paper that is one cinematic for
+five requests. In practice it was one request.
+
+`server.js` guards `chest_open` with `tooFast("chest_open", 200)`, and
+`tooFast` **returned without emitting anything at all**. The client blocks on
+the reply — `pendingChestNonce` is held until `chest_opened` arrives — so on
+any connection quicker than 200ms per round trip, which is all of them:
+
+* request 1 lands, rolls, banks, replies;
+* request 2 arrives inside the window and is **dropped in silence**;
+* `nextSalvoRequest` never runs again, `finishSalvo` never runs, the stage
+  never opens;
+* the player sits looking at a shop, reloads the page, and `pendingOpening`
+  hands them their loot on the next `profile_data`.
+
+Hence the report: *"see items on page refresh."* Nothing was ever lost — the
+reward is committed to the authoritative profile before the client is told
+anything — but the ceremony was, and so was any sense that the button worked.
+
+There was a second bug hiding behind the first. `prof.pendingOpening` is a
+**single slot**, overwritten per request. Even on a connection slow enough for
+all five to get through, a refresh mid-run recovered only the LAST tier's
+openings; the other four were banked and never shown.
+
+### The fix: one request, one roll pass, one answer
+
+`chest_open` now takes either shape:
+
+```js
+{ chestId, count }                    // one tier, unchanged
+{ plan: [{ chestId, count }, …] }     // the whole vault
+```
+
+Both normalise into one `[chestId, count]` list (entries for the same tier are
+merged, so a hostile plan cannot walk past the per-tier cap by naming a tier
+twice), are clamped tier-by-tier against `chestCount(prof, id)`, and are
+bounded overall by a new `ECON.MAX_CHEST_OPEN_SALVO` (60 — a full vault at the
+per-tier cap is 50, so the number the vault button promises is always a number
+the server will actually roll). Richest tier first, so a vault that overflows
+the cap spends it on the chests worth opening.
+
+One reply carries every opening, one `pendingOpening` covers the whole haul,
+one `openLog` entry makes the whole salvo idempotent under its single nonce.
+
+And the guard **answers out loud**: `{ ok:false, throttled:true }`. Silence is
+the failure mode that broke this, so it is now impossible by construction —
+`retryChestRequest` re-sends the same (idempotent) nonce after 240ms, up to
+four times, then toasts. A dropped request cannot strand a run any more
+because there is no dropped request.
+
+`Vault.render` also caps its label by `maxOpenSalvo`, so the button and the
+run still agree.
+
+Pinned in `server.integration.js` (five new cases, including the flood-window
+one) and rewritten in `test/chest-salvo.mjs`, whose old assertion —
+*"one request per tier held, and no more"* — was pinning the bug.
+
+## 1. THE ULTRA CEREMONY — a switch, not a dial
+
+The four screen layers (`atmo`/`vig`/`shock`/`flash`) are a **dial**: every
+tier gets all of them, multiplied by `CHEST_POWER × kickFor(rar)`. That is the
+right design for those layers and it stays exactly as it was.
+
+It is the wrong design for the top of the ladder, because a dial has no top —
+an Ultra open was a Golden open with bigger numbers on the same five beats. So
+everything below is a **switch**. Nothing under `tierPower() >= 1` draws any of
+it, at any strength, ever. A ceremony every tier gets a cheaper version of is a
+ceremony no tier owns.
+
+**THE ARRIVAL** (`SUMMONING`, a new state before `CHARGING`). The stage's
+content column steps out (`.is-summoning`), a herald carrying its own
+near-black covers the room, letterbox bars slide to 12vh, and the chest is
+NAMED before it is shown: a kicker, `ULTRA`, and a promise, the outer two
+picked from six and five strings by a hash of `perfSeed(current)` — the same
+seed the audio performance uses, so a chest always announces itself the same
+way and a reconnect resumes into the same one. `AudioFX.chestSummon` puts the
+tier root two octaves down under it with a second oscillator a hair flat, so
+the beating is the dread. Then the chest DROPS in on `--drop` and lands with a
+seal hit, a shake and a shockwave. ~2.8s, and any tap, key or click skips it.
+
+**THREE SEALS** (`ULTRA_SEAL_AT = [.34, .63, .88]`). The charge stops being a
+bar filling and becomes a count: three locks, each a semitone band higher and
+louder than the last (`AudioFX.chestLock`), pips under the charge bar, and the
+hint line counting down to `NOTHING IS HOLDING IT NOW`. `CHARGE_MS.ultra`
+4600 (was 3100) to give them room. **One lock per frame, minimum
+`SEAL_MIN_GAP` 150ms apart** — a tap adds 15% of the whole charge, so a player
+hammering it could otherwise cross two thresholds and the finish line inside
+one frame and get one crack with three sounds stacked on it. And
+`enterBreakingSeal` **holds the charge open until every seal has had its
+beat**: hammering gets you there faster, it does not get you fewer locks.
+
+**THE SILENCE**. The hitch (`t > .5` → a 100–220ms hold) becomes, at `t >= 1`,
+a real beat: `Music.setDuck(0)`, the tick bus to zero, the vignette shut to 1,
+`.is-held` stopping every ambient animation on the stage, a sub falling away
+and a heart beating twice — 760ms of deliberate nothing. The ear has just spent
+four and a half seconds being filled; another layer of riser adds nothing to a
+full room, and taking the room away is the only move left.
+
+**THE RELEASE**. Out of the silence: the flash floor goes to
+`.62 + .33·kick` (from `.34 + .56·kick`), the punch base doubles, particles
+×1.6, a **second shell** (`#chestShock2`, wider, 140ms behind the first) so
+the detonation is still happening a beat later, and the **letterbox snaps
+back** — after 760ms of a narrowed frame, the screen physically opening is the
+payoff. `enterSummary` adds a third shell, holds `--heat` at 1 so the summary
+is read in the same weather as the charge, and drops a second wave of confetti.
+
+## 2. WEIGHT ON THE PULL — and this part is NOT ultra-only
+
+The gate here is **rarity**, not tier. A legendary out of a Bronze is still
+the rarest thing that player has seen today; the tier only scales how long it
+hangs on the screen.
+
+* **The word.** Epic and above are thrown across the whole screen in their own
+  colour (`#chestSlam`), out of a blur at 2.4–3.3× and back, over
+  `AudioFX.chestSlam` — a struck bell on the rarity's own chord with the full
+  overtone tower voiced for a legendary. `PRIZE` for a chest prize at any
+  rarity, because it cannot be bought at any price.
+* **The impact frame.** The card that landed is held alone at 116% with a
+  rarity-coloured rim while the room is stopped, 280–680ms by tier.
+  `releaseImpact()` is called from `enterSummary`, `next`, `showSummary` and
+  `close` — a player who tapped through asked to move on.
+* **Weight in the flight.** `flyCardIn` reads the card's own rarity: a
+  legendary starts smaller, travels 40% longer and settles on `power3.out`
+  instead of `back.out`, which is what a heavy object looks like.
+* **Room either side.** The old single `hold` table becomes `REVEAL_BEFORE`
+  (anticipation in front of a card) and `REVEAL_AFTER` (weight behind the one
+  that just landed); each step spends `max(before, after)`, both scaled by
+  `1 + tierPower()·.55`, and the LAST card gets its tail too so a legendary is
+  not cut off by its own summary. A common is still 0 either side.
+* **The salvo** names the best thing in the haul once, over the whole grid,
+  rather than firing sixty stingers — a legendary buried in sixty cards was a
+  legendary nobody saw.
+
+## 3. THE ULTRA CHEST IS BOUGHT, NOT NEGOTIATED
+
+`BIG_PURCHASE` (25,000) put a `window.confirm()` in front of anything dearer,
+which meant the 60,000-gold endgame chest — the one thing on the shelf a player
+saves FOR — answered the biggest moment in the shop with the least ceremonious
+object a computer can draw. `isUltraChest(id)` exempts it on both chest-buy
+paths (the shelf card and the detail sheet). The "not enough gold" check above
+each is the only guard that ever protected anybody. Every other chest keeps its
+receipt, because a stack of ten Goldens is a slip of the finger, not a decision.
+
+## 4. THE CINEMATIC NOW SURVIVES BEING ABANDONED
+
+Found by the new QA suite, and it predates this work: **closing the stage
+mid-open threw**. Every beat after `BREAKING_SEAL` is a gsap callback that
+reads `current`, and `close()` nulls it — so `enterRevealing` blew up inside
+gsap's own ticker, leaving the room held, dark and unusable.
+
+* the seal/lid timeline is kept as `stageTl` and **killed** by `close()`,
+  `next()` and `showSummary()`;
+* `enterOpening`, `enterRevealing`, `revealAllAtOnce`, `enterSummary`,
+  `scheduleNextReveal`, `revealStep` and `lootBurst` all guard on `current`;
+* `endSummoning` is **idempotent** (`summonEnded`). It was not, and every tap
+  during the arrival started another landing — each of which called
+  `startCharging`, so four charge tickers reached full four times: four seal
+  beats, four hushes, four lids, one of them still running after the stage had
+  been closed. `startCharging` now calls `stopCharging()` first and
+  `enterBreakingSeal` refuses to fire outside `CHARGING`;
+* `#chestVeil` no longer closes the stage during `SUMMONING` — the herald
+  takes the pointer and skips instead, so a player tapping to hurry it along
+  cannot lose the chest.
+
+## 5. TESTS
+
+* `test/ultra-chest.mjs` — **new**, `npm run test:ultra`. 45 assertions across
+  seven sections in a real browser: the arrival exists and only for the Ultra,
+  a tap skips it and does not close the stage, the seals count down, the hush
+  holds with the vignette shut, the letterbox releases on the lid, a legendary
+  from a **Silver** still gets the word and the impact frame, a common never
+  does, nothing bleeds into the next chest, reduced motion keeps the words and
+  loses the motion, and the whole thing fits a 390px phone.
+* `test/chest-salvo.mjs` — rewritten around the one-request contract, plus the
+  throttle-and-retry path and a hard refusal.
+* `test/server.integration.js` — five cases on the plan form.
+* `test/cosmetic-art.test.js` — nine structural pins on the ceremony, the
+  abandonment guards and the Ultra buy.
+
+`npm test` (27 suites), `test:salvo`, `test:ultra` and `test:screens` green.
+
 # SpellBomb V12.2 — the chest opening loses its furniture and gains a band
 
 _Shipped 2026-08-26. Player-facing notes live in the Updates section of the

@@ -1915,6 +1915,7 @@ function economyPayload() {
     buyableChests: ECON.BUYABLE_CHEST_IDS,
     maxBuyQty: ECON.MAX_CHEST_PURCHASE_QTY,
     maxOpenBatch: ECON.MAX_CHEST_OPEN_BATCH,
+    maxOpenSalvo: ECON.MAX_CHEST_OPEN_SALVO,
     duplicateGold: ECON.DUPLICATE_GOLD,
     // The one cosmetic duplicates themselves pay for — so the shop can show
     // "37 / 50" against it instead of an opaque locked card.
@@ -5071,12 +5072,48 @@ io.on("connection", socket => {
     socket.emit("chest_result", { ok: true, action: "buy", chestId, qty: n, cost, profile: publicProfile(prof) });
   });
 
-  socket.on("chest_open", ({ chestId, count, nonce } = {}) => {
-    if (tooFast("chest_open", 200)) return;
+  /* ---- OPENING, AND OPENING EVERYTHING ----
+     Two shapes, one handler:
+       { chestId, count }                  one tier
+       { plan: [{chestId, count}, …] }     the whole vault, in ONE request
+
+     The plan form is the entire "open all at once" feature. It used to be N
+     separate chest_open round trips fired back to back from the client, which
+     broke in two ways at once: the 200ms flood guard below silently DROPPED
+     every request after the first (no reply at all, so the client sat waiting
+     for a response that was never coming and never drew the cinematic), and
+     `pendingOpening` — a single slot — was overwritten by each request, so the
+     refresh that the player inevitably reached for surfaced only the last
+     tier's rewards. Everything was correctly BANKED throughout; it was the
+     showing that was lost. One request rolls the whole salvo, answers once,
+     and parks one pendingOpening covering all of it. */
+  socket.on("chest_open", ({ chestId, count, plan, nonce } = {}) => {
+    const key = chestNonceKey(nonce);
+    // A dropped request is worse than a slow one here: the client blocks on the
+    // reply, so silence strands the cinematic. Say no out loud instead, and let
+    // the client re-send the same (idempotent) nonce a moment later.
+    if (tooFast("chest_open", 200))
+      return socket.emit("chest_opened", { ok: false, throttled: true, nonce: key, error: "One chest at a time — try again." });
     const prof = myProfile();
     if (!prof) return socket.emit("chest_opened", { ok: false, error: "No profile loaded." });
-    if (!ECON.CHESTS[chestId]) return socket.emit("chest_opened", { ok: false, error: "Unknown chest." });
-    const key = chestNonceKey(nonce);
+
+    /* Normalise both shapes into one list of [chestId, count]. Entries for the
+       same tier are merged so a malformed plan cannot walk past the per-tier
+       cap by naming a tier twice. */
+    // Sliced before it is walked: there are only CHEST_IDS.length tiers, so a
+    // plan longer than a couple of passes over them is a payload, not a vault.
+    const raw = Array.isArray(plan) && plan.length
+      ? plan.slice(0, ECON.CHEST_IDS.length * 2)
+            .map(e => (Array.isArray(e) ? { chestId: e[0], count: e[1] } : (e || {})))
+      : [{ chestId, count }];
+    const isSalvo = Array.isArray(plan) && plan.length > 0;
+    const wanted = new Map();
+    for (const e of raw) {
+      const id = e && e.chestId;
+      if (!ECON.CHESTS[id]) return socket.emit("chest_opened", { ok: false, error: "Unknown chest." });
+      const c = Math.max(1, Math.min(ECON.MAX_CHEST_OPEN_BATCH, Math.floor(Number(e.count) || 1)));
+      wanted.set(id, Math.min(ECON.MAX_CHEST_OPEN_BATCH, (wanted.get(id) || 0) + c));
+    }
 
     // Retry / reconnect: an opening we already performed replays verbatim.
     if (key) {
@@ -5084,27 +5121,42 @@ io.on("connection", socket => {
       if (prior) return socket.emit("chest_opened", { ok: true, replay: true, ...prior.payload, profile: publicProfile(prof) });
     }
 
-    const want = Math.max(1, Math.min(ECON.MAX_CHEST_OPEN_BATCH, Math.floor(Number(count) || 1)));
-    const have = chestCount(prof, chestId);
-    if (have < 1) return socket.emit("chest_opened", { ok: false, error: "You don't have that chest." });
-    const n = Math.min(want, have);
+    /* What the player actually holds, capped by the salvo ceiling. Richest
+       tier first, so a vault that overflows the cap spends it on the chests
+       worth opening rather than on ten bronzes. */
+    const order = [...wanted.keys()].sort((a, b) => (ECON.CHESTS[b].tier || 0) - (ECON.CHESTS[a].tier || 0));
+    const todo = [];
+    let budget = ECON.MAX_CHEST_OPEN_SALVO;
+    for (const id of order) {
+      const n = Math.min(wanted.get(id), chestCount(prof, id), budget);
+      if (n > 0) { todo.push([id, n]); budget -= n; }
+    }
+    if (!todo.length) return socket.emit("chest_opened", { ok: false, error: "You don't have that chest." });
 
     // 1. consume, 2. roll, 3. apply — in that order, so a crash between them
     //    can only ever cost the server a roll, never the player a chest.
-    prof.chests[chestId] = have - n;
     const openings = [];
-    for (let i = 0; i < n; i++) {
-      const res = rollAndApply(prof, chestId);
-      openings.push({
-        openId: "o_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10),
-        chestId, gold: res.gold, rewards: res.rewards,
-        guarantees: res.guaranteesApplied, collectionComplete: res.collectionComplete
-      });
+    for (const [id, n] of todo) {
+      prof.chests[id] = chestCount(prof, id) - n;
+      for (let i = 0; i < n; i++) {
+        const res = rollAndApply(prof, id);
+        openings.push({
+          openId: "o_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10),
+          chestId: id, gold: res.gold, rewards: res.rewards,
+          guarantees: res.guaranteesApplied, collectionComplete: res.collectionComplete
+        });
+      }
     }
+    // The run's headline tier is the best chest in it: opening an Ultra
+    // alongside four Bronzes is an Ultra event, and the client dresses the
+    // stage from this.
+    const topId = todo[0][0];
+    const n = openings.length;
     const milestones = awardCollectionMilestones(prof);
     const payload = {
-      action: "open", chestId, opened: n, openings, milestones,
-      pityStatus: ECON.pityStatus(prof.pity), chestInfo: ECON.chestInfo(chestId)
+      action: "open", chestId: topId, opened: n, openings, milestones,
+      salvo: isSalvo, plan: todo.map(([id, c]) => ({ chestId: id, count: c })),
+      pityStatus: ECON.pityStatus(prof.pity), chestInfo: ECON.chestInfo(topId)
     };
     // 4. BANK IT BEFORE THE CINEMATIC. Gold, cosmetics and pity are already
     //    committed to the authoritative profile — and a save is issued — before
@@ -5116,7 +5168,7 @@ io.on("connection", socket => {
     // connection mid-cinematic finds it on the next profile_data and the
     // client jumps straight to the reward summary — no re-roll, no replay
     // of the buildup, and nothing is ever granted twice.
-    prof.pendingOpening = key ? { nonce: key, chestId, openings } : null;
+    prof.pendingOpening = key ? { nonce: key, chestId: topId, openings } : null;
     flushProfiles();
     socket.emit("chest_opened", { ok: true, ...payload, profile: publicProfile(prof) });
   });

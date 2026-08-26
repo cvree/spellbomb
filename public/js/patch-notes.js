@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.0",
+      title: "Open everything actually opens everything, and the Ultra Chest arrives",
+      at: "2026-08-27T02:10:00Z",
+      intro: "Two things. \u201COpen all at once\u201D was quietly broken \u2014 it opened the first pile and then stopped, and the rest of your loot only turned up when you refreshed the page. That is fixed: the whole vault now goes to the server as a single request and comes back as a single opening. And the Ultra Chest has stopped behaving like every other chest. It gets announced, it gets three locks, it gets a silence, and then it gets out of the way. Also: it no longer asks you \u201Care you sure\u201D when you buy one.",
+      notes: [
+        { ico: "\u26A1", head: "Open all at once now opens all of it, at once.",
+          text: "It used to send one request per chest tier, back to back, and the server\u2019s flood guard threw away everything after the first one \u2014 so the run stalled, the cinematic never played, and you only saw what you had won after reloading the page. Nothing was ever lost (it was banked the moment it rolled) but you had to go looking for it. The whole vault is now one request and one opening: every lid on the same frame, the entire haul on one screen." },
+        { ico: "\uD83C\uDF00", head: "The Ultra Chest arrives before it opens.",
+          text: "The screen goes black, the frame narrows, and the chest is named before you ever see it \u2014 with a different line above the name every single time. Then it drops in and lands. It takes about three seconds and any tap skips it, but the first time you open one it should be obvious you are not opening a Bronze." },
+        { ico: "\uD83D\uDD10", head: "Three locks, not a loading bar.",
+          text: "An Ultra charge is now a countdown you can hear: three seals, broken one at a time, each one lower and louder than the last, with the room getting darker between them. The hint under the chest tells you how many are still holding. Hammering it gets you there faster \u2014 it does not get you fewer locks." },
+        { ico: "\uD83E\uDD2B", head: "Then everything stops.",
+          text: "Right before the lid goes, the music cuts to nothing, the screen shuts down to a pinhole, and a heart beats twice in the gap. It is three quarters of a second of deliberate silence, and it is there so the lid coming off lands like something breaking rather than something finishing." },
+        { ico: "\uD83D\uDCA5", head: "A legendary gets its name said out loud.",
+          text: "Pull an epic or better out of any chest and the rarity is thrown across the whole screen in its own colour while the card is held alone, lit, at full size, with the room frozen behind it. Better cards are also heaved out of the chest rather than flicked \u2014 a legendary travels slower and settles heavier than a common, and takes longer before the next card is allowed to follow it." },
+        { ico: "\uD83D\uDED2", head: "Buying an Ultra Chest no longer asks twice.",
+          text: "The endgame chest is the one thing on the shelf you save 60,000 gold FOR, and it was answering that with a browser dialog asking whether you were sure. It is gone. The price is on the button, your gold is in the header, and the only check left is the one that stops you spending money you do not have. Every other chest keeps its receipt, because a stack of ten Goldens is a slip of the finger rather than a decision." }
+      ]
+    },
+    {
       version: "9.9",
       title: "Opening a chest, cleaned up and played live",
       at: "2026-08-26T23:15:00Z",

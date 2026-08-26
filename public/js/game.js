@@ -165,7 +165,15 @@ function abandonDailyRun(){
   else toast("Daily paused — come back anytime today!");
 }
 function toast(msg,{error=false}={}){
-  const t=$("toast"); t.textContent=msg; t.classList.toggle("bad",!!error); t.classList.add("show");
+  const t=$("toast"); const wasShowing=t.classList.contains("show");
+  t.textContent=msg; t.classList.toggle("bad",!!error); t.classList.add("show");
+  // A toast landing on top of one still on screen used to swap the text with
+  // no signal that anything changed — restarting the whole entrance for that
+  // is jarring, so it gets a quick settle instead (skipped under reduced motion;
+  // the CSS animation is already suppressed there, this just avoids the reflow).
+  if(wasShowing && !prefersReducedMotion()){
+    t.classList.remove("pulse"); void t.offsetWidth; t.classList.add("pulse");
+  }
   // Errors were vanishing in the same 2s as "copied!" — long enough to miss and
   // short enough to be unreadable if you looked away. They now hold for 5s.
   clearTimeout(toast._h); toast._h=setTimeout(()=>t.classList.remove("show"),error?5000:2000);

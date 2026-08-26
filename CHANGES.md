@@ -1,3 +1,43 @@
+# SpellBomb V11.10 — the toast finally reacts
+
+V11.9 gave every screen its own light and sound. The one piece of feedback
+that fires on almost every action in the game — the toast at the bottom of
+the screen, 56 call sites deep, "Not enough gold", "Transfer code copied!",
+"Left the room" — never got the same treatment. It was one flat panel, an
+opacity fade, and nothing else.
+
+**The actual bug:** `toast(msg, {error:true})` toggled a `bad` class onto the
+element. Nothing in the 7,600-line stylesheet ever styled `.toast.bad`. A
+purchase failure and a copy confirmation rendered pixel-identical — same
+background, same border, same everything. The `error` flag only ever
+controlled how long the message stayed up (5s vs 2s), never how it looked.
+
+**The fix, in the same spirit as V11.9:**
+
+- `.toast.bad` now reads as an error at a glance — a `--hot` left accent and
+  a matching glow — regardless of which screen it's on.
+- A normal toast ties into the per-screen accent (`--scr-accent`) V11.9
+  already publishes on `<html>` for everything else: an info message now
+  glows the colour of the room you're in, instead of sitting outside the
+  system every other piece of feedback belongs to.
+- The flat opacity fade became real motion — a settle-in transform on a
+  spring-ish easing — so the toast now arrives instead of just appearing.
+- A second toast landing on top of one still on screen used to silently
+  swap the text with nothing to say a new message had arrived. It now gets
+  a quick "look again" pulse instead of restarting the whole entrance,
+  which would read as a reset rather than an update.
+- All of it is suppressed under `prefers-reduced-motion`, same as
+  everything else in the game — the colour and the words still change, the
+  motion doesn't.
+
+`test/toast-fx.test.js` (new, wired into `npm test`) pins the fix at the
+source level: `.toast.bad` actually has a rule and it's not empty, the error
+colour is `--hot` and the info colour is `--scr-accent`, the pulse keyframes
+exist and are turned off under reduced motion, and `toast()` only pulses
+when a toast is already showing.
+
+---
+
 # SpellBomb V11.9 — one room for the whole game, and a light in every room
 
 _Shipped 2026-08-25. Player-facing notes live in the Updates section of the

@@ -351,8 +351,32 @@ body.shaking.hard{animation:screenshakeHard .09s infinite}
 .standings .row{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-weight:700}
 .standings .row.first{border-color:var(--fuse);box-shadow:0 0 16px rgba(255,183,3,.25)}
 .mute-btn{position:fixed;top:12px;right:12px;z-index:70;width:44px;height:44px;border-radius:50%;background:var(--panel);border:1px solid var(--line);font-size:20px;display:flex;align-items:center;justify-content:center}
-.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:10px 18px;border-radius:12px;font-weight:700;z-index:80;opacity:0;pointer-events:none;transition:opacity .25s}
-.toast.show{opacity:1}
+/* The toast fires on almost every action in the game (56 call sites) and used
+   to be the flattest thing on screen: one flat colour, an opacity fade, and
+   an error state that TOGGLED A CLASS NOTHING STYLED — "Not enough gold" and
+   "Transfer code copied!" rendered pixel-identical. It now ties into the same
+   per-screen accent V11.9 gave everything else (info glows the colour of the
+   room you're in) and error gets its own colour, motion and glow so a mistake
+   reads as a mistake before the words are even parsed. */
+.toast{position:fixed;bottom:18px;left:50%;
+  transform:translateX(-50%) translateY(10px) scale(.95);
+  background:var(--panel2);border:1px solid var(--line);
+  border-left:3px solid color-mix(in srgb,var(--scr-accent,#7c5cff) 75%,var(--line));
+  padding:10px 18px 10px 15px;border-radius:12px;font-weight:700;z-index:80;
+  opacity:0;pointer-events:none;
+  box-shadow:0 12px 32px -10px color-mix(in srgb,var(--scr-accent,#7c5cff) 45%,transparent);
+  transition:opacity .3s ease,transform .35s cubic-bezier(.22,1.4,.36,1),box-shadow .3s ease,border-color .3s ease}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}
+.toast.bad{border-left-color:var(--hot);box-shadow:0 12px 32px -10px rgba(255,77,109,.45)}
+/* A second toast landing while the first is still up used to swap the text with
+   no acknowledgement that anything new arrived. This is the "look again" beat —
+   a quick settle, not a reset — for whenever the message underneath it changes. */
+.toast.pulse{animation:toastPulse .32s cubic-bezier(.3,1.6,.4,1)}
+@keyframes toastPulse{0%{transform:translateX(-50%) translateY(0) scale(1)}45%{transform:translateX(-50%) translateY(-4px) scale(1.04)}100%{transform:translateX(-50%) translateY(0) scale(1)}}
+@media (prefers-reduced-motion:reduce){
+  .toast{transition:opacity .25s ease;transform:translateX(-50%) !important}
+  .toast.pulse{animation:none}
+}
 .fx-layer{position:fixed;inset:0;pointer-events:none;z-index:65;overflow:hidden}
 .fx{position:absolute;font-size:22px;animation:fxfly .9s ease-out forwards}
 @keyframes fxfly{from{transform:translate(0,0) scale(1);opacity:1}to{transform:translate(var(--dx),var(--dy)) scale(1.6) rotate(var(--rot));opacity:0}}

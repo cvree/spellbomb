@@ -82,6 +82,11 @@ window.FXE = (() => {
     game:  { highlightColor: 0x53387a, midtoneColor: 0xb03055, lowlightColor: 0x1c1330, speed: 1.0, zoom: 1.1 },
     over:  { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x3a2b10, speed: 2.2, zoom: 0.8 },
     daily: { highlightColor: 0x3ddc97, midtoneColor: 0x4cc9f0, lowlightColor: 0x16303a, speed: 1.1, zoom: 0.9 },
+    /* The Gauntlet is the Daily's dangerous sibling: the same green key the
+       Daily is in, dragged toward heat and pushed faster. It should feel like
+       the Daily's room after the lights went red — related, not identical,
+       because the Daily is literally the door into it. */
+    gauntlet: { highlightColor: 0xff4d6d, midtoneColor: 0xffb703, lowlightColor: 0x2a1020, speed: 2.4, zoom: 1.08 },
     // The shop reads as a vault, not a party: cooler, slower and deeper than
     // every other screen, so the cards are the brightest thing on it.
     shop:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x1a1330, speed: 0.6, zoom: 1.05 },
@@ -162,7 +167,7 @@ window.FXE = (() => {
      a room you can identify before you have read a word on it. */
   const SCREEN_ACCENT = {
     home: "#7c5cff", lobby: "#4cc9f0", game: "#ff4d6d", over: "#ffb703",
-    daily: "#3ddc97", leaderboard: "#ffd253", drops: "#3ddc97", shop: "#7c5cff",
+    daily: "#3ddc97", gauntlet: "#ff6b3d", leaderboard: "#ffd253", drops: "#3ddc97", shop: "#7c5cff",
     profile: "#4cc9f0", settings: "#8a7ab8", about: "#7c5cff", words: "#4cc9f0",
     rush: "#ffb703", "rush-over": "#ffd166"
   };

@@ -590,6 +590,20 @@
       pluck("D5", 0.22, 0.85, 0.052, { tone: 7 }),
       subOf("G2", 0.02, 0.45, 0.070, { drop: 0.92 })
     ],
+    /* The Gauntlet: the Daily's three steps UP, inverted into a descent, with
+       weight underneath it. The Daily is a climb and says so; the Gauntlet is
+       a descent into somewhere you can lose something, and the same three
+       notes falling instead of rising is the cheapest possible way to say
+       "you know this room, and it is not the safe one". Still G pentatonic,
+       like every other cue in the game, so walking here from anywhere else
+       never sounds like changing radio station. */
+    gauntlet: () => [
+      airOf(0, 0.40, 0.028, 520, 4200),
+      pluck("D5", 0.02, 0.46, 0.050, { tone: 7 }),
+      pluck("A4", 0.13, 0.48, 0.048, { tone: 6 }),
+      pluck("G4", 0.24, 0.90, 0.052, { tone: 6 }),
+      subOf("G2", 0.04, 0.70, 0.080, { drop: 0.88 })
+    ],
     /* You. One warm note and a bed under it — the smallest arrival that
        still sounds like somewhere. */
     profile: () => [

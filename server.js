@@ -30,6 +30,17 @@ const {
 const { dailyWords } = require("./lib/daily-words");
 const { meaningFor } = require("./lib/word-meanings");
 const DIFF = require("./lib/difficulty");
+/* ---------------- the solo & retention stack ----------------
+   GAUNTLET  the press-your-luck solo mode the Daily unlocks — all of its
+             tuning, scoring and run state transitions, as pure functions.
+   RIVALS    one pinned rival, and the one sentence about what they did.
+   COMEBACK  what a returning player is owed. Never what they lost.
+   WDIFF     the spelling-difficulty score, used here to build the Gauntlet's
+             escalating word ladder out of the existing bank. */
+const GAUNTLET = require("./lib/gauntlet");
+const RIVALS = require("./lib/rivals");
+const COMEBACK = require("./lib/comeback");
+const WDIFF = require("./lib/word-difficulty");
 /* ---------------- the reward stack ----------------
    PERIOD    what "today" and "this week" mean, in real Pacific time.
    RANK      the ONE ranking service — every board in the game comes from it.
@@ -596,7 +607,7 @@ function statsFor(prof) {
 const TIERS = ["Easy", "Medium", "Hard", "Evil"];
 const OBSCURITY_LABELS = ["Common", "Tricky", "Obscure", "Rare (boss-worthy)", "Evil — special only"];
 const TIER_TIME = [8, 6, 5, 4]; // base seconds per turn before length/fairness bonuses
-const { WORDS, optsFor, acceptedAnswers } = require("./words");
+const { WORDS, optsFor, acceptedAnswers, PROPER_PACKS } = require("./words");
 /* The spelling-difficulty engine. Used here for two things the shelf number
    alone cannot express: ranking WITHIN a shelf when a player is on a run, and
    finding a Boss Word that is genuinely frightening rather than merely long. */
@@ -1007,7 +1018,24 @@ function newProfile(pid, name, avatar) {
     },
     daily: { lastDate: null, startedDate: null, startedAt: 0, streak: 0, total: 0,
              bestDate: null, bestCorrect: 0, bestMs: null, todayCorrect: 0, todayMs: null,
-             progress: null } // { date, results:[{guess,correct}], activeMs, wordAt } — mid-run save, server-graded
+             progress: null }, // { date, results:[{guess,correct}], activeMs, wordAt } — mid-run save, server-graded
+    /* ---- The Gauntlet (lib/gauntlet.js) ----
+       The solo mode the Daily unlocks. `run` is the live run, held server-side
+       so a refresh mid-run cannot rewrite history; `bestDepth`/`bestScore` are
+       the records the whole mode is played against; `todayGold` is the visible,
+       published anti-farm budget. */
+    gauntlet: { bestDepth: 0, bestScore: 0, bestAt: 0, runs: 0, totalDepth: 0,
+                goldDate: null, todayGold: 0, todayRuns: 0, lastRun: null, run: null },
+    /* ---- Rivals (lib/rivals.js) ----
+       ONE pointer to another profile id, plus the snapshot last shown, so the
+       same news is never told twice. Never a list. */
+    rival: null,
+    /* ---- Comeback (lib/comeback.js) ----
+       A gift waiting for a returning player, and the streak freeze they may
+       choose to spend. Nothing here ever expires. */
+    freeze: 0,          // streak-freeze tokens held (restore a lapsed streak, once each)
+    frozenStreak: 0,    // the streak a freeze would restore
+    comeback: null      // the undismissed welcome-back card, if any
   };
 }
 /* ---------------- economy migration (runs once per profile, ever) ----------------
@@ -1210,6 +1238,39 @@ function getProfile(pid, name, avatar) {
     if (d.todayCorrect === undefined) d.todayCorrect = 0;
     if (d.todayMs === undefined) d.todayMs = null;
     if (d.progress === undefined) d.progress = null;
+  }
+  /* The Gauntlet, rivals and the comeback gift are all purely ADDITIVE on an
+     existing profile — a player who has been here since V6 gets the fields
+     with everything at zero and loses nothing. `run: null` in particular is
+     the honest default: a run that was in flight before this deploy has no
+     server state to resume from, so it is simply not offered. */
+  if (p) {
+    if (!p.gauntlet || typeof p.gauntlet !== "object") {
+      p.gauntlet = { bestDepth: 0, bestScore: 0, bestAt: 0, runs: 0, totalDepth: 0,
+                     goldDate: null, todayGold: 0, todayRuns: 0, lastRun: null, run: null };
+    } else {
+      const g = p.gauntlet;
+      if (typeof g.bestDepth !== "number") g.bestDepth = 0;
+      if (typeof g.bestScore !== "number") g.bestScore = 0;
+      if (typeof g.bestAt !== "number") g.bestAt = 0;
+      if (typeof g.runs !== "number") g.runs = 0;
+      if (typeof g.totalDepth !== "number") g.totalDepth = 0;
+      if (g.goldDate === undefined) g.goldDate = null;
+      if (typeof g.todayGold !== "number") g.todayGold = 0;
+      if (typeof g.todayRuns !== "number") g.todayRuns = 0;
+      if (g.lastRun === undefined) g.lastRun = null;
+      if (g.run === undefined) g.run = null;
+    }
+    if (p.rival === undefined) p.rival = null;
+    // `rid` is minted lazily by rivalIdOf() the first time this profile is
+    // named on a board — no migration needed, and an untouched profile never
+    // pays for a field it has not used.
+    if (typeof p.freeze !== "number") p.freeze = 0;
+    if (typeof p.frozenStreak !== "number") p.frozenStreak = 0;
+    if (p.comeback === undefined) p.comeback = null;
+    // cbAnchor is stamped on first contact by grantComeback — deliberately
+    // NOT back-filled here, so the anchor records when the comeback system
+    // actually first saw this profile rather than when it was migrated.
   }
   return p;
 }
@@ -1790,8 +1851,33 @@ function publicProfile(prof) {
      raw rows); `settledPeriods` and the legacy `periods` buckets are settlement
      state; `seasons` is every period score, of which the client only ever needs
      the one it is standing in. */
-  const { claims, openLog, grants, settledPeriods, seasons, periods, periodsPrev, pendingDrops, dropLedger, ...safe } = prof;
+  const { claims, openLog, grants, settledPeriods, seasons, periods, periodsPrev, pendingDrops, dropLedger,
+          gauntlet: rawGauntlet, rival: rawRival, ...safe } = prof;
   return { ...safe, daily: { ...prof.daily }, owned: { ...prof.owned },
+    /* THE GAUNTLET RUN IS NOT A PROFILE FIELD THE CLIENT MAY HAVE.
+       `gauntlet.run.current.word` is the answer to the word being spoken
+       RIGHT NOW. Spreading the raw profile would have put it in every
+       profile_data and profile_update payload — the exact shape of leak
+       this project's own critique calls its most serious defect, arriving
+       through a back door rather than the front. Only the records and the
+       visible budget cross the wire; the live run has its own payload
+       (gauntletState) which is built to contain no answer at all. */
+    gauntlet: rawGauntlet ? {
+      bestDepth: rawGauntlet.bestDepth || 0,
+      bestScore: rawGauntlet.bestScore || 0,
+      bestAt: rawGauntlet.bestAt || 0,
+      runs: rawGauntlet.runs || 0,
+      todayGold: rawGauntlet.todayGold || 0,
+      todayRuns: rawGauntlet.todayRuns || 0,
+      lastRun: rawGauntlet.lastRun || null,
+      inRun: !!(rawGauntlet.run && !rawGauntlet.run.over)
+    } : null,
+    /* A pin is a pointer plus the snapshot used to decide what is new. The
+       client needs to know WHO is pinned so the leaderboard can draw the
+       badge; it has no use for the comparison baseline. */
+    rival: rawRival ? { rid: (profiles.get(rawRival.pid) || {}).rid || null,
+                        name: (rawRival.seen && rawRival.seen.name) || "",
+                        pinnedAt: rawRival.pinnedAt || 0 } : null,
     equipped: { ...prof.equipped, emotes: equippedEmotes },
     emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
     // Chest/collection state is DERIVED here too, so the client never has to
@@ -1908,6 +1994,285 @@ function restoreFromBackup(prof, backup) {
   console.log(`[restore] pid=${prof.id} cosmetics=${n} (stats/currency intentionally NOT restored)`);
   invalidateLpBoard();
   return true;
+}
+
+/* ================= RIVALS — one pinned name, one sentence =================
+   Storage and board lookups only; every comparison and every sentence comes
+   from lib/rivals.js.
+
+   THE PRIVACY RULE, ENFORCED HERE
+   rivalRow() is the ONLY way a rival's data reaches a payload, and it reads
+   exactly the fields the leaderboard already prints for everyone. Pinning
+   somebody grants no visibility they had not already published by appearing
+   on a public board, they are never notified, and the pin is never exposed
+   to them or to anyone else. A rivalry is a private opinion about a public
+   number. ================================================================= */
+
+/* ---------------- the rival handle ----------------
+   A pin has to name somebody, and the one identifier this server already has
+   for a profile is its `id` — which is ALSO the credential. `getProfile` is
+   the whole auth model: possession of that string is being that player, and
+   the Profile screen literally prints it as the transfer code. Putting it on
+   a leaderboard row so the client could pin it would publish every player's
+   account key to everyone who opened the Leaderboard.
+
+   The rest of this file already knows that: the daily board computes `you`
+   from the pid and then destructures it back out before the payload is sent.
+   This follows the same rule.
+
+   So a rival is addressed by `rid` — a random value minted per profile, with
+   NO derivation from the id at all (not a hash of it — there is nothing to
+   reverse or brute-force back toward the credential). Knowing a rid lets you
+   do exactly one thing: point your own pin at that player. It grants no
+   read, no write, and no session. */
+function rivalIdOf(prof) {
+  if (!prof) return null;
+  if (!prof.rid) { prof.rid = crypto.randomBytes(9).toString("hex"); saveProfiles(); }
+  return prof.rid;
+}
+/* rid -> profile. Lazily indexed, and rebuilt on a miss so a profile created
+   since the last build is always findable. Pins are rare and rate-limited, so
+   even the rebuild path is cheap. */
+let ridIndex = null;
+function buildRidIndex() {
+  ridIndex = new Map();
+  for (const p of profiles.values()) if (p.rid) ridIndex.set(p.rid, p.id);
+  return ridIndex;
+}
+function profileByRid(rid) {
+  if (!rid || typeof rid !== "string" || !/^[a-f0-9]{8,64}$/.test(rid)) return null;
+  if (!ridIndex) buildRidIndex();
+  let pid = ridIndex.get(rid);
+  if (!pid) { buildRidIndex(); pid = ridIndex.get(rid); }   // minted since last build
+  return pid ? profiles.get(pid) || null : null;
+}
+
+/** A rival's public standing, from the all-time board. Never anything more. */
+function rivalRow(pid) {
+  const p = profiles.get(pid);
+  if (!p) return null;
+  return {
+    // The handle, never the id. See rivalIdOf above.
+    rid: rivalIdOf(p),
+    name: p.name,
+    lp: p.lp || 0,
+    wins: p.wins || 0,
+    rank: RANK.rankOf(lpBoard(), p.id) || 0,
+    avatar: boardAvatar(p),
+    frame: (p.equipped && p.equipped.frame) || "none",
+    title: (p.equipped && p.equipped.title) || "none"
+  };
+}
+/** My own standing, in the same shape, for the comparison. */
+function myRivalRow(prof) {
+  if (!prof) return null;
+  return { name: prof.name, lp: prof.lp || 0, wins: prof.wins || 0,
+           rank: RANK.rankOf(lpBoard(), prof.id) || 0 };
+}
+
+/* The whole rival payload: who they are, where they stand, and the one line
+   about what changed. Marking it seen is the caller's job — the report is
+   generated on every read (so the leaderboard can show the gap live) but the
+   baseline only moves when the player has actually been SHOWN the news. */
+function rivalPayload(prof) {
+  if (!prof || !prof.rival || !prof.rival.pid) return null;
+  const now = rivalRow(prof.rival.pid);
+  if (!now) return { missing: true, name: (prof.rival.seen && prof.rival.seen.name) || "Your rival" };
+  const me = myRivalRow(prof);
+  const rep = RIVALS.report(prof.rival, now, prof.rival.seen, me);
+  return { ...now, report: rep, gap: RIVALS.gapText(now, me), pinnedAt: prof.rival.pinnedAt || 0 };
+}
+
+/* ================= THE COMEBACK — a gift, never a bill =================
+   lib/comeback.js decides what a returning player is owed. This grants it,
+   exactly once, keyed against the same claims set every other reward in the
+   game uses.
+
+   Note what is NOT here: nothing decays, nothing expires, and no code path
+   can reduce a streak, a balance or a record because somebody was away. The
+   only thing an absence can do in this codebase is earn you something.
+   ===================================================================== */
+function grantComeback(prof) {
+  if (!prof) return null;
+  // An undismissed card from a previous session is still owed — show it
+  // again rather than quietly dropping it. A gift the player never saw is a
+  // gift that was not given.
+  if (prof.comeback) return prof.comeback;
+
+  /* FIRST CONTACT. A comeback is a claim about an absence, and this system
+     can only honestly make that claim about an absence it was present for.
+
+     Two things go wrong without this anchor, and the second is the serious
+     one:
+
+       · A legacy profile carrying a sentinel `lastPlayed` (0, or an early
+         epoch value from a much older schema) reads as an absence of
+         decades and mints the top tier off corrupt data.
+       · Far worse: on the day this ships, EVERY existing player whose last
+         session was over three days ago is instantly owed a gift. That is
+         a large, unplanned, retroactive payout into a live economy, handed
+         out for an absence nobody designed a reward for.
+
+     So the first time a profile is seen by this code it is stamped and
+     granted nothing. From that moment the absence is real, measured, and
+     ours to reward. A genuinely lapsed player is at most one session away
+     from the gift they are owed, which is the right price for never paying
+     one that was not earned. */
+  if (!prof.cbAnchor) {
+    prof.cbAnchor = Date.now();
+    saveProfiles();
+    return null;
+  }
+  const offer = COMEBACK.comebackFor({
+    // The later of the two: a real session, or the moment this system first
+    // met them. Never earlier than the anchor, so an absence is only ever
+    // counted from a point this server can actually vouch for.
+    lastPlayed: Math.max(prof.lastPlayed || 0, prof.cbAnchor || 0),
+    now: Date.now(),
+    streak: prof.daily ? (prof.daily.streak || 0) : 0,
+    dayKey: todayKey()
+  });
+  if (!offer) return null;
+  if (!claimOnce(prof, offer.key)) return null;
+  grantChest(prof, offer.chest, 1);
+  prof.coins += offer.gold;
+  prof.goldEarned = (prof.goldEarned || 0) + offer.gold;
+  /* The streak freeze. Granted as a TOKEN the player chooses to spend, not
+     applied behind their back: a streak silently restored is a streak that
+     never meant anything, and the choice to use it is the part that feels
+     like a reprieve rather than a handout. */
+  if (offer.freeze) {
+    prof.freeze = (prof.freeze || 0) + 1;
+    prof.frozenStreak = Math.max(prof.frozenStreak || 0, offer.freeze.streak);
+  }
+  prof.comeback = {
+    ...offer,
+    chestInfo: ECON.chestInfo(offer.chest),
+    grantedAt: Date.now()
+  };
+  saveProfiles();
+  console.log(`[comeback] pid=${prof.id} away ${offer.days}d → ${offer.tier} (+${offer.gold}g, ${offer.chest})`);
+  return prof.comeback;
+}
+
+/* ================= THE GAUNTLET — solo mode, unlocked by the Daily =================
+   Rules, scoring and every tuning number live in lib/gauntlet.js (pure and
+   independently tested). This section owns only the things a pure module
+   must not: the word bank, the clock, and the authority over a live run.
+
+   AUTHORITY, STATED ONCE
+   The client is told the word (it has to be — it speaks it) and nothing else
+   that matters. It never says how deep it got, what it banked, how long it
+   took, or what it earned. Depth, pot, lives, the per-word clock and every
+   coin are computed here, from the server's own clock, exactly like the
+   Daily was hardened. A tampered client can lie about ONE answer being
+   right, which the grader immediately checks against the real word.
+   ================================================================= */
+
+/* The scored ladder, built ONCE at boot.
+
+   lib/word-difficulty.js already knows how hard a word is to SPELL (not how
+   rare it is — see that file's header, it is the distinction the whole
+   module exists for). Scoring the bank once at startup turns "what does
+   floor 5 want" into an array lookup instead of a scan, and it means the
+   Gauntlet's difficulty curve is derived from the same measurements the
+   arena's tiers use rather than a second opinion about the same words.
+
+   The proper-noun packs and the Spanish pack are excluded for the same
+   reason Word Rush excludes them: a solo ladder that suddenly demands
+   `kyoto` or `sombrero` has changed what game it is without asking. */
+let GAUNTLET_POOL = null;
+function gauntletPool() {
+  if (GAUNTLET_POOL) return GAUNTLET_POOL;
+  const SKIP = new Set([...(PROPER_PACKS || []), "spanish"]);
+  const seen = new Set();
+  const out = [];
+  for (const [cat, shelves] of Object.entries(WORDS)) {
+    if (SKIP.has(cat)) continue;
+    for (const shelf of Object.values(shelves || {})) {
+      for (const w of shelf || []) {
+        const word = String(w || "").toLowerCase();
+        // Shelf 5 is the joke tier — novelty entries that exist for the daily
+        // and special events. A solo ladder is a test of spelling, not a dare.
+        if (!word || seen.has(word) || word.length < 3) continue;
+        if (WDIFF.isUnspeakable && WDIFF.isUnspeakable(word)) continue;
+        seen.add(word);
+        out.push({ word, score: WDIFF.scoreWord(word) });
+      }
+    }
+  }
+  out.sort((a, b) => a.score - b.score || a.word.localeCompare(b.word));
+  GAUNTLET_POOL = out;
+  console.log(`[gauntlet] scored ladder ready: ${out.length} words, difficulty ${out[0].score}..${out[out.length - 1].score}`);
+  return GAUNTLET_POOL;
+}
+
+/* Is the Gauntlet open to this profile right now?
+
+   The Daily is the key. Finish today's Daily Challenge and the Gauntlet is
+   open for the rest of the day — which is the entire retention design in one
+   rule: ninety seconds of warm-up buys the mode you actually want to play,
+   every single day, and the reason to come back tomorrow is that the key
+   turns again.
+
+   Deliberately NOT a permanent unlock. A one-time gate is a tutorial; a
+   daily one is a habit. And deliberately not paywalled, timed or purchasable
+   — the only currency it accepts is playing the game. */
+function gauntletUnlocked(prof) {
+  return !!(prof && prof.daily && prof.daily.lastDate === todayKey());
+}
+
+/** Roll the visible daily gold budget over at the same instant everything else rolls. */
+function gauntletDay(prof) {
+  const today = todayKey();
+  const g = prof.gauntlet;
+  if (g.goldDate !== today) { g.goldDate = today; g.todayGold = 0; g.todayRuns = 0; }
+  return g;
+}
+
+/* What the client is allowed to know about the state of the mode. Note what
+   is absent: the current word (issued separately, one at a time) and the
+   pool. */
+function gauntletSummary(prof) {
+  const base = {
+    unlocked: false, bestDepth: 0, bestScore: 0, runs: 0,
+    goldLeft: GAUNTLET.GOLD_DAILY_CAP, goldCap: GAUNTLET.GOLD_DAILY_CAP,
+    lives: GAUNTLET.LIVES, floorSize: GAUNTLET.FLOOR_SIZE,
+    pushCarry: GAUNTLET.PUSH_CARRY, heatMax: GAUNTLET.HEAT_MAX,
+    resetInMs: msToNextDailyReset(), inRun: false, lastRun: null
+  };
+  if (!prof) return base;
+  const g = gauntletDay(prof);
+  return {
+    ...base,
+    unlocked: gauntletUnlocked(prof),
+    bestDepth: g.bestDepth || 0,
+    bestScore: g.bestScore || 0,
+    bestRank: GAUNTLET.rankFor(g.bestDepth || 0),
+    runs: g.runs || 0,
+    todayRuns: g.todayRuns || 0,
+    goldLeft: Math.max(0, GAUNTLET.GOLD_DAILY_CAP - (g.todayGold || 0)),
+    inRun: !!(g.run && !g.run.over),
+    lastRun: g.lastRun || null
+  };
+}
+
+/* The live view of a run — everything the HUD paints. Derived, never trusted
+   from the client, and it never contains the answer to the word in flight. */
+function gauntletState(prof) {
+  const run = prof.gauntlet.run;
+  if (!run) return null;
+  const floor = GAUNTLET.floorOf(run.depth);
+  return {
+    depth: run.depth, floor, lives: run.lives, pot: run.pot, banked: run.banked,
+    chain: run.chain, heat: GAUNTLET.heatMult(run.chain),
+    floorsPushed: run.floorsPushed, pushMult: GAUNTLET.pushMult(run.floorsPushed),
+    floorSize: GAUNTLET.FLOOR_SIZE, awaitingChoice: !!run.awaitingChoice,
+    over: !!run.over,
+    inFloor: run.depth % GAUNTLET.FLOOR_SIZE,
+    rank: GAUNTLET.rankFor(run.depth),
+    bestDepth: prof.gauntlet.bestDepth || 0
+  };
 }
 
 /* ---------------- daily spelling challenge (seeded per calendar day) ---------------- */
@@ -4457,6 +4822,16 @@ io.on("connection", socket => {
     // on the first load rather than being silently skipped.
     const milestones = awardCollectionMilestones(prof);
     if (milestones.length) saveProfiles();
+    /* THE RETURN. Both of these are computed before lastPlayed is touched by
+       anything in this session, because both are questions about the gap
+       between then and now — read them late and the gap is always zero.
+
+       The comeback gift is granted here (idempotent, keyed by day+tier) and
+       the rival report is generated but NOT marked seen: it is marked when
+       the client confirms it actually put it on screen, so a player who
+       closes the tab during the handshake still gets told next time. */
+    const comeback = grantComeback(prof);
+    const rival = rivalPayload(prof);
     socket.emit("profile_data", {
       profile: publicProfile(prof),
       catalog: SHOP,
@@ -4467,7 +4842,10 @@ io.on("connection", socket => {
       milestones,
       // A one-time "welcome to the new economy" note, stamped during migration
       // and cleared the moment it's delivered so it shows exactly once.
-      econWelcome: prof.econWelcomeChest ? { chest: "golden", gold: prof.coins, multiplier: ECON.GOLD_MIGRATION_MULTIPLIER } : null
+      econWelcome: prof.econWelcomeChest ? { chest: "golden", gold: prof.coins, multiplier: ECON.GOLD_MIGRATION_MULTIPLIER } : null,
+      gauntlet: gauntletSummary(prof),
+      rival,
+      comeback
     });
     if (prof.econWelcomeChest) { delete prof.econWelcomeChest; saveProfiles(); }
     if (eggs) socket.emit("easter_egg", { unlocked: eggs });
@@ -4822,6 +5200,10 @@ io.on("connection", socket => {
       const p = profiles.get(r.profileId);
       return {
         rank: r.rank, name: r.name,
+        // The opaque rival handle — never the profile id, which is the
+        // credential (see rivalIdOf). This is the only thing a client needs
+        // in order to pin somebody, and it grants nothing else.
+        rid: p ? rivalIdOf(p) : null,
         avatar: p ? boardAvatar(p) : DEFAULT_AVATAR,
         frame: r.frame || "none", title: r.title || "none",
         badge: (p && p.equipped && p.equipped.badge) || "none",
@@ -5081,6 +5463,327 @@ io.on("connection", socket => {
     issueDailyWord(prof, words, { fresh: false });
   });
 
+  /* ============ THE GAUNTLET — the solo mode the Daily unlocks ============
+     Same hardening as the Daily, for the same reason: this mode writes to a
+     personal-best record and pays real gold, so every fact about a run is
+     the server's. The client holds exactly one thing — the word currently
+     being spoken — and it is checked against the real answer the moment it
+     comes back.
+
+     THE CLOCK. Each word is stamped when ISSUED and a server timer is armed
+     for exactly the allowance lib/gauntlet.js gives it. Two things can end a
+     word: an answer arriving (graded, and rejected as a timeout if it took
+     too long by the server's own measurement) or that timer firing. The
+     timer is stamped with the word's token and re-checks it before doing
+     anything, so a timer left over from an abandoned run can never reach
+     into a live one — the failure mode the arena's ticker exists to prevent,
+     solved here the same way. */
+
+  let gauntletTimer = null;
+  function clearGauntletTimer() { clearTimeout(gauntletTimer); gauntletTimer = null; }
+
+  /** Issue the next word, arm its clock, and tell the client to speak it. */
+  function issueGauntletWord(prof, { resume = false } = {}) {
+    const g = prof.gauntlet, run = g.run;
+    if (!run || run.over || run.awaitingChoice) return;
+    const floor = GAUNTLET.floorOf(run.depth);
+    /* RESUMING re-issues the word that was in flight, with a fresh clock —
+       it never rolls a new one. Rolling a new word would make dropping the
+       connection a free skip past anything you did not like the look of,
+       which is the one thing that would make a personal-best record
+       meaningless. Handing back the same word costs a cheat nothing it
+       could not get by simply guessing, while a real player on a train
+       keeps the run they were having. */
+    let pick = null;
+    if (resume && run.current && run.current.word) {
+      pick = { word: run.current.word, score: run.current.score };
+    } else {
+      const used = new Set((run.words || []).map(w => w.word));
+      pick = GAUNTLET.pickForFloor(gauntletPool(), floor, { used });
+    }
+    if (!pick) { // the bank is exhausted — end honestly rather than hang
+      return finishGauntlet(prof, { reason: "out-of-words" });
+    }
+    const ms = GAUNTLET.msForWord(floor, pick.word);
+    const token = (run.token || 0) + 1;
+    run.token = token;
+    run.current = { word: pick.word, score: pick.score, ms };
+    run.wordAt = Date.now();
+    saveProfiles();
+    socket.emit("gauntlet_word", {
+      index: run.depth, floor, word: pick.word, ms,
+      length: pick.word.length,
+      state: gauntletState(prof)
+    });
+    clearGauntletTimer();
+    // +400ms of grace over the published allowance: the clock the player is
+    // racing is the one drawn on their screen, and a network round trip must
+    // never be the thing that kills a run. The server still refuses anything
+    // past the real allowance in resolveGauntletAnswer — this only decides
+    // when the server gives up waiting.
+    gauntletTimer = setTimeout(() => {
+      const cur = prof.gauntlet.run;
+      if (!cur || cur.over || cur.token !== token) return;   // stale timer, ignore
+      resolveGauntletAnswer(prof, null, { timedOut: true });
+    }, ms + 400);
+  }
+
+  /* Grade one answer (or a timeout) and advance the run. The single place a
+     Gauntlet word is ever resolved, so the pot, the lives and the records
+     cannot be moved from anywhere else. */
+  function resolveGauntletAnswer(prof, guess, { timedOut = false } = {}) {
+    const g = prof.gauntlet, run = g.run;
+    if (!run || run.over || run.awaitingChoice || !run.current) return;
+    clearGauntletTimer();
+    const cur = run.current;
+    const took = Math.max(0, Date.now() - (run.wordAt || Date.now()));
+    // Late is wrong, however correct the letters were. Measured here, from
+    // the server's own issue stamp — a client that lies about its clock is
+    // lying to a number nobody reads.
+    const late = took > cur.ms;
+    const ok = !timedOut && !late && answerMatches(String(guess == null ? "" : guess), cur.word);
+    const before = { pot: run.pot, lives: run.lives };
+    const res = GAUNTLET.applyAnswer(run, { ok, word: cur.word, difficulty: cur.score, ms: took });
+    saveProfiles();
+    socket.emit("gauntlet_graded", {
+      ok, word: cur.word, guess: normalizeAnswer(guess).slice(0, 64),
+      timedOut: timedOut || late,
+      meaning: ok ? null : (meaningFor(cur.word) || null),  // the free comedy/education beat after a miss
+      gain: res.gain || 0, heat: res.heat || 1,
+      lostLife: run.lives < before.lives,
+      floorEnd: !!res.floorEnd,
+      prompt: res.floorEnd ? GAUNTLET.bankPrompt(run.pot, GAUNTLET.floorOf(run.depth)) : null,
+      state: gauntletState(prof)
+    });
+    if (run.over) return finishGauntlet(prof, {});
+    if (!run.awaitingChoice) issueGauntletWord(prof);
+  }
+
+  /* End of run: pay out, update records, and say what it was worth.
+
+     The gold is capped by the visible daily budget and the payout says so
+     explicitly when the cap bites — a budget that silently stops paying is
+     the thing this codebase's anti-farm comments are all written against. */
+  function finishGauntlet(prof, { reason = "" } = {}) {
+    clearGauntletTimer();
+    const g = gauntletDay(prof);
+    const run = g.run;
+    if (!run) return;
+    if (!run.over) { GAUNTLET.retire(run); }
+    const sum = GAUNTLET.summarize(run);
+    const today = todayKey();
+
+    const isBest = sum.depth > (g.bestDepth || 0);
+    const gold = GAUNTLET.payableGold(sum.banked, g.todayGold || 0);
+    const wanted = GAUNTLET.goldFor(sum.banked);
+    const capped = wanted - gold;
+
+    if (gold > 0) {
+      prof.coins += gold;
+      prof.goldEarned = (prof.goldEarned || 0) + gold;
+      g.todayGold = (g.todayGold || 0) + gold;
+    }
+
+    /* Chests. A record run pays one, once per day, and only past a depth
+       where "record" means something (your first ever run is a record by
+       definition). A genuinely deep run pays a better one on the same
+       once-a-day key. Both are idempotent against the claims set, so a
+       double-fired game over cannot mint two. */
+    const chests = [];
+    if (isBest && sum.depth >= GAUNTLET.BEST_CHEST_MIN_DEPTH) {
+      const deep = sum.depth >= GAUNTLET.DEEP_CHEST_DEPTH;
+      const id = deep ? GAUNTLET.DEEP_CHEST : GAUNTLET.BEST_CHEST;
+      if (claimOnce(prof, "gauntlet:" + today + ":best")) {
+        grantChest(prof, id, 1);
+        chests.push({ chest: id, reason: deep ? "Depth " + sum.depth + " — a genuinely deep run" : "New personal best" });
+      }
+    }
+
+    if (isBest) { g.bestDepth = sum.depth; g.bestScore = Math.max(g.bestScore || 0, sum.banked); g.bestAt = Date.now(); }
+    else if (sum.banked > (g.bestScore || 0)) g.bestScore = sum.banked;
+    g.runs = (g.runs || 0) + 1;
+    g.todayRuns = (g.todayRuns || 0) + 1;
+    g.totalDepth = (g.totalDepth || 0) + sum.depth;
+    prof.totalCorrect = (prof.totalCorrect || 0) + sum.correct;
+    prof.lastPlayed = Date.now();
+
+    const payload = {
+      ...sum,
+      gold, capped: capped > 0 ? capped : 0,
+      goldLeft: Math.max(0, GAUNTLET.GOLD_DAILY_CAP - (g.todayGold || 0)),
+      goldCap: GAUNTLET.GOLD_DAILY_CAP,
+      isBest, prevBest: isBest ? (g.bestDepth === sum.depth ? null : g.bestDepth) : g.bestDepth,
+      chests,
+      chestInfo: chests.length ? ECON.chestInfo(chests[0].chest) : null,
+      ending: GAUNTLET.endingLine(sum, { isBest }),
+      reason
+    };
+    g.lastRun = { depth: sum.depth, banked: sum.banked, gold, at: Date.now(), isBest, rank: sum.rank };
+    g.run = null;
+    settleRewards(prof);
+    saveProfiles();
+    pushRewardState(prof);
+    socket.emit("gauntlet_over", { ...payload, profile: publicProfile(prof), summary: gauntletSummary(prof) });
+  }
+
+  /* ---------------- rivals: pin, unpin, read ----------------
+     A pin is a pointer, so these handlers are deliberately tiny. Everything
+     interesting (what changed, what to say about it) is in lib/rivals.js. */
+
+  socket.on("rival_pin", ({ rid } = {}) => {
+    if (tooFast("rival_pin", 400)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    const target = profileByRid(String(rid || ""));
+    const can = RIVALS.pinnable(target, prof.id);
+    if (!can.ok) return socket.emit("error_msg", can.reason);
+    const now = rivalRow(target.id);
+    prof.rival = RIVALS.newPin(target.id, now, Date.now());
+    // Pinned right now, so there is no news yet by definition — the baseline
+    // IS this moment. The next report is the first real one.
+    saveProfiles();
+    socket.emit("rival_set", { ...rivalPayload(prof), justPinned: true });
+  });
+
+  socket.on("rival_unpin", () => {
+    if (tooFast("rival_unpin", 400)) return;
+    const prof = myProfile();
+    if (!prof) return;
+    prof.rival = null;
+    saveProfiles();
+    socket.emit("rival_set", null);
+  });
+
+  socket.on("rival_get", () => {
+    if (tooFast("rival_get", 400)) return;
+    const prof = myProfile();
+    socket.emit("rival_set", prof ? rivalPayload(prof) : null);
+  });
+
+  /* The client confirming it actually SHOWED the report. Only now does the
+     baseline move — see rivalPayload. This is what makes "Bonkerton passed
+     you" appear exactly once instead of on every reconnect, without ever
+     risking swallowing it for somebody whose tab closed mid-handshake. */
+  socket.on("rival_seen", () => {
+    const prof = myProfile();
+    if (!prof || !prof.rival) return;
+    const now = rivalRow(prof.rival.pid);
+    if (!now) return;
+    RIVALS.markSeen(prof.rival, now, Date.now());
+    saveProfiles();
+  });
+
+  /* ---------------- the comeback card ---------------- */
+
+  /* Dismissing the welcome-back card. The gift itself was already banked at
+     hello — this only clears the card, so closing it can never cost anybody
+     anything they were given. */
+  socket.on("comeback_seen", () => {
+    const prof = myProfile();
+    if (!prof || !prof.comeback) return;
+    prof.comeback = null;
+    saveProfiles();
+    socket.emit("profile_update", publicProfile(prof));
+  });
+
+  /* Spend a streak freeze. The player chooses the moment; the server checks
+     they hold one and that there is actually a lapsed streak to restore. */
+  socket.on("freeze_use", () => {
+    if (tooFast("freeze_use", 600)) return;
+    const prof = myProfile();
+    if (!prof) return;
+    if ((prof.freeze || 0) <= 0) return socket.emit("error_msg", "No streak freeze to use.");
+    const restore = prof.frozenStreak || 0;
+    if (restore <= 0) return socket.emit("error_msg", "There's no streak to bring back.");
+    if ((prof.daily.streak || 0) >= restore) {
+      return socket.emit("error_msg", "Your streak is already longer than that!");
+    }
+    /* Refused once today's Daily is already done, and this is a correctness
+       guard rather than a rule about fairness. The restore below re-anchors
+       `lastDate` to YESTERDAY so today's run continues the streak — but if
+       today's run has already been banked, moving that date backwards would
+       make today's Daily playable a second time, paying its gold twice.
+       Using the freeze before you play is also simply what it is for. */
+    if (prof.daily.lastDate === todayKey()) {
+      return socket.emit("error_msg", "You've already played today — use the freeze before tomorrow's Daily.");
+    }
+    prof.freeze -= 1;
+    prof.daily.streak = restore;
+    /* Anchor it to YESTERDAY so today's Daily continues it rather than
+       resetting it. nextStreak() reads lastDate === yesterday as "the streak
+       is alive"; without this the restored number would be wiped by the very
+       run the player used the freeze to protect. */
+    prof.daily.lastDate = yesterdayKey();
+    prof.frozenStreak = 0;
+    saveProfiles();
+    socket.emit("freeze_used", { streak: restore, profile: publicProfile(prof), daily: dailySummary(prof) });
+  });
+
+  socket.on("gauntlet_get", () => {
+    const prof = myProfile();
+    socket.emit("gauntlet_data", { ...gauntletSummary(prof), state: prof ? gauntletState(prof) : null });
+  });
+
+  socket.on("gauntlet_start", () => {
+    if (tooFast("gauntlet_start", 1000)) return;
+    const prof = myProfile();
+    if (!prof) return socket.emit("error_msg", "No profile loaded.");
+    if (!gauntletUnlocked(prof)) {
+      return socket.emit("error_msg", "Finish today's Daily Challenge to open the Gauntlet.");
+    }
+    const g = gauntletDay(prof);
+    // A run already in flight is RESUMED, never restarted. Restarting would
+    // hand a player a free escape from a bad run — and quietly delete a pot
+    // they were still holding.
+    if (g.run && !g.run.over) {
+      if (g.run.awaitingChoice) {
+        socket.emit("gauntlet_choice", {
+          prompt: GAUNTLET.bankPrompt(g.run.pot, GAUNTLET.floorOf(g.run.depth)), state: gauntletState(prof)
+        });
+        return;
+      }
+      return issueGauntletWord(prof, { resume: true });
+    }
+    g.run = GAUNTLET.newRun({ startedAt: Date.now() });
+    socket.emit("gauntlet_begin", { state: gauntletState(prof), summary: gauntletSummary(prof) });
+    issueGauntletWord(prof);
+  });
+
+  socket.on("gauntlet_answer", ({ guess } = {}) => {
+    if (tooFast("gauntlet_answer", 120)) return;
+    const prof = myProfile();
+    if (!prof || !prof.gauntlet.run) return;
+    resolveGauntletAnswer(prof, guess, {});
+  });
+
+  /* The floor decision. This is the mode's whole design, so it is the one
+     handler that refuses to guess: an unrecognised choice is ignored rather
+     than defaulted, because defaulting it either steals a pot or hands one
+     over, and both are worse than doing nothing. */
+  socket.on("gauntlet_choose", ({ choice } = {}) => {
+    if (tooFast("gauntlet_choose", 200)) return;
+    const prof = myProfile();
+    const run = prof && prof.gauntlet.run;
+    if (!run || run.over || !run.awaitingChoice) return;
+    if (choice !== "bank" && choice !== "push") return;
+    const res = choice === "bank" ? GAUNTLET.bank(run) : GAUNTLET.push(run);
+    saveProfiles();
+    socket.emit("gauntlet_chose", { choice, ...res, state: gauntletState(prof) });
+    issueGauntletWord(prof);
+  });
+
+  /* Walk away with everything. Always available, never punished, and it is
+     a real button in the UI rather than a hidden command — a press-your-luck
+     game where cashing out is inconvenient is a slot machine. */
+  socket.on("gauntlet_retire", () => {
+    if (tooFast("gauntlet_retire", 500)) return;
+    const prof = myProfile();
+    const run = prof && prof.gauntlet.run;
+    if (!run || run.over) return;
+    GAUNTLET.retire(run);
+    finishGauntlet(prof, { reason: "retired" });
+  });
+
   // Explicit leave (e.g. opening the Daily Challenge). Unlike a socket drop,
   // this is intentional — no reconnect grace, the seat is released immediately.
   socket.on("leave_room", () => {
@@ -5104,6 +5807,13 @@ io.on("connection", socket => {
   });
 
   socket.on("disconnect", () => {
+    /* A Gauntlet run lives on the profile, not on the socket, so it survives
+       this — but its word timer must not. An armed timer belongs to a socket
+       that is now gone; leaving it running would fire a timeout into a run
+       the player may since have resumed in another tab. Cleared FIRST,
+       before the no-room early return below, because a solo player in the
+       Gauntlet has no room at all. */
+    clearGauntletTimer();
     const room = rooms.get(roomCodeRef); if (!room) return;
     const sIdx = room.spectators.findIndex(s => s.id === socket.id);
     if (sIdx !== -1) {
@@ -5213,6 +5923,15 @@ if (process.env.SPELLBOMB_TEST === "1") {
         return fresh;
       },
       diagnose
+    },
+    /* ---- the solo & retention stack, reachable without staging a whole day ----
+       Again the REAL functions the sockets call. A test that pins the Daily
+       gate, the answer-leak projection or the comeback grant here is pinning
+       production behaviour, not a double of it. */
+    solo: {
+      gauntletPool, gauntletUnlocked, gauntletSummary, gauntletState, gauntletDay,
+      rivalRow, myRivalRow, rivalPayload, grantComeback,
+      publicProfile, getProfile, todayKey
     }
   };
 }

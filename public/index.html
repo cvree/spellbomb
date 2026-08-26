@@ -63,6 +63,7 @@
   <div class="nav-items" data-lenis-prevent>
     <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
     <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
+    <button class="nav-item" data-nav="gauntlet"><span class="ni-ico">🔥</span>Gauntlet<span class="nav-dot" id="navGauntletDot"></span></button>
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
     <button class="nav-item" data-nav="drops"><span class="ni-ico">🎁</span>Rewards<span class="nav-dot" id="navDropsDot"></span></button>
     <button class="nav-item" data-nav="shop"><span class="ni-ico">🛒</span>Shop</button>
@@ -532,6 +533,106 @@
   <div class="card" id="dailyResult" style="display:none"></div>
 </section>
 
+<!-- ============================== THE GAUNTLET ==============================
+     The solo mode the Daily unlocks. Four states live in this one section and
+     exactly one is ever visible: LOCKED (finish the Daily first), READY (the
+     records, and the button), RUN (the HUD), and OVER (the reckoning).
+
+     The floor decision — #gaSheet — is the whole mode. It is a real modal
+     with real focus handling because it is the only moment in SpellBomb where
+     the player is asked to risk something they can already see. -->
+<section class="screen page" id="screen-gauntlet">
+  <div class="page-head">
+    <h1>🔥 The Gauntlet</h1>
+    <p class="page-sub">Words get harder. The clock gets shorter. Bank or push.</p>
+  </div>
+
+  <!-- LOCKED: the Daily is the key -->
+  <div class="card ga-locked" id="gaLocked" style="display:none">
+    <div class="ga-lock-ico">🔒</div>
+    <h2 class="ga-lock-title">Today's Daily opens the Gauntlet</h2>
+    <p class="ga-lock-sub">Seven words. Ninety seconds. Then the real mode is yours for the rest of the day.</p>
+    <button class="btn primary" id="gaGoDaily">📅 Play today's Daily</button>
+    <div class="ga-lock-best" id="gaLockedBest"></div>
+  </div>
+
+  <!-- READY: your records, and the button -->
+  <div class="card ga-ready" id="gaReady" style="display:none">
+    <div class="ga-rank-badge" id="gaRankBadge"><span class="ga-rank-ico">🎖️</span><span class="ga-rank-title">Unranked</span></div>
+    <div class="ga-bests">
+      <div class="ga-best"><b id="gaBestDepth">0</b><span>deepest</span></div>
+      <div class="ga-best"><b id="gaBestScore">0</b><span>best pot</span></div>
+      <div class="ga-best"><b id="gaRuns">0</b><span>runs</span></div>
+    </div>
+    <div class="ga-rules">
+      <div class="ga-rule"><span class="gar-ico">❤️</span><span><b>3 lives.</b> A miss or a timeout costs one.</span></div>
+      <div class="ga-rule"><span class="gar-ico">🔥</span><span><b>Heat.</b> Every word in a row is worth more, up to ×3.</span></div>
+      <div class="ga-rule"><span class="gar-ico">🏦</span><span><b>Every 5 words you choose.</b> Bank what you're holding, or push — the pot grows <b id="gaCarryPct">50%</b> the moment you do.</span></div>
+      <div class="ga-rule danger"><span class="gar-ico">💥</span><span><b>Lose all 3 lives and the pot is gone.</b> Only banked points pay.</span></div>
+    </div>
+    <button class="btn primary ga-start" id="gaStartBtn">▶️ Enter the Gauntlet</button>
+    <div class="ga-budget" id="gaBudget"></div>
+  </div>
+
+  <!-- RUN: the HUD -->
+  <div class="ga-run" id="gaRun" style="display:none">
+    <div class="ga-hud">
+      <div class="ga-hud-cell ga-lives" id="gaLives" aria-label="Lives remaining"></div>
+      <div class="ga-hud-cell ga-depth"><b id="gaDepth">0</b><span>depth</span></div>
+      <div class="ga-hud-cell ga-heat" id="gaHeatCell"><b id="gaHeat">×1.0</b><span>heat</span></div>
+    </div>
+    <div class="ga-pots">
+      <div class="ga-pot at-risk" id="gaPotBox">
+        <span class="gap-label">POT · at risk</span>
+        <b class="gap-num" id="gaPot">0</b>
+      </div>
+      <div class="ga-pot safe">
+        <span class="gap-label">BANKED · safe</span>
+        <b class="gap-num" id="gaBanked">0</b>
+      </div>
+    </div>
+    <div class="ga-floorbar" aria-hidden="true"><i id="gaFloorFill"></i></div>
+    <div class="ga-floorlabel" id="gaFloorLabel">Floor 1</div>
+
+    <div class="card ga-play">
+      <div class="ga-fuse" aria-hidden="true"><i id="gaFuseFill"></i></div>
+      <div class="ga-word-hint" id="gaWordHint"></div>
+      <div class="answer-row">
+        <input id="gaInput" aria-label="Type the word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go">
+        <button class="btn good" id="gaGoBtn" type="button">GO</button>
+      </div>
+      <div class="repeat-row">
+        <button class="btn ghosty action-btn" id="gaRepeatBtn" type="button">🔁 Re-listen</button>
+        <button class="btn ghosty action-btn ga-retire" id="gaRetireBtn" type="button">🏳️ Cash out</button>
+      </div>
+      <div class="ga-flash" id="gaFlash" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- OVER: the reckoning -->
+  <div class="card ga-over" id="gaOver" style="display:none"></div>
+</section>
+
+<!-- The floor decision. The one moment the game asks you to be brave. -->
+<div class="ga-sheet-veil" id="gaSheetVeil" hidden></div>
+<div class="ga-sheet" id="gaSheet" role="dialog" aria-modal="true" aria-labelledby="gaSheetTitle" hidden>
+  <div class="gas-floor" id="gaSheetFloor">FLOOR 1 CLEARED</div>
+  <h2 class="gas-title" id="gaSheetTitle">You're holding <b id="gaSheetPot">0</b></h2>
+  <div class="gas-choices">
+    <button class="gas-choice bank" id="gaBankBtn" type="button">
+      <span class="gasc-ico">🏦</span>
+      <span class="gasc-label" id="gaBankLabel">BANK</span>
+      <span class="gasc-sub" id="gaBankSub">Lock it in. It's yours.</span>
+    </button>
+    <button class="gas-choice push" id="gaPushBtn" type="button">
+      <span class="gasc-ico">🔥</span>
+      <span class="gasc-label">PUSH DEEPER</span>
+      <span class="gasc-sub" id="gaPushSub">The pot grows. So does the risk.</span>
+    </button>
+  </div>
+  <div class="gas-fine" id="gaSheetFine"></div>
+</div>
+
 <!-- LEADERBOARD -->
 <!-- ============================= LEADERBOARD =============================
      Every rank on this screen is a control: hover it, arrow-key to it, press
@@ -550,6 +651,17 @@
     <span class="lb-meta" id="lbMeta" aria-live="polite">Reading the ledger…</span>
     <button type="button" class="btn ghosty lb-jump" id="lbJumpBtn" hidden>📍 Find me</button>
   </div>
+  <!-- THE RIVAL STRIP. One pinned name, and the gap. Hidden entirely until
+       something is pinned — an empty "no rival yet" box on every visit is a
+       nag, and the pin lives one tap away inside any speller card anyway. -->
+  <div class="rival-strip" id="rivalStrip" hidden>
+    <span class="rv-pin" aria-hidden="true">📌</span>
+    <div class="rv-body">
+      <div class="rv-line" id="rivalLine">—</div>
+      <div class="rv-gap" id="rivalGap"></div>
+    </div>
+    <button type="button" class="btn ghosty rv-goto" id="rivalGoto">See them</button>
+  </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>
 
@@ -557,6 +669,21 @@
 <div class="lb-card-sheet" id="lbCardSheet" role="dialog" aria-modal="true" aria-labelledby="lbCardName" hidden>
   <div class="lbc-veil" id="lbCardVeil"></div>
   <div class="lbc-card" id="lbCardBody" data-lenis-prevent tabindex="-1"></div>
+</div>
+
+<!-- THE COMEBACK. Shown once when a lapsed player returns. It is a gift and
+     it says so; there is no timer on it, nothing is expiring, and the only
+     button closes it. See lib/comeback.js for why it can never be a bill. -->
+<div class="cb-veil" id="cbVeil" hidden></div>
+<div class="cb-card" id="cbCard" role="dialog" aria-modal="true" aria-labelledby="cbHead" hidden>
+  <div class="cb-glow" aria-hidden="true"></div>
+  <div class="cb-ico" id="cbIco">👋</div>
+  <h2 class="cb-head" id="cbHead">Welcome back!</h2>
+  <p class="cb-line" id="cbLine"></p>
+  <div class="cb-gifts" id="cbGifts"></div>
+  <div class="cb-freeze" id="cbFreeze" hidden></div>
+  <p class="cb-fine" id="cbFine"></p>
+  <button class="btn primary cb-ok" id="cbOk" type="button">Let's go</button>
 </div>
 
 <!-- ============================ REWARD DROPS ============================

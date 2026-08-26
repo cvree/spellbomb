@@ -7634,3 +7634,232 @@ body.settings-open{overflow:hidden}
   .tm-pop,.type-meter.pb-hit{animation:none !important}
   .tm-spark i{transition:none}
 }
+
+/* ================================================================
+   THE GAUNTLET, RIVALS, AND THE COMEBACK
+   ================================================================
+   House rules followed here, all of which are load-bearing elsewhere in
+   this stylesheet:
+     L4  every animation is transform + opacity. Never an animated
+         box-shadow spread, never a width, never a top/left.
+     L1  animation is fired by an event, never by a timer left running
+         behind a screen nobody is looking at.
+     · nothing in a run may reflow. A pot that changes from 940 to 1,410
+       must not shove the layout, so every live number is tabular-nums.
+     · reduced motion drops the movement and keeps every colour, every
+       number and every sound.
+   ================================================================ */
+
+/* ---------------- the locked state ---------------- */
+.ga-locked{text-align:center;padding:30px 20px}
+.ga-lock-ico{font-size:2.6rem;filter:grayscale(.4) opacity(.85)}
+.ga-lock-title{margin:10px 0 6px;font-size:1.25rem;font-weight:1000}
+.ga-lock-sub{color:var(--dim);margin:0 auto 18px;max-width:34ch;line-height:1.5}
+.ga-lock-best{margin-top:14px;color:var(--dim);font-size:.9rem}
+.ga-lock-best b{color:var(--fuse)}
+
+/* ---------------- the ready state ---------------- */
+.ga-ready{text-align:center;padding:24px 18px}
+.ga-rank-badge{display:inline-flex;align-items:center;gap:8px;padding:7px 16px;border-radius:999px;
+  background:linear-gradient(135deg,rgba(255,107,61,.22),rgba(255,183,3,.14));
+  border:1px solid rgba(255,107,61,.42);font-weight:1000;margin-bottom:16px}
+.ga-rank-ico{font-size:1.15rem}
+.ga-bests{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+.ga-best{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 6px}
+.ga-best b{display:block;font-size:1.5rem;font-weight:1000;color:var(--fuse);font-variant-numeric:tabular-nums}
+.ga-best span{font-size:.72rem;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-weight:800}
+.ga-rules{text-align:left;display:grid;gap:9px;margin:0 auto 20px;max-width:42ch}
+.ga-rule{display:flex;gap:10px;align-items:flex-start;font-size:.92rem;line-height:1.45;color:var(--dim)}
+.ga-rule b{color:var(--text)}
+.ga-rule.danger{color:#ffb3c1}
+.ga-rule.danger b{color:var(--hot)}
+.gar-ico{flex:0 0 auto;font-size:1.05rem;line-height:1.35}
+.ga-start{font-size:1.05rem;padding:15px 30px}
+.ga-budget{margin-top:12px;font-size:.82rem;color:var(--dim)}
+.ga-budget b{color:var(--coin)}
+
+/* ---------------- the run HUD ---------------- */
+.ga-hud{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;margin-bottom:12px}
+.ga-hud-cell{text-align:center}
+.ga-hud-cell b{display:block;font-size:1.4rem;font-weight:1000;font-variant-numeric:tabular-nums;line-height:1}
+.ga-hud-cell span{font-size:.66rem;color:var(--dim);text-transform:uppercase;letter-spacing:.1em;font-weight:800}
+.ga-lives{display:flex;gap:6px;justify-content:flex-start}
+.ga-life{width:15px;height:15px;border-radius:50%;background:var(--hot);
+  box-shadow:0 0 10px rgba(255,77,109,.55);transition:transform .3s cubic-bezier(.3,1.5,.4,1),opacity .3s}
+.ga-life.gone{background:var(--line);box-shadow:none;transform:scale(.68);opacity:.5}
+.ga-heat b{color:var(--dim)}
+.ga-heat.hot b{color:var(--fuse)}
+.ga-heat.max b{color:var(--hot);text-shadow:0 0 14px rgba(255,77,109,.6)}
+
+/* The two numbers the whole mode is about, side by side and colour-coded so
+   which one is at risk never has to be read. */
+.ga-pots{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.ga-pot{border-radius:14px;padding:12px 10px;text-align:center;border:1px solid var(--line);background:var(--panel)}
+.ga-pot .gap-label{display:block;font-size:.62rem;letter-spacing:.1em;text-transform:uppercase;font-weight:900;color:var(--dim)}
+.ga-pot .gap-num{display:block;font-size:1.7rem;font-weight:1000;font-variant-numeric:tabular-nums;line-height:1.15}
+.ga-pot.at-risk{border-color:rgba(255,107,61,.45)}
+.ga-pot.at-risk .gap-num{color:var(--fuse)}
+.ga-pot.at-risk.fat{background:linear-gradient(160deg,rgba(255,107,61,.16),transparent)}
+.ga-pot.safe{border-color:rgba(61,220,151,.34)}
+.ga-pot.safe .gap-num{color:var(--good)}
+/* The pot growing on a push IS the reward for pressing. Transform only. */
+.ga-pot.grew{animation:gaGrew .62s cubic-bezier(.3,1.6,.4,1)}
+@keyframes gaGrew{0%{transform:scale(1)}40%{transform:scale(1.14)}100%{transform:scale(1)}}
+
+.ga-floorbar{height:5px;border-radius:99px;background:var(--line);overflow:hidden;margin-bottom:5px}
+.ga-floorbar i{display:block;height:100%;background:linear-gradient(90deg,var(--fuse),var(--hot));
+  transform-origin:left center;transform:scaleX(0);transition:transform .35s cubic-bezier(.2,.9,.3,1)}
+.ga-floorlabel{text-align:center;font-size:.72rem;color:var(--dim);text-transform:uppercase;
+  letter-spacing:.1em;font-weight:900;margin-bottom:12px}
+
+/* The fuse. A RENDERING of the server's allowance — see the comment on
+   gaStartFuse in game.js. It has no authority over anything. */
+.ga-play{padding:16px}
+.ga-fuse{height:7px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden;margin-bottom:14px}
+.ga-fuse i{display:block;height:100%;background:linear-gradient(90deg,var(--good),var(--fuse));
+  transform-origin:left center;transform:scaleX(1)}
+.ga-fuse i.low{background:linear-gradient(90deg,var(--fuse),#ff7b54)}
+.ga-fuse i.critical{background:linear-gradient(90deg,#ff7b54,var(--hot))}
+.ga-word-hint{text-align:center;letter-spacing:.42em;color:var(--dim);font-size:1.1rem;
+  font-weight:900;margin-bottom:12px;min-height:1.3em}
+.ga-retire{margin-left:8px}
+
+/* The feedback line. min-height reserved so a miss appearing (with its
+   definition) can never push the input box out from under a finger. */
+.ga-flash{min-height:2.9em;margin-top:12px;text-align:center;font-weight:900;line-height:1.4}
+.ga-flash.good{color:var(--good);font-size:1.25rem}
+.ga-flash.bad{color:var(--hot)}
+.ga-flash .gaf-why{color:var(--dim);font-weight:700}
+.ga-flash .gaf-mean{display:block;margin-top:4px;color:var(--dim);font-weight:650;
+  font-style:italic;font-size:.84rem}
+
+/* ---------------- the floor decision ---------------- */
+.ga-sheet-veil{position:fixed;inset:0;background:rgba(8,4,16,.82);backdrop-filter:blur(6px);z-index:88}
+.ga-sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.94);opacity:0;
+  z-index:89;width:min(460px,92vw);padding:24px 20px;border-radius:24px;text-align:center;
+  background:linear-gradient(180deg,rgba(38,18,54,.98),rgba(18,9,30,.99));
+  border:1px solid rgba(255,107,61,.4);box-shadow:0 30px 90px rgba(0,0,0,.7),0 0 60px rgba(255,107,61,.2);
+  transition:transform .4s cubic-bezier(.25,1.4,.4,1),opacity .3s}
+.ga-sheet.in{transform:translate(-50%,-50%) scale(1);opacity:1}
+.gas-floor{font-size:.7rem;letter-spacing:.18em;text-transform:uppercase;font-weight:1000;color:var(--fuse)}
+.gas-title{margin:8px 0 20px;font-size:1.2rem;font-weight:900;color:var(--text)}
+.gas-title b{display:block;font-size:2.5rem;font-weight:1000;color:var(--fuse);
+  font-variant-numeric:tabular-nums;line-height:1.1;margin-top:4px}
+.gas-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gas-choice{display:flex;flex-direction:column;align-items:center;gap:4px;padding:16px 10px;
+  border-radius:18px;border:1px solid var(--line);background:var(--panel);
+  transition:transform .18s cubic-bezier(.3,1.4,.4,1),border-color .18s,background .18s}
+.gas-choice:hover,.gas-choice:focus-visible{transform:translateY(-3px)}
+.gas-choice.bank{border-color:rgba(61,220,151,.45)}
+.gas-choice.bank:hover,.gas-choice.bank:focus-visible{background:rgba(61,220,151,.12)}
+.gas-choice.push{border-color:rgba(255,107,61,.5)}
+.gas-choice.push:hover,.gas-choice.push:focus-visible{background:rgba(255,107,61,.14)}
+.gasc-ico{font-size:1.5rem}
+.gasc-label{font-weight:1000;font-size:.98rem}
+.gas-choice.bank .gasc-label{color:var(--good)}
+.gas-choice.push .gasc-label{color:var(--fuse)}
+.gasc-sub{font-size:.72rem;color:var(--dim);line-height:1.35}
+.gas-fine{margin-top:14px;font-size:.8rem;color:var(--hot);font-weight:800;min-height:1.2em}
+body.ga-choosing{overflow:hidden}
+
+/* ---------------- the reckoning ---------------- */
+.ga-over{text-align:center;padding:24px 18px}
+.ga-over-rank{display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line);font-weight:1000;margin-bottom:10px}
+.ga-over-rank.best{border-color:var(--fuse);box-shadow:0 0 26px rgba(255,183,3,.3)}
+.gao-ico{font-size:1.25rem}
+.gao-best{font-size:.62rem;letter-spacing:.12em;color:var(--fuse);margin-left:4px}
+.ga-over-depth{font-size:1.05rem;color:var(--dim);font-weight:800}
+.ga-over-depth b{font-size:2.6rem;color:var(--text);font-weight:1000;font-variant-numeric:tabular-nums}
+.ga-over-ending{color:var(--text);font-weight:850;margin:10px auto 18px;max-width:34ch;line-height:1.45}
+.ga-over-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:10px;margin-bottom:14px}
+.gao-cell{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:11px 6px}
+.gao-cell b{display:block;font-size:1.2rem;font-weight:1000;font-variant-numeric:tabular-nums}
+.gao-cell span{font-size:.66rem;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;font-weight:800}
+.gao-cell.gold b{color:var(--coin)}
+.gao-cell.lost b{color:var(--hot)}
+.ga-capped{font-size:.8rem;color:var(--dim);margin:0 auto 14px;max-width:40ch;line-height:1.45}
+.ga-chest{display:flex;align-items:center;gap:10px;justify-content:center;padding:11px;
+  background:linear-gradient(135deg,rgba(255,183,3,.14),transparent);
+  border:1px solid rgba(255,183,3,.34);border-radius:14px;margin-bottom:10px}
+.ga-chest span:last-child{color:var(--dim);font-size:.8rem}
+.gac-ico{font-size:1.35rem}
+.ga-over-actions{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+
+/* ---------------- the rival strip ---------------- */
+.rival-strip{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:10px;
+  border-radius:14px;background:var(--panel);border:1px solid var(--line);
+  border-left:3px solid var(--cool)}
+.rival-strip.bad{border-left-color:var(--hot)}
+.rival-strip.good{border-left-color:var(--good)}
+.rival-strip.gone{opacity:.7}
+.rv-pin{font-size:1.05rem;flex:0 0 auto}
+.rv-body{flex:1;min-width:0}
+.rv-line{font-weight:900;font-size:.94rem;line-height:1.35}
+.rival-strip.bad .rv-line{color:#ffb3c1}
+.rival-strip.good .rv-line{color:#80ffbd}
+.rv-gap{font-size:.78rem;color:var(--dim);margin-top:2px}
+.rv-goto{flex:0 0 auto;padding:8px 14px;font-size:.82rem}
+.lbc-rival{width:100%;margin-top:12px}
+
+/* ---------------- the comeback ---------------- */
+.cb-veil{position:fixed;inset:0;background:rgba(8,4,16,.84);backdrop-filter:blur(8px);z-index:92}
+.cb-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.92);opacity:0;
+  z-index:93;width:min(440px,92vw);padding:30px 24px;border-radius:26px;text-align:center;overflow:hidden;
+  background:linear-gradient(180deg,rgba(40,22,60,.98),rgba(17,9,29,.99));
+  border:1px solid rgba(124,92,255,.42);box-shadow:0 30px 100px rgba(0,0,0,.72),0 0 70px rgba(124,92,255,.22);
+  transition:transform .5s cubic-bezier(.22,1.4,.36,1),opacity .35s}
+.cb-card.in{transform:translate(-50%,-50%) scale(1);opacity:1}
+.cb-glow{position:absolute;inset:-40% -40% auto;height:70%;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 0,rgba(124,92,255,.3),transparent 70%)}
+.cb-ico{font-size:2.8rem;position:relative}
+.cb-head{margin:8px 0 8px;font-size:1.5rem;font-weight:1000;position:relative}
+.cb-line{color:var(--dim);margin:0 auto 20px;max-width:32ch;line-height:1.5;position:relative}
+.cb-gifts{display:flex;gap:12px;justify-content:center;margin-bottom:16px;position:relative}
+.cb-gift{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 20px;
+  border-radius:16px;background:var(--panel);border:1px solid var(--line);min-width:96px}
+.cb-gift b{font-size:1.05rem;font-weight:1000;font-variant-numeric:tabular-nums}
+.cbg-ico{font-size:1.7rem}
+.cb-freeze{display:flex;align-items:center;gap:10px;text-align:left;padding:12px 14px;border-radius:14px;
+  background:rgba(76,201,240,.12);border:1px solid rgba(76,201,240,.36);
+  color:#bfe9ff;font-size:.85rem;font-weight:750;line-height:1.4;margin-bottom:14px;position:relative}
+.cbf-ico{font-size:1.3rem;flex:0 0 auto}
+.cb-fine{font-size:.76rem;color:var(--dim);margin:0 0 18px;position:relative}
+.cb-ok{width:100%;position:relative}
+
+/* ---------------- mobile ---------------- */
+@media(max-width:720px){
+  .ga-pots{gap:8px}
+  .ga-pot .gap-num{font-size:1.45rem}
+  .ga-bests{gap:8px}
+  .ga-best b{font-size:1.25rem}
+  .gas-title b{font-size:2.1rem}
+  .gas-choices{gap:9px}
+  .gasc-sub{font-size:.68rem}
+  .rival-strip{padding:10px 12px;gap:9px}
+  .rv-goto{padding:7px 11px;font-size:.76rem}
+}
+
+/* ---------------- reduced motion ----------------
+   The movement goes. Every colour, every number, every sound stays — the
+   pot still turns gold, the lives still go out, the cue still plays. */
+@media(prefers-reduced-motion:reduce){
+  .ga-sheet,.cb-card{transition:opacity .2s}
+  .ga-sheet{transform:translate(-50%,-50%)}
+  .ga-sheet.in{transform:translate(-50%,-50%)}
+  .cb-card{transform:translate(-50%,-50%)}
+  .cb-card.in{transform:translate(-50%,-50%)}
+  .ga-pot.grew{animation:none}
+  .ga-life{transition:none}
+  .ga-floorbar i{transition:none}
+  .gas-choice{transition:none}
+  .gas-choice:hover,.gas-choice:focus-visible{transform:none}
+}
+
+/* The Daily → Gauntlet handoff, on the Daily's own results card. The one
+   moment the player is guaranteed to be looking when the mode unlocks. */
+.daily-unlock{margin-top:16px;padding:16px;border-radius:18px;text-align:center;
+  background:linear-gradient(160deg,rgba(255,107,61,.16),rgba(255,183,3,.06));
+  border:1px solid rgba(255,107,61,.42)}
+.du-key{font-size:.72rem;letter-spacing:.14em;font-weight:1000;color:var(--fuse)}
+.du-line{color:var(--dim);font-size:.86rem;line-height:1.45;margin:7px auto 12px;max-width:34ch}

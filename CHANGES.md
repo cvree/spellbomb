@@ -1,3 +1,188 @@
+# SpellBomb V12.0 — the Daily opens a door, the rival gets a name, and coming back is a gift
+
+_Shipped 2026-08-26. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Three features aimed at one structural problem, stated bluntly in this repo's
+own critique: **every good reward in this game required three humans in a lobby
+at the same time.** The daily habit hooks (streaks, milestones, a Daily
+Challenge) are habit-shaped machinery bolted onto an event-shaped game, and a
+player who opened SpellBomb alone on a Tuesday did ninety seconds of Daily and
+had nothing else worth doing.
+
+## 0. THE GAUNTLET — and the number that makes it a game
+
+The Daily is now a **key**, not a destination: finish today's Daily and the
+Gauntlet opens for the rest of the day. Ninety seconds of warm-up buys the mode
+you actually want to play, and the reason to come back tomorrow is that the key
+turns again. Deliberately not a permanent unlock — a one-time gate is a
+tutorial, a daily one is a habit.
+
+The mode itself is press-your-luck. Three lives, one word at a time, difficulty
+climbing and the clock tightening every floor; every five words you clear a
+floor and choose: **bank the pot, or push deeper.**
+
+### The bug that would have shipped
+
+The first cut paid the push bonus on *future words only*. A 500-run simulation
+per strategy said this:
+
+```
+always bank : 333 gold      greedy : 0 gold      push if 3 lives : 316 gold
+```
+
+Banking every single floor was **strictly optimal**. The choice the entire mode
+is built around was decoration — a prompt that looked like a decision and had
+exactly one right answer. Nothing in a conventional unit test would have caught
+that; the rules were all individually correct.
+
+The fix is the one every press-your-luck game that works uses: **the thing you
+are risking has to grow when you risk it.** `PUSH_CARRY = 1.5` — push, and the
+pot you are already holding goes up by half, immediately, before a new word is
+asked. Re-simulated at 800 runs per cell:
+
+| strategy | weak (0.75) | mid (0.88) | strong (0.95) |
+|---|---|---|---|
+| always bank | 136 | 330 | 581 |
+| push while 3 lives | **147** | **399** | **813** |
+| never bank | 0 | 0 | 0 |
+
+Bravery now beats safety by ~8% for a weak speller and ~40% for a strong one —
+**it pays more the better you are** — while pure recklessness still pays
+exactly nothing, forever. Skill spans 136→813 gold. `test/gauntlet.test.js`
+runs those simulations as permanent assertions, because a future tweak to the
+heat curve or the floor bands could quietly make banking optimal again and no
+other test in the suite would notice.
+
+1.5 was also chosen over the marginally better-performing 1.55 because
+"**your pot grows 50%**" is a rule a player can hold in their head mid-run.
+
+### The rest of the tuning
+
+* **The ladder is derived, not invented.** `lib/word-difficulty.js` already
+  measures how hard a word is to *spell* (not how rare it is — that distinction
+  is the reason that module exists). Scoring the bank once at boot turns "what
+  does floor 5 want" into an array lookup and means the Gauntlet's curve comes
+  from the same measurements the arena's tiers use. 5,222 words; floor 1 offers
+  `laugh`, floor 6 offers `tergiversation`. Proper-noun and Spanish packs are
+  excluded, matching the decision Word Rush already made.
+* **Length grace is fairness, not generosity.** At 4.5 seconds a fourteen-letter
+  word tests typing speed, not spelling, so every letter past eight buys back
+  260ms and the clock keeps measuring the thing it is for.
+* **Gold is capped per day, and the cap is published before it bites.** A budget
+  a player can see is a rule; a budget that silently stops paying is a betrayal.
+  A record run still counts for records after the gold is spent, and the results
+  screen says so in words.
+
+## 1. Authority, and the leak that nearly shipped
+
+Same hardening as the Daily: the client holds exactly one thing — the word
+being spoken — and the server owns depth, pot, lives, heat, the clock and every
+coin. Each word is stamped when issued and a server timer is armed for its
+allowance; the timer carries the word's token and re-checks it before firing, so
+a timer left over from an abandoned run can never reach into a live one.
+
+**`publicProfile` spreads the profile object.** Adding `gauntlet` to the profile
+put `gauntlet.run.current.word` — the answer to the word being spoken *right
+now* — into every `profile_data` and `profile_update` payload. That is the exact
+defect this repo's critique calls its most serious, arriving through a back door
+rather than the front. `publicProfile` now projects the Gauntlet explicitly:
+records and the visible budget cross the wire, the live run never does.
+`test/rivals.test.js` asserts the projection against the real source.
+
+**Resuming re-issues the same word**, never a new one. Rolling a new word on
+reconnect would make dropping the connection a free skip past anything you did
+not like the look of, which is the one thing that would make a personal-best
+record meaningless.
+
+## 2. RIVALS — and why a pin cannot be a profile id
+
+One pointer to one other player, plus the snapshot last shown so the same news
+is never told twice. The retention effect of "Bonkerton passed you" does not
+scale with list length; it comes entirely from there being exactly one name you
+care about.
+
+**The identifier problem.** The one identifier this server has for a profile is
+its `id` — which is *also the credential*. `getProfile` is the whole auth model:
+possession of that string is being that player, and the Profile screen prints it
+as the transfer code. Putting it on a leaderboard row so the client could pin it
+would have published every player's account key to anyone who opened the
+Leaderboard. The existing code already knows this — the daily board computes
+`you` from the pid and destructures it back out before sending.
+
+So a rival is addressed by `rid`: a random per-profile handle with **no
+derivation from the id at all** — not a hash, so there is nothing to reverse or
+brute-force back toward the credential. Knowing a rid lets you do exactly one
+thing: point your own pin at that player. No read, no write, no session.
+
+A report may only ever contain what the leaderboard already prints — name, worn
+cosmetics, LP, rank. Pinning grants no visibility, the target is never told, and
+`RIVALS.snapshot()` is asserted to pass through exactly four public fields.
+
+## 3. THE COMEBACK — a gift, never a bill
+
+Every standard lapsed-player tool is a punishment dressed as a reminder: the
+streak you LOST, the countdown, the offer expiring while you read it. This
+project's README stakes out a position against exactly that, and a guilt trip on
+the login screen is the same dark pattern in a friendlier font. The rule for
+`lib/comeback.js` is one sentence: **coming back is only ever rewarded, never
+billed.** Nothing in it can subtract, expire, or decay; the streak freeze is a
+token you choose to spend, not a resurrection applied behind your back.
+
+**The deploy-day payout.** The integration suite caught this: a legacy profile
+with `lastPlayed: 5000` read as a 20,691-day absence and minted the top tier.
+The real problem was larger than one test — on the day this shipped, *every*
+existing player whose last session was over three days ago would have been
+instantly owed a gift. A large, unplanned, retroactive payout into a live
+economy, for an absence nobody designed a reward for.
+
+`cbAnchor` fixes it: the first time a profile is seen by this code it is stamped
+and granted nothing, and every absence afterwards is measured from a point the
+server can actually vouch for. A genuinely lapsed player is at most one session
+away from the gift they are owed, which is the right price for never paying one
+that was not earned.
+
+**The freeze had an exploit.** Restoring a streak re-anchors `daily.lastDate` to
+yesterday so today's run continues it — but if today's Daily was already banked,
+moving that date backwards makes it playable again, paying its gold twice. The
+handler now refuses once today's Daily is done.
+
+## 4. One real UI bug, of a class this codebase already documents
+
+Escape, pressed while the Gauntlet's floor decision was open, **threw the nav
+sheet open on top of the decision**. The global Escape router has a documented
+guard list for exactly this ("the press that dismissed something must not also
+do the NEXT thing on the way out") and the new modals were not on it.
+
+The floor decision is the strictest case in that contract: it is the only modal
+in the game with *no neutral outcome*, so Escape must neither resolve it nor
+open anything behind it. It swallows the press and leaves the player where they
+were. Caught by `test/gauntlet-qa.mjs` driving the real client; pinned in
+`test/client-ui.test.js`, whose harness now covers both new modals.
+
+## 5. What proves it
+
+* **`test/gauntlet.test.js`** (26) — the rules, and the four-strategy simulation
+  that proves the bank/push decision is real, that recklessness pays zero, that
+  bravery scales with skill, and that skill dominates the payout.
+* **`test/rivals.test.js`** (20) — the sentences, the privacy contract (a
+  snapshot is exactly four public fields; no report contains a pid), the
+  server's rid handling asserted against real source, the `publicProfile`
+  projection, the first-contact anchor, and the freeze's Daily guard.
+* **`test/gauntlet-qa.mjs`** (`npm run test:gauntlet`, 55) — the real client in
+  Playwright: the Daily gate, the HUD tracking the server, **the answer never
+  being printed on screen**, the floor decision naming the real pot and the real
+  consequence, Escape resolving nothing, the pot visibly growing on a push, the
+  reckoning stating what the wipe cost, the rival strip, the comeback card
+  containing no loss/expiry language, no sideways scroll at 420px, and reduced
+  motion keeping every number and dropping every movement.
+* `test/audio.test.js` — the Gauntlet's arrival cue passes the existing sweep:
+  in G pentatonic like all 44 others, under the peak ceiling, and fingerprinted
+  distinct from every other screen.
+
+---
+
 # SpellBomb V11.10 — the toast finally reacts
 
 V11.9 gave every screen its own light and sound. The one piece of feedback

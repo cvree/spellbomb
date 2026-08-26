@@ -145,6 +145,61 @@
   }
 
   const ART = {
+    /* ---- 9.7 : the Gauntlet, the rival, and the way back in ----
+       Three changes, so three panels. On the left, THE DECISION — the only
+       thing worth drawing about the Gauntlet, because it is the whole mode:
+       a pile of coins with two arrows leaving it, one to a safe and one to a
+       bomb. In the middle, a pinned rival: two figures on a ladder, one a
+       rung above the other, with a pin through the top one. On the right,
+       an open door with a present sitting inside it — a way back in, with
+       something waiting, and no clock anywhere in the picture. */
+    "9.7": () => canvas(
+      "A hand-drawn picture in three panels. On the left, labelled BANK OR PUSH, a pile of gold coins with two arrows leaving it: one pointing up-left to a grey safe, one pointing up-right to a lit bomb. In the middle, labelled YOUR RIVAL, a ladder with two stick figures on it, the higher one marked with a red pin. On the right, labelled WELCOME BACK, an open door with a wrapped present sitting in the doorway.",
+
+      // --- two dividing lines: three changes, one update ---
+      '<path d="M108 16 l0 148 M212 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE DECISION =================
+      label(54, 26, "BANK OR PUSH", 10, PAL.navy) +
+      // the pot, at risk
+      '<ellipse cx="54" cy="120" rx="30" ry="12" ' + fill(PAL.yellow) + "/>" +
+      '<ellipse cx="54" cy="112" rx="24" ry="10" ' + fill(PAL.yellow) + "/>" +
+      '<ellipse cx="54" cy="104" rx="17" ry="8" ' + fill(PAL.yellow) + "/>" +
+      // two ways out of it, and they are not the same size of risk
+      '<path d="M36 96 l-14 -22 M22 74 l8 2 M22 74 l1 8" ' + INK + "/>" +
+      '<path d="M72 96 l14 -22 M86 74 l-8 2 M86 74 l-1 8" ' + INK + "/>" +
+      // the safe: what banking does
+      '<rect x="8" y="40" width="30" height="30" ' + fill(PAL.silver) + "/>" +
+      '<circle cx="23" cy="55" r="6" ' + fill(PAL.grey) + "/>" +
+      // the bomb: what pushing risks
+      bomb(88, 54, 12, true) +
+
+      // ================= MIDDLE: YOUR RIVAL =================
+      label(160, 26, "YOUR RIVAL", 10, PAL.navy) +
+      // the ladder
+      '<path d="M138 150 l0 -108 M182 150 l0 -108 M138 60 l44 0 M138 86 l44 0 M138 112 l44 0 M138 138 l44 0" ' + INK + "/>" +
+      // them, a rung above you
+      '<circle cx="160" cy="52" r="7" ' + fill(PAL.skin) + "/>" +
+      '<path d="M160 59 l0 14 M153 65 l14 0" ' + INK + "/>" +
+      // the pin through them — the whole feature, in one object
+      '<path d="M172 34 l0 16" ' + INK + "/>" +
+      '<circle cx="172" cy="32" r="5" ' + fill(PAL.red) + "/>" +
+      // you, below
+      '<circle cx="160" cy="104" r="7" ' + fill(PAL.skin) + "/>" +
+      '<path d="M160 111 l0 14 M153 117 l14 0" ' + INK + "/>" +
+
+      // ================= RIGHT: WELCOME BACK =================
+      label(266, 26, "WELCOME BACK", 10, PAL.navy) +
+      // the door, standing open
+      '<rect x="228" y="40" width="64" height="112" ' + fill(PAL.white) + "/>" +
+      '<path d="M292 40 l16 -10 l0 112 l-16 10 z" ' + fill(PAL.silver) + "/>" +
+      '<circle cx="238" cy="98" r="3" ' + fill(PAL.grey) + "/>" +
+      // the present, waiting in the doorway. no clock on it, on purpose.
+      '<rect x="244" y="112" width="34" height="28" ' + fill(PAL.cyan) + "/>" +
+      '<path d="M261 112 l0 28" ' + INK + "/>" +
+      '<path d="M244 122 l34 0" ' + INK + "/>" +
+      '<path d="M261 112 l-9 -10 M261 112 l9 -10" ' + INK + "/>"
+    ),
     /* ---- 9.6 : one room, and a light in every room ----
        Two changes, two halves. On the left, four little rooms, each lit by
        its own lamp in its own colour — the per-screen accents, moods and

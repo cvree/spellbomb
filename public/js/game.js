@@ -99,12 +99,12 @@ function applyCardBackground(el, bg){
   if(has) el.classList.add(bgClass(bg));
   el.classList.toggle("has-bg", has);
 }
-const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
+const NAV_SCREENS=["daily","gauntlet","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
 /* Screens that get a SCORED arrival (SBAudioCore.SCREEN_CUES) rather than the
    flat page-open whoosh. The leaderboard is handled separately — it owns a
    bigger cue than any of these — and the arena, the results screen and Word
    Rush are absent on purpose: they announce themselves by happening. */
-const SCORED_ARRIVALS=new Set(["home","lobby","daily","drops","shop","profile","settings","about","words"]);
+const SCORED_ARRIVALS=new Set(["home","lobby","daily","gauntlet","drops","shop","profile","settings","about","words"]);
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 /* ---- Word Length Helper (personal, default OFF) ---------------------------
@@ -153,6 +153,11 @@ function onScreenLeaving(prevName,nextName){
      with it open would leave it (and its scroll lock) sitting over whatever
      screen you walked to. */
   if(prevName==="leaderboard" && nextName!=="leaderboard" && typeof closeSpellerCard!=="undefined") closeSpellerCard(true);
+  /* The Gauntlet run itself lives on the SERVER and is resumed on the way
+     back in — but the fuse animation and the floor sheet are local, and a
+     RAF left running behind another screen is exactly the kind of timer
+     design law L1 exists to forbid. */
+  if(prevName==="gauntlet" && nextName!=="gauntlet" && typeof abandonGauntletView!=="undefined") abandonGauntletView();
 }
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
@@ -854,6 +859,14 @@ document.addEventListener("keydown",e=>{
      || (typeof SettingsSheet!=="undefined" && SettingsSheet.isOpen())
      || !$("itemDetail").hidden
      || !$("lbCardSheet").hidden
+     /* The Gauntlet's floor decision. It is the one modal in the game with
+        NO neutral outcome — banking and pushing are both real, irreversible
+        choices — so Escape must neither resolve it nor, as it did before
+        this line existed, throw the nav sheet open on top of the decision
+        the player is still in the middle of making. It swallows the press
+        and leaves them exactly where they were. */
+     || $("gaSheet")?.hidden === false
+     || $("cbCard")?.hidden === false
      || $("shopRail")?.classList.contains("open")
      || Date.now()-ESC_CONSUMED_AT < ESC_GRACE_MS
      || $("emoteTray")?.classList.contains("open")) return;
@@ -4283,6 +4296,7 @@ function onScreenShown(name){
      Opening it now always asks the server for a fresh settlement. */
   if(name==="drops") Drops.open();
   if(name==="daily") socket.emit("daily_get");
+  if(name==="gauntlet"){ socket.emit("gauntlet_get"); renderGauntlet(); }
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
@@ -4471,8 +4485,10 @@ $("volumeSlider").addEventListener("input",()=>Music.refresh());
 $("volumeSlider").addEventListener("change",e=>e.target.dispatchEvent(new Event("input")));
 
 /* ---- profile data ---- */
-socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickResponses,milestones,econWelcome})=>{
+socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickResponses,milestones,econWelcome,gauntlet,rival,comeback})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily; QUICKS=quickResponses||QUICKS;
+  if(gauntlet){ GA=gauntlet; updateGauntletDot(); }
+  if(rival!==undefined) setRival(rival);
   if(economy) ECONOMY=economy;
   if(econWelcome) announceEconWelcome(econWelcome);
   if(milestones && milestones.length) queueMilestoneToasts(milestones);
@@ -4489,6 +4505,9 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop") renderShop(); if(n==="profile") renderProfile(); if(n==="daily") renderDailyIntro(); }
   resumePendingChestOpening();
+  /* The welcome-back card comes LAST, on purpose: it is a modal, and it must
+     land on a painted screen rather than over a half-built one. */
+  if(comeback) showComeback(comeback);
 });
 socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); renderAvatarPicker(); requestRank(); saveProfileBackup();
   AudioFX.setAnnouncer(prizeArtOf("announcer",myPrizeKey("announcer"))); // equipping a pack takes effect on the next call, not the next reload
@@ -8774,6 +8793,7 @@ function openSpellerCard(rank,{quiet=false}={}){
     <div class="lbc-facts">${v.facts(r).map(f=>
       `<div class="lbc-fact"><span>${f[0]} ${escapeHtml(f[1])}</span><b>${escapeHtml(String(f[2]))}</b></div>`).join("")}</div>
     ${lines.length?`<div class="lbc-lines">${lines.map(t=>`<p class="lbc-line">${t}</p>`).join("")}</div>`:""}
+    ${rivalBtnHtml(r)}
     <div class="lbc-nav">
       <button type="button" class="btn ghosty" data-step="${above?above.rank:""}" ${above?"":"disabled"}>↑ ${above?"#"+above.rank:"Top"}</button>
       <button type="button" class="btn ghosty" data-step="${below?below.rank:""}" ${below?"":"disabled"}>${below?"#"+below.rank:"Bottom"} ↓</button>
@@ -8782,6 +8802,15 @@ function openSpellerCard(rank,{quiet=false}={}){
   document.body.classList.add("lbc-open");
   $("lbCardBody").focus();
   $("lbCardClose").addEventListener("click",()=>closeSpellerCard());
+  /* The pin. One tap from any speller card, and the only place in the game a
+     rivalry can be started — which is right, because the moment you want one
+     is the moment you are looking at somebody who is beating you. */
+  const pinBtn=$("lbCardBody").querySelector("[data-rival]");
+  if(pinBtn) pinBtn.addEventListener("click",()=>{
+    const rid=pinBtn.dataset.rival;
+    if(pinBtn.dataset.pinned==="1"){ socket.emit("rival_unpin"); }
+    else { socket.emit("rival_pin",{rid}); }
+  });
   $("lbCardBody").querySelectorAll("[data-step]").forEach(b=>b.addEventListener("click",()=>{
     const to=Number(b.dataset.step); if(!Number.isFinite(to)) return;
     AudioFX.leaderboardHover(to);
@@ -8801,6 +8830,16 @@ function openSpellerCard(rank,{quiet=false}={}){
     const head=$("lbCardBody").querySelector("[data-card-count]");
     if(head) FXE.countTo(head,0,Number(head.dataset.cardCount)||0,750,n=>v.countFmt(n));
   }
+}
+/* The pin control, as it appears inside a speller card. Absent entirely for
+   your own row (you cannot be your own rival) and for a row the server did
+   not hand a handle for. */
+function rivalBtnHtml(r){
+  if(!r || !r.rid || lbIsYou(r)) return "";
+  const pinned = !!(RIVAL && RIVAL.rid===r.rid);
+  return `<button type="button" class="btn ${pinned?"ghosty":"primary"} lbc-rival"
+    data-rival="${escapeHtml(r.rid)}" data-pinned="${pinned?"1":"0"}">
+    ${pinned ? "📌 Your rival — unpin" : "📌 Make them my rival"}</button>`;
 }
 function closeSpellerCard(silent){
   if(LB_CARD_RANK==null) return;
@@ -9055,6 +9094,15 @@ socket.on("daily_result", res=>{
       ${res.lp?`<div class="reward-line lp">⭐ Leader Points <b>+${res.lp}</b></div>`:""}
     </div>
     <div class="daily-word-review">${res.results.map(r=>`<div>${r.correct?"✅":"❌"} <b>${escapeHtml(r.word)}</b>${!r.correct&&r.guess?` — you typed “${escapeHtml(r.guess)}”`:""}</div>`).join("")}</div>
+    <!-- THE HANDOFF. Finishing the Daily is the exact moment the Gauntlet
+         opens, and it is the only moment the player is guaranteed to be
+         looking at this screen. Announcing it anywhere else means most
+         people never find out the mode exists. -->
+    <div class="daily-unlock" id="dailyUnlock">
+      <div class="du-key">🔓 THE GAUNTLET IS OPEN</div>
+      <p class="du-line">Words that keep getting harder. Bank your pot or push it deeper. Open for the rest of today.</p>
+      <button class="btn primary" id="dailyGauntletBtn">🔥 Enter the Gauntlet</button>
+    </div>
     <button class="btn primary" id="dailyShareBtn" style="margin-top:12px">📣 Share result</button>
     <button class="btn" id="dailyBackBtn" style="margin-top:8px">Done</button>
     <button class="btn ghosty" id="dailyLbBtn" style="margin-top:8px">🏆 See today's rankings</button>`;
@@ -9076,8 +9124,388 @@ socket.on("daily_result", res=>{
     else toast("Copy this: "+text);
   });
   $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
+  /* The Gauntlet just unlocked — ask the server for its state so the screen
+     is already painted with the player's records when they arrive. */
+  $("dailyGauntletBtn").addEventListener("click",()=>{
+    AudioFX.play("ui_click",{vol:.3});
+    socket.emit("gauntlet_get");
+    showScreen("gauntlet");
+  });
   $("dailyLbBtn").addEventListener("click",()=>{ lbTab="daily"; $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.lb==="daily")); showScreen("leaderboard"); });
 });
+
+/* ====================== RIVALS — one pinned name ======================
+   A pointer, a sentence, and a badge on one row. Deliberately not a friends
+   list: the whole effect comes from there being exactly ONE name you care
+   about, and a list of twelve produces no feeling at all.
+
+   The client never sees anybody's profile id. A rival is addressed by `rid`,
+   an opaque handle the server mints per profile — see rivalIdOf() in
+   server.js for why publishing the real id would hand out the credential. */
+let RIVAL = null;
+
+function setRival(r){
+  RIVAL = r || null;
+  paintRivalStrip();
+  // Tell the server the news actually reached a screen. Only then does its
+  // baseline move, so "they passed you" can never be swallowed by a tab that
+  // closed during the handshake.
+  if(RIVAL && RIVAL.report && RIVAL.report.kind!=="quiet") socket.emit("rival_seen");
+}
+
+function paintRivalStrip(){
+  const strip=$("rivalStrip"); if(!strip) return;
+  if(!RIVAL){ strip.hidden=true; return; }
+  strip.hidden=false;
+  if(RIVAL.missing){
+    $("rivalLine").textContent = `${RIVAL.name} is no longer on the board.`;
+    $("rivalGap").textContent = "";
+    strip.className="rival-strip gone";
+    return;
+  }
+  const rep=RIVAL.report||{};
+  $("rivalLine").textContent = rep.line || RIVAL.gap || "";
+  // The gap is the second line only when it is not already the first one —
+  // saying the same sentence twice is how a strip stops being read.
+  $("rivalGap").textContent = (rep.line && rep.line!==RIVAL.gap) ? (RIVAL.gap||"") : "";
+  strip.className = "rival-strip" +
+    (rep.kind==="passed_you" ? " bad" : "") +
+    (rep.kind==="you_passed" ? " good" : "");
+}
+
+socket.on("rival_set", r=>{
+  const wasPinned = !!(RIVAL && RIVAL.rid);
+  setRival(r);
+  if(r && r.justPinned){
+    AudioFX.play("ui_success",{vol:.3});
+    toast(`📌 ${r.name} is your rival. You'll hear about them.`);
+  } else if(!r && wasPinned){
+    toast("Rival unpinned.");
+  }
+  // The speller card shows the pin state, so a pin taken from inside it has
+  // to repaint it rather than leave a stale button.
+  if(LB_CARD_RANK!=null) openSpellerCard(LB_CARD_RANK,{quiet:true});
+  if(CURRENT_SCREEN==="leaderboard") renderLeaderboardBoard();
+});
+
+$("rivalGoto").addEventListener("click",()=>{
+  if(!RIVAL || !RIVAL.rank) return;
+  showScreen("leaderboard");
+  setTimeout(()=>openSpellerCard(RIVAL.rank),260);
+});
+
+/* ================== THE COMEBACK — a gift, never a bill ==================
+   Shown once, when a lapsed player returns. There is no timer on it, nothing
+   is expiring, and the only button closes it. See lib/comeback.js for the
+   full reasoning; the short version is that every standard "we miss you"
+   pattern is a punishment wearing a friendly font, and this project's README
+   already refuses that trade everywhere else. */
+function showComeback(cb){
+  if(!cb) return;
+  $("cbIco").textContent = cb.days>=21 ? "🎊" : "👋";
+  $("cbHead").textContent = cb.head||"Welcome back!";
+  $("cbLine").textContent = cb.line||"";
+  const info = cb.chestInfo||{};
+  $("cbGifts").innerHTML =
+    `<div class="cb-gift"><span class="cbg-ico">${escapeHtml(info.icon||"🎁")}</span><b>${escapeHtml(info.name||cb.chest)}</b></div>` +
+    `<div class="cb-gift"><span class="cbg-ico">🪙</span><b>${(cb.gold||0).toLocaleString()}</b></div>`;
+  const fz=$("cbFreeze");
+  if(cb.freeze){
+    fz.hidden=false;
+    fz.innerHTML = `<span class="cbf-ico">🧊</span><span>${escapeHtml(cb.freeze.line)}</span>`;
+  } else fz.hidden=true;
+  $("cbFine").textContent = cb.fine||"";
+  $("cbVeil").hidden=false; $("cbCard").hidden=false;
+  requestAnimationFrame(()=>$("cbCard").classList.add("in"));
+  AudioFX.play("rare_unlock",{vol:.35}) || AudioFX.play("ui_success",{vol:.35});
+  if(window.FXE && FXE.confetti) FXE.confetti();
+  $("cbOk").focus();
+}
+function closeComeback(){
+  $("cbCard").classList.remove("in");
+  $("cbVeil").hidden=true; $("cbCard").hidden=true;
+  socket.emit("comeback_seen");
+}
+$("cbOk").addEventListener("click",closeComeback);
+$("cbVeil").addEventListener("click",closeComeback);
+
+socket.on("freeze_used", ({streak,profile,daily})=>{
+  PROFILE=profile; DAILY=daily;
+  renderHeader(); updateDailyDot(); renderDailyIntro();
+  AudioFX.play("daily_streak",{vol:.35});
+  toast(`🧊 Streak restored — you're back on ${streak} days.`);
+});
+
+/* ================== THE GAUNTLET — the solo mode the Daily unlocks ==================
+   Every fact on this screen is the server's: depth, pot, lives, heat, the
+   clock, and every coin. The client owns the word currently being spoken
+   (it has to — it speaks it), the fuse bar, and the show. It never decides
+   whether an answer was right, never decides what a run was worth, and never
+   sends a score.
+
+   The fuse bar in particular is a RENDERING of the server's allowance, not a
+   timer with authority: it is started from the `ms` the server issued with
+   the word, and when it reaches zero it does nothing except look empty. The
+   server's own timer is what ends the word. Two clocks, one authority — the
+   client's exists only so the player can feel the pressure.            */
+let GA = null;            // last gauntlet summary from the server
+let gaRun = null;         // { word, ms, at, floor, index, locked }
+let gaFuseRaf = 0, gaSheetOpen = false;
+
+function gaFmt(n){ return Math.max(0,Math.round(Number(n)||0)).toLocaleString(); }
+
+/* ---- painting the three resting states ---- */
+function renderGauntlet(){
+  const g = GA || {};
+  const unlocked = !!g.unlocked, inRun = !!gaRun;
+  $("gaLocked").style.display = (!unlocked && !inRun) ? "" : "none";
+  $("gaReady").style.display  = ( unlocked && !inRun) ? "" : "none";
+  $("gaRun").style.display    = inRun ? "" : "none";
+  if(!inRun) $("gaOver").style.display = $("gaOver").innerHTML ? "" : "none";
+
+  const best = g.bestDepth||0;
+  const rank = g.bestRank || {title:"Unranked", ico:"🎖️"};
+  $("gaBestDepth").textContent = best;
+  $("gaBestScore").textContent = gaFmt(g.bestScore);
+  $("gaRuns").textContent = g.runs||0;
+  $("gaRankBadge").querySelector(".ga-rank-ico").textContent = rank.ico||"🎖️";
+  $("gaRankBadge").querySelector(".ga-rank-title").textContent = rank.title||"Unranked";
+  if(g.pushCarry) $("gaCarryPct").textContent = Math.round((g.pushCarry-1)*100)+"%";
+
+  // The locked screen still shows your record: a wall you have already been
+  // over is an invitation, not a barrier.
+  $("gaLockedBest").innerHTML = best
+    ? `Your record: <b>depth ${best}</b> — ${escapeHtml(rank.title)}`
+    : "";
+
+  /* The daily gold budget, stated before it bites. A cap a player discovers
+     by watching a payout silently shrink is the thing this codebase's
+     anti-farm comments are all written against. */
+  const left = g.goldLeft==null ? null : g.goldLeft;
+  $("gaBudget").innerHTML = left==null ? "" :
+    (left>0
+      ? `Today's Gauntlet gold: <b>${gaFmt(left)}</b> of ${gaFmt(g.goldCap)} left`
+      : `<b>Today's gold is spent.</b> Runs still count for records — come back tomorrow for more gold.`);
+}
+
+/* ---- the HUD ---- */
+function paintGaState(st){
+  if(!st) return;
+  $("gaDepth").textContent = st.depth;
+  $("gaPot").textContent = gaFmt(st.pot);
+  $("gaBanked").textContent = gaFmt(st.banked);
+  $("gaHeat").textContent = "×"+ (st.heat||1).toFixed(1);
+  $("gaHeatCell").classList.toggle("hot", (st.heat||1) >= 2);
+  $("gaHeatCell").classList.toggle("max", (st.heat||1) >= (GA&&GA.heatMax||3));
+  $("gaPotBox").classList.toggle("fat", (st.pot||0) > 0);
+  // Lives as pips rather than a number: three hearts going out one at a time
+  // is a thing you feel, "lives: 2" is a thing you read.
+  const max = (GA&&GA.lives)||3;
+  $("gaLives").innerHTML = Array.from({length:max},(_,i)=>
+    `<i class="ga-life${i < st.lives ? "" : " gone"}"></i>`).join("");
+  const per = st.floorSize||5;
+  $("gaFloorFill").style.transform = `scaleX(${(st.inFloor||0)/per})`;
+  $("gaFloorLabel").textContent = `Floor ${st.floor}` +
+    (st.floorsPushed ? ` · pushed ×${st.floorsPushed}` : "");
+}
+
+/* ---- the fuse bar: a rendering of the server's allowance ---- */
+function gaStartFuse(ms){
+  cancelAnimationFrame(gaFuseRaf);
+  const el = $("gaFuseFill"), started = performance.now();
+  const tick = () => {
+    const left = Math.max(0, 1 - (performance.now()-started)/ms);
+    el.style.transform = `scaleX(${left})`;
+    el.classList.toggle("low", left < .35);
+    el.classList.toggle("critical", left < .15);
+    if(left > 0) gaFuseRaf = requestAnimationFrame(tick);
+  };
+  gaFuseRaf = requestAnimationFrame(tick);
+}
+function gaStopFuse(){ cancelAnimationFrame(gaFuseRaf); gaFuseRaf = 0; }
+
+/* ---- socket wiring ---- */
+socket.on("gauntlet_data", d=>{ GA = d; updateGauntletDot();
+  if(d.state && d.state.awaitingChoice) return;   // the sheet owns the screen
+  if(!gaRun) renderGauntlet(); });
+
+socket.on("gauntlet_begin", ({state,summary})=>{
+  GA = summary; gaRun = { locked:false };
+  $("gaOver").innerHTML = ""; $("gaOver").style.display="none";
+  renderGauntlet(); paintGaState(state);
+  AudioFX.play("game_start",{vol:.3}) || AudioFX.play("countdown_start",{vol:.3});
+});
+
+socket.on("gauntlet_word", w=>{
+  gaRun = { word:w.word, ms:w.ms, at:Date.now(), floor:w.floor, index:w.index, locked:false };
+  window.CURRENT_WORD = w.word;
+  renderGauntlet(); paintGaState(w.state);
+  $("gaWordHint").textContent = "· ".repeat(w.length).trim();
+  $("gaFlash").textContent = "";
+  $("gaFlash").className = "ga-flash";
+  const inp = $("gaInput"); inp.value=""; inp.disabled=false;
+  if(!window.IS_MOBILE) inp.focus();
+  gaStartFuse(w.ms);
+  AudioFX.play("word_incoming",{vol:.16});
+  speak(w.word);
+});
+
+socket.on("gauntlet_graded", g=>{
+  gaStopFuse();
+  paintGaState(g.state);
+  const f = $("gaFlash");
+  if(g.ok){
+    f.className = "ga-flash good";
+    f.textContent = `+${gaFmt(g.gain)}` + (g.heat>1 ? `  ×${g.heat.toFixed(1)} heat` : "");
+    /* The same escalating ladder the arena uses, for the same reason: a run
+       of right answers has to sound like a run. AudioFX.correct() plays the
+       sample AND the streak ladder over it. */
+    AudioFX.correct((g.state && g.state.chain) || 1);
+    if(window.FXE && FXE.sparkBurst) { const r=$("gaPotBox").getBoundingClientRect(); FXE.sparkBurst(r.left+r.width/2, r.top+r.height/2); }
+  } else {
+    f.className = "ga-flash bad";
+    // The word, then what it MEANT. The definition after a miss is free
+    // comedy, free education, and the reason to read the screen after you die.
+    f.innerHTML = `<b>${escapeHtml(g.word)}</b>` +
+      (g.timedOut ? ` <span class="gaf-why">— out of time</span>` : ` <span class="gaf-why">— not quite</span>`) +
+      (g.meaning ? `<span class="gaf-mean">${escapeHtml(g.meaning)}</span>` : "");
+    AudioFX.play(g.timedOut ? "bomb_explosion" : "word_failed",{vol:.26});
+    if(window.FXE && FXE.shake) FXE.shake();
+  }
+  $("gaInput").value=""; $("gaInput").disabled = true;
+  if(g.floorEnd && g.prompt) openGaSheet(g.prompt, g.state);
+});
+
+socket.on("gauntlet_choice", ({prompt,state})=>{ gaRun = gaRun||{locked:true}; renderGauntlet(); paintGaState(state); openGaSheet(prompt,state); });
+
+socket.on("gauntlet_chose", res=>{
+  closeGaSheet();
+  paintGaState(res.state);
+  if(res.choice==="push"){
+    // The pot growing IS the reward for the press. It has to be seen.
+    $("gaPotBox").classList.add("grew");
+    setTimeout(()=>$("gaPotBox").classList.remove("grew"),700);
+    AudioFX.play("difficulty_up",{vol:.3});
+    toast(`🔥 Pushed — pot is now ${gaFmt(res.pot)}`);
+  } else {
+    AudioFX.play("coin",{vol:.35}) || AudioFX.play("ui_success",{vol:.3});
+    toast(`🏦 Banked ${gaFmt(res.banked)} — that's safe.`);
+  }
+});
+
+socket.on("gauntlet_over", res=>{
+  gaStopFuse(); gaRun=null; window.CURRENT_WORD=null;
+  GA = res.summary; PROFILE = res.profile;
+  renderHeader(); saveProfileBackup(); updateGauntletDot();
+  closeGaSheet(); renderGauntlet();
+  const chests=(res.chests||[]).map(c=>{
+    const info=res.chestInfo||{};
+    return `<div class="ga-chest"><span class="gac-ico">${escapeHtml(info.icon||"🎁")}</span>
+      <b>${escapeHtml(info.name||c.chest)}</b><span>${escapeHtml(c.reason)}</span></div>`;
+  }).join("");
+  const box=$("gaOver"); box.style.display="";
+  box.innerHTML = `
+    <div class="ga-over-rank ${res.isBest?"best":""}">
+      <span class="gao-ico">${escapeHtml(res.rank.ico||"🎖️")}</span>
+      <b>${escapeHtml(res.rank.title||"")}</b>
+      ${res.isBest?'<span class="gao-best">NEW PERSONAL BEST</span>':""}
+    </div>
+    <div class="ga-over-depth">Depth <b>${res.depth}</b></div>
+    <p class="ga-over-ending">${escapeHtml(res.ending||"")}</p>
+    <div class="ga-over-grid">
+      <div class="gao-cell"><b>${gaFmt(res.banked)}</b><span>banked</span></div>
+      ${res.wipedPot>0?`<div class="gao-cell lost"><b>−${gaFmt(res.wipedPot)}</b><span>pot lost</span></div>`:""}
+      <div class="gao-cell gold"><b>🪙 ${gaFmt(res.gold)}</b><span>earned</span></div>
+      <div class="gao-cell"><b>${res.correct}/${res.depth}</b><span>correct</span></div>
+    </div>
+    ${res.capped>0?`<p class="ga-capped">Today's Gauntlet gold cap held back ${gaFmt(res.capped)}. Records still count — more gold tomorrow.</p>`:""}
+    ${chests}
+    <div class="ga-over-actions">
+      <button class="btn primary" id="gaAgainBtn">🔥 Again</button>
+      <button class="btn ghosty" id="gaDoneBtn">Done</button>
+    </div>`;
+  $("gaAgainBtn").addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.3}); socket.emit("gauntlet_start"); });
+  $("gaDoneBtn").addEventListener("click",()=>{ box.innerHTML=""; box.style.display="none"; renderGauntlet(); });
+  if(res.isBest){ AudioFX.play("personal_best",{vol:.4}); if(window.FXE&&FXE.confetti) FXE.confetti(); }
+  else if(res.retired) AudioFX.play("round_over",{vol:.3});
+  else AudioFX.play("lose_sting",{vol:.3});
+});
+
+/* ---- the floor decision ----
+   A real modal with real focus handling, because it is the only moment in
+   SpellBomb where the player is asked to risk something they can already see.
+   Escape deliberately does NOT dismiss it: there is no neutral outcome here,
+   and quietly picking one of two options for somebody who pressed Escape is
+   worse than making them choose. */
+function openGaSheet(prompt, state){
+  gaSheetOpen = true;
+  $("gaSheetFloor").textContent = `FLOOR ${prompt.floor} CLEARED`;
+  $("gaSheetPot").textContent = gaFmt(prompt.pot);
+  $("gaBankLabel").textContent = prompt.bank.label;
+  $("gaBankSub").textContent = prompt.bank.sub;
+  $("gaPushSub").textContent = prompt.push.sub;
+  $("gaSheetFine").textContent = state && state.lives===1
+    ? "One life left. This is the brave one."
+    : "";
+  $("gaSheetVeil").hidden=false; $("gaSheet").hidden=false;
+  document.body.classList.add("ga-choosing");
+  requestAnimationFrame(()=>{ $("gaSheet").classList.add("in"); $("gaBankBtn").focus(); });
+  AudioFX.play("new_round",{vol:.3});
+}
+function closeGaSheet(){
+  if(!gaSheetOpen) return;
+  gaSheetOpen=false;
+  $("gaSheet").classList.remove("in");
+  $("gaSheetVeil").hidden=true; $("gaSheet").hidden=true;
+  document.body.classList.remove("ga-choosing");
+}
+
+/* ---- controls ---- */
+function gaSubmit(){
+  if(!gaRun || !gaRun.word || $("gaInput").disabled) return;
+  const v=$("gaInput").value.trim();
+  if(!v) return toast("Type the word first — then GO.");
+  $("gaInput").disabled = true;
+  gaStopFuse();
+  socket.emit("gauntlet_answer",{guess:v});
+}
+$("gaGoBtn").addEventListener("click",gaSubmit);
+$("gaInput").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); gaSubmit(); } });
+$("gaStartBtn").addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.3}); socket.emit("gauntlet_start"); });
+$("gaGoDaily").addEventListener("click",()=>showScreen("daily"));
+$("gaBankBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"bank"}));
+$("gaPushBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"push"}));
+$("gaRepeatBtn").addEventListener("click",()=>{
+  if(!gaRun||!gaRun.word) return;
+  const now=Date.now();
+  if($("gaRepeatBtn")._lastAt && now-$("gaRepeatBtn")._lastAt<800) return;
+  $("gaRepeatBtn")._lastAt=now;
+  AudioFX.play("word_repeat",{vol:.1,lp:3200});
+  speak(gaRun.word);
+});
+$("gaRetireBtn").addEventListener("click",()=>{
+  if(!gaRun) return;
+  socket.emit("gauntlet_retire");
+});
+
+/* The nav dot: the Gauntlet is open and you have not run it today. A dot for
+   "there is something here you have not done" — never a nag, never a count
+   of things you are behind on. */
+function updateGauntletDot(){
+  const d=$("navGauntletDot"); if(!d) return;
+  const show = !!(GA && GA.unlocked && !(GA.todayRuns>0));
+  d.style.display = show ? "" : "none";
+}
+
+/* Leaving mid-run: the run lives on the server and is resumed on the way
+   back in, so walking away costs nothing. Only the local rendering is torn
+   down — the fuse RAF in particular must not keep running behind another
+   screen (design law L1: animation is driven by events, never by a timer
+   left over from a screen nobody is looking at). */
+function abandonGauntletView(){
+  gaStopFuse(); closeGaSheet();
+  gaRun=null; window.CURRENT_WORD=null;
+}
 
 /* ---- post-game rewards ---- */
 /* ---- unlock celebration: a distinct beat from the generic rewards card ----

@@ -251,7 +251,7 @@ if (!escapeHandlerMatch) {
   // fake `document.addEventListener` call, and fires it once with Escape.
   function runEscape({ vaultOpen = false, chestOpen = false, itemDetailHidden = true,
                         emoteOpen = false, navSheetOpen = false, caseOpen = false,
-                        spellerCardHidden = true,
+                        spellerCardHidden = true, gaSheetHidden = true, comebackHidden = true,
                         escConsumedAt = 0, screen = null, room = null } = {}) {
     const calls = { navOpen: [], goNav: [] };
     let captured = null;
@@ -264,7 +264,13 @@ if (!escapeHandlerMatch) {
       shopRail: { classList: { contains: c => c === "open" && caseOpen } },
       // The leaderboard's speller card: same contract as the item detail
       // drawer — it owns its own Escape, so this handler steps aside for it.
-      lbCardSheet: { hidden: spellerCardHidden }
+      lbCardSheet: { hidden: spellerCardHidden },
+      /* The Gauntlet's floor decision and the welcome-back card. The floor
+         decision is the strictest case in this whole contract: it is the one
+         modal with NO neutral outcome, so Escape must not resolve it AND must
+         not open the nav behind a choice the player is still making. */
+      gaSheet: { hidden: gaSheetHidden },
+      cbCard: { hidden: comebackHidden }
     };
     const $ = id => elements[id];
     const Vault = { isOpen: () => vaultOpen };
@@ -280,6 +286,15 @@ if (!escapeHandlerMatch) {
 
   t("Escape does nothing to nav/settings while the vault popup is open — only the popup's own handler closes it", () => {
     const calls = runEscape({ vaultOpen: true, screen: "shop" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
+  });
+  t("…same for the Gauntlet's floor decision — the one modal with no neutral outcome", () => {
+    const calls = runEscape({ gaSheetHidden: false, screen: "gauntlet" });
+    assert.deepStrictEqual(calls, { navOpen: [], goNav: [] },
+      "Escape must not open the nav on top of a bank-or-push decision, and must not resolve it either");
+  });
+  t("…same for the welcome-back card", () => {
+    const calls = runEscape({ comebackHidden: false, screen: "home" });
     assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
   });
   t("…same for the chest-opening stage", () => {

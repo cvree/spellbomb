@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.7",
+      title: "The Daily opens a door, your rival gets a name, and coming back is worth something",
+      at: "2026-08-26T18:00:00Z",
+      intro: "Three things, all pointed at the same problem: SpellBomb was best with friends and thin without them. Finishing the Daily now unlocks THE GAUNTLET \u2014 a solo run that gets harder every five words and asks you one question over and over: bank what you are holding, or push deeper? You can pin one player from the Leaderboard as your rival and hear about it when they pass you. And if you have been away, there is something waiting when you get back. No timer on it, no catch, nothing expiring.",
+      notes: [
+        { ico: "\uD83D\uDD25", head: "THE GAUNTLET \u2014 finish the Daily, and the real solo mode opens.",
+          text: "Seven words and ninety seconds is the warm-up. The Gauntlet is the rest of the night: one word at a time, three lives, words that get harder and a clock that gets shorter every floor. Your best depth is the score, and it is the only thing you are really playing against." },
+        { ico: "\uD83C\uDFE6", head: "Every five words, one question: bank or push?",
+          text: "Correct answers pile into a POT. Every five words you clear a floor and choose \u2014 bank it, and it is yours for good, or push deeper and the pot grows by half right there in front of you. Lose all three lives and the pot is gone; everything you banked is safe. That decision is the whole mode, and being brave is worth more the better you spell." },
+        { ico: "\uD83D\uDD25", head: "Heat, ranks, and a word that explains itself when it kills you.",
+          text: "Every word in a row is worth more than the last, up to triple. Get deep enough and the results screen stops calling you Fuse Fodder and starts calling you things like Dictionary Diver and Gauntlet Ghost. And when a word finally gets you, it tells you what it meant \u2014 which is the least it can do." },
+        { ico: "\uD83D\uDCCC", head: "Pin one rival. Just one.",
+          text: "Open anybody on the Leaderboard and make them your rival. Next time you come back, one line tells you what they did while you were gone \u2014 whether they passed you, whether you passed them, and exactly how far apart you are now. They are never told, it is not a friend request, and you can unpin them the moment you beat them." },
+        { ico: "\uD83D\uDC4B", head: "Been away? There is something waiting.",
+          text: "Come back after a few days and there is a chest and some gold sitting there, and the longer you were gone the better it is. If you had a Daily streak going, it is on ice \u2014 a freeze you can spend whenever you like to pick it back up where it left off. No countdown, no last chance, nothing expiring while you read this. It will still be there in March." },
+        { ico: "\uD83E\uDDCA", head: "And nothing here can take anything away from you.",
+          text: "The Gauntlet costs nothing to enter and cannot lose you gold you already had \u2014 only the pot you chose to risk, in a run you chose to start. Gauntlet gold has a daily ceiling and the screen tells you what is left before you hit it, not after. Records keep counting either way." }
+      ]
+    },
+    {
       version: "9.6",
       title: "The whole game moves into one room, and every screen gets its own light",
       at: "2026-08-25T23:15:00Z",

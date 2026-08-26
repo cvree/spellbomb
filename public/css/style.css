@@ -6495,14 +6495,97 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-tip{font-size:.72rem;color:var(--dim);line-height:1.5;border-top:1px solid var(--line);padding-top:8px}
 .rush-tip b{color:var(--fuse)}
 
-/* ---- heat ---- */
+/* ---- the combo meter ----
+   The bar is TIME LEFT ON THE STREAK, not streak length: it is full the
+   instant a word lands and falls to nothing over the heat window, and the
+   whole mode is built on watching it fall. word-rush.js drives the width on
+   every frame from the server's deadline, so there is deliberately NO width
+   transition here — a 250ms ease would make the bar lag the truth it is
+   supposed to be telling, and would smear the last, most important tenth of
+   a second into a slide.
+
+   Four states, all set by paintCombo(): .live (there is a combo at all),
+   .hot / .blazing (the multiplier is worth something), and .dying (the last
+   fifth of the window — the panic zone). */
 .rush-heat{position:relative;height:22px;border-radius:999px;background:#1a1030;border:1px solid var(--line);
-  overflow:hidden;display:flex;align-items:center;justify-content:center}
+  overflow:hidden;display:flex;align-items:center;justify-content:center;
+  transition:box-shadow .2s ease,border-color .2s ease}
 .rush-heat-fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:999px;
-  background:linear-gradient(90deg,rgba(255,183,3,.35),rgba(255,77,109,.75));transition:width .25s ease}
-.rush-heat-label{position:relative;font-weight:900;font-size:.72rem;letter-spacing:var(--ls-caps);color:var(--text)}
+  background:linear-gradient(90deg,rgba(255,183,3,.35),rgba(255,77,109,.75))}
+.rush-heat-label{position:relative;font-weight:900;font-size:.72rem;letter-spacing:var(--ls-caps);color:var(--text);
+  text-shadow:0 1px 4px rgba(0,0,0,.65)}
+.rush-heat.live{border-color:rgba(255,183,3,.5)}
 .rush-heat.hot{box-shadow:0 0 18px rgba(255,183,3,.35)}
+.rush-heat.hot .rush-heat-fill{background:linear-gradient(90deg,rgba(255,183,3,.6),rgba(255,77,109,.85))}
 .rush-heat.blazing{box-shadow:0 0 26px rgba(255,77,109,.6)}
+.rush-heat.blazing .rush-heat-fill{background:linear-gradient(90deg,var(--fuse),#ff5d3a 60%,var(--hot))}
+/* About to go. The bar itself flashes rather than the label, because the
+   label is a number somebody is trying to read while typing. */
+.rush-heat.dying{border-color:var(--hot);animation:rushDying .28s infinite alternate}
+.rush-heat.dying .rush-heat-fill{background:var(--hot)}
+@keyframes rushDying{from{box-shadow:0 0 6px rgba(255,77,109,.4)}to{box-shadow:0 0 24px rgba(255,77,109,.95)}}
+
+/* ---- the combo badge ----
+   The rung you are standing on, by name, sitting between the meter and the
+   board. It occupies its own row and keeps its height whether or not there is
+   a combo (`min-height`), because a badge that pushes the honeycomb down the
+   screen on the second word of a streak would move the board under somebody's
+   thumb at the exact moment they are typing fastest. */
+.rush-combo{min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;
+  opacity:0;pointer-events:none;font-family:var(--font-display);font-weight:900;line-height:1}
+.rush-combo.show{opacity:1}
+.rush-combo .rc-x{font-size:1.1rem;color:var(--dim);align-self:flex-start;margin-top:4px}
+.rush-combo .rc-n{font-size:clamp(1.8rem,7vw,2.6rem);color:var(--fuse);
+  text-shadow:0 0 24px rgba(255,183,3,.55);font-variant-numeric:tabular-nums}
+.rush-combo .rc-tier{font-size:clamp(1rem,4vw,1.5rem);letter-spacing:.06em;color:#fff;
+  text-shadow:0 0 18px rgba(255,183,3,.6)}
+.rush-combo .rc-mult{font-size:.68rem;letter-spacing:var(--ls-caps);color:var(--good);
+  padding:3px 8px;border-radius:999px;background:rgba(58,214,143,.12);border:1px solid rgba(58,214,143,.35)}
+/* Each rung owns a colour, so the run visibly changes temperature as it
+   climbs rather than just changing a word. Keyed off the SERVER's tier key
+   (lib/word-rush.js COMBO_TIERS) — the names are not duplicated here. */
+.rush-combo[data-tier="nice"] .rc-n,.rush-combo[data-tier="sweet"] .rc-n{color:var(--sky);text-shadow:0 0 20px rgba(94,182,255,.5)}
+.rush-combo[data-tier="fire"] .rc-n,.rush-combo[data-tier="blazing"] .rc-n{color:var(--fuse)}
+.rush-combo[data-tier="unreal"] .rc-n{color:#ff9e57;text-shadow:0 0 26px rgba(255,158,87,.7)}
+.rush-combo[data-tier="godly"] .rc-n,.rush-combo[data-tier="cosmic"] .rc-n{color:var(--hot);
+  text-shadow:0 0 30px rgba(255,77,109,.9),0 0 10px rgba(255,183,3,.7)}
+.rush-combo[data-tier="cosmic"] .rc-tier{animation:rushPulse .45s infinite alternate}
+.rush-combo.broke .rc-tier,.rush-combo.broke .rc-n{color:var(--dim);text-shadow:none}
+.rush-combo.broke .rc-mult{color:var(--dim);background:none;border-color:var(--line)}
+
+/* The screen runs hotter with the run. Four steps, and it is a RIM — the
+   middle of this overlay is fully transparent, because the middle of the
+   screen is where the letters somebody is reading live. A large inset shadow
+   alone will not do: at the blur radii this needs, the falloff reaches the
+   centre and washes the board out. So the glow is a radial gradient that is
+   transparent to 55% out, with a comparatively tight shadow hugging the
+   edges.
+
+   Both this and the .final vignette can be on at once (::after vs ::before),
+   because a nine-combo in the last ten seconds should look like a nine-combo
+   in the last ten seconds. Both sit UNDER the board: see the z-index note on
+   .rush-hud / .rush-layout below. */
+#screen-rush.combo-1::after,#screen-rush.combo-2::after,
+#screen-rush.combo-3::after,#screen-rush.combo-4::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:1;
+  background:radial-gradient(ellipse at 50% 50%,rgba(255,183,3,0) 55%,rgba(255,183,3,.10) 100%);
+  box-shadow:inset 0 0 70px rgba(255,183,3,.16)}
+#screen-rush.combo-2::after{
+  background:radial-gradient(ellipse at 50% 50%,rgba(255,183,3,0) 52%,rgba(255,183,3,.16) 100%);
+  box-shadow:inset 0 0 90px rgba(255,183,3,.24)}
+#screen-rush.combo-3::after{
+  background:radial-gradient(ellipse at 50% 50%,rgba(255,140,60,0) 50%,rgba(255,140,60,.22) 100%);
+  box-shadow:inset 0 0 110px rgba(255,140,60,.30)}
+#screen-rush.combo-4::after{
+  background:radial-gradient(ellipse at 50% 50%,rgba(255,77,109,0) 48%,rgba(255,77,109,.28) 100%);
+  box-shadow:inset 0 0 130px rgba(255,77,109,.38);animation:rushPulse .7s infinite alternate}
+
+/* THE BOARD IS ALWAYS ON TOP. Both escalation overlays are fixed, full-screen
+   and positioned, which puts them above every non-positioned element on the
+   screen — including the honeycomb, the combo meter and the badge. Without
+   this the hottest moment in the mode is the moment you can least see it.
+   One stacking rule, stated once, covering both. */
+.rush-hud,.rush-call,.rush-layout{position:relative;z-index:2}
 
 /* ---- the honeycomb ----
    Seven hexes on a fixed 3-column grid, the centre spanning the middle row.
@@ -6523,9 +6606,15 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-hex.used{background:#453070;color:#fff}
 .rush-hex.center.used{background:linear-gradient(160deg,#ffe08a,#ffb703)}
 .rush-comb.dead .rush-hex{opacity:.5;pointer-events:none}
+/* The board agreeing with you. word-rush.js walks the letters of an accepted
+   word in order and flashes each one — half a second of the honeycomb itself
+   confirming the find. Transform is GSAP's; this is only the light. */
+.rush-hex.hit{background:#6b4bb0;color:#fff;box-shadow:0 0 24px rgba(255,183,3,.55);transform:scale(1.14)}
+.rush-hex.center.hit{background:linear-gradient(160deg,#fff3c4,var(--fuse));box-shadow:0 0 30px rgba(255,183,3,.8)}
 /* Grid placement: three across the top row, centre in the middle, three below.
-   Written out rather than auto-flowed so a shuffle can never move a letter
-   into the centre slot. */
+   Fixed seats, and there is no shuffle to move anything between them — every
+   screen in the room shows the same letter in the same place all round, which
+   is the whole social point of the mode (see paintComb in word-rush.js). */
 .rush-hex.p0{grid-area:1/1}.rush-hex.p1{grid-area:1/2}.rush-hex.p2{grid-area:1/3}
 .rush-hex.center{grid-area:2/2}
 .rush-hex.p3{grid-area:3/1}.rush-hex.p4{grid-area:3/2}.rush-hex.p5{grid-area:3/3}
@@ -6785,15 +6874,39 @@ body.scr-rush{--rush-accent:var(--fuse)}
   .rush-found-wrap{display:none}
   .rush-heat{height:16px}
 }
+/* The combo badge shrinks with the board rather than being dropped: on a short
+   phone it is the second most useful thing on the screen after the honeycomb,
+   because it is the only place the multiplier is written down. */
+@media(max-height:680px){
+  .rush-combo{min-height:30px;gap:6px}
+  .rush-combo .rc-n{font-size:clamp(1.3rem,5.5vw,1.8rem)}
+  .rush-combo .rc-tier{font-size:clamp(.85rem,3.4vw,1.1rem)}
+  .rush-combo .rc-mult{font-size:.6rem;padding:2px 6px}
+}
+@media(max-width:400px){
+  /* One line, always. A badge that wraps is a badge that moves the board. */
+  .rush-combo .rc-mult{display:none}
+}
 
 @media(prefers-reduced-motion:reduce){
   .rush-pangram-flash,.rush-go,#screen-rush.final .rush-clock,#screen-rush.final::before,
-  .rush-score.bump,.rush-ladder-label.pop,#screen-rush.shake{animation:none !important}
+  .rush-score.bump,.rush-ladder-label.pop,#screen-rush.shake,
+  .rush-heat.dying,#screen-rush.combo-4::after,.rush-combo[data-tier="cosmic"] .rc-tier{animation:none !important}
+  /* The ripple is skipped entirely in JS, but the class must not be able to
+     move a hex even if one is left on screen by a torn-down animation. */
+  .rush-hex.hit{transform:none}
   .rush-fuse i{transition:none}
+  /* The combo still has to READ as about to expire without flashing: the
+     panic zone keeps its colour and its border, it just stops pulsing. */
+  .rush-heat.dying{box-shadow:0 0 18px rgba(255,77,109,.8)}
 }
 @media (forced-colors: active){
   .rush-hex{border:1px solid CanvasText}
   .rush-hex.center{border-width:3px}
+  .rush-hex.hit{border-width:3px}
+  /* Colour carries the rung everywhere else; in forced colours a border has
+     to, or every tier is the same badge. */
+  .rush-combo.show{border:2px solid CanvasText;border-radius:12px;padding:4px 10px}
 }
 
 /* =========================================================================

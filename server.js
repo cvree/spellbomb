@@ -3606,7 +3606,10 @@ function startRushMatch(room) {
       minLen: RUSH.MIN_WORD_LEN, letters: RUSH.LETTERS,
       pangramBonus: RUSH.PANGRAM_BONUS, heatLadder: RUSH.HEAT_LADDER,
       heatWindowMs: RUSH.HEAT_WINDOW_MS, baseByLen: RUSH.BASE_BY_LEN,
-      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS
+      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS,
+      // The named combo rungs, so the badge on a player's screen and the
+      // banner the announcer throws at the room are the same list.
+      comboTiers: RUSH.COMBO_TIERS
     }
   });
   startRushRound(room);
@@ -3753,6 +3756,15 @@ function applyRushGuess(room, p, text) {
       chain: verdict.chain, pangram: verdict.pangram,
       score: slate.cumulative + slate.score, roundScore: slate.score,
       found: slate.found.length, ladder,
+      /* The combo, as facts rather than as a duration the client starts
+         counting on arrival: which rung, and the instant it dies. Clamped to
+         the end of the round, because a meter promising four more seconds
+         through the explosion is a meter promising something the round is not
+         going to be around to honour. `now` lets the client fold out its own
+         clock skew — the same trick rush_tick already uses. */
+      tier: verdict.tier,
+      chainEndsAt: Math.min(verdict.chainEndsAt, rs.endsAt),
+      now: at,
       msLeft: Math.max(0, rs.endsAt - at)
     });
   }
@@ -4039,7 +4051,10 @@ function rushResync(socket, room, { player = null } = {}) {
       minLen: RUSH.MIN_WORD_LEN, letters: RUSH.LETTERS,
       pangramBonus: RUSH.PANGRAM_BONUS, heatLadder: RUSH.HEAT_LADDER,
       heatWindowMs: RUSH.HEAT_WINDOW_MS, baseByLen: RUSH.BASE_BY_LEN,
-      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS
+      finalCountdownMs: RUSH.FINAL_COUNTDOWN_MS,
+      // The named combo rungs, so the badge on a player's screen and the
+      // banner the announcer throws at the room are the same list.
+      comboTiers: RUSH.COMBO_TIERS
     },
     you: null
   };
@@ -4048,6 +4063,12 @@ function rushResync(socket, room, { player = null } = {}) {
     payload.you = {
       score: r.cumulative + r.score, roundScore: r.score,
       words: r.found.slice(), chain: r.chain,
+      /* A reconnect lands back INSIDE its own combo if the window has not run
+         out yet — the meter picks up where it was rather than resetting a
+         streak the server still believes in. `lastFindAt` of 0 means no find
+         yet this round, which is not a combo that is about to expire. */
+      tier: RUSH.comboTier(r.chain),
+      chainEndsAt: r.lastFindAt ? Math.min(r.lastFindAt + RUSH.HEAT_WINDOW_MS, rs.endsAt) : 0,
       ladder: RUSH.ladderRank(r.score, rs.puzzle.perfectScore)
     };
   }

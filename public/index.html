@@ -456,15 +456,20 @@
   <div class="rush-call" id="rushCall" aria-live="polite"></div>
   <div class="rush-layout">
     <div class="rush-main">
+      <!-- The combo meter. The bar is the TIME LEFT on the streak, draining
+           live against the server's clock (rush_word carries chainEndsAt), and
+           the badge over it is the rung you are standing on. -->
       <div class="rush-heat" id="rushHeat" aria-hidden="true"><i class="rush-heat-fill" id="rushHeatFill"></i><span class="rush-heat-label" id="rushHeatLabel"></span></div>
-      <!-- Seven hexes. The centre one is required in every word, and it is the
-           only element on this screen with its own colour for that reason. -->
+      <div class="rush-combo" id="rushCombo" aria-hidden="true"></div>
+      <!-- Seven hexes, in the SERVER's order, identical on every screen in the
+           room — see the note on paintComb in word-rush.js. The centre one is
+           required in every word, and it is the only element on this screen
+           with its own colour for that reason. -->
       <div class="rush-comb" id="rushComb"></div>
       <div class="rush-entry">
         <input id="rushInput" aria-label="Type a word using the honeycomb letters" placeholder="type…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" maxlength="24">
         <div class="rush-keys">
           <button class="btn ghosty" id="rushDeleteBtn" type="button">⌫</button>
-          <button class="btn ghosty" id="rushShuffleBtn" type="button">🔀 Shuffle</button>
           <button class="btn good" id="rushEnterBtn" type="button">ENTER</button>
         </div>
         <div class="rush-reason" id="rushReason" role="status" aria-live="polite"></div>

@@ -167,6 +167,49 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    "10.1": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled SAME BOARD, EVERYONE, two small screens side by side each showing an identical honeycomb of seven letter tiles in the same arrangement, with a shuffle button drawn underneath and a big red cross through it. On the right, labelled THE COMBO, a chunky meter mostly drained with its remaining sliver coloured red, above the words ON FIRE and a multiplier of three times.",
+
+      '<path d="M152 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: ONE BOARD, EVERY SCREEN =================
+      label(76, 26, "SAME BOARD, EVERYONE", 9, PAL.navy) +
+      // Two screens, and the letters are in the SAME seats on both. That
+      // identity IS the feature; drawing them differently would be drawing
+      // the thing this update removed.
+      [10, 82].map(x =>
+        '<rect x="' + x + '" y="' + 34 + '" width="60" height="62" ' + fill(PAL.white) + "/>" +
+        // six petals in fixed seats + the gold centre, at the same offsets
+        // inside each screen
+        hex(x + 16, 50, 9, PAL.cyan) + hex(x + 30, 50, 9, PAL.lime) + hex(x + 44, 50, 9, PAL.magenta) +
+        hex(x + 30, 66, 10, PAL.yellow) +
+        hex(x + 16, 82, 9, PAL.silver) + hex(x + 30, 82, 9, PAL.teal) + hex(x + 44, 82, 9, PAL.blue)
+      ).join("") +
+      // the shuffle button, crossed out
+      '<rect x="34" y="112" width="86" height="22" ' + fill(PAL.silver) + "/>" +
+      label(77, 128, "SHUFFLE", 12, PAL.black) +
+      '<path d="M28 106 l98 36 M28 142 l98 -36" stroke="' + PAL.red +
+        '" stroke-width="5" stroke-linecap="square" fill="none"/>' +
+      label(76, 158, "NO SUCH BUTTON", 10, PAL.red) +
+
+      // ================= RIGHT: THE COMBO, RUNNING OUT =================
+      label(238, 26, "THE COMBO", 10, PAL.navy) +
+      // The meter, drawn ALMOST EMPTY. A full bar would say "you are doing
+      // well"; the point of the new meter is that it is running out.
+      '<rect x="166" y="40" width="140" height="22" ' + fill(PAL.white) + "/>" +
+      '<rect x="169" y="43" width="30" height="16" ' + fill(PAL.red) + "/>" +
+      // the drain, as an arrow travelling back down the empty part
+      '<path d="M300 72 l-90 0" stroke="' + PAL.black + '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      '<path d="M216 62 l-14 10 l14 10 z" ' + fill(PAL.black) + "/>" +
+      label(238, 96, "ON FIRE", 16, PAL.red) +
+      label(238, 118, "x3", 22, PAL.navy) +
+      // four rungs of the ladder, climbing, because the sound does too
+      [0, 1, 2, 3].map(i =>
+        '<rect x="' + (180 + i * 30) + '" y="' + (150 - i * 10) + '" width="20" height="' + (6 + i * 10) + '" ' +
+          fill([PAL.cyan, PAL.lime, PAL.yellow, PAL.red][i]) + "/>"
+      ).join("")
+    ),
+
     "10.0": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled ALL OF IT AT ONCE, five treasure chests in a row with every lid floating in the air at the same height, above one thick arrow pointing right. On the right, labelled THE ULTRA ARRIVES, a treasure chest between two thick black letterbox bars, with three padlocks stacked beside it — the top two crossed out in red and the bottom one still shut.",
 

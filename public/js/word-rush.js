@@ -15,7 +15,14 @@
    THE FEEL, and the specific machinery behind each part of it:
 
      · every valid word answers in under 100ms — chip in, score pop, sound,
-       heat bump. Nothing waits for the next server tick to acknowledge you.
+       combo bump, a ripple through the letters you used. Nothing waits for the
+       next server tick to acknowledge you.
+     · the COMBO is the loop the mode is built on, and it is three things at
+       once: a named rung that punches in over the board (NICE → ON FIRE →
+       UNSTOPPABLE), a sound that climbs a scale step per word, and a bar that
+       DRAINS in real time toward the moment the streak dies. The bar is the
+       important one — a multiplier you might lose in two seconds is a reason
+       to keep typing; a multiplier that silently vanished is a bug report.
      · the score you see is your own optimistic count, corrected by the
        server's number on the same event. They cannot disagree, because the
        server sends the total with every word.
@@ -57,18 +64,24 @@
 
   /* ---------------- live match state ----------------
      Everything here is a MIRROR of a server payload, never a source. The only
-     genuinely local values are the typed letters and the shuffled petal order:
-     the two things the server has no opinion about. */
+     genuinely local value is the text in the input box — the one thing the
+     server has no opinion about until you press enter. */
   const S = {
     active: false,
     board: null,             // {id, center, outer[], totalWords, totalPangrams, perfectScore}
-    petals: [],              // local shuffle order — cosmetic only
+    petals: [],              // the server's outer letters, in the server's order
     round: 1, rounds: 1,
     endsAt: 0, startsAt: 0, roundMs: 60000,
     skew: 0,                 // serverNow - Date.now(), so the clock is the ROOM's clock
     phase: "idle",           // idle | intro | live | locked | recap | over
     rules: null,
     score: 0, roundScore: 0, chain: 0, words: [],
+    /* THE COMBO, as the server described it. `chainEndsAt` is an instant on
+       the ROOM's clock, not a duration counted from whenever a packet landed,
+       so the meter drains at the same rate on a phone on a train as it does on
+       a desktop next to the router. `comboTier` is the rung's name, sent with
+       the word that earned it. */
+    chainEndsAt: 0, comboTier: null, comboMult: 1, comboRaf: null, comboWarned: false,
     standings: [], place: 0,
     lastTickAt: 0,
     tickHandle: null,
@@ -105,28 +118,24 @@
   /* =====================================================================
      THE BOARD
      ===================================================================== */
-  /* The petals are shuffled locally and re-shuffled on demand, because staring
-     at the same six letters in the same six places is how a player stops
-     seeing them. The centre never moves — it is the rule of the mode, and a
-     rule that moves is a rule people forget. */
-  function shuffleLetters() {
-    const a = S.petals.slice();
-    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-    S.petals = a;
-    paintComb();
-    if (window.AudioFX) AudioFX.play("ui_click_hi", { vol: .22 });
-    const comb = el("rushComb");
-    if (comb && G() && !reduced()) {
-      G().fromTo(comb.querySelectorAll(".rush-hex:not(.center)"),
-        { scale: .82, rotation: -8 }, { scale: 1, rotation: 0, duration: .34, ease: "back.out(2)", stagger: .03 });
-    }
-  }
+  /* THERE IS NO SHUFFLE, and that is a design decision rather than a missing
+     feature. Word Rush is a RACE ON ONE BOARD: the whole social payload of the
+     mode is that the person next to you was looking at exactly what you were
+     looking at and did not see it. A shuffle button quietly takes that away —
+     the moment two players' honeycombs read differently, "how did you not see
+     TRIPLICATE in the top-left" stops being a sentence anybody can say, and
+     every board becomes a private board that happens to share a word list.
 
+     So the seven letters arrive from the server in the server's order and stay
+     exactly where they are put, for everybody, for the whole round. Nobody can
+     re-roll the layout, which means nobody has to: there is no advantage to
+     chase and no button to wonder about. Everyone has the same options. That
+     is the mode. */
   function paintComb() {
     const comb = el("rushComb");
     if (!comb || !S.board) return;
     // Layout is CSS (see .rush-comb) — this only decides which letter sits in
-    // which slot, so a shuffle is a repaint and never a relayout.
+    // which slot, and that answer is the same on every screen in the room.
     const cells = [
       { k: S.petals[0], cls: "p0" }, { k: S.petals[1], cls: "p1" }, { k: S.petals[2], cls: "p2" },
       { k: S.board.center, cls: "center" },
@@ -211,15 +220,41 @@
     }
     /* A valid word. Six things fire at once, and they are all local — the
        server has already told us everything they need. */
+    if (Number.isFinite(res.now)) noteNow(res.now);
     S.score = res.score; S.roundScore = res.roundScore; S.chain = res.chain;
     S.words.unshift({ word: res.word, points: res.points, pangram: !!res.pangram, mult: res.mult });
     paintFound();
     paintMine(res.ladder);
     scorePop(res);
-    bumpHeat(res.chain, res.mult);
+    rippleWord(res.word);
+    bumpHeat(res.chain, res.mult, res);
     if (res.pangram) pangramMoment(res);
-    else if (window.AudioFX) AudioFX.correct(Math.min(8, res.chain));
+    // The mode's own combo voice, not the arena's. Climbs with the chain — see
+    // AudioFX.rushCombo. Older clients that only know `correct` still get a
+    // sound, because a silent find is the one unacceptable outcome here.
+    else if (window.AudioFX) AudioFX.rushCombo ? AudioFX.rushCombo(res.chain) : AudioFX.correct(Math.min(8, res.chain));
     if (window.FXE && !reduced()) FXE.sparkBurst && FXE.sparkBurst(el("rushInput"));
+  }
+
+  /* The letters you just used, lighting up IN ORDER. Half a second of pure
+     confirmation: the board itself agrees with you, letter by letter, which is
+     the difference between a word being accepted and a word being celebrated.
+     Costs nothing when motion is reduced — the chip and the score already said
+     everything this is repeating. */
+  function rippleWord(word) {
+    const comb = el("rushComb");
+    if (!comb || reduced() || !word) return;
+    // Each distinct letter once, in the order it was spelled. `hit` is a pure
+    // class flip and the hex's OWN transition does the movement — GSAP would
+    // be writing inline transforms into the middle of a CSS transition on the
+    // same property, which is how a stagger turns into a smear.
+    const seen = new Set();
+    const hexes = String(word).split("").filter(c => !seen.has(c) && seen.add(c))
+      .map(c => comb.querySelector(`.rush-hex[data-letter="${cssEscape(c)}"]`)).filter(Boolean);
+    hexes.forEach((h, i) => {
+      later(() => h.classList.add("hit"), i * 45);
+      later(() => h.classList.remove("hit"), i * 45 + 200);
+    });
   }
 
   /* The number that flies. Size and colour scale with the points, so a
@@ -250,27 +285,217 @@
     }
   }
 
-  function bumpHeat(chain, mult) {
-    const fill = el("rushHeatFill"), label = el("rushHeatLabel"), wrap = el("rushHeat");
+  /* =====================================================================
+     THE COMBO
+     =====================================================================
+     The whole loop of the mode, and the one thing on this screen that is
+     ALWAYS moving. Three parts, one state:
+
+       · the BADGE  — the rung you are on, by name, punched over the board.
+       · the METER  — not "how long is your streak" (a number that only ever
+                      goes up, which is a scoreboard, not tension) but HOW
+                      LONG YOU HAVE LEFT. It drains, live, toward the instant
+                      the server says the chain dies. Watching it fall is the
+                      reason people keep typing.
+       · the BREAK  — the meter reaching zero is an EVENT. It gets a sound and
+                      it gets a line. A combo that vanishes in silence teaches
+                      players that the meter was decoration.
+
+     The drain is a requestAnimationFrame loop rather than a CSS transition on
+     purpose: the bar has to be truthful at every frame, including the frames
+     right after a resync where the remaining time is whatever the server says
+     is left rather than a fresh six and a half seconds. */
+  const COMBO_FALLBACK_TIERS = [
+    { at: 2, key: "nice", label: "NICE", emoji: "\u2728" },
+    { at: 4, key: "fire", label: "ON FIRE", emoji: "\uD83D\uDD25" },
+    { at: 7, key: "godly", label: "UNSTOPPABLE", emoji: "\uD83D\uDC51" }
+  ];
+  /* The rung, from the server's list. The client never invents one — the
+     fallback exists only so a client that somehow never received `rules`
+     still has words rather than a blank badge. */
+  function tierFor(chain) {
+    const list = (S.rules && S.rules.comboTiers) || COMBO_FALLBACK_TIERS;
+    let def = null;
+    for (const d of list) if (chain >= d.at) def = d;
+    return def || null;
+  }
+  function comboWindowMs() { return (S.rules && S.rules.heatWindowMs) || 6500; }
+
+  /* A find landed. Everything about the combo is re-derived from the server's
+     numbers — the rung, the multiplier and the deadline all arrive on the same
+     event, so they cannot drift apart. */
+  function bumpHeat(chain, mult, res) {
+    const wrap = el("rushHeat");
     if (!wrap) return;
-    const ladder = (S.rules && S.rules.heatLadder) || [1, 1, 1, 1.25, 1.5, 2, 2.5, 3];
-    const frac = Math.min(1, chain / (ladder.length - 1));
+    const was = S.comboTier;
+    S.chain = chain || 0;
+    S.comboTier = (res && res.tier) || tierFor(S.chain);
+    /* THE MULTIPLIER IS THE SERVER'S. It arrives on the same event as the
+       points it was applied to, so it is a fact about a word that has already
+       been scored — not a number to look up. The meter is repainted every
+       frame of the drain, and re-deriving it from the local ladder on each of
+       those frames would let the screen quietly disagree with the scoreboard
+       the moment a tuning change reached one side and not the other. */
+    S.comboMult = Number.isFinite(mult) && mult > 0 ? mult : ladderMult(S.chain);
+    S.comboWarned = false;
+    /* The deadline. The server sends an instant on ITS clock; `noteNow` has
+       already folded out the difference, so this is directly comparable to
+       serverNow(). A payload without one (an old server, a test stub) falls
+       back to the window measured from now, which is right to within a round
+       trip and never leaves the meter stuck full. */
+    S.chainEndsAt = Number.isFinite(res && res.chainEndsAt) && res.chainEndsAt > 0
+      ? res.chainEndsAt : serverNow() + comboWindowMs();
+    paintCombo(mult);
+    /* The badge is REWRITTEN on every find — an eighth word inside the
+       UNSTOPPABLE rung has to say 8, not the 7 that first got there. Only a
+       change of RUNG earns the slam and the extra step of screen heat: those
+       are for the thing that just changed, and a badge that re-slams on every
+       word is a badge nobody can read. */
+    paintBadge(mult);
+    if (S.comboTier && (!was || was.key !== S.comboTier.key)) comboRung(S.comboTier);
+    startComboDrain();
+  }
+
+  /* The bar, the label and the badge, for the state the combo is in RIGHT NOW.
+     Called from the find and from every frame of the drain, so there is one
+     description of what a combo looks like and not two that have to agree. */
+  function paintCombo(mult) {
+    const fill = el("rushHeatFill"), label = el("rushHeatLabel"), wrap = el("rushHeat"), badge = el("rushCombo");
+    if (!wrap) return;
+    const m = Number.isFinite(mult) ? mult : S.comboMult;
+    const left = S.chain > 0 ? Math.max(0, S.chainEndsAt - serverNow()) : 0;
+    const frac = S.chain > 0 ? Math.min(1, left / comboWindowMs()) : 0;
     if (fill) fill.style.width = (frac * 100).toFixed(1) + "%";
-    if (label) label.textContent = mult > 1 ? `🔥 HEAT ×${mult}` : (chain > 1 ? `${chain} in a row` : "");
-    wrap.classList.toggle("hot", mult >= 1.5);
-    wrap.classList.toggle("blazing", mult >= 2.5);
-    if (mult > 1 && G() && !reduced()) G().fromTo(wrap, { scale: 1.06 }, { scale: 1, duration: .3, ease: "back.out(2)" });
-    clearTimeout(bumpHeat._decay);
-    // The chain dies on the clock, so the meter has to die on the clock too —
-    // otherwise the bar keeps promising a multiplier the server already took
-    // away. One timer, re-armed on every find.
-    const windowMs = (S.rules && S.rules.heatWindowMs) || 6500;
-    bumpHeat._decay = setTimeout(() => {
-      S.chain = 0;
-      if (fill) fill.style.width = "0%";
-      if (label) label.textContent = "";
-      wrap.classList.remove("hot", "blazing");
-    }, windowMs);
+    if (label) {
+      label.textContent = S.chain < 2 ? ""
+        : m > 1 ? `${S.comboTier ? S.comboTier.emoji : "\uD83D\uDD25"} ${S.chain} IN A ROW \u00D7${m}`
+                : `${S.chain} IN A ROW \u2014 KEEP GOING`;
+    }
+    wrap.classList.toggle("live", S.chain >= 2);
+    wrap.classList.toggle("hot", m >= 1.5);
+    wrap.classList.toggle("blazing", m >= 2.5);
+    // The last fifth of the window is the panic zone. It is a class rather
+    // than a colour written from JS so the "reduce motion" block can flatten
+    // the flashing without touching the meter's truthfulness.
+    wrap.classList.toggle("dying", S.chain >= 2 && frac > 0 && frac <= 0.2);
+    if (badge) {
+      badge.classList.toggle("show", S.chain >= 2 && !!S.comboTier);
+      badge.dataset.tier = (S.comboTier && S.comboTier.key) || "";
+    }
+  }
+  /* A hard reset with no funeral: a new round, a lock, a reconnect into a
+     dead chain. Nothing is mourned because nothing was lost in play. */
+  function resetCombo() {
+    stopComboDrain();
+    S.chain = 0; S.chainEndsAt = 0; S.comboTier = null; S.comboMult = 1; S.comboWarned = false;
+    const badge = el("rushCombo");
+    if (badge) { badge.classList.remove("show", "pop", "broke"); badge.style.cssText = ""; badge.innerHTML = ""; }
+    const screen = el("screen-rush");
+    if (screen) screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
+    paintCombo(1);
+  }
+  /* The multiplier a chain of `n` WOULD earn, from the rules the server sent.
+     Only used where the server has not said — a resync, which carries the
+     chain but not the multiplier of a word it is not re-sending. */
+  function ladderMult(chain) {
+    const ladder = (S.rules && S.rules.heatLadder) || [1, 1, 1, 1.25, 1.5, 2, 2.5, 3];
+    return ladder[Math.min(Math.max(0, chain || 0), ladder.length - 1)];
+  }
+
+  /* The badge's CONTENTS: how deep the run is, what the rung is called, and
+     what it is paying. Rewritten on every find. */
+  function paintBadge(mult) {
+    const badge = el("rushCombo");
+    const tier = S.comboTier;
+    if (!badge || !tier) return;
+    const m = Number.isFinite(mult) ? mult : S.comboMult;
+    badge.innerHTML = `<span class="rc-x">\u00D7</span><span class="rc-n">${S.chain}</span>
+      <span class="rc-tier">${esc(tier.label)}</span>
+      ${m > 1 ? `<span class="rc-mult">${esc(tier.emoji || "\uD83D\uDD25")} ${m}\u00D7 POINTS</span>`
+              : `<span class="rc-mult">keep it alive</span>`}`;
+    badge.classList.add("show");
+    badge.dataset.tier = tier.key;
+  }
+
+  /* A NEW RUNG. The badge is slammed in, the screen warms by one more step.
+     This is the payoff beat of the entire mode and it is allowed to be loud. */
+  function comboRung(tier) {
+    const badge = el("rushCombo");
+    if (badge) {
+      badge.classList.add("pop");
+      const g = G();
+      if (g && !reduced()) {
+        g.fromTo(badge, { scale: 1.5, rotation: -4, opacity: 0 },
+          { scale: 1, rotation: 0, opacity: 1, duration: .38, ease: "back.out(3)" });
+      }
+    }
+    // The screen itself gets hotter with the run. Four steps, so the room a
+    // player is sitting in can tell across a table how well they are doing.
+    const screen = el("screen-rush");
+    if (screen) {
+      screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
+      screen.classList.add("combo-" + Math.min(4, Math.max(1, Math.ceil((S.chain - 1) / 2))));
+    }
+    if (window.FXE && !reduced() && S.chain >= 4) FXE.sparkBurst && FXE.sparkBurst(badge || el("rushComb"));
+  }
+
+  /* The drain. One rAF for the whole mode — armed on a find, and it stops
+     itself the moment the combo is over, so an idle screen costs nothing. */
+  function startComboDrain() {
+    stopComboDrain();
+    const tick = () => {
+      if (S.chain < 1) return stopComboDrain();
+      const left = S.chainEndsAt - serverNow();
+      // A locked or finished round has no live combo to drain; the chain is
+      // over because the round is, and that is not a break worth mourning.
+      if (S.phase !== "live") { paintCombo(); return stopComboDrain(); }
+      if (left <= 0) return comboBreak();
+      // One warning, at a second and a half out: the sound a player learns to
+      // type faster at. It fires once per combo, not once per frame.
+      if (!S.comboWarned && left <= 1500 && S.chain >= 2) {
+        S.comboWarned = true;
+        if (window.AudioFX) AudioFX.play("fuse_tick_lo", { vol: .22, rate: 1.3 });
+      }
+      paintCombo();
+      S.comboRaf = requestAnimationFrame(tick);
+    };
+    S.comboRaf = requestAnimationFrame(tick);
+  }
+  function stopComboDrain() {
+    if (S.comboRaf) cancelAnimationFrame(S.comboRaf);
+    S.comboRaf = null;
+  }
+
+  /* THE COMBO IS GONE. Announced, because the alternative is a bar that was
+     full a moment ago and is empty now with nothing in between — which reads
+     as a glitch rather than as a thing that happened to you.
+
+     The client is allowed to decide this on its own: the rule is a pure
+     function of the deadline the server already sent, so declaring it locally
+     cannot disagree with the server. The next find carries the server's own
+     chain number and overwrites whatever this thought anyway. */
+  function comboBreak() {
+    stopComboDrain();
+    const lost = S.chain;
+    S.chain = 0; S.chainEndsAt = 0; S.comboTier = null; S.comboMult = 1; S.comboWarned = false;
+    paintCombo(1);
+    const badge = el("rushCombo");
+    const screen = el("screen-rush");
+    if (screen) screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
+    if (badge) {
+      badge.classList.remove("pop");
+      if (lost >= 2) {
+        badge.classList.add("broke");
+        const g = G();
+        if (g && !reduced()) {
+          g.to(badge, { scale: .82, opacity: 0, y: 10, duration: .34, ease: "power2.in",
+            onComplete: () => { badge.classList.remove("show", "broke"); badge.style.cssText = ""; } });
+        } else setTimeout(() => { badge.classList.remove("show", "broke"); badge.style.cssText = ""; }, 220);
+      } else badge.classList.remove("show");
+    }
+    if (lost >= 2 && window.AudioFX) AudioFX.rushComboBreak ? AudioFX.rushComboBreak(lost) : AudioFX.play("ui_click_lo", { vol: .2 });
+    // Only a run worth losing gets a line. Losing a two is a Tuesday.
+    if (lost >= 4) showCall({ tone: "tense", text: `COMBO GONE \u2014 ${lost} IN A ROW`, key: "combobreak" }, { local: true });
   }
 
   /* The jackpot. This is the loudest thing in the mode and it is meant to be
@@ -519,7 +744,7 @@
     S.finalCalled = false; S.tenseCalled = false; S.lastSecondSpoken = null;
     const screen = el("screen-rush");
     if (screen) screen.classList.remove("tense", "final", "locked");
-    paintComb(); paintFound(); bumpHeat(0, 1);
+    paintComb(); paintFound(); resetCombo();
     if (standings) paintRanks(standings);
     paintRoundPill();
     const clock = el("rushClock"); if (clock) clock.textContent = "1:00";
@@ -555,6 +780,10 @@
   socket.on("rush_lock", () => {
     S.phase = "locked";
     stopClock();
+    /* The round ending is not the combo BREAKING. A player who was on a nine
+       when the bomb went off should not have their last memory of the round be
+       a "COMBO GONE" line — they did not lose it, time did. */
+    resetCombo();
     setInput(false);
     const screen = el("screen-rush");
     if (screen) {
@@ -600,6 +829,7 @@
     S.endsAt = data.endsAt; S.roundMs = data.roundMs || S.roundMs;
     S.phase = data.phase === "live" ? "live" : data.phase;
     S.words = [];
+    resetCombo();
     if (data.you) {
       S.score = data.you.score; S.roundScore = data.you.roundScore; S.chain = data.you.chain;
       // Points per word are not re-sent (the server has no reason to keep
@@ -609,6 +839,13 @@
     } else { S.score = 0; S.roundScore = 0; S.chain = 0; }
     paintRoundPill();
     paintComb(); paintFound(); paintMine(data.you ? data.you.ladder : null);
+    /* Back INSIDE a combo, if the server still believes in one. The deadline
+       is the server's, so a player who reconnects with two seconds of window
+       left gets a meter that is one-third full and falling — which is the
+       truth — rather than a fresh six and a half seconds of free heat. */
+    if (data.you && data.you.chain >= 1 && Number.isFinite(data.you.chainEndsAt) && data.you.chainEndsAt > serverNow()) {
+      bumpHeat(data.you.chain, ladderMult(data.you.chain), { tier: data.you.tier, chainEndsAt: data.you.chainEndsAt });
+    }
     paintRanks(data.standings);
     const tip = el("rushTip");
     if (tip) tip.innerHTML = tipHtml(S.board);
@@ -1002,7 +1239,6 @@
     }
     const enter = el("rushEnterBtn"); if (enter) enter.addEventListener("click", submit);
     const del = el("rushDeleteBtn"); if (del) del.addEventListener("click", () => { backspace(); const i = el("rushInput"); if (i && !window.IS_MOBILE) { try { i.focus(); } catch (e) {} } });
-    const sh = el("rushShuffleBtn"); if (sh) sh.addEventListener("click", shuffleLetters);
 
     const stopCountdown = () => { if (typeof stopLobbyCountdown === "function") stopLobbyCountdown(); };
     const again = el("rushAgainBtn");
@@ -1033,7 +1269,7 @@
   RUSH.isActive = () => S.active;
   RUSH.reset = () => {
     S.active = false; S.phase = "idle";
-    stopClock(); clearShowTimers(); clearOverlay();
+    stopClock(); resetCombo(); clearShowTimers(); clearOverlay();
     // The show's return deadline belongs to the match that just ended.
     if (typeof stopLobbyCountdown === "function") stopLobbyCountdown();
   };

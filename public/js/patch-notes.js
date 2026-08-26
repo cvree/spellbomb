@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.1",
+      title: "Word Rush: one board for everybody, and a combo you can watch running out",
+      at: "2026-08-27T18:30:00Z",
+      intro: "Word Rush was a good minute that did not feel like anything. Two changes, and they pull in the same direction. The Shuffle button is gone \u2014 the seven letters now sit in the same seven places on every screen in the room, all round, which is the entire reason it is fun to lose to the person sitting next to you. And the streak has become a real COMBO: it has a name at every rung, it climbs a note every time you land another word, and the meter is no longer \u201Chow long is your streak\u201D but HOW LONG YOU HAVE LEFT \u2014 draining, in front of you, toward the second it dies.",
+      notes: [
+        { ico: "\uD83D\uDD00", head: "Shuffle is gone, and that is the feature.",
+          text: "Everyone gets the same seven letters \u2014 that was always the pitch \u2014 but a shuffle button quietly made it untrue: the moment two people\u2019s honeycombs read differently, \u201Chow did you not see that in the top-left\u201D stops being a sentence anybody can say. The board now arrives in one order and stays in it, for the whole room, for the whole round. Same letters, same seats, same options. Nothing to re-roll, so nothing to wonder whether you should have re-rolled." },
+        { ico: "\uD83D\uDD25", head: "Every rung of a combo has a name now.",
+          text: "Two words back to back is NICE. Then SWEET, ON FIRE, BLAZING, UNREAL, UNSTOPPABLE, and at nine, SPELLBOUND. The badge slams in over the board in that rung\u2019s own colour, and the whole screen runs hotter as you climb. The naming deliberately starts one rung BELOW the points \u2014 you are told you have started something before it pays, because that is the moment worth chasing." },
+        { ico: "\u23F3", head: "The combo bar is time, not score.",
+          text: "It used to fill up as your streak got longer, which is a scoreboard \u2014 it only ever went up, and then one day your multiplier was just gone. It is now the window you have left: full the instant a word lands, draining every frame, red and flashing in the last fifth. It counts down against the room\u2019s own clock, so it runs at exactly the same speed on a phone on a train as it does on a desktop." },
+        { ico: "\uD83D\uDC94", head: "And when a combo dies, you are told.",
+          text: "It used to vanish in silence, which reads as a bug rather than as something that happened to you. Losing a run of four or more now gets a falling two-note sting \u2014 the only sound in the game that goes down \u2014 and a line across the screen naming what you just lost. Time running out at 0:00 does not count: you did not lose that one, and the game no longer pretends you did." },
+        { ico: "\uD83C\uDFB5", head: "A combo climbs a scale, so you can hear how deep you are.",
+          text: "Every word in a run steps up exactly one note, with a bell hung over the top from ON FIRE and a floor put under it at UNREAL. It is countable by ear: the fourth word audibly IS the fourth. And the honeycomb itself now lights up letter by letter through the word you just found, in the order you spelled it." },
+        { ico: "\uD83D\uDCE2", head: "The room hears your streak by the same name you do.",
+          text: "The announcer used to shout \u201COn fire \u2014 6 in a row!\u201D at everybody regardless of what your own screen said. It now calls the actual rung: if your badge says UNREAL, that is the word the room gets." }
+      ]
+    },
+    {
       version: "10.0",
       title: "Open everything actually opens everything, and the Ultra Chest arrives",
       at: "2026-08-27T02:10:00Z",

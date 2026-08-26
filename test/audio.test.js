@@ -769,6 +769,56 @@ t("the streak ladder climbs, then stops climbing and opens the room instead", ()
   assert.ok(core.cuePeak(core.streakCue(9)) <= 0.22, "the ladder must never out-shout the word it is celebrating");
 });
 
+t("the Word Rush combo is its own voice, and it is bigger than the arena's streak", () => {
+  /* Word Rush is a race held on a clock; the arena is a turn-based party
+     game. A combo in the former is the mode's signature moment and is
+     allowed to be louder than a correct answer in the latter — but it is
+     still feedback, so it stays under the leaderboard's one big fanfare. */
+  assert.deepStrictEqual(core.rushComboCue(1), [], "one word is a find, not a combo");
+  assert.ok(core.rushComboCue(2).length, "two in a row is where it starts");
+
+  let last = 0;
+  for (const n of [2, 3, 4, 5, 6, 7, 8, 9]) {
+    const f = core.rushComboCue(n)[0].f;
+    assert.ok(f >= last, "combo " + n + " must not go DOWN the ladder");
+    last = f;
+  }
+  const top = core.rushComboCue(9)[0].f;
+  for (const n of [12, 40, 900]) assert.strictEqual(core.rushComboCue(n)[0].f, top, "combo " + n + " kept climbing");
+  assert.ok(top <= 2100, "the top of the ladder is still a musical note, not a dog whistle");
+
+  /* EXACTLY one scale step per word, no repeats and no skips. The arena
+     ladder climbs by 1.2 steps and rounds, which is fine for decorating one
+     right answer but means two consecutive words can land on the same note.
+     A rush combo has to be COUNTABLE by ear — the fourth word is audibly the
+     fourth — so every rung is its own note and no rung is ever skipped. */
+  const rungs = [];
+  for (let n = 2; n <= 9; n++) rungs.push(core.SCALE.findIndex(nm => close(core.hz(nm), core.rushComboCue(n)[0].f)));
+  for (let i = 1; i < rungs.length; i++)
+    assert.strictEqual(rungs[i] - rungs[i - 1], 1,
+      `combo ${i + 2} is ${rungs[i] - rungs[i - 1]} steps above the one before it, not one`);
+
+  assert.ok(core.cuePeak(core.rushComboCue(9)) > core.cuePeak(core.rushComboCue(2)), "and it gets bigger");
+  assert.ok(core.cuePeak(core.rushComboCue(9)) > core.cuePeak(core.streakCue(9)),
+    "the mode's signature moment should land harder than a correct answer in the arena");
+  assert.ok(core.cuePeak(core.rushComboCue(900)) <= 0.3,
+    "…but it is still feedback: " + core.cuePeak(core.rushComboCue(900)).toFixed(3));
+
+  const voices = c => new Set(c.map(e => e.v));
+  assert.ok(!voices(core.rushComboCue(2)).has("sub"), "a two does not get a floor");
+  assert.ok(voices(core.rushComboCue(9)).has("sub"), "a nine does");
+});
+
+t("losing a combo is the one cue in the game that goes down", () => {
+  assert.deepStrictEqual(core.rushComboBreakCue(1), [], "there is nothing to mourn below the first rung");
+  const brk = core.rushComboBreakCue(6).filter(e => e.v === "pluck");
+  assert.ok(brk.length >= 2 && brk[1].f < brk[0].f, "the break must fall, not rise");
+  // A disappointment, not a punishment — and quieter than the rung it lost.
+  assert.ok(core.cuePeak(core.rushComboBreakCue(12)) < core.cuePeak(core.rushComboCue(12)) / 2,
+    "the loss must not out-shout the streak it ends");
+  assert.ok(core.cueLength(core.rushComboBreakCue(12)) <= 0.6, "and it is over quickly");
+});
+
 t("winning sounds like winning, and sixth place does not", () => {
   const peak = p => core.cuePeak(core.victoryCue(p));
   assert.ok(peak(1) > peak(2), "first place is the biggest moment in the game");

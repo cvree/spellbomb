@@ -3,10 +3,13 @@
 // (test/qa-serve.js), on a phone profile, and asserts the things that decide
 // whether the mode is playable at all:
 //
-//   · the honeycomb renders seven letters with the centre marked
-//   · typing, tapping hexes, shuffling, deleting and submitting all work, and
-//     a submission leaves as ONE rush_submit emit
-//   · a valid word lands instantly: chip, score, heat
+//   · the honeycomb renders seven letters with the centre marked, in the
+//     SERVER's order, and nothing in the client can ever re-order them
+//   · typing, tapping hexes, deleting and submitting all work, and a
+//     submission leaves as ONE rush_submit emit
+//   · a valid word lands instantly: chip, score, combo
+//   · the combo names its rung, drains toward the server's deadline, and
+//     announces itself when it dies
 //   · every rejection says something different and specific
 //   · the clock escalates on the SERVER's numbers, not the browser's
 //   · the round locks at 0:00 and the input dies with it
@@ -48,7 +51,17 @@ const iPhone = devices["iPhone 13"];
 
 // The board every test plays. Mirrors the shape lib/rush-puzzles.js ships.
 const BOARD = { id: "qa1", center: "t", outer: ["a", "c", "i", "p", "n", "l"], totalWords: 40, totalPangrams: 1, perfectScore: 1500 };
-const RULES = { minLen: 4, letters: 7, pangramBonus: 150, heatLadder: [1, 1, 1, 1.25, 1.5, 2, 2.5, 3], heatWindowMs: 6500, baseByLen: { 4: 10, 5: 20, 6: 35, 7: 55, 8: 80, 9: 110 }, finalCountdownMs: 10000 };
+const RULES = { minLen: 4, letters: 7, pangramBonus: 150, heatLadder: [1, 1, 1, 1.25, 1.5, 2, 2.5, 3], heatWindowMs: 6500, baseByLen: { 4: 10, 5: 20, 6: 35, 7: 55, 8: 80, 9: 110 }, finalCountdownMs: 10000,
+  // The named rungs, exactly as lib/word-rush.js sends them.
+  comboTiers: [
+    { at: 2, key: "nice", label: "NICE", emoji: "\u2728" },
+    { at: 3, key: "sweet", label: "SWEET", emoji: "\uD83D\uDCAB" },
+    { at: 4, key: "fire", label: "ON FIRE", emoji: "\uD83D\uDD25" },
+    { at: 5, key: "blazing", label: "BLAZING", emoji: "\uD83C\uDF0B" },
+    { at: 6, key: "unreal", label: "UNREAL", emoji: "\u26A1" },
+    { at: 7, key: "godly", label: "UNSTOPPABLE", emoji: "\uD83D\uDC51" },
+    { at: 9, key: "cosmic", label: "SPELLBOUND", emoji: "\uD83C\uDF1F" }
+  ] };
 
 async function newClient() {
   const ctx = await browser.newContext({ ...iPhone, permissions: ["clipboard-read", "clipboard-write"] });
@@ -115,7 +128,7 @@ section("1. The board");
 }
 
 // ============================================================
-section("2. Typing, tapping, shuffling");
+section("2. Typing, tapping, and a board that never moves");
 {
   const { page, errors, ctx } = await newClient();
   await intoRound(page);
@@ -125,16 +138,28 @@ section("2. Typing, tapping, shuffling");
   await page.click("#rushDeleteBtn");
   ok("delete removes one letter", (await page.inputValue("#rushInput")).length === 1);
 
-  const before = await page.evaluate(() => [...document.querySelectorAll("#rushComb .rush-hex:not(.center)")].map(h => h.dataset.letter).join(""));
-  let same = 0;
-  for (let i = 0; i < 6 && !same; i++) {
-    await page.click("#rushShuffleBtn"); await sleep(40);
-    const after = await page.evaluate(() => [...document.querySelectorAll("#rushComb .rush-hex:not(.center)")].map(h => h.dataset.letter).join(""));
-    if (after !== before) same = 1;
-  }
-  ok("shuffle actually moves the petals", same === 1);
+  /* THE BOARD IS THE BOARD. There is no shuffle, and there must not be: the
+     whole social payload of the mode is that everybody in the room stared at
+     the same seven letters in the same seven places. Two things are pinned —
+     the layout is the server's own order, and nothing a player does to the
+     screen can change it. */
+  const petals = () => page.evaluate(() => [...document.querySelectorAll("#rushComb .rush-hex:not(.center)")].map(h => h.dataset.letter).join(""));
+  const before = await petals();
+  ok("the petals are in the SERVER's order, not a local one", before === BOARD.outer.join(""), before);
+  ok("there is no shuffle control on the screen", await page.locator("#rushShuffleBtn").count() === 0);
+
+  await page.evaluate(() => { document.querySelectorAll("#rushComb .rush-hex").forEach(h => h.click()); });
+  await page.click("#rushDeleteBtn");
+  await server(page, "rush_word", {
+    ok: true, word: "captain", points: 55, base: 55, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 55, roundScore: 55, found: 1, chainEndsAt: Date.now() + 6500, now: Date.now(),
+    ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null }
+  });
+  await sleep(120);
+  ok("…and nothing a player does moves them", (await petals()) === before, await petals());
   const centreStill = await page.evaluate(() => document.querySelector("#rushComb .rush-hex.center")?.dataset.letter);
-  ok("…and never moves the centre", centreStill === "t", centreStill);
+  ok("…and the centre is still the centre", centreStill === "t", centreStill);
+  await page.fill("#rushInput", "");
 
   await page.fill("#rushInput", "tail");
   await page.click("#rushEnterBtn");
@@ -174,16 +199,28 @@ section("3. A valid word lands instantly");
   ok("the word count updates", /1 word/.test(after.count), after.count);
   ok("the progress ladder shows its rung", after.ladder === "Solid", after.ladder);
 
-  await server(page, "rush_word", { ok: true, word: "platinum", points: 240, base: 80, bonus: 0, mult: 3, chain: 6, pangram: false, score: 295, roundScore: 295, found: 2, ladder: { key: "hot", label: "On Fire", index: 3, frac: .2, next: null } });
+  const NOW = () => Date.now();
+  await server(page, "rush_word", { ok: true, word: "platinum", points: 240, base: 80, bonus: 0, mult: 3, chain: 6, pangram: false, score: 295, roundScore: 295, found: 2,
+    tier: { key: "unreal", label: "UNREAL", emoji: "\u26A1", at: 6, chain: 6, mult: 3 },
+    now: NOW(), chainEndsAt: NOW() + 6500,
+    ladder: { key: "hot", label: "On Fire", index: 3, frac: .2, next: null } });
   await sleep(80);
   const heat = await page.evaluate(() => ({
     label: document.getElementById("rushHeatLabel").textContent,
-    width: document.getElementById("rushHeatFill").style.width,
-    blazing: document.getElementById("rushHeat").className
+    width: parseFloat(document.getElementById("rushHeatFill").style.width),
+    cls: document.getElementById("rushHeat").className,
+    badge: document.getElementById("rushCombo").textContent.replace(/\s+/g, " ").trim(),
+    tier: document.getElementById("rushCombo").dataset.tier,
+    shown: document.getElementById("rushCombo").classList.contains("show"),
+    screen: document.getElementById("screen-rush").className
   }));
-  ok("a heat multiplier is shown when one is earned", /HEAT ×3/.test(heat.label), heat.label);
-  ok("…and the meter fills with the streak", parseFloat(heat.width) > 50, heat.width);
-  ok("…and the meter marks a blazing streak", /blazing/.test(heat.blazing), heat.blazing);
+  ok("a multiplier is shown when one is earned", /\u00D73/.test(heat.label), heat.label);
+  ok("…the streak is counted out in words, not in jargon", /6 IN A ROW/.test(heat.label), heat.label);
+  ok("…the meter starts full, because the window has just been refilled", heat.width > 90, String(heat.width));
+  ok("…the meter marks a blazing streak", /blazing/.test(heat.cls), heat.cls);
+  ok("the combo badge names the rung the server sent", heat.shown && /UNREAL/.test(heat.badge), heat.badge);
+  ok("…and wears that rung's own colour", heat.tier === "unreal", heat.tier);
+  ok("…and the whole screen runs hotter with the run", /combo-\d/.test(heat.screen), heat.screen);
 
   await server(page, "rush_word", { ok: true, word: "catnip", points: 555, base: 35, bonus: 150, mult: 3, chain: 7, pangram: true, score: 850, roundScore: 850, found: 3, ladder: { key: "genius", label: "GENIUS", index: 5, frac: .5, next: null } });
   await sleep(80);
@@ -196,6 +233,68 @@ section("3. A valid word lands instantly");
   ok("…is marked in your word list", pang.chip);
   ok("…and the total is the server's", pang.score === "850", pang.score);
   ok("no fatal JS errors on a scoring word", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("3b. The combo drains, and dying is an event");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  /* A combo with 900ms left on it, sent as the SERVER's deadline. The client
+     must draw it as nearly empty rather than nearly full: the meter is the
+     window remaining, and a client that restarted the window on arrival would
+     hand every player an extra six seconds of heat per reconnect. */
+  const now = Date.now();
+  await server(page, "rush_word", {
+    ok: true, word: "captain", points: 55, base: 55, bonus: 0, mult: 1.5, chain: 4, pangram: false,
+    score: 300, roundScore: 300, found: 4,
+    tier: { key: "fire", label: "ON FIRE", emoji: "🔥", at: 4, chain: 4, mult: 1.5 },
+    now, chainEndsAt: now + 900,
+    ladder: { key: "sharp", label: "Sharp", index: 2, frac: .15, next: null }
+  });
+  await sleep(120);
+  const mid = await page.evaluate(() => ({
+    width: parseFloat(document.getElementById("rushHeatFill").style.width),
+    cls: document.getElementById("rushHeat").className
+  }));
+  ok("the meter shows the time the SERVER says is left, not a fresh window", mid.width < 30, String(mid.width));
+  ok("…and the last of the window reads as a panic zone", /dying/.test(mid.cls), mid.cls);
+
+  await sleep(1100);
+  const dead = await page.evaluate(() => ({
+    width: parseFloat(document.getElementById("rushHeatFill").style.width),
+    label: document.getElementById("rushHeatLabel").textContent,
+    call: document.getElementById("rushCall").textContent,
+    screen: document.getElementById("screen-rush").className,
+    badge: document.getElementById("rushCombo").classList.contains("show")
+  }));
+  ok("the combo expires on the server's clock", dead.width === 0, String(dead.width));
+  ok("…and says so out loud rather than just emptying", /COMBO GONE/i.test(dead.call), dead.call);
+  ok("…and the meter stops promising a multiplier", dead.label === "", JSON.stringify(dead.label));
+  ok("…and the screen cools back down", !/combo-\d/.test(dead.screen), dead.screen);
+  ok("…and the badge leaves with it", !dead.badge);
+
+  /* The round ending is NOT the combo breaking: a player sitting on a streak
+     when the bomb goes off did not lose it, and must not be told they did. */
+  await server(page, "rush_word", {
+    ok: true, word: "platinum", points: 80, base: 80, bonus: 0, mult: 2, chain: 6, pangram: false,
+    score: 380, roundScore: 380, found: 5,
+    tier: { key: "unreal", label: "UNREAL", emoji: "⚡", at: 6, chain: 6, mult: 2 },
+    now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "sharp", label: "Sharp", index: 2, frac: .15, next: null }
+  });
+  await sleep(80);
+  await page.evaluate(() => { document.getElementById("rushCall").textContent = ""; });
+  await server(page, "rush_lock", {});
+  await sleep(200);
+  const locked = await page.evaluate(() => ({
+    call: document.getElementById("rushCall").textContent,
+    badge: document.getElementById("rushCombo").classList.contains("show")
+  }));
+  ok("time running out never reads as losing your combo", !/COMBO GONE/i.test(locked.call), locked.call);
+  ok("…the badge is simply put away", !locked.badge);
+  ok("no fatal JS errors across a whole combo's life", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }
 
@@ -561,7 +660,11 @@ section("9. Reconnect and spectate");
     endsAt: Date.now() + 24000, startsAt: Date.now() - 36000, now: Date.now(), roundMs: 60000,
     standings: [{ id: "me1", name: "Me", score: 210, words: 4, pangrams: 0, place: 1 }],
     rules: RULES,
-    you: { score: 210, roundScore: 210, words: ["tail", "plant", "captain", "capital"], chain: 2, ladder: { key: "sharp", label: "Sharp", index: 2, frac: .15, next: null } }
+    you: { score: 210, roundScore: 210, words: ["tail", "plant", "captain", "capital"], chain: 2,
+      // Mid-combo, with about a third of the window left on the server's clock.
+      tier: { key: "nice", label: "NICE", emoji: "\u2728", at: 2, chain: 2, mult: 1 },
+      chainEndsAt: Date.now() + 2200,
+      ladder: { key: "sharp", label: "Sharp", index: 2, frac: .15, next: null } }
   });
   await sleep(200);
   const back = await page.evaluate(() => ({
@@ -578,6 +681,11 @@ section("9. Reconnect and spectate");
   ok("…their own words back", back.chips === 4, String(back.chips));
   ok("…their score back", back.score === "210", back.score);
   ok("…and able to keep playing", back.canType);
+  const combo = await page.evaluate(() => ({
+    shown: document.getElementById("rushCombo").classList.contains("show"),
+    width: parseFloat(document.getElementById("rushHeatFill").style.width)
+  }));
+  ok("…and back INSIDE their combo, not handed a fresh window", combo.shown && combo.width > 5 && combo.width < 60, JSON.stringify(combo));
   await ctx.close();
 
   const spec = await newClient();

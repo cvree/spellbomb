@@ -615,6 +615,29 @@ const AudioFX = (() => {
       tone(1568*base,.32,{type:"sine",vol:.08,when:.26,wet:true}); noise(.14,{vol:.05,lp:7000,when:.04});
       if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.07,when:.32+i*.05,wet:true}));
       if(s>=5) tone(2637*base,.4,{type:"sine",vol:.06,when:.5,wet:true}); },
+    /* ---- Word Rush: the combo ----
+       The arena celebrates a correct word. Word Rush celebrates a RUN, and
+       it needs its own voice or the mode sounds like a reskin of the arena.
+       Two parts, both scaled by the chain: the hit (the word_correct sample,
+       bent up a little further with every rung so the pack itself climbs)
+       and the score (SBAudioCore.rushComboCue — a whole scale step per word,
+       with a bell over it and a floor under it once the run gets real).
+
+       The sample is bent, not swapped: an eight-word combo is the same
+       "right!" the first word got, played by somebody who has stopped being
+       careful. Capped at a fifth so the top of a combo is still a sound and
+       not a chipmunk. */
+    rushCombo(chain=1){
+      const n=Math.max(1,chain|0), climb=Math.min(n-1,8);
+      renderCue(SBAudioCore.rushComboCue && SBAudioCore.rushComboCue(n));
+      const alt = n>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
+      if(play(alt,{vol:.36+climb*.012,rate:1+climb*.037})) return;
+      // No pack loaded: the cue above is already the whole feedback, so all
+      // that is missing is a transient to hang it on.
+      tone(520*(1+climb*.05),.05,{type:"triangle",vol:.1});
+    },
+    /* The combo running out. Deliberately small — see rushComboBreakCue. */
+    rushComboBreak(chain=0){ renderCue(SBAudioCore.rushComboBreakCue && SBAudioCore.rushComboBreakCue(chain)); },
     wrong(){ if(play("word_failed",{vol:.42})) return;
       tone(220,.3,{type:"sawtooth",vol:.16,slide:95}); tone(160,.45,{type:"square",vol:.1,slide:60,when:.08}); },
     deny(){ if(play("ui_error",{vol:.38})) return; tone(220,.25,{type:"square",vol:.12,slide:120}); },

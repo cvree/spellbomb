@@ -119,6 +119,68 @@ t("a rejected guess never scores and never reports a chain", () => {
   assert.strictEqual(v.points, undefined);
 });
 
+console.log("\n— the combo —");
+
+t("every rung of the combo has a name, and the ladder starts before the points do", () => {
+  assert.strictEqual(RUSH.comboTier(0), null, "no words is not a combo");
+  assert.strictEqual(RUSH.comboTier(1), null, "one word is a find, not a combo");
+  const two = RUSH.comboTier(2);
+  assert.ok(two && two.label, "two in a row is the first named rung");
+  /* The hook: the first rung is named BEFORE it pays. If the first thing a
+     player is told about a combo is also the first thing that scores, the
+     mechanic has no on-ramp. */
+  assert.strictEqual(two.mult, 1, "…and it deliberately pays nothing yet");
+  assert.ok(RUSH.comboTier(4).mult > 1, "by four it is paying");
+});
+
+t("the rung and the multiplier can never disagree — they come from one call", () => {
+  for (let n = 0; n <= 20; n++) {
+    const tier = RUSH.comboTier(n);
+    if (!tier) continue;
+    assert.strictEqual(tier.mult, RUSH.heatMult(n),
+      `chain ${n} names a multiplier the scorer does not use`);
+    assert.strictEqual(tier.chain, n);
+  }
+});
+
+t("the combo never climbs back down", () => {
+  let lastAt = -1, lastMult = 0;
+  for (const d of RUSH.COMBO_TIERS) {
+    assert.ok(d.at > lastAt, "the rungs must be in order: " + d.key);
+    assert.ok(d.label && d.emoji, d.key + " is a rung with nothing to say");
+    lastAt = d.at;
+  }
+  for (let n = 2; n <= 30; n++) {
+    const m = RUSH.comboTier(n).mult;
+    assert.ok(m >= lastMult, `chain ${n} pays less than chain ${n - 1}`);
+    lastMult = m;
+  }
+});
+
+t("a find says exactly when its combo dies, on the server's clock", () => {
+  /* The client draws the draining meter off this number. A duration measured
+     from whenever the packet happened to arrive would quietly hand a slow
+     connection extra combo time, so the deadline is absolute and it is the
+     server's. */
+  const v = RUSH.judge(BOARD, "tail", { found: [], chain: 0, lastFindAt: 0 }, 30000);
+  assert.strictEqual(v.chainEndsAt, 30000 + RUSH.HEAT_WINDOW_MS);
+  assert.ok(v.tier === null || v.tier.chain === v.chain, "the rung sent must be the rung earned");
+  const second = RUSH.judge(BOARD, "taint", { found: ["tail"], chain: 1, lastFindAt: 30000 }, 31000);
+  assert.strictEqual(second.chain, 2);
+  assert.strictEqual(second.tier.chain, 2, "the second find arrives already wearing its rung");
+  assert.strictEqual(second.chainEndsAt, 31000 + RUSH.HEAT_WINDOW_MS,
+    "the deadline is measured from the find, not from the start of the streak");
+});
+
+t("the announcer calls a streak by the same name the player's own screen does", () => {
+  const before = [{ id: "a", name: "Ana", score: 100, chain: 3 }];
+  const after = [{ id: "a", name: "Ana", score: 200, chain: 4 }];
+  const call = RUSH.raceCalls(before, after).find(c => c.key === "heat:a");
+  assert.ok(call, "four in a row is worth saying out loud");
+  assert.ok(call.text.includes(RUSH.comboTier(4).label),
+    `the room heard "${call.text}", the player's badge says "${RUSH.comboTier(4).label}"`);
+});
+
 console.log("\n— standings, announcements, awards —");
 
 t("standings are a total order — two clients cannot render a different podium", () => {

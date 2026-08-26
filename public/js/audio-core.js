@@ -671,6 +671,67 @@
     return out;
   }
 
+  /* ---- the Word Rush combo ----
+     Word Rush is not the arena and must not sound like it. The arena's
+     streak ladder decorates ONE right answer at a time; a rush combo is a
+     thing you are actively holding on to, against a clock, and the sound
+     has to carry that: it climbs a whole step per word instead of a
+     fraction, it opens the room as it goes, and from the fourth rung it
+     puts a floor under itself so the run has weight and not just pitch.
+
+     `n` is the chain (1 = first find of a run). Rung two is where it
+     starts — the same place COMBO_TIERS starts naming rungs, because the
+     moment you are told you have a combo and the moment you can hear it
+     should be the same moment.
+
+     Deliberately louder than `streakCue` and deliberately shorter: this is
+     the mode's signature sound, and it has to land inside the gap between
+     two words typed by somebody in a hurry. */
+  const RUSH_BASE = 10;            // index into SCALE — G4, same floor as the arena ladder
+  const RUSH_TOP = 8;              // rungs before the climb stops and the room takes over
+  function rushComboCue(n) {
+    const s = Math.max(1, Math.floor(Number(n) || 0));
+    if (s < 2) return [];          // one word is a find, not a combo
+    const climb = Math.min(s - 1, RUSH_TOP);
+    const heat = climb / RUSH_TOP;
+    const out = [
+      // The rung itself: one clean step of the scale per word, no fractions.
+      { v: "pluck", f: step(RUSH_BASE + climb), when: 0, dur: 0.22 + heat * 0.16,
+        vol: 0.048 + heat * 0.030, tone: 6 + heat * 4, verb: 0.28 + heat * 0.32 },
+      // …with its own octave under it from the start, so even a NICE has a body.
+      { v: "pluck", f: step(RUSH_BASE + climb - 5), when: 0.012, dur: 0.26 + heat * 0.2,
+        vol: 0.022 + heat * 0.016, tone: 4, verb: 0.30 }
+    ];
+    // ON FIRE and up gets a bell hung over the top: the run starts ringing.
+    if (climb >= 3) out.push({ v: "bell", f: step(RUSH_BASE + 7), when: 0.06, dur: 0.7 + heat * 0.9,
+      vol: 0.022 + heat * 0.020, ratio: 2.4, index: 1.3, verb: 0.62 });
+    // UNREAL and up gets a floor. This is the rung people describe as "heavy".
+    if (climb >= 5) out.push({ v: "sub", f: hz("G2"), when: 0, dur: 0.4, vol: 0.055 + heat * 0.045, drop: 0.9 });
+    // At the ceiling the pitch stops and the ROOM opens instead — the same
+    // trick the arena ladder uses, for the same reason: no dog whistles.
+    if (climb >= RUSH_TOP) out.push({ v: "air", when: 0.05, dur: 0.5, vol: 0.024,
+      from: 5200, to: 9600, q: 0.6, verb: 0.6, fall: true });
+    return out;
+  }
+  /* ---- and the sound of losing it ----
+     A combo that expires with no sound is a combo that was never real. This
+     is the only cue in the game that deliberately goes DOWN: two steps of
+     the same scale, falling, under a short breath of air. Quiet — it is a
+     disappointment, not a punishment, and the player has already been
+     punished by the meter reaching zero in front of them.
+
+     Silent below the first named rung: there is nothing to mourn. */
+  function rushComboBreakCue(n) {
+    const s = Math.max(0, Math.floor(Number(n) || 0));
+    if (s < 2) return [];
+    const big = Math.min(1, (s - 2) / 6);      // how much there was to lose
+    return [
+      { v: "pluck", f: step(RUSH_BASE - 1), when: 0, dur: 0.24, vol: 0.026 + big * 0.014, tone: 3, verb: 0.35 },
+      { v: "pluck", f: step(RUSH_BASE - 4), when: 0.09, dur: 0.34, vol: 0.022 + big * 0.012, tone: 2.5, verb: 0.4 },
+      { v: "air", when: 0.02, dur: 0.34, vol: 0.010 + big * 0.008, from: 3400, to: 900, q: 0.7, verb: 0.4, fall: true }
+    ];
+  }
+
   /* ---- the victory fanfare ----
      Placement drives KEY and SHAPE, not just loudness. First place is the
      only cue in the game that plays a full resolved major chord at this
@@ -959,6 +1020,8 @@
     const out = Object.assign({}, lbAllCues());
     for (const k of Object.keys(SCREEN_CUES)) out["screen:" + k] = screenCue(k);
     for (const n of [2, 3, 5, 8, 14]) out["streak:" + n] = streakCue(n);
+    for (const n of [2, 3, 4, 6, 9, 20]) out["rush:" + n] = rushComboCue(n);
+    for (const n of [2, 5, 12]) out["rushbreak:" + n] = rushComboBreakCue(n);
     for (const p of [1, 2, 3, 0]) out["victory:" + p] = victoryCue(p);
     for (const r of Object.keys(RARITY_HEAT)) {
       out["reveal:" + r] = chestRevealCue(r, 0);
@@ -998,6 +1061,8 @@
     /* the house band, playing the whole game — see THE HOUSE BAND above */
     hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
     SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
+    /* Word Rush's own voice — see the combo cue above */
+    rushComboCue, rushComboBreakCue,
     RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
     /* one opening, one performance — see the long note above chestPerformance */
     CHEST_KEYS, PAYOFF_SHAPES, REVEAL_SHAPES, COIN_SHAPES,

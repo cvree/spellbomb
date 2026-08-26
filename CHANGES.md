@@ -1,3 +1,197 @@
+# SpellBomb V12.4 — Word Rush: one board for everybody, and a combo you can watch running out
+
+_Shipped 2026-08-27. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The report was "Word Rush does not feel like anything". That is not a bug with
+a stack trace, so this is two arguments rather than a fix.
+
+The first is a **deletion**: the Shuffle button was quietly cancelling the one
+thing that makes the mode social. The second is that the mode's central
+mechanic — the streak — was being *reported* rather than *played*.
+
+## 1. THE SHUFFLE IS GONE
+
+`shuffleLetters()` re-ordered `S.petals` locally and repainted the honeycomb.
+It was cheap, it animated nicely, and it was wrong.
+
+Word Rush's whole pitch is **everyone gets the same seven letters**. The
+social payload of that is not fairness — the word list is identical either way
+— it is that the person next to you was staring at *exactly what you were
+staring at* and did not see it. That is the sentence people say out loud when
+the round ends, and it is the reason the mode is worth playing in a room:
+
+> "How did you not see TRIPLICATE? It was in the top-left the whole time."
+
+A shuffle button makes that sentence impossible. The moment two honeycombs
+read differently, there is no shared "top-left" to point at, and every player
+is running a private game that happens to share a word list. Worse, it
+introduces a decision that has no right answer — should I re-roll? am I losing
+time by not re-rolling? did they find it because their layout was better? —
+which is a tax on the exact seconds the mode is asking players to spend
+typing.
+
+So: the seven letters arrive from the server in the server's order and stay
+there, for everybody, for the whole round. No button, no handler, no local
+re-ordering anywhere.
+
+`S.petals` still exists and is still the outer six letters — it is now
+*always* a straight copy of `board.outer`, which is pinned structurally in
+`client-ui.test.js`: every assignment to it must mention `.outer`, and neither
+`rushShuffleBtn` nor `shuffleLetters` may appear in the page or the client.
+The removal is a rule, not an omission, and the tests say so.
+
+## 2. THE STREAK BECOMES A COMBO
+
+The old HEAT meter did three things wrong, and they compound:
+
+* **The bar measured the wrong quantity.** Its width was
+  `chain / heatLadder.length` — how long your streak is. That number only ever
+  goes up, so the bar was a scoreboard: it never created a single moment of
+  tension, because nothing about it could be *lost* while you were looking at
+  it.
+* **The multiplier vanished in silence.** A `setTimeout` fired at
+  `heatWindowMs` and set the width to `0%`. Full one frame, empty the next,
+  no sound, no line. That does not read as "you let it go"; it reads as a
+  rendering glitch.
+* **The rung had no name.** `🔥 HEAT ×2` is a fact. Facts are not what people
+  shout at each other across a table.
+
+### 2a. The rungs, named — `lib/word-rush.js`
+
+`COMBO_TIERS` is a new ladder in the rules engine: NICE (2), SWEET (3), ON
+FIRE (4), BLAZING (5), UNREAL (6), UNSTOPPABLE (7), SPELLBOUND (9). `comboTier(chain)`
+returns the rung *with the multiplier riding along*, so a caller can never pair
+the right name with the wrong number — pinned across chains 0–20.
+
+The ladder deliberately starts at **two**, one rung *below* the first
+multiplier. The moment a combo is worth chasing is the moment it is first
+acknowledged, not the moment it first pays; a mechanic whose on-ramp and whose
+payout are the same event has no on-ramp. Two words back to back earns a NICE
+and zero extra points, and that is the hook.
+
+The names live server-side because `raceCalls` says them to the whole room. The
+announcer used to hardcode `IS ON FIRE` at every even rung from four, which
+meant a player whose own badge read UNSTOPPABLE heard the room told something
+else. It now calls `comboTier(chain).label` — one list, one vocabulary.
+
+### 2b. The deadline, on the wire — `judge` → `chainEndsAt`
+
+`judge()` now returns `chainEndsAt: nowMs + HEAT_WINDOW_MS` and the `tier` the
+find earned. `rush_word` carries both, plus `now`, with the deadline clamped to
+`rs.endsAt` — a meter promising four more seconds through the explosion is
+promising something the round will not be around to honour.
+
+**Why an absolute instant rather than a duration.** A client told "6500ms" has
+to start counting when the packet lands, which is 40ms after the find on a good
+connection and 400ms after it on a train. That difference is free combo time,
+handed out in inverse proportion to connection quality. The deadline is the
+server's, and `noteNow()` (already in the client, already used by `rush_tick`)
+folds out the skew, so the bar falls at the same rate everywhere.
+
+`rush_resync` carries the same two fields for a returning player, computed from
+`lastFindAt`: a reconnect with two seconds of window left gets a meter that is
+one-third full and falling — the truth — rather than a fresh six and a half
+seconds of free heat. `lastFindAt` of `0` means no find yet this round, which is
+not an expiring combo, and is sent as `0`.
+
+### 2c. The meter, draining — `public/js/word-rush.js`
+
+`bumpHeat` is now the front of a small system (`paintCombo`, `comboRung`,
+`startComboDrain`, `comboBreak`, `resetCombo`) and the width is
+`(chainEndsAt - serverNow()) / heatWindowMs`. It is full when a word lands and
+empty when the streak dies, and it is redrawn **every frame** by one
+`requestAnimationFrame` loop that arms on a find and stops itself the moment the
+combo is over, so an idle screen costs nothing.
+
+`transition:width` was **removed** from `.rush-heat-fill` and its absence is
+pinned. A 250ms ease makes the bar lag the truth it exists to tell and smears
+the last, most important tenth of a second into a slide.
+
+Four states, all set in one place: `.live`, `.hot`, `.blazing`, and `.dying`
+(the last fifth of the window — the panic zone, which flashes). One warning
+sound fires once per combo at 1.5s out, not once per frame.
+
+### 2d. The break, announced
+
+`comboBreak()` is its own beat: the falling sting, the badge dropping away, the
+screen cooling, and — for a run of four or more — a `COMBO GONE — N IN A ROW`
+line. The client is allowed to declare this itself because the rule is a pure
+function of a deadline the server already sent, and the next find carries the
+server's own chain number anyway.
+
+`rush_lock` does **not** use it. A player sitting on a nine when the bomb goes
+off did not lose their combo; time ran out. That path calls `resetCombo()`,
+which tears down with no funeral, and the distinction is pinned in both
+`client-ui.test.js` and the QA harness.
+
+### 2e. The badge, and the room getting hotter
+
+`#rushCombo` is a new element between the meter and the board: `×N`, the rung's
+name, and what it is paying. Each rung owns a colour keyed off the *server's*
+tier key, and `#screen-rush` gains `.combo-1`…`.combo-4` — a rim glow only,
+never a wash over the letters people are reading. It coexists with `.final`
+(`::after` vs `::before`), because a nine-combo in the last ten seconds should
+look like a nine-combo in the last ten seconds.
+
+The badge has a **reserved `min-height`**. A badge that appears on the second
+word of a streak and pushes the honeycomb down the screen would move the board
+under somebody's thumb at the exact moment they are typing fastest. Pinned.
+
+### 2f. The mode gets its own voice — `audio-core.js` + `game.js`
+
+`rushComboCue(n)` and `rushComboBreakCue(n)` are new scored cues, and
+`AudioFX.rushCombo(chain)` / `AudioFX.rushComboBreak(chain)` render them.
+
+The combo cue climbs **exactly one scale step per word** — the arena's
+`streakCue` climbs 1.2 steps and rounds, which is fine for decorating a single
+right answer but means two consecutive words can land on the same note. A rush
+combo has to be *countable by ear*: the fourth word is audibly the fourth. A
+bell is hung over the top from the third rung, a sub floor goes under it at the
+fifth, and at the ceiling the pitch stops and the room opens instead. The
+`word_correct` sample is pitch-bent up with the chain rather than swapped, so an
+eight-combo is the same "right!" played by somebody who has stopped being
+careful.
+
+`rushComboBreakCue` is the only cue in the game that deliberately goes **down**.
+It is quieter than half the rung it ends: a disappointment, not a punishment —
+the player has already been punished by watching the meter reach zero.
+
+Both are registered in `allCues()`, so the whole-game sweeps (G pentatonic,
+renderable voices, no silent events, no scheduling in the past) cover them.
+
+### 2g. The board agrees with you
+
+`rippleWord()` walks the letters of an accepted word *in order* and flashes each
+hex. Half a second of the honeycomb itself confirming the find, skipped entirely
+under reduced motion, where the chip and the score have already said everything
+it repeats.
+
+## 3. TESTS
+
+* `word-rush.test.js` — five new cases: the rungs are named before they pay, the
+  rung and the multiplier come from one call, the ladder never descends, a find
+  states its deadline on the server's clock, and the announcer uses the same
+  vocabulary as the badge.
+* `audio.test.js` — the rush ladder climbs exactly one step per rung and stops
+  climbing at the ceiling, is louder than the arena streak but still under the
+  feedback ceiling, and the break cue falls and stays quiet.
+* `client-ui.test.js` — eight structural pins: no shuffle in the page or the
+  client, `S.petals` may only ever be `board.outer`, the meter reads the
+  deadline, the fill has no transition, the break is audible and spoken, the
+  lock is silent, the badge reserves its height, and the mode calls its own cue.
+* `word-rush-qa.mjs` — the shuffle section is replaced by "the board never
+  moves" (server order, unchanged after taps, deletes and a scoring word), plus
+  a new section 3b driving a real combo through its whole life: a 900ms window
+  drawn as nearly empty, the panic class, expiry, the spoken break, the screen
+  cooling, and time running out **not** reading as a loss. The resync case now
+  lands mid-combo.
+
+Reduced motion and forced colours are handled: the panic zone keeps its colour
+and border but stops pulsing, and in forced colours the badge takes a border
+because colour alone carries the rung everywhere else.
+
 # SpellBomb V12.3 — open everything actually opens everything, and the Ultra Chest arrives
 
 _Shipped 2026-08-27. Player-facing notes live in the Updates section of the

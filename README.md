@@ -398,9 +398,21 @@ the same time. No turns, no elimination, nobody watching somebody else's fuse.
   keeps climbing from there
 - a word using **all seven letters is a PANGRAM** — a flat +150 on top, which
   is more than any single word is worth
-- finding words back-to-back builds **HEAT**, a multiplier up to ×3 that
-  applies to the pangram bonus too. It decays on the clock, never on a wrong
-  guess, so typing fast and missing costs you nothing but time
+- finding words back-to-back builds a **COMBO**. Every rung has a name — NICE,
+  SWEET, ON FIRE, BLAZING, UNREAL, UNSTOPPABLE, SPELLBOUND — and from the
+  fourth word it is also a multiplier, up to ×3, which applies to the pangram
+  bonus too. The combo decays on the clock, never on a wrong guess, so typing
+  fast and missing costs you nothing but time
+- **the combo bar is time, not length.** It fills the instant a word lands and
+  drains toward the moment the streak dies, so the thing on screen is how long
+  you have left rather than how well you have done. The last fifth turns red,
+  and when it runs out the combo is announced as gone rather than quietly
+  vanishing. Every rung climbs one step of a scale, so a run is countable by ear
+- **there is no shuffle, on purpose.** The seven letters arrive in the server's
+  order and stay exactly where they are, on every screen in the room, for the
+  whole round. That is what makes "how did you not see it in the top-left" a
+  sentence anyone can say — the moment two boards read differently, everybody is
+  playing a private game that happens to share a word list
 - a match is **3 rounds × 60s** on three different honeycombs with cumulative
   scores (a 1-round quick match is a setting away). Because every round is
   worth full points, round three is genuinely winnable from behind
@@ -419,9 +431,13 @@ anybody got the pangram, and the great words the whole room walked past.
 
 **Where it lives**
 
-- `lib/word-rush.js` — the rules engine. Pure: scoring, heat, the announcer,
-  the awards, the word wall, the bot schedules. Nothing in it can reach a
-  socket, which is why "who won" is a unit test rather than an argument.
+- `lib/word-rush.js` — the rules engine. Pure: scoring, the combo (the
+  multiplier, the named rungs, and the instant a streak expires), the
+  announcer, the awards, the word wall, the bot schedules. Nothing in it can
+  reach a socket, which is why "who won" is a unit test rather than an
+  argument. The combo's deadline is sent as an absolute instant on the room's
+  clock rather than as a duration, so a slow connection is never quietly
+  granted extra heat.
 - `lib/rush-puzzles.js` — **generated data**, 260 pre-built honeycombs, each
   carrying its complete answer list. Do not edit by hand.
 - `scripts/build-rush-puzzles.js` — the generator. Documents the dictionary
@@ -682,7 +698,7 @@ tool/dependency and a maintained baseline-image set).
   turn flow, the fuse ticker, socket wiring, profiles/rewards).
 - `lib/rules.js` — pure, zero-dependency game logic shared with the test suite
   (name filter, settings validation, bots, leaderboard, emotes, daily clock).
-- `lib/word-rush.js` — the Word Rush rules engine (pure: scoring, heat,
+- `lib/word-rush.js` — the Word Rush rules engine (pure: scoring, the combo,
   announcements, awards, the word wall, bot schedules).
 - `lib/rush-puzzles.js` — the generated Word Rush puzzle book (260 honeycombs
   with their complete answer lists). Rebuild with

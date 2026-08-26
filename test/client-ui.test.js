@@ -446,5 +446,94 @@ if (!escapeHandlerMatch) {
   });
 }
 
+/* =====================================================================
+   WORD RUSH — one board, and a combo you can watch running out
+   ===================================================================== */
+{
+  const RUSH_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "word-rush.js"), "utf8");
+  const INDEX = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+  const CSS = fs.readFileSync(path.join(__dirname, "..", "public", "css", "style.css"), "utf8");
+
+  t("there is no shuffle — everybody in the room looks at the same board", () => {
+    /* This is a RULE of the mode, not an omission. The entire social payload
+       of Word Rush is that the person next to you was staring at exactly what
+       you were staring at and did not see it; the moment two honeycombs read
+       differently, "how did you not see that in the top-left" stops being a
+       sentence anybody can say. So: no button, no handler, no local
+       re-ordering of the server's letters anywhere. */
+    assert.ok(!/rushShuffleBtn/.test(INDEX), "the shuffle button must not be in the page");
+    assert.ok(!/rushShuffleBtn|function shuffleLetters/.test(RUSH_JS),
+      "the shuffle handler must not be in the client");
+  });
+
+  t("the letters come from the server, in the server's order, and stay there", () => {
+    // Every assignment to S.petals must be a straight copy of board.outer.
+    const assigns = RUSH_JS.match(/S\.petals\s*=\s*[^;]+;/g) || [];
+    assert.ok(assigns.length, "the client must take the letters from somewhere");
+    for (const a of assigns)
+      assert.ok(/\.outer/.test(a), "S.petals may only ever be the server's outer letters: " + a.trim());
+  });
+
+  t("the combo meter measures TIME LEFT, not streak length", () => {
+    /* The bar used to be "how long is your streak", which only ever goes up —
+       a scoreboard, not tension. It is now the window draining toward the
+       instant the server says the chain dies, which is the thing that makes a
+       player type faster. */
+    assert.ok(/chainEndsAt/.test(RUSH_JS), "the client must read the server's combo deadline");
+    assert.ok(/requestAnimationFrame/.test(RUSH_JS), "…and draw it every frame, not on a timer");
+    const paint = RUSH_JS.slice(RUSH_JS.indexOf("function paintCombo("), RUSH_JS.indexOf("function resetCombo("));
+    assert.ok(/S\.chainEndsAt - serverNow\(\)/.test(paint),
+      "the width must come from the deadline on the ROOM's clock: " + paint.slice(0, 200));
+  });
+
+  t("the multiplier on screen is the one the server scored the word with", () => {
+    /* The meter repaints every frame of the drain. Re-deriving the multiplier
+       from the local ladder on each of those frames would let the badge
+       quietly disagree with the scoreboard the moment a tuning change reached
+       one side and not the other, so the server's number is stored and used. */
+    assert.ok(/S\.comboMult\s*=/.test(RUSH_JS), "the server's multiplier must be kept");
+    const paint = RUSH_JS.slice(RUSH_JS.indexOf("function paintCombo("), RUSH_JS.indexOf("function resetCombo("));
+    assert.ok(/S\.comboMult/.test(paint) && !/ladderMult\(/.test(paint),
+      "paintCombo must use the stored server multiplier, not look one up: " + paint.slice(0, 200));
+  });
+
+  t("the draining bar has no transition — a lagging meter is a lying meter", () => {
+    const fill = CSS.slice(CSS.indexOf(".rush-heat-fill{"), CSS.indexOf(".rush-heat-label"));
+    assert.ok(!/transition/.test(fill),
+      "the fill is driven per-frame; a CSS transition would smear the last tenth of a second: " + fill);
+  });
+
+  t("losing a combo is an event, not a bar that quietly empties", () => {
+    assert.ok(/function comboBreak\(/.test(RUSH_JS), "the break must be its own beat");
+    const brk = RUSH_JS.slice(RUSH_JS.indexOf("function comboBreak("), RUSH_JS.indexOf("function paintFound("));
+    assert.ok(/AudioFX\.rushComboBreak/.test(brk), "…and it must be audible");
+    assert.ok(/showCall\(/.test(brk), "…and it must say so on screen");
+  });
+
+  t("the round ending is not the combo breaking", () => {
+    /* A player sitting on a nine when the bomb goes off did not lose it; time
+       ran out. resetCombo() tears down without the funeral. */
+    const lock = RUSH_JS.slice(RUSH_JS.indexOf('socket.on("rush_lock"'), RUSH_JS.indexOf('socket.on("rush_round_result"'));
+    assert.ok(/resetCombo\(\)/.test(lock) && !/comboBreak\(\)/.test(lock),
+      "rush_lock must reset the combo silently: " + lock.slice(0, 300));
+  });
+
+  t("the combo badge reserves its own height — it can never move the board", () => {
+    const badge = CSS.slice(CSS.indexOf(".rush-combo{"), CSS.indexOf(".rush-combo.show"));
+    assert.ok(/min-height/.test(badge),
+      "a badge that appears mid-streak must not push the honeycomb down under a thumb: " + badge);
+  });
+
+  t("Word Rush has its own combo voice, and it climbs", () => {
+    const GAME = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+    assert.ok(/rushCombo\(chain=1\)\{/.test(GAME), "AudioFX.rushCombo must exist");
+    const cue = GAME.slice(GAME.indexOf("rushCombo(chain=1){"), GAME.indexOf("rushComboBreak("));
+    assert.ok(/renderCue\(SBAudioCore\.rushComboCue/.test(cue),
+      "the combo must be played by the house band, not by bare oscillators: " + cue);
+    assert.ok(/rate:1\+climb/.test(cue), "…and the sample must bend up with the chain: " + cue);
+    assert.ok(/AudioFX\.rushCombo/.test(RUSH_JS), "…and the mode must actually call it");
+  });
+}
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

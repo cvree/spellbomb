@@ -1494,11 +1494,6 @@ body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-contro
    lighting itself in isolation. The layer is absolutely positioned, so it is
    never a flex item of the column it sits in. */
 .lb-list{display:flex;flex-direction:column;position:relative}
-.lb-list::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:0;
-  transition:opacity .22s ease-out;border-radius:18px;
-  background:radial-gradient(360px circle at var(--gx,50%) var(--gy,50%),
-    rgba(76,201,240,.13),rgba(124,92,255,.06) 45%,transparent 70%)}
-.lb-list.grid-lit::before{opacity:1}
 .lb-list > *{position:relative;z-index:1}
 .lb-list-inner{display:flex;flex-direction:column;gap:8px}
 
@@ -2417,6 +2412,45 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .fx-backdrop canvas{display:block}
 
 /* particle layer: sparks, embers, confetti, shockwaves, the flying bomb */
+/* ---- every room has its own light ----------------------------------
+   Two arrival effects, both fired by a NAVIGATION and never by a timer (L1),
+   both transform + opacity only (L4), both finished inside three quarters of
+   a second. Together with the per-screen fog moods and the accent-tinted
+   spotlight, this is what makes seven pages that share one layout read as
+   seven different rooms.
+
+   The bloom sits at z-index:-1 alongside the fog. body's background
+   propagates to the canvas (html declares none), so everything at -1 paints
+   in front of the page colour and behind every piece of content — which is
+   exactly where a wash of light belongs. */
+.screen-bloom{
+  position:fixed;left:50%;top:0;width:min(1100px,140vw);height:min(620px,80vh);
+  z-index:-1;pointer-events:none;opacity:0;transform-origin:50% 16%;
+  background:radial-gradient(closest-side,
+    color-mix(in srgb,var(--bloom,#7c5cff) 58%,transparent),
+    color-mix(in srgb,var(--bloom,#7c5cff) 16%,transparent) 46%,transparent 76%);
+}
+/* One light sweeping across the page header, once, on the way in. The header
+   is a plain text block, so clipping it is safe — do not move this to the h1,
+   whose glow would be cut off by the same overflow. */
+.page-head{position:relative;overflow:hidden}
+.page-head::after{
+  content:"";position:absolute;top:-40%;bottom:-40%;left:-45%;width:32%;
+  pointer-events:none;opacity:0;transform:translateX(0) skewX(-14deg);
+  background:linear-gradient(100deg,transparent,
+    color-mix(in srgb,var(--scr-accent,#7c5cff) 30%,transparent),transparent);
+}
+.page-head.sheen-run::after{animation:headSheen .85s cubic-bezier(.3,.7,.3,1) forwards}
+@keyframes headSheen{
+  0%{opacity:0;transform:translateX(0) skewX(-14deg)}
+  14%{opacity:1}
+  100%{opacity:0;transform:translateX(460%) skewX(-14deg)}
+}
+@media(prefers-reduced-motion:reduce){
+  .screen-bloom{display:none}
+  .page-head::after,.page-head.sheen-run::after{animation:none;opacity:0}
+}
+
 .spark-layer{position:fixed;inset:0;pointer-events:none;z-index:96;overflow:hidden}
 .spark{position:absolute;left:0;top:0;width:12px;height:3px;border-radius:2px;transform-origin:left center;
   box-shadow:0 0 6px rgba(255,209,102,.8)}
@@ -2854,14 +2888,23 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    bleeding 8px past its inline edge is 8px of phantom horizontal scroll — the
    shelf reporting that it can be scrolled sideways when there is nothing out
    there to reach. The glow stays inside its own box. */
-.shop-grid::before,#shopGrid.feat-showcase::before{
+.shop-grid::before,#shopGrid.feat-showcase::before,
+.lb-list::before,.rw-panels::before,.patch-list::before{
   content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:0;
   transition:opacity .22s ease-out;border-radius:22px;
-  background:radial-gradient(420px circle at var(--gx,50%) var(--gy,50%),
-    rgba(124,92,255,.16),rgba(76,201,240,.07) 42%,transparent 68%);
+  /* --scr-accent is published on <html> by FXE on every screen change, so the
+     spotlight is the colour of the room it is in: gold in the trophy room,
+     green over the drops, purple on the shelf. One rule, four surfaces, and
+     nothing to keep in step by hand. */
+  background:radial-gradient(400px circle at var(--gx,50%) var(--gy,50%),
+    color-mix(in srgb,var(--scr-accent,#7c5cff) 20%,transparent),
+    color-mix(in srgb,var(--scr-accent,#7c5cff) 8%,transparent) 44%,transparent 70%);
 }
-.shop-grid.grid-lit::before,#shopGrid.feat-showcase.grid-lit::before{opacity:1}
-.shop-grid > *,#shopGrid.feat-showcase > *{position:relative;z-index:1}
+.shop-grid.grid-lit::before,#shopGrid.feat-showcase.grid-lit::before,
+.lb-list.grid-lit::before,.rw-panels.grid-lit::before,.patch-list.grid-lit::before{opacity:1}
+.shop-grid > *,#shopGrid.feat-showcase > *,
+.rw-panels > *,.patch-list > *{position:relative;z-index:1}
+.rw-panels,.patch-list{position:relative}
 
 /* ---- rarity shine sweep (magicui BorderBeam, hover-once not looping) ----
    Runs ONCE per hover rather than on a loop: a permanently sweeping card is

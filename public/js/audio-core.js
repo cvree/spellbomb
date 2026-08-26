@@ -404,18 +404,8 @@
     ];
   }
 
-  /* The board's own tabs. The shop's tabSwitch is two bare oscillator tones;
-     on this screen they get the room's instruments instead, pitched by tab
-     index so moving right walks up the chord and moving left walks back
-     down. Same idea, played by the same band as everything else here. */
-  const LB_TAB_LADDER = [N.G4, N.B4, N.D5, N.G5];
-  function lbTabCue(i) {
-    const f = LB_TAB_LADDER[Math.max(0, Math.min(LB_TAB_LADDER.length - 1, Math.floor(Number(i) || 0)))];
-    return [
-      { v: "pluck", f,       when: 0,     dur: 0.28, vol: 0.050, tone: 6, verb: 0.35 },
-      { v: "bell",  f: f * 2, when: 0.045, dur: 0.55, vol: 0.022, ratio: 2.40, index: 1.1, verb: 0.50 }
-    ];
-  }
+  /* The board's tabs are played by tabCue, shared with the shop — see
+     "category tabs" under THE HOUSE BAND below. One gesture, one sound. */
 
   /* ---- cue analysis (for tests, and for anyone tuning by ear) ----
      cuePeak is the loudest instant in a cue: for every event start, the sum
@@ -442,10 +432,374 @@
   function lbAllCues() {
     return {
       open: lbOpenCue(), card: lbCardCue(1), cardPlain: lbCardCue(0), cardClose: lbCardCloseCue(),
-      locate: lbLocateCue(), tab0: lbTabCue(0), tab1: lbTabCue(1),
+      locate: lbLocateCue(),
       row1: lbRowCue(1), row2: lbRowCue(2), row3: lbRowCue(3),
       hover1: lbHoverCue(1), hover50: lbHoverCue(50)
     };
+  }
+
+  /* =====================================================================
+     THE HOUSE BAND PLAYS THE WHOLE GAME
+     ---------------------------------------------------------------------
+     The leaderboard proved the point: a cue sounds expensive when it is
+     SCORED (one key, real instruments, a room around them) and cheap when
+     it is three oscillators and a delay line. Everything below extends
+     that from one screen to all of them.
+
+     Three things are happening here, and they are worth separating:
+
+     1. ONE ROOM, FOR EVERYTHING. `SFX_SPACE` gives every sample in the
+        89-file pack a reverb SEND. This is the single change that makes
+        the game sound like one game: a dry click next to a reverberant
+        fanfare reads as two apps stitched together, no matter how good
+        either one is. The amounts are small and deliberate — and three
+        families of sound are pinned at EXACTLY ZERO, because reverb on a
+        timing cue is not a mix decision, it is a gameplay bug:
+          · the fuse tick   — you are counting it
+          · the typing tick — it has to land under your finger
+          · letter feedback — it answers a keystroke, mid-word
+        Everything else gets between a hint and half.
+
+     2. EVERY SCREEN ARRIVES DIFFERENTLY. `SCREEN_CUES` scores one arrival
+        per screen. They are all in the same G pentatonic — walking from
+        the shop to the leaderboard should not sound like changing radio
+        station — but each has its own REGISTER, TIMBRE and SHAPE, which
+        is what makes a room feel like a different room without a key
+        change. The vault is low and wide; Reward Drops is a bright
+        cluster; Settings is two small dry taps and nothing else.
+
+     3. THE GAME'S BIG MOMENTS GET THE STUDIO. The victory fanfare, the
+        chest payoff, the streak ladder and the tab flick were all still
+        oscillator arpeggios. They are scored now, out of the same voices,
+        in the same room.
+
+     Everything here is pure data. test/audio.test.js asserts the key, the
+     ceilings, the zero-wet families and the shape of every cue.
+     ===================================================================== */
+
+  /* ---- pitch ----
+     Notes by name so a cue reads as music instead of as a list of
+     frequencies. Equal temperament off A4 = 440. */
+  const SEMITONE = { C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11 };
+  function hz(note) {
+    const m = /^([A-G]#?)(-?\d)$/.exec(String(note));
+    if (!m) return NaN;
+    const midi = (Number(m[2]) + 1) * 12 + SEMITONE[m[1]];
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+  /* The game's scale. Everything audible outside the arena is drawn from
+     it, which is why cues can overlap without anyone tuning them against
+     each other. Two octaves of it, low to high, for the ladders. */
+  const SCALE = ["G2", "A2", "B2", "D3", "E3", "G3", "A3", "B3", "D4", "E4",
+                 "G4", "A4", "B4", "D5", "E5", "G5", "A5", "B5", "D6", "E6"];
+  const step = i => hz(SCALE[Math.max(0, Math.min(SCALE.length - 1, Math.round(i)))]);
+
+  /* ---- one room, for everything ----
+     Reverb send per sample. Keys are matched longest-prefix-first, so
+     "fuse_tick_hi" finds the "fuse_tick" rule without needing its own. */
+  const SFX_SPACE_RULES = [
+    /* ZERO. Timing cues. Do not put these in a room — see the note above. */
+    ["fuse_tick", 0], ["type_tick", 0], ["letter_correct", 0], ["letter_wrong", 0], ["ui_hover", 0],
+    /* A hint. UI answering a press: it should sound like it happened HERE. */
+    ["ui_click", 0.07], ["ui_toggle", 0.07], ["ui_dropdown", 0.09], ["ui_page_open", 0.14],
+    ["word_ping", 0.10], ["word_repeat", 0.12], ["equip_", 0.14], ["room_copy_code", 0.10],
+    /* Small. Feedback with a result attached. */
+    ["word_correct", 0.18], ["word_failed", 0.20], ["ui_success", 0.20], ["ui_error", 0.16],
+    ["coin", 0.18], ["shop_broke", 0.16], ["lobby_", 0.20], ["room_", 0.20], ["profile_open", 0.18],
+    /* Medium. Things that happen to the whole table. */
+    ["bomb_pass", 0.28], ["bomb_catch", 0.26], ["pass_", 0.28], ["turn_change", 0.26],
+    ["player_", 0.32], ["new_round", 0.32], ["shop_buy", 0.30], ["streak_bonus", 0.30],
+    ["word_incoming", 0.26], ["difficulty_", 0.30], ["hard_word", 0.30], ["daily_", 0.30],
+    ["countdown_", 0.34], ["game_start", 0.38], ["bomb_half", 0.22], ["bomb_low", 0.24],
+    ["bomb_critical", 0.26], ["bomb_final", 0.30],
+    /* Big. The moments the room is FOR. */
+    ["win_sting", 0.46], ["lose_sting", 0.42], ["game_over", 0.46], ["round_over", 0.42],
+    ["bomb_explosion", 0.40], ["post_boom_pop", 0.30], ["final_two", 0.46], ["sudden_death", 0.46],
+    ["boss_word", 0.44], ["chest_open", 0.44], ["rare_unlock", 0.48], ["personal_best", 0.46],
+    ["leader_points", 0.44], ["leaderboard_row", 0.40]
+  ];
+  const SFX_SPACE_DEFAULT = 0.12;
+  const SFX_SPACE_MAX = 0.5;       // past this the pack stops sounding like a pack
+  function sfxVerb(name) {
+    const n = String(name || "");
+    let best = null;
+    for (const [prefix, amount] of SFX_SPACE_RULES)
+      if (n.indexOf(prefix) === 0 && (!best || prefix.length > best[0].length)) best = [prefix, amount];
+    return best ? best[1] : SFX_SPACE_DEFAULT;
+  }
+
+  /* ---- cue construction helpers ----
+     Written once so a screen's arrival is three lines of intent rather
+     than fifteen lines of object literals. */
+  const bell  = (n, when, dur, vol, o) => Object.assign({ v: "bell",  f: hz(n), when, dur, vol, verb: 0.55 }, o || {});
+  const pluck = (n, when, dur, vol, o) => Object.assign({ v: "pluck", f: hz(n), when, dur, vol, verb: 0.35 }, o || {});
+  const padOf = (ns, when, dur, vol, o) => Object.assign({ v: "pad", f: ns.map(hz), when, dur, vol, verb: 0.55 }, o || {});
+  const subOf = (n, when, dur, vol, o) => Object.assign({ v: "sub",  f: hz(n), when, dur, vol }, o || {});
+  const airOf = (when, dur, vol, from, to, o) => Object.assign({ v: "air", when, dur, vol, from, to, q: 0.7, verb: 0.4 }, o || {});
+
+  /* ---- every screen arrives differently ----
+     Same key, different rooms. Each entry is a whole scene in under a
+     second and a half, because an arrival that outlives the animation
+     under it stops being an arrival and becomes a jingle.
+
+     A screen with no entry here falls back to `page`, and the leaderboard
+     deliberately has none: it owns lbOpenCue, which is a bigger event
+     than any of these. */
+  const SCREEN_CUES = {
+    /* Home: warm, wide, resolved. The one place in the game that is
+       allowed to sound like it is glad you are back. */
+    home: () => [
+      airOf(0, 0.42, 0.030, 320, 3800),
+      padOf(["G2", "D3", "G3", "B3"], 0.04, 1.60, 0.048, { cut: [280, 1900], detune: 8 }),
+      subOf("G1", 0.16, 0.90, 0.100, { drop: 0.94 }),
+      bell("G4", 0.16, 1.60, 0.060, { ratio: 2.02, index: 1.6, pan: -0.10 }),
+      bell("D5", 0.28, 1.40, 0.040, { ratio: 2.74, index: 1.3, pan: 0.12 })
+    ],
+    /* Lobby: an open fifth and nothing on top of it. Deliberately does
+       not resolve — the room has not started yet. */
+    lobby: () => [
+      airOf(0, 0.34, 0.026, 500, 4200),
+      pluck("G3", 0.02, 0.55, 0.048, { tone: 6 }),
+      pluck("D4", 0.13, 0.80, 0.052, { tone: 7 }),
+      subOf("G2", 0.02, 0.50, 0.075, { drop: 0.92 })
+    ],
+    /* The vault. Low, slow, and the widest thing in the game — the cards
+       on the shelf are the bright objects, so the room they sit in is not. */
+    shop: () => [
+      airOf(0, 0.70, 0.032, 240, 2600),
+      padOf(["G2", "D3", "A3"], 0.02, 2.00, 0.052, { cut: [200, 1500], detune: 9 }),
+      subOf("G1", 0.22, 1.30, 0.130, { drop: 0.90 }),
+      bell("G3", 0.22, 2.00, 0.055, { ratio: 2.31, index: 1.4, verb: 0.65, pan: -0.12 }),
+      bell("D4", 0.40, 1.70, 0.030, { ratio: 3.01, index: 1.1, verb: 0.68, pan: 0.14 })
+    ],
+    /* Reward Drops: a gift. A bright cluster arriving all at once, then
+       shimmer off the top — the only arrival that sparkles. */
+    drops: () => [
+      airOf(0, 0.30, 0.028, 900, 6000),
+      subOf("G2", 0.04, 0.55, 0.085, { drop: 0.92 }),
+      bell("D5", 0.04, 1.20, 0.050, { ratio: 2.02, index: 1.6, pan: -0.14 }),
+      bell("G5", 0.10, 1.30, 0.042, { ratio: 2.40, index: 1.3, pan: 0.10 }),
+      bell("B5", 0.17, 1.40, 0.030, { ratio: 3.01, index: 1.1, verb: 0.66 }),
+      airOf(0.20, 0.70, 0.022, 5600, 9600, { fall: true, verb: 0.5 })
+    ],
+    /* The Daily is a climb, so its arrival climbs. Three steps, no chord. */
+    daily: () => [
+      airOf(0, 0.36, 0.026, 600, 5000),
+      pluck("G4", 0.02, 0.42, 0.046, { tone: 6 }),
+      pluck("A4", 0.12, 0.46, 0.048, { tone: 6 }),
+      pluck("D5", 0.22, 0.85, 0.052, { tone: 7 }),
+      subOf("G2", 0.02, 0.45, 0.070, { drop: 0.92 })
+    ],
+    /* You. One warm note and a bed under it — the smallest arrival that
+       still sounds like somewhere. */
+    profile: () => [
+      padOf(["G3", "B3", "D4"], 0.02, 1.20, 0.038, { cut: [400, 2200], type: "triangle", detune: 6 }),
+      bell("G4", 0.04, 1.30, 0.052, { ratio: 2.02, index: 1.5 }),
+      subOf("G2", 0.04, 0.55, 0.065, { drop: 0.93 })
+    ],
+    /* Settings is a workbench, not a destination. Two small dry taps.
+       This is the quietest cue in the game and it is meant to be — the
+       screen you open to turn things DOWN must not shout on the way in. */
+    settings: () => [
+      pluck("D4", 0, 0.20, 0.026, { tone: 4, verb: 0.14 }),
+      pluck("G4", 0.07, 0.26, 0.022, { tone: 5, verb: 0.16 })
+    ],
+    /* About / the update log: soft and curious, one high note left ringing. */
+    about: () => [
+      airOf(0, 0.44, 0.024, 400, 4400),
+      padOf(["G3", "D4"], 0.02, 1.30, 0.034, { cut: [320, 1800], detune: 7 }),
+      bell("B4", 0.14, 1.50, 0.040, { ratio: 2.74, index: 1.2, verb: 0.62 })
+    ],
+    /* The word list. A library: one note, quiet, gone. */
+    words: () => [
+      pluck("G4", 0, 0.34, 0.040, { tone: 5, verb: 0.30 }),
+      bell("D5", 0.06, 0.90, 0.024, { ratio: 2.40, index: 1.1, verb: 0.5 })
+    ],
+    /* Anything else that is a page. */
+    page: () => [
+      airOf(0, 0.30, 0.022, 500, 4200),
+      pluck("G4", 0.02, 0.40, 0.042, { tone: 6 }),
+      bell("D5", 0.08, 1.00, 0.028, { ratio: 2.40, index: 1.2 })
+    ]
+  };
+  function screenCue(name) {
+    const make = SCREEN_CUES[name] || SCREEN_CUES.page;
+    return make();
+  }
+
+  /* ---- the streak ladder ----
+     The oldest dopamine trick there is, and the game did not have it: a
+     run of correct answers should CLIMB. Each consecutive word takes the
+     next step up the scale and lands a touch brighter, so the fourth one
+     in a row is audibly a bigger deal than the first — and at the top of
+     the ladder the note stops climbing and the ROOM opens instead, which
+     is how you keep escalating without eventually playing a dog whistle.
+
+     `n` is the streak (1 = first correct word). Deliberately quiet: it
+     sits ON TOP of the word_correct sample, it does not replace it. */
+  const STREAK_BASE = 10;          // index into SCALE — G4
+  const STREAK_TOP = 8;            // steps up before the ladder stops climbing
+  function streakCue(n) {
+    const s = Math.max(1, Math.floor(Number(n) || 1));
+    if (s < 2) return [];          // one correct word is not a streak
+    const climb = Math.min(s - 1, STREAK_TOP);
+    const heat = climb / STREAK_TOP;
+    const out = [
+      { v: "pluck", f: step(STREAK_BASE + climb * 1.2), when: 0.05, dur: 0.30 + heat * 0.25,
+        vol: 0.034 + heat * 0.026, tone: 5 + heat * 3, verb: 0.30 + heat * 0.3 }
+    ];
+    // Past the top the ladder pays out in space and weight, not in pitch.
+    if (climb >= 4) out.push({ v: "bell", f: step(STREAK_BASE + 7), when: 0.11, dur: 0.9 + heat,
+      vol: 0.020 + heat * 0.018, ratio: 2.4, index: 1.2, verb: 0.6 });
+    if (climb >= 6) out.push({ v: "sub", f: hz("G2"), when: 0.05, dur: 0.45, vol: 0.05 + heat * 0.04, drop: 0.92 });
+    if (climb >= STREAK_TOP) out.push({ v: "air", when: 0.08, dur: 0.55, vol: 0.020,
+      from: 5200, to: 9400, q: 0.6, verb: 0.55, fall: true });
+    return out;
+  }
+
+  /* ---- the victory fanfare ----
+     Placement drives KEY and SHAPE, not just loudness. First place is the
+     only cue in the game that plays a full resolved major chord at this
+     level; second and third are shorter and sit lower; off the podium is
+     a soft unresolved fall, because a results screen should not applaud a
+     sixth place. (That shape is inherited from the old synth fanfare,
+     which got the intent right and the instruments wrong.) */
+  function victoryCue(place) {
+    const p = Number(place) || 0;
+    if (p === 1) return [
+      airOf(0, 0.52, 0.038, 340, 5200),
+      subOf("G1", 0.34, 1.70, 0.150, { drop: 0.93 }),
+      { v: "impact", when: 0.34, vol: 0.220, f: 92, verb: 0.32 },
+      bell("G4", 0.34, 2.40, 0.086, { ratio: 2.02, index: 1.9, verb: 0.60, pan: -0.14 }),
+      bell("D5", 0.44, 2.20, 0.062, { ratio: 2.74, index: 1.6, verb: 0.62, pan: 0.16 }),
+      bell("B4", 0.56, 2.30, 0.056, { ratio: 2.31, index: 1.5, verb: 0.64, pan: 0.08 }),
+      bell("G5", 0.74, 2.00, 0.038, { ratio: 3.01, index: 1.2, verb: 0.68, pan: -0.08 }),
+      padOf(["G3", "B3", "D4", "G4"], 0.34, 2.20, 0.050, { cut: [420, 2800], detune: 7 }),
+      airOf(0.78, 0.95, 0.026, 5200, 9600, { fall: true, verb: 0.5 })
+    ];
+    if (p === 2 || p === 3) {
+      const root = p === 2 ? "A3" : "E3";
+      const fifth = p === 2 ? "E4" : "B3";
+      return [
+        airOf(0, 0.34, 0.026, 420, 3800),
+        subOf(p === 2 ? "A1" : "E1", 0.24, 1.00, 0.100, { drop: 0.93 }),
+        bell(root, 0.24, 1.60, 0.062, { ratio: 2.31, index: 1.5, pan: -0.10 }),
+        bell(fifth, 0.36, 1.40, 0.038, { ratio: 2.74, index: 1.2, pan: 0.12 }),
+        padOf([root, fifth], 0.24, 1.30, 0.034, { cut: [360, 2000], detune: 6 })
+      ];
+    }
+    /* Off the podium. A fall that resolves nowhere, and quietly. */
+    return [
+      padOf(["B2", "D3"], 0.02, 1.30, 0.036, { cut: [260, 1200], detune: 9 }),
+      bell("B3", 0.06, 1.40, 0.040, { ratio: 2.9, index: 1.3, verb: 0.5 }),
+      bell("A3", 0.34, 1.20, 0.026, { ratio: 2.9, index: 1.1, verb: 0.5 }),
+      subOf("B1", 0.06, 0.90, 0.070, { drop: 0.84 })
+    ];
+  }
+
+  /* ---- category tabs (shop AND leaderboard) ----
+     One flick, shared. Moving right walks up the scale and moving left
+     walks back down, so a row of tabs is an instrument you can play. */
+  const TAB_BASE = 10;             // G4
+  function tabCue(i) {
+    const n = Math.max(0, Math.min(9, Math.floor(Number(i) || 0)));
+    const f = step(TAB_BASE + n);
+    return [
+      { v: "pluck", f, when: 0, dur: 0.26, vol: 0.048, tone: 6, verb: 0.32 },
+      { v: "bell", f: f * 2, when: 0.04, dur: 0.50, vol: 0.020, ratio: 2.4, index: 1.1, verb: 0.5 }
+    ];
+  }
+
+  /* ---- the chest ----
+     The game's single biggest dopamine moment, and the last one still
+     built out of raw oscillators. Rarity decides how much of the overtone
+     tower is voiced and how long the room is allowed to ring; the shape
+     is identical every time, which is what makes a common drop and a
+     legendary read as the same ritual at different stakes. */
+  const RARITY_TOWER = {
+    common:    ["G4", "D5"],
+    uncommon:  ["G4", "B4", "D5"],
+    rare:      ["G4", "B4", "D5", "A5"],
+    epic:      ["G4", "B4", "D5", "G5", "A5"],
+    legendary: ["G4", "B4", "D5", "G5", "B5", "D6"]
+  };
+  const RARITY_HEAT = { common: 0, uncommon: 0.25, rare: 0.5, epic: 0.75, legendary: 1 };
+  /* One card landing. `i` is its position in the run, so a haul of twelve
+     climbs instead of hammering the same note twelve times. */
+  function chestRevealCue(rarity, i) {
+    const heat = RARITY_HEAT[rarity] != null ? RARITY_HEAT[rarity] : 0;
+    const lift = Math.min(Number(i) || 0, 6);
+    const out = [{ v: "pluck", f: step(TAB_BASE + lift + heat * 4), when: 0, dur: 0.30 + heat * 0.3,
+      vol: 0.040 + heat * 0.018, tone: 5 + heat * 3, verb: 0.35 + heat * 0.25 }];
+    if (heat >= 0.75) {
+      out.push({ v: "bell", f: step(TAB_BASE + 7 + lift), when: 0.05, dur: 1.0 + heat,
+        vol: 0.024, ratio: 2.4, index: 1.3, verb: 0.62 });
+      out.push({ v: "air", when: 0.04, dur: 0.45, vol: 0.018, from: 5400, to: 9200, q: 0.6, verb: 0.5, fall: true });
+    }
+    return out;
+  }
+  /* The summary sting once the whole haul has landed. */
+  function chestPayoffCue(rarity) {
+    const heat = RARITY_HEAT[rarity] != null ? RARITY_HEAT[rarity] : 0;
+    const tower = RARITY_TOWER[rarity] || RARITY_TOWER.common;
+    const out = [
+      subOf("G1", 0, 0.9 + heat * 0.8, 0.085 + heat * 0.055, { drop: 0.92 }),
+      { v: "impact", when: 0, vol: 0.10 + heat * 0.11, f: 88, verb: 0.3 }
+    ];
+    tower.forEach((n, k) => out.push(bell(n, 0.02 + k * 0.055, 1.1 + heat * 1.2 - k * 0.06,
+      (0.052 - k * 0.006) * (0.7 + heat * 0.5), { ratio: 2.02 + k * 0.24, index: 1.6 - k * 0.08,
+        verb: 0.55 + heat * 0.12, pan: (k % 2 ? 0.12 : -0.12) })));
+    if (heat >= 0.5) out.push(airOf(0.06, 0.8, 0.018 + heat * 0.012, 5200, 9600, { fall: true, verb: 0.5 }));
+    if (heat >= 0.75) out.push(padOf(["G3", "B3", "D4"], 0.02, 1.6, 0.030, { cut: [420, 2600], detune: 7 }));
+    return out;
+  }
+
+  /* ---- gold ----
+     Coins pouring, not one flat blip N times: every coin is a step on the
+     scale, the run climbs, and the last one is allowed to ring. */
+  function coinCue(n) {
+    const count = Math.max(1, Math.min(12, Math.floor(Number(n) || 1)));
+    const out = [];
+    for (let i = 0; i < count; i++)
+      out.push({ v: "pluck", f: step(TAB_BASE + 3 + (i % 5) + Math.floor(i / 5)), when: i * 0.052,
+        dur: 0.22, vol: 0.030, tone: 7, verb: 0.3 });
+    out.push({ v: "bell", f: step(TAB_BASE + 8), when: count * 0.052, dur: 1.0,
+      vol: 0.026, ratio: 2.4, index: 1.2, verb: 0.55 });
+    return out;
+  }
+
+  /* ---- the words get harder ----
+     A tier change is the game telling you it has raised the stakes, so it
+     moves the FLOOR: up is a riser resolving on a bright note, down is the
+     same gesture inverted and quieter (nobody needs a fanfare for relief). */
+  function tierCue(up) {
+    if (up) return [
+      airOf(0, 0.42, 0.030, 400, 6400),
+      subOf("G2", 0.30, 0.60, 0.080, { drop: 0.94 }),
+      pluck("D5", 0.30, 0.50, 0.046, { tone: 7 }),
+      bell("G5", 0.38, 1.10, 0.034, { ratio: 2.4, index: 1.3, verb: 0.6 })
+    ];
+    return [
+      airOf(0, 0.34, 0.020, 4200, 700, { fall: true }),
+      pluck("D4", 0.06, 0.40, 0.034, { tone: 5 }),
+      pluck("G3", 0.16, 0.60, 0.030, { tone: 4 })
+    ];
+  }
+
+  /* Every cue the house band can play, for the sweeping tests. */
+  function allCues() {
+    const out = Object.assign({}, lbAllCues());
+    for (const k of Object.keys(SCREEN_CUES)) out["screen:" + k] = screenCue(k);
+    for (const n of [2, 3, 5, 8, 14]) out["streak:" + n] = streakCue(n);
+    for (const p of [1, 2, 3, 0]) out["victory:" + p] = victoryCue(p);
+    for (const r of Object.keys(RARITY_HEAT)) {
+      out["reveal:" + r] = chestRevealCue(r, 0);
+      out["payoff:" + r] = chestPayoffCue(r);
+    }
+    out["tab:0"] = tabCue(0); out["tab:5"] = tabCue(5);
+    out["coin:6"] = coinCue(6);
+    out["tier:up"] = tierCue(true); out["tier:down"] = tierCue(false);
+    return out;
   }
 
   return {
@@ -459,8 +813,13 @@
     DUCK, pickMusicKey, TickScheduler, clamp01,
     applyMusicLevel, roundTimerElapsed, formatElapsed,
     /* the trophy room's score — pure data, rendered by AudioFX in game.js */
-    LB_NOTES, LB_HOVER_LADDER, LB_TAB_LADDER,
-    lbOpenCue, lbRowCue, lbHoverCue, lbCardCue, lbCardCloseCue, lbLocateCue, lbTabCue,
-    lbAllCues, cueLength, cuePeak
+    LB_NOTES, LB_HOVER_LADDER,
+    lbOpenCue, lbRowCue, lbHoverCue, lbCardCue, lbCardCloseCue, lbLocateCue,
+    lbAllCues, cueLength, cuePeak,
+    /* the house band, playing the whole game — see THE HOUSE BAND above */
+    hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
+    SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
+    RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
+    allCues
   };
 });

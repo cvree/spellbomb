@@ -1,3 +1,178 @@
+# SpellBomb V11.9 — one room for the whole game, and a light in every room
+
+_Shipped 2026-08-25. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+V11.8 gave the leaderboard a house band. This is the band playing everywhere —
+and the visual half of the same idea, because "every screen sounds like itself"
+and "every screen looks like itself" are one problem.
+
+## 0. What was actually wrong
+
+Two flatnesses, both structural rather than aesthetic.
+
+**Audio.** The studio built in V11.8 — a convolution room and six voices —
+was reachable only by the seven leaderboard cues. Everything else went
+`buffer → gain → master`, dead dry. A dry click next to a reverberant fanfare
+does not read as "restrained"; it reads as two applications stitched together.
+And four of the game's biggest moments were still literally oscillator
+arpeggios: `victoryFanfare` (a triangle-wave triad), `tabSwitch` (two bare
+tones), `chestReveal`/`chestPayoff` (a `chord()` of sines).
+
+**Visual.** `screenChange` routed the fog with a hand-maintained allow-list:
+
+```js
+setMood(["home","lobby","game","over","daily","shop","rush","rush-over"].includes(name) ? name : "page");
+```
+
+Seven nav pages were not on that list, so the Leaderboard, Reward Drops,
+Profile, Settings, About and the word list all shared **one** fog, one
+spotlight colour and one flat arrival. That is most of the reason walking
+around the game felt like paging through a single document.
+
+## 1. One room, for everything
+
+`SFX_SPACE_RULES` in `audio-core.js` gives every sample a reverb **send**,
+resolved longest-prefix-first so a variant inherits its family
+(`ui_click_hi` → `ui_click`). `play()` reads it:
+
+```js
+if(bus!=="tick") send(g, verb==null ? SBAudioCore.sfxVerb(name) : verb);
+```
+
+Three families are pinned at **exactly zero**, and the test says why in the
+name — *reverb on a clock is a gameplay bug*:
+
+| family | why it is dry |
+|---|---|
+| `fuse_tick*` | you are **counting** it |
+| `type_tick*` | it has to land under your finger |
+| `letter_correct` / `letter_wrong` | it answers a keystroke, mid-word |
+
+Everything else runs 0.07 (a button answering a press: it should sound like it
+happened *here*) to 0.48 (`rare_unlock`). `SFX_SPACE_MAX` caps it at 0.5 —
+past that the pack stops sounding like a pack. The tick bus is excluded
+structurally, not by table lookup: it is ducked under speech and it is a
+clock, whatever anyone writes in a config.
+
+## 2. Every screen arrives differently
+
+`SCREEN_CUES` scores one arrival per screen. They are all in the same G
+pentatonic — walking from the shop to the leaderboard must not sound like
+changing radio station — so what differs is **register, timbre and shape**:
+
+* **home** — warm, wide, resolved. The one cue allowed to sound glad you are back.
+* **lobby** — an open fifth and nothing on top of it. Deliberately unresolved: the room has not started yet.
+* **shop** — the vault. Low, slow, widest thing in the game, so the cards on the shelf are the bright objects.
+* **drops** — a gift: a bright cluster arriving at once, then shimmer off the top. The only arrival that sparkles.
+* **daily** — three steps up, no chord. The Daily is a climb.
+* **profile** — one warm note and a bed. The smallest arrival that is still somewhere.
+* **settings** — two small dry taps, and *nothing else*. Pinned by test as the quietest cue in the game: the screen you open to turn things **down** must not shout on the way in.
+* **about**, **words**, **page** — soft, curious, quiet.
+
+The arena, the results screen and Word Rush are absent from `SCORED_ARRIVALS`
+on purpose: they announce themselves by happening, and a nav jingle over a
+countdown is one cue too many.
+
+## 3. The four remaining arpeggios
+
+* **`victoryCue(place)`** — the old fanfare's *intent* was right (placement
+  drives key and shape, not just loudness); its instruments were wrong. First
+  place: air → sub → impact → G/D/B/G bells with the third landing late, over
+  a pad, with shimmer off the top. Second and third are the same shape
+  transposed (A and E). Off the podium is a minor fall with **no impact** —
+  asserted, because a results screen must not applaud a sixth place.
+* **`tabCue(i)`** — one flick, now shared by the shop *and* the leaderboard.
+  Two versions of one gesture is how a game starts sounding like several games.
+  `lbTabCue` is deleted.
+* **`chestPayoffCue(rarity)` / `chestRevealCue(rarity, i)`** — rarity decides
+  how much of the tower is voiced and how long the room rings; the shape is
+  identical every time, which is what makes a common and a legendary read as
+  the same ritual at different stakes. A run of cards climbs and then stops
+  climbing at six. `tier` no longer transposes the payoff: rarity already says
+  what this was worth, and two things saying it disagreed whenever a Bronze
+  coughed up a legendary.
+* **`coinCue(n)`** — the samples are the metal, the ladder is the melody.
+  Neither half works alone: the ladder without the samples is a xylophone, the
+  samples without the ladder are a jar of change being shaken. Capped at 12.
+
+## 4. New: the streak ladder
+
+The oldest dopamine trick there is, and the game did not have it. `streakCue(n)`
+takes the next step up the scale for each consecutive correct word, **layered
+over** `word_correct` rather than replacing it. Past `STREAK_TOP` the pitch is
+pinned and the cue pays out in **weight and space** instead — a sub at 6, air
+at 8 — which is how you keep escalating without eventually playing a dog
+whistle. `streak_bonus` moved from ≥3 to ≥5: below that the ladder is already
+saying it, and two cues saying one thing is how the old mix got muddy.
+
+`tierCue(up)` does the same job for a difficulty change: up is a riser with a
+floor under it, down is the same gesture inverted, quieter, with no sub —
+nobody needs a fanfare for relief.
+
+## 5. Every room has its own light
+
+* **The mood routing is derived, not listed**: `setMood(MOODS[name] ? name : "page")`.
+  Six new moods (leaderboard, drops, profile, settings, about, words) — and a
+  screen now gets its own weather the moment it is given one, with no second
+  list to keep in step. Settings is deliberately the flattest, slowest sky in
+  the game; nothing there should compete with a checkbox.
+* **`SCREEN_ACCENT` → `--scr-accent` on `<html>`**, published on every screen
+  change *including under reduced motion* — it is a colour, not an animation.
+  Everything reads it: the arrival bloom, the header sweep, the cursor
+  spotlight and the click sparks.
+* **The bloom** — one reused element, a radial wash of the room's accent that
+  swells behind the arriving content and is gone in ~0.7s. `z-index:-1`, which
+  works because `html` declares no background: body's background propagates to
+  the canvas, so everything at -1 paints in front of the page colour and behind
+  every piece of content. `xPercent:-50` is carried on **every** keyframe —
+  a `translateX(-50%)` in the stylesheet would be wiped by the first scale
+  tween and the bloom would jump sideways.
+* **The header sweep** — one light across `.page-head`, once, on arrival. On
+  the header block and never the `h1`, whose glow the required `overflow:hidden`
+  would cut off.
+* **One spotlight rule, four surfaces** (`#shopGrid`, `#lbList`, `#rwPanels`,
+  `#patchList`), tinted with `color-mix(… var(--scr-accent) …)` so the glow
+  following your cursor is the colour of the room it is in. `bootGridLight`
+  already took a list of ids; this is two more entries and one merged CSS rule
+  replacing two hand-tuned copies.
+* Click sparks take `accentNow` instead of a hardcoded gold.
+
+All of it is transform + opacity (L4), fired by a navigation and never by a
+timer (L1), and finished well inside the motion budget. Reduced motion drops
+the bloom (`display:none`) and the sweep, and keeps the accent and the sound.
+
+## 6. What proves it
+
+* **`test/audio.test.js`** — 12 new assertions. The two sweeping tests (one
+  key; every event names a renderable voice) were widened from `lbAllCues()` to
+  `allCues()`, so **all 44 cues in the game** are now checked against G
+  pentatonic. Plus: the zero-wet families by name, the send ceiling, every
+  sample name in `SFX_NAMES` resolving, each screen arrival being unique
+  (fingerprinted on pitches + entry times) and under 2.4s, Settings being the
+  quietest, the streak ladder's monotonicity and its cap, first place beating
+  second beating off-the-podium, rarity ordering the chest payoff, the coin
+  cap, and `hz()`.
+* **`test/screens-qa.mjs`** (`npm run test:screens`, **34 assertions**) — the
+  real client in Playwright. It patches `AudioContext.prototype` before any
+  client script runs and counts the nodes each arrival actually builds, so
+  "the shop's arrival is a bigger event than Settings'" is measured rather
+  than asserted from source. Also: every screen publishes a distinct accent,
+  the bloom exists at `z-index:-1` with `pointer-events:none` and is tinted by
+  the room, the header sweep runs, all four card walls light under the cursor,
+  and — the section that matters most — under `reducedMotion: "reduce"` the
+  bloom and sweep are gone while the accent **and the sound** remain.
+* `test/shop-qa.mjs`'s mood pin was rewritten: it used to require the
+  hand-maintained allow-list inside `screenChange` (exactly the second list
+  that drifted), and now requires the derived routing plus each formerly-shared
+  page having weather of its own.
+* `test/client-ui.test.js`'s tab pin now protects what it was always really
+  protecting — one press, one clean gesture — rather than "exactly two `tone()`
+  calls".
+
+---
+
 # SpellBomb V11.8 — the trophy room gets a house band, and every rank becomes a control
 
 _Shipped 2026-08-25. Player-facing notes live in the Updates section of the

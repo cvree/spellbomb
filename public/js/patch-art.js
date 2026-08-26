@@ -108,6 +108,20 @@
         '" height="' + lidH + '" ' + fill(PAL.brown) + "/>";
   }
 
+  /* One small room with its own lamp in it: a window with a coloured title
+     bar and a glowing bulb, drawn four times in four colours. The lamp is a
+     circle with four straight rays, because that is how a light gets drawn
+     by anybody who has ever drawn a light. */
+  function lilRoom(x, y, color) {
+    const cx = x + 29, cy = y + 30;
+    return '<rect x="' + x + '" y="' + y + '" width="58" height="50" ' + fill(PAL.white) + "/>" +
+      '<rect x="' + (x + 4) + '" y="' + (y + 4) + '" width="50" height="10" ' + fill(color) + "/>" +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="9" ' + fill(color) + "/>" +
+      '<path d="M' + cx + " " + (cy - 14) + "l0 -5 M" + cx + " " + (cy + 14) + "l0 5 M" +
+        (cx - 14) + " " + cy + "l-5 0 M" + (cx + 14) + " " + cy + "l5 0" +
+        '" stroke="' + PAL.black + '" stroke-width="2" stroke-linecap="square" fill="none"/>';
+  }
+
   /* A music note: a filled head and a straight flagged stem. Drawn with a
      rectangle head rather than an ellipse because Paint's ellipse tool and
      crispEdges together produce a shape nobody would call a note. */
@@ -131,6 +145,38 @@
   }
 
   const ART = {
+    /* ---- 9.6 : one room, and a light in every room ----
+       Two changes, two halves. On the left, four little rooms, each lit by
+       its own lamp in its own colour — the per-screen accents, moods and
+       arrivals, drawn as the thing they actually are. On the right, one big
+       room with a speaker in it and a sound bouncing off all four walls,
+       with the game's own objects sitting inside it: everything the game
+       plays is now in the same space, which is the whole point. */
+    "9.6": () => canvas(
+      "A hand-drawn picture split down the middle. On the left, labelled EVERY ROOM ITS OWN LIGHT, four small windows in a two-by-two grid, each with a coloured title bar and a glowing lamp inside it — one purple, one cyan, one green, one yellow. On the right, labelled ONE ROOM, a large empty room drawn as a rectangle with a grey speaker in the left wall, a line of sound bouncing off all four walls, two music notes and a small bomb sitting inside it.",
+
+      // --- the line down the middle: two changes, one update ---
+      '<path d="M160 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: EVERY ROOM ITS OWN LIGHT =================
+      label(80, 20, "EVERY ROOM", 10, PAL.navy) +
+      label(80, 32, "ITS OWN LIGHT", 10, PAL.navy) +
+      lilRoom(16, 40, PAL.purple) + lilRoom(84, 40, PAL.cyan) +
+      lilRoom(16, 104, PAL.lime) + lilRoom(84, 104, PAL.yellow) +
+
+      // ================= RIGHT: ONE ROOM =================
+      label(241, 24, "ONE ROOM", 11, PAL.navy) +
+      // the room itself
+      '<rect x="174" y="34" width="134" height="128" ' + fill(PAL.white) + "/>" +
+      // the speaker, set into the left wall
+      '<rect x="178" y="88" width="14" height="24" ' + fill(PAL.grey) + "/>" +
+      '<path d="M192 88 l16 -12 l0 48 l-16 -12 z" ' + fill(PAL.silver) + "/>" +
+      // one sound, bouncing off all four walls — a room, not an echo
+      '<path d="M210 100 l84 -52 M294 48 l10 56 M304 104 l-52 50 M252 154 l-70 -26" ' + INK2 + "/>" +
+      // …and the things making it, all inside the same four walls
+      note(240, 70, PAL.navy) + note(284, 122, PAL.navy) +
+      bomb(232, 142, 11, false)
+    ),
     /* ---- 9.5 : the trophy room ----
        Two halves again, because it is two changes. On the left, what the
        board DOES now: a list of ranks with a cursor on one of them and the

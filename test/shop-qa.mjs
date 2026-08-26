@@ -319,10 +319,17 @@ section("0h. Atmosphere: no emoji parallax, shop has its own backdrop mood");
   // the shop must ask for its OWN mood, not fall through to the generic page one
   const src = await (await fetch(BASE + "/js/fx.js")).text();
   ok("fx.js defines a dedicated shop mood", /shop:\s*\{[^}]*speed:/.test(src));
-  // The mood list has grown since (rush, rush-over); what matters is that the
-  // shop is IN it rather than where it sits, so match the entry, not the end
-  // of the array.
-  ok("…and screenChange routes the shop to it", /setMood\(\[[^\]]*"shop"[^\]]*\]/.test(src));
+  /* This used to pin a hand-maintained allow-list inside screenChange
+     (setMood([...].includes(name) ? name : "page")), which is exactly the
+     kind of second list that drifts: every nav page that was not on it fell
+     through to one shared "page" fog. The routing is now derived from MOODS
+     itself, so a screen has its own weather the moment it is given one and
+     there is nothing left to keep in step. */
+  ok("…and screenChange routes any screen with a mood to its own",
+    /setMood\(MOODS\[name\]\s*\?\s*name\s*:\s*"page"\)/.test(src));
+  ok("…and the pages that used to share one fog now each have their own",
+    ["leaderboard", "drops", "profile", "settings", "about"]
+      .every(n => new RegExp('\\b' + n + ':\\s*\\{[^}]*speed:').test(src)));
   await ctx.close();
 }
 

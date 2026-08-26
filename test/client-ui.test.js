@@ -363,17 +363,27 @@ if (!escapeHandlerMatch) {
     assert.ok(/if\(e\.target\.closest\("#lbList,#lbCardSheet"\)\) return;/.test(GAME_JS),
       "…and the hover blip must stand aside for the leaderboard's own pitched hover");
   });
-  t("the tab flick is two clean notes — the noise burst on top of it is gone", () => {
+  t("the tab flick is one shared, scored gesture — no noise burst, no oscillators", () => {
+    /* This started life pinning "exactly two tone() calls and no noise()",
+       because the flick used to be raw oscillators with a hiss layered over
+       it. Both halves of that are gone: the climb is a scored cue played by
+       the studio voices, and the shop and the leaderboard fire the SAME one.
+       What the pin is really protecting is unchanged — one press, one clean
+       gesture — so it now checks that the gesture is the shared cue and that
+       nothing has crept back on top of it. */
     const i = GAME_JS.indexOf("tabSwitch(i=0){");
     const body = GAME_JS.slice(i, GAME_JS.indexOf("},", i));
-    assert.ok(!/noise\(/.test(body), "tabSwitch must not layer a noise burst over the climb: " + body);
-    assert.strictEqual((body.match(/tone\(/g) || []).length, 2, "still exactly the two-note climb");
+    assert.ok(/renderCue\(SBAudioCore\.tabCue/.test(body), "tabSwitch must play the shared scored flick: " + body);
+    assert.ok(!/noise\(|tone\(|chord\(/.test(body), "…and must layer nothing else over it: " + body);
+    const lb = GAME_JS.slice(GAME_JS.indexOf("leaderboardTab(i){"), GAME_JS.indexOf("leaderboardTab(i){") + 120);
+    assert.ok(/renderCue\(SBAudioCore\.tabCue/.test(lb), "the leaderboard fires the same flick, not a second copy of it");
   });
   t("the leaderboard tabs climb, in the leaderboard's own key", () => {
     /* Was AudioFX.tabSwitch — two bare oscillator tones shared with the shop.
-       The trophy room has a house band now (see SBAudioCore's lbTabCue), so
-       the tab flick is played by the same instruments as the fanfare it so
-       often lands on top of. What must never change is that it plays at all:
+       The whole game has a house band now (see SBAudioCore's tabCue, shared
+       with the shop), so the tab flick is played by the same instruments as
+       the fanfare it so often lands on top of. What must never change is
+       that it plays at all:
        the generic click is suppressed for these tabs, so a silent cue here
        would leave them making no sound whatsoever. */
     assert.ok(/AudioFX\.leaderboardTab\(Math\.max\(0,lbTabOrder\.indexOf\(lbTab\)\)\)/.test(GAME_JS),

@@ -24,7 +24,8 @@
     "test:lobby": "node test/lobby-live.mjs",
     "test:salvo": "node test/chest-salvo.mjs",
     "test:feed": "node test/feed-scroll.mjs",
-    "test:lb": "node test/leaderboard-qa.mjs"
+    "test:lb": "node test/leaderboard-qa.mjs",
+    "test:screens": "node test/screens-qa.mjs"
   },
   "engines": {
     "node": ">=18"

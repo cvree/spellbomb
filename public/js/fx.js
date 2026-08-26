@@ -86,6 +86,18 @@ window.FXE = (() => {
     // every other screen, so the cards are the brightest thing on it.
     shop:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x1a1330, speed: 0.6, zoom: 1.05 },
     page:  { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x241a3e, speed: 0.9, zoom: 0.9 },
+    /* Every nav page used to collapse to `page` above — one fog behind seven
+       different rooms, which is most of the reason walking around the game
+       felt like paging through a single document. They each have their own
+       weather now, in the same palette family so the transitions stay calm. */
+    leaderboard: { highlightColor: 0xffb703, midtoneColor: 0x7c5cff, lowlightColor: 0x2a2010, speed: 0.8, zoom: 1.0 },
+    drops:       { highlightColor: 0x3ddc97, midtoneColor: 0xffd166, lowlightColor: 0x16303a, speed: 1.3, zoom: 0.85 },
+    profile:     { highlightColor: 0x4cc9f0, midtoneColor: 0x7c5cff, lowlightColor: 0x1b2440, speed: 0.7, zoom: 0.95 },
+    /* Settings is a workbench: the flattest, slowest, least interesting sky
+       in the game, on purpose. Nothing here should compete with a checkbox. */
+    settings:    { highlightColor: 0x5a4a86, midtoneColor: 0x3f6f86, lowlightColor: 0x201a33, speed: 0.4, zoom: 1.0 },
+    about:       { highlightColor: 0x7c5cff, midtoneColor: 0x4cc9f0, lowlightColor: 0x201838, speed: 0.55, zoom: 0.9 },
+    words:       { highlightColor: 0x4cc9f0, midtoneColor: 0x3ddc97, lowlightColor: 0x1a2833, speed: 0.5, zoom: 0.95 },
     // Word Rush is honey and heat: warmer and faster than the arena, because
     // the whole mode is sixty seconds of accelerating pressure.
     rush:      { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x2a1b0d, speed: 2.6, zoom: 1.0 },
@@ -141,6 +153,61 @@ window.FXE = (() => {
     }
   }
   let moodNow = "home";
+  /* ---------------- the accent, and the light it throws ----------------
+     One colour per screen, published on <html> as --scr-accent so CSS,
+     the click sparks and the arrival bloom all agree about what colour
+     this room is. Screens that are not listed inherit the house purple.
+
+     This is the visual half of the same idea as the per-screen audio cues:
+     a room you can identify before you have read a word on it. */
+  const SCREEN_ACCENT = {
+    home: "#7c5cff", lobby: "#4cc9f0", game: "#ff4d6d", over: "#ffb703",
+    daily: "#3ddc97", leaderboard: "#ffd253", drops: "#3ddc97", shop: "#7c5cff",
+    profile: "#4cc9f0", settings: "#8a7ab8", about: "#7c5cff", words: "#4cc9f0",
+    rush: "#ffb703", "rush-over": "#ffd166"
+  };
+  const accentFor = n => SCREEN_ACCENT[n] || "#7c5cff";
+  let accentNow = accentFor("home");
+
+  /* The bloom: one reused element, a soft radial wash of the screen's own
+     accent that swells up behind the arriving content and is gone in under
+     three quarters of a second. Transform + opacity only (L4), fired by a
+     navigation and never by a timer (L1). */
+  let bloomEl = null;
+  function bloomLayer() {
+    if (!bloomEl) {
+      bloomEl = document.createElement("div");
+      bloomEl.className = "screen-bloom";
+      bloomEl.setAttribute("aria-hidden", "true");
+      document.body.appendChild(bloomEl);
+    }
+    return bloomEl;
+  }
+  function screenBloom(name) {
+    if (!G || REDUCED) return;
+    const el = bloomLayer();
+    el.style.setProperty("--bloom", accentFor(name));
+    G.killTweensOf(el);
+    /* xPercent is carried on every keyframe on purpose: GSAP rewrites the
+       whole transform, so a translateX(-50%) living in the stylesheet would
+       be wiped by the first scale tween and the bloom would jump sideways. */
+    G.fromTo(el,
+      { opacity: 0, scale: 0.72, xPercent: -50 },
+      { opacity: 0.62, scale: 1.06, xPercent: -50, duration: 0.26, ease: "power2.out",
+        onComplete: () => G.to(el, { opacity: 0, scale: 1.18, xPercent: -50, duration: 0.42, ease: "power2.in" }) });
+  }
+  /* A single light sweeping across the screen's title, once, on arrival. The
+     class is removed on the way in so a re-entry restarts the animation
+     rather than doing nothing. */
+  function titleSheen(sec) {
+    if (REDUCED || !sec) return;
+    const h = sec.querySelector(".page-head");
+    if (!h) return;
+    h.classList.remove("sheen-run");
+    void (/** @type {HTMLElement} */(h)).offsetWidth;   // restart the animation on a re-entry
+    h.classList.add("sheen-run");
+  }
+
   function setMood(name) {
     pendingMood = name;
     if (name === moodNow) return;
@@ -373,12 +440,20 @@ window.FXE = (() => {
 
   /* ---------------- screen transitions ---------------- */
   function screenChange(name) {
-    setMood(["home", "lobby", "game", "over", "daily", "shop", "rush", "rush-over"].includes(name) ? name : "page");
+    // Every screen with weather of its own gets it; the rest fall to `page`.
+    setMood(MOODS[name] ? name : "page");
+    /* The accent is published even when motion is off and even when the fog
+       never booted: it is a COLOUR, not an animation, and the focus rings,
+       the sparks and the page furniture all read it. */
+    accentNow = accentFor(name);
+    document.documentElement.style.setProperty("--scr-accent", accentNow);
     if (lenis) lenis.scrollTo(0, { immediate: true });
     else scrollTo(0, 0);
     if (!G || REDUCED) return;
     const sec = document.getElementById("screen-" + name);
     if (!sec) return;
+    screenBloom(name);
+    titleSheen(sec);
     if (name === "game" || name === "rush" || name === "rush-over") {
       // arena math measures live rects — transform-free fade only, never move
       // it. Word Rush joins it: its rank rail is animated with Flip, which
@@ -485,7 +560,9 @@ window.FXE = (() => {
       if (!e.isTrusted) return;
       const t = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
       const b = t && t.closest("button, .btn, .nav-item, .shop-item");
-      if (b) sparkBurst(e.clientX, e.clientY, 7);
+      // Sparks in the room's own colour — the same accent the bloom, the
+      // focus ring and the page furniture are using on this screen.
+      if (b) sparkBurst(e.clientX, e.clientY, 7, accentNow);
     }, { passive: true });
   }
 
@@ -500,7 +577,7 @@ window.FXE = (() => {
   /* Two surfaces want it now — the shop shelf and the leaderboard's ranked
      list — and they want the identical behavior, so it is one function over a
      list of ids rather than a second copy with a different element in it. */
-  const GRID_LIGHT_IDS = ["shopGrid", "lbList"];
+  const GRID_LIGHT_IDS = ["shopGrid", "lbList", "rwPanels", "patchList"];
   function bootGridLight() {
     if (!G || REDUCED || !FINE_POINTER) return;
     GRID_LIGHT_IDS.forEach(id => {
@@ -832,6 +909,8 @@ window.FXE = (() => {
     shopScroll: on(shopScroll),
     refreshShopScroll: on(refreshShopScroll),
     sparkBurst: on(sparkBurst),
+    accent: () => accentNow,
+    screenBloom: on(screenBloom),
     setBackdrop: on(setBackdrop),
     backdropOn: () => bgWanted,
     getStatus,

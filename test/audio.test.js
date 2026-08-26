@@ -561,8 +561,12 @@ function pitchesOf(cue) {
   return out;
 }
 
-t("every pitched note on the leaderboard is in one key — collisions are chords", () => {
-  for (const [name, cue] of Object.entries(core.lbAllCues()))
+t("every pitched note IN THE GAME is in one key — collisions are chords", () => {
+  /* Widened from the leaderboard to the whole house band: screen arrivals,
+     the streak ladder, the victory fanfare, the chest, the coins and the
+     tabs are all drawn from the same scale, which is why any two of them
+     landing together is a chord and not an accident. */
+  for (const [name, cue] of Object.entries(core.allCues()))
     for (const f of pitchesOf(cue))
       assert.ok(inKey(f), `${name} plays ${f.toFixed(2)}Hz, which is not in G pentatonic`);
 });
@@ -628,10 +632,14 @@ t("the medals climb to the champion, and only gold gets the floor", () => {
 });
 
 t("the tabs climb with the tab index and stay in key", () => {
-  const f = i => core.lbTabCue(i)[0].f;
-  assert.ok(f(0) < f(1) && f(1) < f(2), "moving right walks up the chord");
-  assert.strictEqual(f(99), f(core.LB_TAB_LADDER.length - 1), "out-of-range clamps rather than throwing");
+  /* Shop and leaderboard share ONE flick now (tabCue). They are the same
+     gesture, and two versions of one gesture is how a game starts sounding
+     like several games. */
+  const f = i => core.tabCue(i)[0].f;
+  assert.ok(f(0) < f(1) && f(1) < f(2), "moving right walks up the scale");
+  assert.strictEqual(f(99), f(9), "out-of-range clamps rather than throwing");
   assert.strictEqual(f(-4), f(0));
+  assert.ok(f(9) / f(0) <= 4.01, "ten tabs still fit inside two octaves");
 });
 
 t("a podium card sounds bigger than a card from the middle of the board", () => {
@@ -644,7 +652,7 @@ t("a podium card sounds bigger than a card from the middle of the board", () => 
 
 t("every event names a voice game.js can actually render", () => {
   const RENDERABLE = new Set(["bell", "pad", "sub", "pluck", "air", "impact"]);
-  for (const [name, cue] of Object.entries(core.lbAllCues()))
+  for (const [name, cue] of Object.entries(core.allCues()))
     for (const e of cue) {
       assert.ok(RENDERABLE.has(e.v), `${name} asks for a "${e.v}" voice, which AudioFX does not have`);
       assert.ok((e.when || 0) >= 0, "no event may be scheduled in the past");
@@ -660,6 +668,187 @@ t("game.js renders the score through the studio voices, not oscillator arpeggios
   const open = js.slice(js.indexOf("leaderboardOpen(){"), js.indexOf("leaderboardRow(place){"));
   assert.ok(/renderCue\(SBAudioCore\.lbOpenCue/.test(open), "the fanfare must come from the scored cue");
   assert.ok(!/tone\(|chord\(/.test(open), "…and must not fall back to the old oscillator arpeggio: " + open);
+});
+
+/* =====================================================================
+   THE HOUSE BAND PLAYS THE WHOLE GAME
+   The leaderboard's rules, applied to every screen. What is pinned here
+   is not "does it make a sound" — it is the three things that decide
+   whether a game sounds like ONE game: everything shares a room, every
+   room sounds like itself, and escalation actually escalates.
+   ===================================================================== */
+console.log("\n— the house band plays the whole game —");
+
+t("the timing cues are BONE DRY — reverb on a clock is a gameplay bug", () => {
+  /* You count the fuse. You feel the typing tick under your finger. The
+     letter feedback answers a keystroke mid-word. A room smears all three,
+     and no amount of "it sounds nicer" is worth that. */
+  for (const n of ["fuse_tick", "fuse_tick_hi", "fuse_tick_lo",
+                   "type_tick", "type_tick_hi", "type_tick_lo",
+                   "letter_correct", "letter_correct_lo", "letter_wrong", "ui_hover"])
+    assert.strictEqual(core.sfxVerb(n), 0, n + " must be completely dry, got " + core.sfxVerb(n));
+});
+
+t("everything else is in the room, and nothing is drowned in it", () => {
+  const named = core.SFX_SPACE_RULES.map(([prefix]) => prefix);
+  for (const prefix of named) {
+    const v = core.sfxVerb(prefix);
+    assert.ok(v >= 0 && v <= core.SFX_SPACE_MAX, prefix + " sends " + v + ", past the ceiling");
+  }
+  // an unlisted sound still lands somewhere sensible rather than dry
+  assert.strictEqual(core.sfxVerb("something_new"), core.SFX_SPACE_DEFAULT);
+  assert.strictEqual(core.sfxVerb(""), core.SFX_SPACE_DEFAULT);
+  // longest prefix wins, so a variant inherits its family
+  assert.strictEqual(core.sfxVerb("ui_click_hi"), core.sfxVerb("ui_click"));
+  assert.strictEqual(core.sfxVerb("bomb_explosion"), core.sfxVerb("bomb_explosion"));
+  // …and the big moments are wetter than the small ones, which is the point
+  assert.ok(core.sfxVerb("win_sting") > core.sfxVerb("ui_click") * 3,
+    "a fanfare and a click cannot be in the same amount of room");
+});
+
+t("every sound the client can play resolves to a send", () => {
+  /* The pack is declared in game.js's SFX_NAMES. If a sound exists there and
+     the table cannot place it, it silently gets the default — which is fine
+     for a click and wrong for an explosion, so check the loud ones by name. */
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  const block = js.slice(js.indexOf("const SFX_NAMES=["), js.indexOf("const raw={}"));
+  const names = (block.match(/"[a-z0-9_]+"/g) || []).map(s => s.slice(1, -1));
+  assert.ok(names.length > 60, "found " + names.length + " sample names — the parse is wrong");
+  for (const n of names) {
+    const v = core.sfxVerb(n);
+    assert.ok(Number.isFinite(v) && v >= 0 && v <= core.SFX_SPACE_MAX, n + " → " + v);
+  }
+});
+
+t("every screen arrives differently, and none of them performs", () => {
+  const seen = new Map();
+  for (const name of Object.keys(core.SCREEN_CUES)) {
+    const cue = core.screenCue(name);
+    assert.ok(cue.length, name + " has no arrival at all");
+    assert.ok(core.cueLength(cue) <= 2.4, name + " runs " + core.cueLength(cue) + "s — that is a jingle, not an arrival");
+    assert.ok(core.cuePeak(cue) <= 0.32, name + " peaks at " + core.cuePeak(cue).toFixed(3));
+    // a fingerprint: pitches + entry times. Two screens must not share one.
+    const sig = JSON.stringify(cue.map(e => [e.v, e.f, e.when]));
+    assert.ok(!seen.has(sig), name + " sounds exactly like " + seen.get(sig));
+    seen.set(sig, name);
+  }
+  // an unknown screen still arrives rather than falling silent
+  assert.deepStrictEqual(core.screenCue("nothing-like-this"), core.screenCue("page"));
+});
+
+t("Settings is the quietest room in the game", () => {
+  /* The screen you open to turn things DOWN must not shout on the way in. */
+  const settings = core.cuePeak(core.screenCue("settings"));
+  for (const name of Object.keys(core.SCREEN_CUES)) {
+    if (name === "settings") continue;
+    assert.ok(core.cuePeak(core.screenCue(name)) > settings,
+      name + " is quieter than Settings, which cannot be right");
+  }
+  assert.ok(core.cueLength(core.screenCue("settings")) <= 0.4, "and it is over almost immediately");
+});
+
+t("the streak ladder climbs, then stops climbing and opens the room instead", () => {
+  assert.deepStrictEqual(core.streakCue(1), [], "one correct word is not a streak");
+  let last = 0;
+  for (let n = 2; n <= 9; n++) {
+    const f = core.streakCue(n)[0].f;
+    assert.ok(f >= last, "streak " + n + " must not go DOWN the ladder");
+    last = f;
+  }
+  // past the top the pitch is pinned — otherwise a long run ends on a dog whistle
+  const top = core.streakCue(9)[0].f;
+  for (const n of [12, 30, 500]) assert.strictEqual(core.streakCue(n)[0].f, top, "streak " + n + " kept climbing");
+  assert.ok(core.streakCue(500)[0].f <= 2100, "the top of the ladder is still a musical note");
+  // …and it pays out in weight and space instead
+  const voices = c => new Set(c.map(e => e.v));
+  assert.ok(!voices(core.streakCue(2)).has("sub"), "a two-streak does not get a floor");
+  assert.ok(voices(core.streakCue(9)).has("sub") && voices(core.streakCue(9)).has("air"),
+    "a long run pays out in weight and air");
+  assert.ok(core.cuePeak(core.streakCue(9)) > core.cuePeak(core.streakCue(2)), "and it does get bigger");
+  // it LAYERS over word_correct, so it has to stay out of the sample's way
+  assert.ok(core.cuePeak(core.streakCue(9)) <= 0.22, "the ladder must never out-shout the word it is celebrating");
+});
+
+t("winning sounds like winning, and sixth place does not", () => {
+  const peak = p => core.cuePeak(core.victoryCue(p));
+  assert.ok(peak(1) > peak(2), "first place is the biggest moment in the game");
+  assert.ok(peak(2) > peak(0), "…and being off the podium is the smallest");
+  assert.ok(core.victoryCue(1).some(e => e.v === "impact"), "first place lands");
+  assert.ok(!core.victoryCue(0).some(e => e.v === "impact"), "sixth place does not get a drum hit");
+  // second and third are the same shape in different keys — not a quieter first
+  const shape = c => c.map(e => e.v).join(",");
+  assert.strictEqual(shape(core.victoryCue(2)), shape(core.victoryCue(3)));
+  assert.notStrictEqual(core.victoryCue(2)[2].f, core.victoryCue(3)[2].f, "…but not the same notes");
+  assert.ok(core.cueLength(core.victoryCue(1)) <= 3.2, "even the biggest cue ends");
+});
+
+t("a chest pays out in proportion to what was in it", () => {
+  const order = ["common", "uncommon", "rare", "epic", "legendary"];
+  let last = 0;
+  for (const r of order) {
+    const p = core.cuePeak(core.chestPayoffCue(r));
+    assert.ok(p > last, r + " does not land bigger than the rarity below it");
+    last = p;
+    assert.ok(core.RARITY_TOWER[r], r + " has no chord");
+  }
+  assert.ok(core.RARITY_TOWER.legendary.length > core.RARITY_TOWER.common.length,
+    "a legendary voices more of the tower than a common");
+  // the shape is identical every time — same ritual, different stakes
+  const hasImpact = r => core.chestPayoffCue(r).some(e => e.v === "impact");
+  assert.ok(order.every(hasImpact), "every rarity lands the same way");
+  // a run of cards climbs rather than hammering one note twelve times
+  const run = [0, 1, 2, 3].map(i => core.chestRevealCue("rare", i)[0].f);
+  assert.ok(run[0] < run[1] && run[1] < run[2] && run[2] < run[3], "the haul climbs: " + run);
+  assert.strictEqual(core.chestRevealCue("rare", 99)[0].f, core.chestRevealCue("rare", 6)[0].f, "…and then stops");
+});
+
+t("gold pours: one note per coin, and the last one rings", () => {
+  for (const n of [1, 5, 12]) {
+    const cue = core.coinCue(n);
+    assert.strictEqual(cue.filter(e => e.v === "pluck").length, n, "n coins, n notes");
+    assert.strictEqual(cue.filter(e => e.v === "bell").length, 1, "one ring at the end");
+    assert.ok(cue[cue.length - 1].v === "bell", "and it is last");
+  }
+  assert.strictEqual(core.coinCue(9999).filter(e => e.v === "pluck").length, 12,
+    "a huge payout is capped — nobody needs a hundred coins played individually");
+  assert.ok(core.cuePeak(core.coinCue(12)) <= 0.2, "…and a cascade never becomes an event of its own");
+});
+
+t("the words getting harder moves the floor; getting easier does not celebrate", () => {
+  const up = core.tierCue(true), down = core.tierCue(false);
+  assert.ok(up.some(e => e.v === "sub"), "a harder tier lands with weight under it");
+  assert.ok(!down.some(e => e.v === "sub"), "relief does not get a fanfare");
+  assert.ok(core.cuePeak(up) > core.cuePeak(down));
+  assert.ok(up.some(e => e.v === "air" && !e.fall), "up is a riser");
+  assert.ok(down.some(e => e.v === "air" && e.fall), "down is the same gesture inverted");
+});
+
+t("note names resolve to real frequencies", () => {
+  assert.ok(Math.abs(core.hz("A4") - 440) < 1e-9);
+  assert.ok(Math.abs(core.hz("G4") - 391.995) < 0.001);
+  assert.ok(Math.abs(core.hz("A5") - 880) < 1e-9, "an octave up doubles");
+  assert.ok(Number.isNaN(core.hz("H4")), "garbage is NaN, not a wrong note");
+  // the scale is ordered, which every ladder in the file depends on
+  const fs2 = core.SCALE.map(core.hz);
+  for (let i = 1; i < fs2.length; i++) assert.ok(fs2[i] > fs2[i - 1], "SCALE is not ascending at " + core.SCALE[i]);
+});
+
+t("game.js plays the score everywhere, not just on the leaderboard", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  // the pack goes through the room
+  assert.ok(/send\(g, verb==null \? SBAudioCore\.sfxVerb\(name\) : verb\)/.test(js),
+    "every sample must take its send from the table");
+  // the four moments that were still oscillator arpeggios
+  for (const [fn, cue] of [["victoryFanfare(place=0){", "victoryCue"], ["tabSwitch(i=0){", "tabCue"],
+                           ["chestReveal(rar,i=0){", "chestRevealCue"], ["chestPayoff(rar){", "chestPayoffCue"]]) {
+    const body = js.slice(js.indexOf(fn), js.indexOf(fn) + 220);
+    assert.ok(body.includes("SBAudioCore." + cue), fn + " must play " + cue + ": " + body.slice(0, 120));
+  }
+  // and every screen arrives
+  assert.ok(/AudioFX\.screenArrive\(name\)/.test(js), "screens must fire their scored arrival");
+  assert.ok(/const SCORED_ARRIVALS=new Set\(/.test(js), "…from a declared list, not an inline literal");
+  for (const n of ["home", "lobby", "shop", "drops", "profile", "settings", "about"])
+    assert.ok(new RegExp('SCORED_ARRIVALS=new Set\\([^)]*"' + n + '"').test(js), n + " has no scored arrival");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

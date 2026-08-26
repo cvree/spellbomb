@@ -173,6 +173,7 @@ npm run test:rush     # Playwright: the Word Rush board, the escalation, and the
 npm run test:lobby    # Playwright: the reactive lobby + the live WPM/accuracy readout
 npm run test:salvo    # Playwright: "open all chests" opening every chest on one frame
 npm run test:lb       # Playwright: the leaderboard's controls, keyboard walk, and that its cues actually reach the audio graph
+npm run test:screens  # Playwright: every screen's own arrival cue, accent, bloom and spotlight (and that reduced motion drops the light, not the sound)
 ```
 
 `npm test` covers Word Rush twice over: `test/word-rush.test.js` pins the pure

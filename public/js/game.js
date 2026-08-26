@@ -100,6 +100,11 @@ function applyCardBackground(el, bg){
   el.classList.toggle("has-bg", has);
 }
 const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
+/* Screens that get a SCORED arrival (SBAudioCore.SCREEN_CUES) rather than the
+   flat page-open whoosh. The leaderboard is handled separately — it owns a
+   bigger cue than any of these — and the arena, the results screen and Word
+   Rush are absent on purpose: they announce themselves by happening. */
+const SCORED_ARRIVALS=new Set(["home","lobby","daily","drops","shop","profile","settings","about","words"]);
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 /* ---- Word Length Helper (personal, default OFF) ---------------------------
@@ -236,7 +241,12 @@ const AudioFX = (() => {
     if(!announcer) return 1;
     return ANNOUNCER_SFX.has(String(name).replace(/_(hi|lo)$/,"")) ? announcer.pitch : 1;
   }
-  function play(name,{vol=1,rate=1,when=0,lp=null,bus=null}={}){
+  /* `verb` is how much of this sample is sent to the room (see buildRoom).
+     It defaults to SBAudioCore.sfxVerb(name) — the per-sound table that puts
+     the WHOLE pack in one space, which is the single thing that stops a dry
+     click next to a reverberant fanfare reading as two different apps. Pass
+     an explicit number to override, including 0 for bone dry. */
+  function play(name,{vol=1,rate=1,when=0,lp=null,bus=null,verb=null}={}){
     if(muted) return false; ensure();
     const b=buffers[name]; if(!b) return false;
     const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
@@ -244,7 +254,11 @@ const AudioFX = (() => {
     g.gain.value=vol;
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
     else src.connect(g);
-    g.connect(bus==="tick"?tickBus:master); src.start(t);
+    g.connect(bus==="tick"?tickBus:master);
+    /* The tick bus is ducked under speech and is a CLOCK — it is never in a
+       room, whatever the table says. Everything else takes its send. */
+    if(bus!=="tick") send(g, verb==null ? SBAudioCore.sfxVerb(name) : verb);
+    src.start(t);
     return true;
   }
   function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
@@ -541,10 +555,18 @@ const AudioFX = (() => {
       tickBus.gain.cancelScheduledValues(t); tickBus.gain.setValueAtTime(tickBus.gain.value,t);
       tickBus.gain.linearRampToValueAtTime(down?to:1, t+ms/1000); },
     heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
+    /* A run of correct answers CLIMBS. The ladder (SBAudioCore.streakCue) is
+       layered ON TOP of whichever sample plays, never instead of it: the
+       sample is the "right!", the ladder is the "…again, and again, and
+       again". streak_bonus now waits until 5 — below that the ladder is
+       already saying it, and two cues saying one thing is how the old mix
+       got muddy. */
     correct(streak=1){
-      const alt = streak>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
-      if(play(alt,{vol:.4})){ if(streak>=3) play("streak_bonus",{vol:.22,when:.28}); return; }
-      const s=Math.min(streak,8), base=1+(s-1)*.06;
+      const s=Math.max(1,streak|0);
+      renderCue(SBAudioCore.streakCue && SBAudioCore.streakCue(s));
+      const alt = s>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
+      if(play(alt,{vol:.4})){ if(s>=5) play("streak_bonus",{vol:.2,when:.3}); return; }
+      const cap=Math.min(s,8), base=1+(cap-1)*.06;
       [523,659,784,1047].forEach((f,i)=>tone(f*base,.16,{type:"triangle",vol:.14,when:i*.055,wet:true}));
       tone(1568*base,.32,{type:"sine",vol:.08,when:.26,wet:true}); noise(.14,{vol:.05,lp:7000,when:.04});
       if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.07,when:.32+i*.05,wet:true}));
@@ -597,83 +619,49 @@ const AudioFX = (() => {
       tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});                  // body thump
       if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,spread:.03,wet:true});
     },
-    chestReveal(rar,i=0){                         // one card landing
-      const root=440, m=RARITY_CHORD[rar]||RARITY_CHORD.common;
-      const lift=Math.pow(1.06,Math.min(i,6));    // each card in a run lands a touch higher
-      tone(root*m[Math.min(i,m.length-1)]*lift,.18,{type:"triangle",vol:.09,wet:true});
-      if(rar==="epic"||rar==="legendary"){
-        chord(m.map(x=>root*x*lift),{type:"sine",vol:.045,dur:.6,spread:.035,wet:true});
-        noise(.12,{vol:.06,hp:4000,when:.02});
-      }
-    },
-    chestPayoff(rar,tier){                        // the summary sting once everything has landed
-      const root=CHEST_ROOT[tier]||220, m=RARITY_CHORD[rar]||RARITY_CHORD.common;
-      if(rar==="legendary"){
-        chord(m.map(x=>root*x*2),{type:"triangle",vol:.075,dur:1.5,spread:.055,wet:true});
-        chord([root*2,root*3,root*4],{type:"sine",vol:.05,dur:1.8,spread:.09,when:.3,wet:true});
-        tone(root*.5,1.4,{type:"sine",vol:.14});
-      } else if(rar==="epic"){
-        chord(m.map(x=>root*x*2),{type:"triangle",vol:.065,dur:1.1,spread:.045,wet:true});
-        tone(root*.5,.9,{type:"sine",vol:.1});
-      } else {
-        chord([root*2,root*2.5,root*3],{type:"triangle",vol:.05,dur:.7,spread:.05,wet:true});
-      }
-    },
+    /* One card landing, and the summary sting once the whole haul has. These
+       were the last two raw-oscillator moments in the game's biggest payoff,
+       so they moved to the studio with everything else: the rarity decides
+       how much of the overtone tower is voiced and how long the room is
+       allowed to ring, and the shape is identical every time — which is what
+       makes a common drop and a legendary read as the same ritual at
+       different stakes. (`tier` no longer transposes the payoff: rarity
+       already says what this was worth, and two things saying it disagreed
+       whenever a Bronze coughed up a legendary.) */
+    chestReveal(rar,i=0){ renderCue(SBAudioCore.chestRevealCue && SBAudioCore.chestRevealCue(rar,i)); },
+    chestPayoff(rar){ renderCue(SBAudioCore.chestPayoffCue && SBAudioCore.chestPayoffCue(rar)); },
     /* ---- victory fanfare ----
-       The match payoff, scored the same way the chest ceremony is: one ritual,
-       transposed by stakes, layered OVER whatever win/lose sample played rather
-       than instead of it. Placement drives key AND shape — 1st is a full major
-       fanfare that lands on a high tonic, 2nd/3rd are shorter and sit lower,
+       The match payoff. Placement drives KEY and SHAPE, not just loudness —
+       first place is the only cue in the game that plays a full resolved
+       major chord at this level, second and third are shorter and sit lower,
        and anything off the podium gets a soft unresolved fall instead of a
        consolation jingle pretending it was a good result.
+
+       That intent came from the old synth fanfare, which got it right; what
+       it got wrong was the instruments. The score now lives in
+       SBAudioCore.victoryCue and is played by the studio, in the room.
        `place` is 1-based; 0 means "not in the standings" (spectator). */
-    victoryFanfare(place=0){
-      const G3=196, A3=220, B3=246.94, E3=164.81;
-      if(place===1){
-        // Rising three-step call, then the tower — the only time the game
-        // plays a full resolved major chord at this volume.
-        const root=G3*2;
-        [1,1.25,1.5].forEach((m,i)=>tone(root*m,.2,{type:"triangle",vol:.13,when:i*.13,wet:true}));
-        chord([root,root*1.25,root*1.5,root*2],{type:"triangle",vol:.085,dur:1.5,spread:.05,when:.42,wet:true});
-        chord([root*2,root*2.5,root*3],{type:"sine",vol:.05,dur:1.7,spread:.08,when:.72,wet:true});
-        tone(root*.5,1.5,{type:"sine",vol:.16,when:.42});
-        noise(.5,{vol:.07,hp:3800,when:.4});
-        noise(.7,{vol:.05,lp:900,rise:true});      // a swell INTO the chord
-      } else if(place===2||place===3){
-        const root=(place===2?A3:E3)*2;
-        [1,1.5].forEach((m,i)=>tone(root*m,.18,{type:"triangle",vol:.1,when:i*.14,wet:true}));
-        chord([root,root*1.25,root*1.5],{type:"triangle",vol:.06,dur:place===2?1.0:.8,spread:.05,when:.3,wet:true});
-        tone(root*.5,.85,{type:"sine",vol:.1,when:.3});
-      } else {
-        // Off the podium: a minor-ish fall that resolves nowhere. Quiet on
-        // purpose — the results screen should not applaud a 6th place.
-        tone(B3,.5,{type:"sine",vol:.09,slide:B3*.75,wet:true});
-        tone(B3*.5,.8,{type:"sine",vol:.07,slide:B3*.37,when:.1});
-        noise(.4,{vol:.04,lp:1400});
-      }
-    },
-    coinCascade(n=6){                             // gold pouring out, not one flat coin blip
+    victoryFanfare(place=0){ renderCue(SBAudioCore.victoryCue && SBAudioCore.victoryCue(place)); },
+    /* Gold pouring out. The samples are the metal — real coins, struck — and
+       the scored ladder underneath them is the MELODY, so a cascade climbs
+       instead of rattling. Neither half works alone: the ladder without the
+       samples is a xylophone, the samples without the ladder are a jar of
+       change being shaken. */
+    coinCascade(n=6){
+      renderCue(SBAudioCore.coinCue && SBAudioCore.coinCue(n));
       for(let i=0;i<n;i++){
         const when=i*.055+Math.random()*.02;
-        if(!play("coin"+(i%3===1?"_hi":i%3===2?"_lo":""),{vol:.13,when,rate:.94+Math.random()*.2}))
+        if(!play("coin"+(i%3===1?"_hi":i%3===2?"_lo":""),{vol:.115,when,rate:.94+Math.random()*.2}))
           tone(880+Math.random()*500,.08,{type:"triangle",vol:.05,when,wet:true});
       }
     },
-    /* Category tabs: a two-note flick that steps up the row, so moving right
-       along the tabs walks up a scale and moving left walks back down. Cheap,
-       playful, and impossible to confuse with the generic UI click. */
-    tabSwitch(i=0){
-      const scale=[523.25,587.33,659.25,783.99,880,987.77,1046.5,1174.66,1318.5];
-      const f=scale[Math.max(0,Math.min(scale.length-1,i|0))];
-      tone(f,.09,{type:"triangle",vol:.085,wet:true});
-      tone(f*1.5,.13,{type:"sine",vol:.05,when:.045,wet:true});
-      // The noise burst that used to sit on top of these two notes is gone.
-      // It landed at the same instant as the climb and read as a hiss over the
-      // top of it — two sounds arguing about the same event. The scale step is
-      // the whole idea; nothing else needs to be in the room with it.
-      // (The generic UI click is suppressed for these tabs too — see the
-      // document-level click handler.)
-    },
+    /* Category tabs, everywhere. Moving right walks up the scale and moving
+       left walks back down, so a row of tabs is an instrument you can play.
+       Shop and leaderboard share one flick (SBAudioCore.tabCue) — they are
+       the same gesture, and two versions of one gesture is how a game starts
+       sounding like several games. The generic UI click is suppressed for
+       both rows, so this is the whole sound of a tab press. */
+    tabSwitch(i=0){ renderCue(SBAudioCore.tabCue && SBAudioCore.tabCue(i)); },
     /* ---- the leaderboard, scored ----
        Every sound the trophy room can make is a cue from SBAudioCore (one
        key, one band, written to be consonant when two of them collide)
@@ -698,7 +686,7 @@ const AudioFX = (() => {
     /* The board's tabs. The shop keeps tabSwitch's two bare tones; here the
        same gesture is played by the same instruments as everything else on
        the screen, which is the entire point of a house band. */
-    leaderboardTab(i){ renderCue(SBAudioCore.lbTabCue && SBAudioCore.lbTabCue(i)); },
+    leaderboardTab(i){ renderCue(SBAudioCore.tabCue && SBAudioCore.tabCue(i)); },
     explosion(){ if(play("bomb_explosion",{vol:.55})){ play("post_boom_pop",{vol:.3,when:1.05}); return; }
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
       tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
@@ -717,6 +705,19 @@ const AudioFX = (() => {
     keyRemote(){ if(play("type_tick_lo",{vol:.055,rate:.86+Math.random()*.14,lp:2600})) return;
       if(play("type_tick",{vol:.05,rate:.84+Math.random()*.14,lp:2400})) return;
       tone(300+(Math.random()*40-20),.035,{type:"triangle",vol:.022}); },
+    /* ---- every screen arrives differently ----
+       One scored arrival per screen (SBAudioCore.SCREEN_CUES): all in the
+       same key, each in its own register, timbre and shape. Before this,
+       nine of the game's screens shared one flat ui_page_open sample, which
+       is why walking around it felt like paging through a single document. */
+    screenArrive(name){ renderCue(SBAudioCore.screenCue && SBAudioCore.screenCue(name)); },
+    /* The words got harder (or easier). The sample says WHAT happened; the
+       cue moves the floor, which is what makes it feel like it happened to
+       you rather than to a counter. */
+    tierChange(up){
+      play(up?"difficulty_up":"difficulty_down",{vol:up?.26:.22});
+      renderCue(SBAudioCore.tierCue && SBAudioCore.tierCue(!!up));
+    },
     setMuted(m){ muted=m; },
     /* Equip an announcer pack. `art` is the catalog's own token
        ({variant:"hi"|"lo", pitch:Number}) — anything else, including the
@@ -2215,7 +2216,7 @@ function announceSettingChange(def,settings){
   const ladder = def.key==="growth" ? GROWTH_LADDER : def.key==="startTier" ? TIER_LADDER : null;
   if(ladder && lastSettingsSeen){
     const wasAt=ladder.indexOf(String(lastSettingsSeen[def.key])), nowAt=ladder.indexOf(String(val));
-    if(wasAt>=0 && nowAt>=0 && nowAt!==wasAt){ AudioFX.play(nowAt>wasAt?"difficulty_up":"difficulty_down",{vol:.3}); return; }
+    if(wasAt>=0 && nowAt>=0 && nowAt!==wasAt){ AudioFX.tierChange(nowAt>wasAt); return; }
   }
   AudioFX.play("ui_toggle_on",{vol:.22});
 }
@@ -4253,11 +4254,18 @@ function onScreenShown(name){
   renderRoundTimer();
   updateMusic();
   if(window._screenSeen){ // no sound on first paint
-    if(name==="profile") AudioFX.play("profile_open",{vol:.3});
-    else if(name==="daily") AudioFX.play("daily_open",{vol:.09,lp:3200});
-    // The trophy room announces itself. The page-open whoosh stays underneath
-    // as the "a screen moved" cue; the fanfare on top is the champion part.
-    else if(name==="leaderboard"){ AudioFX.play("ui_page_open",{vol:.12}); AudioFX.leaderboardOpen(); }
+    /* Every screen arrives differently. The page-open whoosh stays underneath
+       as the "a screen moved" cue — quietly, because the scored arrival on top
+       of it is the part that says WHICH screen you arrived at.
+
+       The gameplay screens are deliberately left out: the arena, the results
+       and Word Rush all announce themselves through what is happening on them,
+       and a nav jingle on top of a countdown is one cue too many. */
+    if(name==="leaderboard"){ AudioFX.play("ui_page_open",{vol:.11}); AudioFX.leaderboardOpen(); }
+    else if(SCORED_ARRIVALS.has(name)){
+      AudioFX.play("ui_page_open",{vol:name==="settings"?.05:.10});
+      AudioFX.screenArrive(name);
+    }
     else AudioFX.play("ui_page_open",{vol:.22});
   }
   window._screenSeen=true;
@@ -4399,7 +4407,7 @@ function soundDiff(prev,state){
     if(state.round>prev.round) AudioFX.play("new_round",{vol:.22});
     // difficulty shifts
     const pt=TIER_ORDER[prev.tier]??0, nt=TIER_ORDER[state.tier]??0;
-    if(nt>pt) AudioFX.play("difficulty_up",{vol:.26});
+    if(nt>pt) AudioFX.tierChange(true);
     else if(nt<pt) AudioFX.play("difficulty_down",{vol:.2});
     // final two standoff
     const alive=state.players.filter(p=>p.alive).length, prevAlive=prev.players.filter(p=>p.alive).length;

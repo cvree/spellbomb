@@ -27,6 +27,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.6",
+      title: "The whole game moves into one room, and every screen gets its own light",
+      at: "2026-08-25T23:15:00Z",
+      intro: "Last week the Leaderboard got a house band. This week the band plays everywhere. Every sound in SpellBomb \u2014 all eighty-nine of them \u2014 now shares one acoustic space, which is the single thing that stops a dry little click next to a big reverberant fanfare sounding like two different apps stitched together. The four moments that were still cheap arcade jingles (the victory fanfare, the chest payoff, the coin cascade, the tab flick) have been re-scored for real instruments. And every screen now arrives as ITSELF: its own cue, its own colour, its own weather, its own wash of light.",
+      notes: [
+        { ico: "\ud83c\udfdb\ufe0f", head: "One room, for everything.",
+          text: "Every sample in the game is now placed in the same space \u2014 a hint of it on a button, half of it on a fanfare \u2014 so the whole game sounds like it is happening somewhere instead of like a folder of sound files. Three families are deliberately left completely dry, because reverb on a timing cue is not a mix decision, it is a bug: the fuse tick you are counting, the typing tick under your finger, and the letter feedback that answers a keystroke mid-word." },
+        { ico: "\ud83d\udeaa", head: "Every screen arrives as itself.",
+          text: "Nine screens used to share one flat whoosh, which is most of the reason walking around the game felt like paging through a single document. They each have their own arrival now, all in the same key so it never sounds like changing radio station: the Shop is low and wide, Reward Drops is a bright cluster that sparkles off the top, the Daily climbs because the Daily is a climb, and Settings is two small taps and nothing else \u2014 the screen you open to turn things DOWN should not shout on the way in." },
+        { ico: "\ud83d\udca1", head: "\u2026and every screen has its own light.",
+          text: "Each room now has a colour of its own, and everything on screen agrees about it: the fog behind it, the wash of light that blooms up as it arrives, the sweep across its title, the glow that follows your cursor across a wall of cards, and the sparks that come off every tap. Gold in the trophy room, green over the drops, purple on the shelf." },
+        { ico: "\ud83d\udd25", head: "A run of correct answers CLIMBS.",
+          text: "The oldest trick in games and SpellBomb did not have it. Every consecutive word you get right takes the next step up the scale, so the fourth one in a row is audibly a bigger deal than the first \u2014 and at the top of the ladder the note stops climbing and the room opens up instead, which is how you keep escalating without eventually playing a dog whistle." },
+        { ico: "\ud83c\udfc6", head: "Winning sounds like winning.",
+          text: "The victory fanfare was three oscillators and a delay. It is a real one now: a swell, a drum, struck bells and a chord that resolves \u2014 and first place is the only cue in the game that plays a full major chord at that volume. Second and third are the same shape in lower keys. Sixth place still gets a quiet fall that resolves nowhere, because a results screen should not applaud a sixth place." },
+        { ico: "\ud83d\udc8e", head: "Chests pay out in proportion, and gold pours as a melody.",
+          text: "The chest ceremony's two payoff moments were the last raw oscillators in the game's biggest reward. Rarity now decides how much of the chord is voiced and how long the room is allowed to ring, a haul of cards climbs instead of hammering one note, and a cascade of coins is a run up the scale with the last one left ringing \u2014 real metal on top, actual music underneath." },
+        { ico: "\u2696\ufe0f", head: "And the words getting harder finally moves the floor.",
+          text: "A tier change used to be one sample. Going up is a riser that lands with weight under it; coming back down is the same gesture inverted and quieter, because nobody needs a fanfare for relief." }
+      ]
+    },
+    {
       version: "9.5",
       title: "The trophy room stops sounding like a toy, and every name on it opens",
       at: "2026-08-25T21:30:00Z",

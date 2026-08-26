@@ -159,7 +159,13 @@ window.GauntletFX = (() => {
      visuals, and every call is optional-chained: this file must never be
      the reason a screen throws. */
   function boom(r) {
-    const A = window.AudioFX;
+    /* Deliberately NOT read off `window`: game.js declares AudioFX as a
+       top-level `const` in a classic script, so it lives in the global
+       lexical environment and never reaches the global object. Reading it
+       off the window returns undefined and silently swallows the whole cue.
+       `typeof` guards the temporal dead zone for a page that loaded this
+       without game.js. */
+    const A = typeof AudioFX !== "undefined" ? AudioFX : null;
     if (!A || !A.play) return;
     try {
       if (r.mode === "reprise") { A.play("ui_page_open", { vol: .16 }); A.play("ui_success", { vol: .18, when: .06 }); return; }

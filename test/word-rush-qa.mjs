@@ -299,6 +299,90 @@ section("3b. The combo drains, and dying is an event");
 }
 
 // ============================================================
+section("3c. The board is an instrument, and it is actually audible");
+{
+  const { page, errors, ctx } = await newClient();
+  /* Word Rush shipped SILENT: every sound sat behind `if (window.AudioFX)`,
+     and AudioFX is a top-level const in a classic script, so it is not on
+     `window` and never was. Nothing threw; the mode simply made no noise. So
+     the first thing asserted here is the thing no unit test can see — that
+     the calls actually happen in a real page. */
+  await page.evaluate(() => {
+    window.__cues = { letter: [], word: [], reject: [], combo: [], pangram: 0, board: 0, perform: [] };
+    const spy = (name, take) => { const o = AudioFX[name].bind(AudioFX);
+      AudioFX[name] = (...a) => { take(a); return o(...a); }; };
+    spy("rushLetter", a => window.__cues.letter.push(a[0]));
+    spy("rushWord", a => window.__cues.word.push(a[0]));
+    spy("rushReject", a => window.__cues.reject.push(a[0]));
+    spy("rushCombo", a => window.__cues.combo.push(a[0]));
+    spy("rushPangram", () => window.__cues.pangram++);
+    spy("rushBoard", () => window.__cues.board++);
+    spy("rushPerform", a => window.__cues.perform.push(a[0]));
+  });
+  ok("AudioFX is reachable at all (it is NOT on window — that was the bug)",
+    await page.evaluate(() => typeof AudioFX === "object" && typeof window.AudioFX === "undefined"));
+  await intoRound(page);
+  await sleep(320);
+  const opened = await page.evaluate(() => window.__cues);
+  ok("the board rolls its own performance, seeded by the puzzle", opened.perform.includes(BOARD.id), JSON.stringify(opened.perform));
+  ok("…and the instrument introduces its range once", opened.board === 1, String(opened.board));
+  const perf = await page.evaluate(() => AudioFX.rushPerf());
+  ok("…a real performance: a voice, a phrasing and a key", !!(perf && perf.voice && perf.arp && Number.isFinite(perf.key)), JSON.stringify(perf));
+
+  await page.click("#rushInput");
+  await page.type("#rushInput", "tail", { delay: 45 });
+  await sleep(140);
+  const typed = await page.evaluate(() => window.__cues.letter);
+  /* t is the centre (seat 3), a/i/l are petals. Typing plays the SEAT, which
+     is what makes the honeycomb an instrument rather than a keyboard. */
+  ok("typing plays each letter's own note", typed.length === 4, JSON.stringify(typed));
+  ok("…and the centre letter is the centre seat", typed[0] === 3, JSON.stringify(typed));
+  ok("…in the board's own seat order", JSON.stringify(typed) === JSON.stringify([3, 0, 2, 6]), JSON.stringify(typed));
+
+  await server(page, "rush_word", { ok: true, word: "tail", points: 15, base: 10, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 15, roundScore: 15, found: 1, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null } });
+  await sleep(160);
+  const found = await page.evaluate(() => ({ word: window.__cues.word, rings: document.querySelectorAll(".rush-ring").length }));
+  ok("a found word is played back as its own letters", JSON.stringify(found.word[0]) === JSON.stringify([3, 0, 2, 6]), JSON.stringify(found.word));
+  ok("…and throws exactly one ring", found.rings === 1, String(found.rings));
+
+  // A fast player must not be able to bury the board under rings.
+  for (let i = 0; i < 6; i++)
+    await server(page, "rush_word", { ok: true, word: "tail", points: 240, base: 10, bonus: 0, mult: 1, chain: 1,
+      pangram: false, score: 15, roundScore: 15, found: 1, now: Date.now(), chainEndsAt: Date.now() + 6500,
+      ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null } });
+  ok("…and six words in a row still never stack more than three",
+    await page.evaluate(() => document.querySelectorAll(".rush-ring").length) <= 3);
+
+  await page.evaluate(() => { window.__cues.combo = []; });
+  await server(page, "rush_word", { ok: true, word: "captain", points: 55, base: 55, bonus: 0, mult: 1, chain: 2,
+    pangram: false, score: 70, roundScore: 70, found: 2, tier: { key: "nice", label: "NICE", emoji: "✨", at: 2, chain: 2, mult: 1 },
+    now: Date.now(), chainEndsAt: Date.now() + 6500, ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null } });
+  await server(page, "rush_word", { ok: true, word: "captain", points: 55, base: 55, bonus: 0, mult: 1, chain: 3,
+    pangram: false, score: 125, roundScore: 125, found: 3, tier: { key: "nice", label: "NICE", emoji: "✨", at: 2, chain: 3, mult: 1 },
+    now: Date.now(), chainEndsAt: Date.now() + 6500, ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null } });
+  await sleep(140);
+  ok("the combo ladder belongs to the RUNG, not to every word",
+    (await page.evaluate(() => window.__cues.combo)).length === 1, JSON.stringify(await page.evaluate(() => window.__cues.combo)));
+
+  await server(page, "rush_word", { ok: true, word: "catnip", points: 555, base: 35, bonus: 150, mult: 3, chain: 4,
+    pangram: true, score: 680, roundScore: 680, found: 4, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "genius", label: "GENIUS", index: 5, frac: .5, next: null } });
+  await sleep(200);
+  ok("a pangram plays the whole board as one chord", (await page.evaluate(() => window.__cues.pangram)) === 1);
+
+  for (const r of ["short", "no-center", "off-board", "unknown", "duplicate"])
+    await server(page, "rush_word", { ok: false, word: "zzzz", reason: r, score: 680, roundScore: 680, found: 4, chain: 0 });
+  await sleep(150);
+  const rej = await page.evaluate(() => window.__cues.reject);
+  ok("every way of being wrong routes to its own sound",
+    JSON.stringify(rej) === JSON.stringify(["short", "no-center", "off-board", "unknown", "duplicate"]), JSON.stringify(rej));
+  ok("no fatal JS errors anywhere in the instrument", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
 section("4. Every rejection says something different");
 {
   const { page, errors, ctx } = await newClient();

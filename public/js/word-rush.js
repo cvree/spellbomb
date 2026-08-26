@@ -52,6 +52,27 @@
      declaration, so it is on `window` — the avatar registry is a top-level
      const in game.js and is NOT, which is why this reaches for the registry
      itself rather than game.js's alias for it. */
+  /* AudioFX IS NOT ON `window`, AND THIS MODE WAS SILENT BECAUSE OF IT.
+
+     game.js declares it as `const AudioFX = (() => {…})()` at the top level of
+     a CLASSIC script. A top-level `const` goes into the global LEXICAL
+     environment, not onto the global object — so the binding is perfectly
+     visible to this file (same global scope, later script tag) while
+     `AFX()` is, and always was, `undefined`.
+
+     Every sound in Word Rush used to be written `if (AFX())
+     AudioFX.play(…)`, which reads exactly like a safe guard and is in fact a
+     guard that never opens. The whole mode shipped mute: no keystrokes, no
+     finds, no pangram, no countdown, no explosion. Not quiet — silent.
+
+     One accessor, used everywhere, so the guard tests the thing it is
+     guarding. `typeof` because a temporal-dead-zone reference to a `const`
+     that has not been evaluated yet THROWS rather than returning undefined,
+     and this file is allowed to load in a page where game.js did not. The
+     same trap is why the header above reaches for the avatar registry
+     directly rather than through `window`. */
+  const AFX = () => (typeof AudioFX !== "undefined" && AudioFX) || null;
+
   const AVA = window.SBAvatars || null;
   function avatarHtml(row, className) {
     if (!AVA || !row) return "";
@@ -70,6 +91,7 @@
     active: false,
     board: null,             // {id, center, outer[], totalWords, totalPangrams, perfectScore}
     petals: [],              // the server's outer letters, in the server's order
+    seat: {},                // letter → seat (0..6). The board's keyboard AND its keyboard's notes.
     round: 1, rounds: 1,
     endsAt: 0, startsAt: 0, roundMs: 60000,
     skew: 0,                 // serverNow - Date.now(), so the clock is the ROOM's clock
@@ -131,6 +153,26 @@
      re-roll the layout, which means nobody has to: there is no advantage to
      chase and no button to wonder about. Everyone has the same options. That
      is the mode. */
+  /* THE SEATS, and why they are worth naming.
+
+     Because the board never moves, every letter has ONE seat for the whole
+     round — and a seat that never moves can own a NOTE that never moves. That
+     is what turns the honeycomb into an instrument (see "THE BOARD IS AN
+     INSTRUMENT" in audio-core.js): seat 0 is the lowest note, seat 6 the
+     highest, and the centre — seat 3 — is the root an octave down, because it
+     is the letter every legal word opens on.
+
+     `S.seat` is the letter → seat map, rebuilt with the board. Everything
+     audible about a letter goes through it, so the note a key plays and the
+     hex it lights are guaranteed to be the same place. */
+  function buildSeats(cells) {
+    S.seat = {};
+    cells.forEach((c, i) => { if (c.k) S.seat[c.k] = i; });
+  }
+  function seatOf(ch) { const i = S.seat[ch]; return Number.isFinite(i) ? i : 0; }
+  /* A word as a run of seats — the melody it will be played back as. */
+  function seatsOf(word) { return String(word || "").split("").map(seatOf); }
+
   function paintComb() {
     const comb = el("rushComb");
     if (!comb || !S.board) return;
@@ -141,8 +183,9 @@
       { k: S.board.center, cls: "center" },
       { k: S.petals[3], cls: "p3" }, { k: S.petals[4], cls: "p4" }, { k: S.petals[5], cls: "p5" }
     ];
-    comb.innerHTML = cells.map(c =>
-      `<button type="button" class="rush-hex ${c.cls}" data-letter="${esc(c.k)}" aria-label="Letter ${esc((c.k || "").toUpperCase())}${c.cls === "center" ? ", every word starts with this letter" : ""}"><span>${esc((c.k || "").toUpperCase())}</span></button>`
+    buildSeats(cells);
+    comb.innerHTML = cells.map((c, i) =>
+      `<button type="button" class="rush-hex ${c.cls}" data-letter="${esc(c.k)}" data-seat="${i}" aria-label="Letter ${esc((c.k || "").toUpperCase())}${c.cls === "center" ? ", every word starts with this letter" : ""}"><span>${esc((c.k || "").toUpperCase())}</span></button>`
     ).join("");
   }
 
@@ -151,12 +194,44 @@
     if (!input || S.phase !== "live") return;
     input.value = (input.value + ch).slice(0, 24);
     paintTyped();
-    if (window.AudioFX) AudioFX.key ? AudioFX.key() : AudioFX.play("type_tick", { vol: .16 });
+    noteFor(ch);
+  }
+  /* A letter is a NOTE. This is the whole reason the mode is worth listening
+     to: hunting for a word stops being silence with a verdict at the end of
+     it and becomes something you are audibly doing. Off-board letters get the
+     game's plain keystroke instead — they are not on this instrument, so they
+     do not get one of its notes.
+
+     Also blooms the hex, so the note you hear and the key you pressed are the
+     same object. Both are cheap enough to fire on every keystroke. */
+  function noteFor(ch) {
+    const onBoard = Number.isFinite(S.seat[ch]);
+    if (AFX()) {
+      if (onBoard && AudioFX.rushLetter) AudioFX.rushLetter(seatOf(ch));
+      else if (AudioFX.key) AudioFX.key();
+      else AudioFX.play("type_tick", { vol: .16 });
+    }
+    if (!onBoard || reduced()) return;
+    const comb = el("rushComb");
+    const hex = comb && comb.querySelector(`.rush-hex[data-letter="${cssEscape(ch)}"]`);
+    if (hex) { hex.classList.remove("note"); void hex.offsetWidth; hex.classList.add("note");
+      later(() => hex.classList.remove("note"), 220); }
   }
   function backspace() {
     const input = el("rushInput");
     if (!input) return;
     input.value = input.value.slice(0, -1);
+    input.dispatchEvent(new Event("rush-cleared"));
+    paintTyped();
+  }
+  /* Emptying the box. The custom event is what re-syncs the note tracker in
+     wire() — without it the first letter of the next word arrives looking
+     like a deletion and is played silently. */
+  function clearInput(input) {
+    const box = input || el("rushInput");
+    if (!box) return;
+    box.value = "";
+    box.dispatchEvent(new Event("rush-cleared"));
     paintTyped();
   }
   /* Live letter feedback while typing: a letter that is not on the board, or a
@@ -186,8 +261,7 @@
     const input = el("rushInput");
     if (!input || S.phase !== "live") return;
     const text = input.value.trim();
-    input.value = "";
-    paintTyped();
+    clearInput(input);
     if (!text) return;
     socket.emit("rush_submit", { text });
   }
@@ -214,7 +288,12 @@
         clearTimeout(onWord._reasonT);
         onWord._reasonT = setTimeout(() => { reason.className = "rush-reason"; }, 1600);
       }
-      if (window.AudioFX) res.reason === "duplicate" ? AudioFX.play("ui_click_lo", { vol: .2 }) : AudioFX.deny();
+      /* Each way of being wrong sounds like its OWN mistake — see
+         rushRejectCue. "Must start with the centre letter" is the centre
+         letter, played at you, which is the rule taught in the time it takes
+         to be told off for breaking it. */
+      if (AFX()) AudioFX.rushReject ? AudioFX.rushReject(res.reason)
+        : (res.reason === "duplicate" ? AudioFX.play("ui_click_lo", { vol: .2 }) : AudioFX.deny());
       if (input && G() && !reduced()) G().fromTo(input, { x: -7 }, { x: 0, duration: .34, ease: "elastic.out(1.6,0.4)" });
       return;
     }
@@ -227,13 +306,44 @@
     paintMine(res.ladder);
     scorePop(res);
     rippleWord(res.word);
+    shockRing(res);
     bumpHeat(res.chain, res.mult, res);
+    /* THE WORD, PLAYED BACK. Its own letters, in the order you spelled them,
+       on the seats they sit in — so TAIL and PLATINUM are different tunes and
+       nobody had to write either of them. The combo ladder deliberately does
+       NOT fire here: it belongs to the rung, not to the word (see comboRung),
+       and two ladders on every find is how the old mix got muddy. */
     if (res.pangram) pangramMoment(res);
-    // The mode's own combo voice, not the arena's. Climbs with the chain — see
-    // AudioFX.rushCombo. Older clients that only know `correct` still get a
-    // sound, because a silent find is the one unacceptable outcome here.
-    else if (window.AudioFX) AudioFX.rushCombo ? AudioFX.rushCombo(res.chain) : AudioFX.correct(Math.min(8, res.chain));
-    if (window.FXE && !reduced()) FXE.sparkBurst && FXE.sparkBurst(el("rushInput"));
+    else if (AFX() && AudioFX.rushWord) AudioFX.rushWord(seatsOf(res.word), { chain: res.chain });
+    else if (AFX()) AudioFX.correct(Math.min(8, res.chain));
+  }
+
+  /* One ring, out of the honeycomb, sized by what the word was worth. This is
+     the mode's only per-word screen effect and it is deliberately ONE element
+     that leaves: the score pop says the number, the chip says the word, the
+     comb says the letters — the ring only has to say "that was a big one",
+     which is a size, not a shape.
+
+     Capped, because a fast player lands four words in three seconds and four
+     overlapping rings is the clutter this is trying not to be. */
+  const RING_MAX = 3;
+  function shockRing(res) {
+    const host = el("screen-rush"), comb = el("rushComb");
+    if (!host || !comb || reduced()) return;
+    if (host.querySelectorAll(".rush-ring").length >= RING_MAX) return;
+    const r = comb.getBoundingClientRect();
+    const big = Math.min(1, (res.points || 0) / 260);
+    const ring = document.createElement("div");
+    ring.className = "rush-ring" + (res.pangram ? " pangram" : big > .55 ? " big" : "");
+    ring.style.left = (r.left + r.width / 2) + "px";
+    ring.style.top = (r.top + r.height / 2) + "px";
+    host.appendChild(ring);
+    const g = G();
+    if (g) {
+      g.fromTo(ring, { scale: .35, opacity: .85 },
+        { scale: 1.1 + big * 1.1, opacity: 0, duration: .5 + big * .35, ease: "power2.out",
+          onComplete: () => ring.remove() });
+    } else setTimeout(() => ring.remove(), 800);
   }
 
   /* The letters you just used, lighting up IN ORDER. Half a second of pure
@@ -436,7 +546,24 @@
       screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
       screen.classList.add("combo-" + Math.min(4, Math.max(1, Math.ceil((S.chain - 1) / 2))));
     }
-    if (window.FXE && !reduced() && S.chain >= 4) FXE.sparkBurst && FXE.sparkBurst(badge || el("rushComb"));
+    if (S.chain >= 4) sparkAt(badge || el("rushComb"), 10);
+    // The ladder belongs HERE — to the rung, which is the thing that changed
+    // — and not to every word, which is what made it wallpaper.
+    if (AFX() && AudioFX.rushCombo) AudioFX.rushCombo(S.chain);
+  }
+
+  /* FXE.sparkBurst takes COORDINATES — `sparkBurst(x, y, n, colour)` — and
+     Word Rush had been handing it an ELEMENT, with `y` left undefined. It
+     never threw: GSAP coerced the pair into a position, so the sparks did
+     appear, just scattered at nonsense points across the window instead of at
+     the thing they were meant to be bursting out of. That is the exact
+     species of clutter this mode is trying not to have, so the conversion
+     happens once, here, and every caller in the mode goes through it. */
+  function sparkAt(node, n = 8, colour = "#ffd166") {
+    if (!node || reduced() || !window.FXE || !FXE.sparkBurst) return;
+    const b = node.getBoundingClientRect();
+    if (!b.width && !b.height) return;
+    FXE.sparkBurst(b.left + b.width / 2, b.top + b.height / 2, n, colour);
   }
 
   /* The drain. One rAF for the whole mode — armed on a find, and it stops
@@ -454,7 +581,7 @@
       // type faster at. It fires once per combo, not once per frame.
       if (!S.comboWarned && left <= 1500 && S.chain >= 2) {
         S.comboWarned = true;
-        if (window.AudioFX) AudioFX.play("fuse_tick_lo", { vol: .22, rate: 1.3 });
+        if (AFX()) AudioFX.play("fuse_tick_lo", { vol: .22, rate: 1.3 });
       }
       paintCombo();
       S.comboRaf = requestAnimationFrame(tick);
@@ -493,7 +620,7 @@
         } else setTimeout(() => { badge.classList.remove("show", "broke"); badge.style.cssText = ""; }, 220);
       } else badge.classList.remove("show");
     }
-    if (lost >= 2 && window.AudioFX) AudioFX.rushComboBreak ? AudioFX.rushComboBreak(lost) : AudioFX.play("ui_click_lo", { vol: .2 });
+    if (lost >= 2 && AFX()) AudioFX.rushComboBreak ? AudioFX.rushComboBreak(lost) : AudioFX.play("ui_click_lo", { vol: .2 });
     // Only a run worth losing gets a line. Losing a two is a Tuesday.
     if (lost >= 4) showCall({ tone: "tense", text: `COMBO GONE \u2014 ${lost} IN A ROW`, key: "combobreak" }, { local: true });
   }
@@ -513,11 +640,36 @@
         setTimeout(() => host.classList.remove("shake"), 700);
       }
     }
+    combDetonate();
     if (window.FXE) FXE.confetti && FXE.confetti();
-    if (window.AudioFX) {
-      AudioFX.play("rare_unlock", { vol: .5 }) || AudioFX.correct(8);
+    if (AFX()) {
+      // The whole board struck as one chord — which is literally what a
+      // pangram is. See rushPangramCue.
+      if (AudioFX.rushPangram) AudioFX.rushPangram();
+      else AudioFX.play("rare_unlock", { vol: .5 }) || AudioFX.correct(8);
       AudioFX.coinCascade && AudioFX.coinCascade(8);
     }
+  }
+
+  /* The honeycomb blowing apart and coming back. No new elements — it is the
+     seven hexes that are already there, which is why the loudest moment in
+     the mode costs nothing in clutter. */
+  function combDetonate() {
+    const comb = el("rushComb"), g = G();
+    if (!comb || !g || reduced()) return;
+    const hexes = [...comb.querySelectorAll(".rush-hex")];
+    const r = comb.getBoundingClientRect();
+    hexes.forEach(h => {
+      const b = h.getBoundingClientRect();
+      const dx = (b.left + b.width / 2) - (r.left + r.width / 2);
+      const dy = (b.top + b.height / 2) - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy) || 1;
+      h.classList.add("hit");
+      g.fromTo(h, { x: 0, y: 0, scale: 1 },
+        { x: dx / d * 26, y: dy / d * 26, scale: 1.18, duration: .16, ease: "power3.out" });
+      g.to(h, { x: 0, y: 0, scale: 1, duration: .7, delay: .16, ease: "elastic.out(1,.45)",
+        onComplete: () => h.classList.remove("hit") });
+    });
   }
 
   function paintFound() {
@@ -542,7 +694,7 @@
       // losing the race — see the ladder in lib/word-rush.js.
       if (was && was !== ladder.key) {
         lab.classList.remove("pop"); void lab.offsetWidth; lab.classList.add("pop");
-        if (window.AudioFX) AudioFX.play("personal_best", { vol: .3 });
+        if (AFX()) AudioFX.play("personal_best", { vol: .3 });
         showCall({ tone: "good", text: `${ladder.label}!`, key: "ladder" }, { local: true });
       }
     }
@@ -623,7 +775,7 @@
       screen.classList.toggle("tense", left <= 20000 && left > finalMs);
       screen.classList.toggle("final", left <= finalMs && left > 0);
     }
-    if (left <= 20000 && !S.tenseCalled) { S.tenseCalled = true; if (window.AudioFX) AudioFX.play("bomb_low", { vol: .3 }); }
+    if (left <= 20000 && !S.tenseCalled) { S.tenseCalled = true; if (AFX()) AudioFX.play("bomb_low", { vol: .3 }); }
     // Crossing into the last ten seconds hands the soundtrack over to the
     // finals track. updateMusic re-reads this same state, so the music change
     // and the red screen are one event, not two that have to be kept in step.
@@ -636,7 +788,12 @@
       if (s !== S.lastSecondSpoken) {
         S.lastSecondSpoken = s;
         bigCount(s);
-        if (window.AudioFX) { AudioFX.play("fuse_tick_hi", { vol: .34, rate: 1 + (10 - s) * .04 }) || AudioFX.heartbeat(); }
+        // One note per second, climbing as the number falls, in the board's own
+        // key — so the last ten seconds resolve upward instead of rattling.
+        if (AFX()) {
+          if (AudioFX.rushClock) AudioFX.rushClock(s);
+          else AudioFX.play("fuse_tick_hi", { vol: .34, rate: 1 + (10 - s) * .04 }) || AudioFX.heartbeat();
+        }
       }
     }
     if (left <= 0) stopClock();
@@ -671,7 +828,7 @@
     bar.className = "rush-call show tone-" + (call.tone || "good");
     clearTimeout(S.callTimer);
     S.callTimer = setTimeout(() => { bar.className = "rush-call"; }, 2100);
-    if (!local && window.AudioFX) AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
+    if (!local && AFX()) AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
     const g = G();
     if (g && !reduced()) g.fromTo(bar, { y: -18, scale: .94, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .3, ease: "back.out(2)" });
   }
@@ -705,7 +862,7 @@
           <div class="ri-count">${n <= 3 ? n : "GET READY"}</div>
           <div class="ri-hint">${S.board ? `${S.board.totalWords} words are hiding in here` : ""}</div>
         </div>`, { cls: "intro" });
-      if (n <= 3 && n !== runIntro._last && window.AudioFX) { AudioFX.play("countdown_" + Math.min(3, n), { vol: .4 }) || AudioFX.pop(); }
+      if (n <= 3 && n !== runIntro._last && AFX()) { AudioFX.play("countdown_" + Math.min(3, n), { vol: .4 }) || AudioFX.pop(); }
       runIntro._last = n;
       if (S.phase === "intro") requestAnimationFrame(() => setTimeout(tickIn, 120));
     };
@@ -745,6 +902,7 @@
     const screen = el("screen-rush");
     if (screen) screen.classList.remove("tense", "final", "locked");
     paintComb(); paintFound(); resetCombo();
+    rollPerformance(board);
     if (standings) paintRanks(standings);
     paintRoundPill();
     const clock = el("rushClock"); if (clock) clock.textContent = "1:00";
@@ -756,16 +914,32 @@
     runIntro(startsAt);
   });
 
+  /* THE BOARD'S OWN PERFORMANCE. Seeded by the PUZZLE ID, which means two
+     things that both matter: the same board always sounds like itself, and
+     every player in the room is holding the same instrument at the same time.
+     A shared race has to sound shared — a private random roll per client
+     would make "did you hear that" a sentence nobody could answer. */
+  function rollPerformance(board) {
+    if (!AFX() || !AudioFX.rushPerform) return;
+    try { AudioFX.rushPerform((board && board.id) || "rush"); } catch (e) {}
+  }
+
   socket.on("rush_go", ({ endsAt, now, roundMs, board, round, rounds } = {}) => {
     noteNow(now);
     S.phase = "live"; S.endsAt = endsAt; S.roundMs = roundMs || S.roundMs;
-    if (board) { S.board = board; if (!S.petals.length) S.petals = board.outer.slice(); paintComb(); }
+    if (board) { S.board = board; if (!S.petals.length) S.petals = board.outer.slice(); paintComb(); rollPerformance(board); }
     if (round) S.round = round; if (rounds) S.rounds = rounds;
     clearOverlay();
     overlay(`<div class="rush-go">GO!</div>`, { cls: "go", ms: 700 });
     setInput(true);
     startClock();
-    if (window.AudioFX) AudioFX.play("game_start", { vol: .4 });
+    if (AFX()) {
+      AudioFX.play("game_start", { vol: .34 });
+      // The instrument introducing its own range, once, before anybody plays
+      // it — so the first note a player strikes is one they have already
+      // heard the shape of.
+      if (AudioFX.rushBoard) later(() => AudioFX.rushBoard(), 180);
+    }
   });
 
   socket.on("rush_tick", ({ msLeft: left, now, endsAt, standings } = {}) => {
@@ -794,7 +968,7 @@
     const clock = el("rushClock"); if (clock) clock.textContent = "0:00";
     const fill = el("rushFuseFill"); if (fill) fill.style.width = "0%";
     overlay(`<div class="rush-boom">💥<span>TIME!</span><small>pencils down</small></div>`, { cls: "boom" });
-    if (window.AudioFX) AudioFX.play("bomb_explosion", { vol: .55 });
+    if (AFX()) AudioFX.play("bomb_explosion", { vol: .55 });
     if (window.FXE) FXE.explosion && FXE.explosion();
   });
 
@@ -838,7 +1012,7 @@
       S.words = (data.you.words || []).slice().reverse().map(w => ({ word: w, points: 0, pangram: false, mult: 1 }));
     } else { S.score = 0; S.roundScore = 0; S.chain = 0; }
     paintRoundPill();
-    paintComb(); paintFound(); paintMine(data.you ? data.you.ladder : null);
+    paintComb(); rollPerformance(S.board); paintFound(); paintMine(data.you ? data.you.ladder : null);
     /* Back INSIDE a combo, if the server still believes in one. The deadline
        is the server's, so a player who reconnects with two seconds of window
        left gets a meter that is one-third full and falling — which is the
@@ -880,7 +1054,7 @@
         <div class="rt-sub">${found ? `${found} word${found === 1 ? "" : "s"} found in this room` : "totting up the board"}</div>
         <div class="rt-bar"><i></i></div>
       </div>`, { cls: "tally" });
-    if (window.AudioFX) AudioFX.play("round_over", { vol: .35 });
+    if (AFX()) AudioFX.play("round_over", { vol: .35 });
   }
 
   /* =====================================================================
@@ -902,7 +1076,7 @@
         <div class="rcap-board">${rows}</div>
         <div class="rcap-next" id="rushNextIn"></div>
       </div>`, { cls: "recap" });
-    if (window.AudioFX) AudioFX.play("round_over", { vol: .4 });
+    if (AFX()) AudioFX.play("round_over", { vol: .4 });
     let left = Math.round((data.nextInMs || 9000) / 1000);
     const paint = () => {
       const n = el("rushNextIn");
@@ -1039,7 +1213,7 @@
     const DURATION = 1300;
     const t0 = (window.performance && performance.now) ? performance.now() : Date.now();
     let lastSort = 0, beat = 0;
-    if (window.AudioFX) AudioFX.play("leaderboard_row", { vol: .25 });
+    if (AFX()) AudioFX.play("leaderboard_row", { vol: .25 });
     const frame = () => {
       const now = (window.performance && performance.now) ? performance.now() : Date.now();
       const t = Math.min(1, (now - t0) / DURATION);
@@ -1054,9 +1228,9 @@
       // visibly climbs past the people they beat — a list that re-sorts every
       // frame is noise, one that re-sorts six times is a race.
       if (t - lastSort >= .18 || t === 1) { lastSort = t; resortBoard(board); }
-      if (window.AudioFX && t * 8 > beat) { beat = Math.floor(t * 8) + 1; AudioFX.play("coin", { vol: .1, rate: .9 + t * .5 }); }
+      if (AFX() && t * 8 > beat) { beat = Math.floor(t * 8) + 1; AudioFX.play("coin", { vol: .1, rate: .9 + t * .5 }); }
       if (t < 1) requestAnimationFrame(frame);
-      else if (window.AudioFX) AudioFX.play("personal_best", { vol: .3 });
+      else if (AFX()) AudioFX.play("personal_best", { vol: .3 });
     };
     if (reduced()) {
       // No animation: the numbers are simply correct, immediately.
@@ -1111,9 +1285,9 @@
       g.fromTo(podium.querySelectorAll(".rp-col"),
         { y: -90, opacity: 0, scale: .85 },
         { y: 0, opacity: 1, scale: 1, duration: .5, ease: "back.out(1.9)", stagger: .11,
-          onStart: () => { if (window.AudioFX) AudioFX.play("ui_click_lo", { vol: .3 }); } });
+          onStart: () => { if (AFX()) AudioFX.play("ui_click_lo", { vol: .3 }); } });
     }
-    if (window.AudioFX) AudioFX.play("win_sting", { vol: .4 });
+    if (AFX()) AudioFX.play("win_sting", { vol: .4 });
   }
 
   function buildWinner(winner) {
@@ -1142,7 +1316,7 @@
     // The winner's own victory cosmetic, on everybody's screen — the same
     // flourish Passed Bomb plays, from the same helper.
     if (typeof playVictoryFlourish === "function") { try { playVictoryFlourish(winner); } catch (e) {} }
-    if (window.AudioFX) AudioFX.victoryFanfare(myPlace || 0);
+    if (AFX()) AudioFX.victoryFanfare(myPlace || 0);
   }
 
   function buildAwards(list) {
@@ -1168,7 +1342,7 @@
         { y: 0, opacity: 1, rotation: 0, duration: .38, ease: "back.out(2)", stagger: .07 });
     }
     cards.forEach((c, i) => later(() => {
-      if (window.AudioFX) AudioFX.play("leaderboard_row" + (i % 3 === 1 ? "_hi" : i % 3 === 2 ? "_lo" : ""), { vol: .3 });
+      if (AFX()) AudioFX.play("leaderboard_row" + (i % 3 === 1 ? "_hi" : i % 3 === 2 ? "_lo" : ""), { vol: .3 });
     }, i * 70));
   }
 
@@ -1211,7 +1385,7 @@
     if (!host || !host.children.length) return;
     const g = G();
     if (g && !reduced()) g.fromTo(host.querySelectorAll(".wall-card"), { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: .38, ease: "power3.out", stagger: .06 });
-    if (window.AudioFX) AudioFX.play("ui_page_open", { vol: .25 });
+    if (AFX()) AudioFX.play("ui_page_open", { vol: .25 });
   }
 
   /* =====================================================================
@@ -1229,7 +1403,29 @@
     });
     const input = el("rushInput");
     if (input) {
-      input.addEventListener("input", paintTyped);
+      /* Typing on a real keyboard has to sound like tapping a hex, or the
+         instrument only exists for people playing with a thumb. The `input`
+         event is the only signal that covers every way a character can arrive
+         (keys, autocorrect, paste, a phone's own keyboard), so the note is
+         played for whatever was ADDED since the last paint rather than off a
+         keydown that half of those never fire. */
+      let lastTyped = "";
+      input.addEventListener("input", () => {
+        const now = input.value.toLowerCase().replace(/[^a-z]/g, "");
+        if (now.length > lastTyped.length && now.startsWith(lastTyped)) {
+          for (const ch of now.slice(lastTyped.length)) noteFor(ch);
+        }
+        lastTyped = now;
+        paintTyped();
+      });
+      /* Anything that changes the box from OUTSIDE the input event — a
+         submit, a backspace, a new round — re-syncs the tracker to whatever
+         is actually in there now. Snapping it to "" instead would make the
+         next keystroke look like the whole word arriving at once, and play
+         every letter of it. */
+      input.addEventListener("rush-cleared", () => {
+        lastTyped = input.value.toLowerCase().replace(/[^a-z]/g, "");
+      });
       input.addEventListener("keydown", e => {
         if (e.key === "Enter") { e.preventDefault(); submit(); }
         // Space is a submit too: under time pressure people hammer the biggest

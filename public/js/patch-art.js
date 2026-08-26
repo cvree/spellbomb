@@ -167,6 +167,44 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    "10.2": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled EVERY LETTER IS A NOTE, a honeycomb of seven letter tiles with a musical note drawn rising out of each one, the notes getting higher from left to right. On the right, labelled YOUR WORD IS A TUNE, four coloured bars of increasing height like a bar of music, above a crossed-out speaker to show the old silence.",
+
+      '<path d="M154 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: SEVEN SEATS, SEVEN NOTES =================
+      label(78, 26, "EVERY LETTER IS A NOTE", 9, PAL.navy) +
+      // the board, in its fixed seats — the centre gold, as everywhere else
+      hex(30, 54, 14, PAL.cyan) + hex(62, 54, 14, PAL.lime) + hex(94, 54, 14, PAL.magenta) +
+      hex(62, 82, 16, PAL.yellow) +
+      hex(30, 110, 14, PAL.silver) + hex(62, 110, 14, PAL.teal) + hex(94, 110, 14, PAL.blue) +
+      // a note over each petal, climbing left to right — the seats ARE the scale
+      [[30, 34], [62, 30], [94, 26], [30, 90], [62, 86], [94, 82]].map((pt, i) =>
+        // Paint's idea of a quaver: a filled blob and a straight flag.
+        '<ellipse cx="' + pt[0] + '" cy="' + (pt[1] - i) + '" rx="5" ry="4" ' + fill(PAL.black) + "/>" +
+        '<path d="M' + (pt[0] + 5) + " " + (pt[1] - i) + " l0 -12 l7 4" + '" ' + INK2 + "/>"
+      ).join("") +
+      // the centre's own note, low and underneath: the root every word opens on
+      '<ellipse cx="62" cy="140" rx="6" ry="5" ' + fill(PAL.red) + "/>" +
+      '<path d="M68 140 l0 -14 l8 5" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(78, 162, "CENTRE = THE LOW ONE", 8, PAL.red) +
+
+      // ================= RIGHT: THE TUNE, AND THE OLD SILENCE =================
+      label(238, 26, "YOUR WORD IS A TUNE", 9, PAL.navy) +
+      // four bars climbing: a word played back, one note per letter
+      [0, 1, 2, 3].map(i =>
+        '<rect x="' + (172 + i * 30) + '" y="' + (94 - i * 16) + '" width="20" height="' + (14 + i * 16) + '" ' +
+          fill([PAL.cyan, PAL.lime, PAL.yellow, PAL.magenta][i]) + "/>"
+      ).join("") +
+      label(238, 122, "T  A  I  L", 13, PAL.black) +
+      // the speaker that used to be off — the bug this update is mostly about
+      '<rect x="182" y="136" width="10" height="14" ' + fill(PAL.silver) + "/>" +
+      '<path d="M192 136 l14 -10 l0 34 l-14 -10 z" ' + fill(PAL.silver) + "/>" +
+      '<path d="M176 130 l38 30 M176 160 l38 -30" stroke="' + PAL.red +
+        '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      label(268, 154, "WAS SILENT", 10, PAL.red)
+    ),
+
     "10.1": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled SAME BOARD, EVERYONE, two small screens side by side each showing an identical honeycomb of seven letter tiles in the same arrangement, with a shuffle button drawn underneath and a big red cross through it. On the right, labelled THE COMBO, a chunky meter mostly drained with its remaining sliver coloured red, above the words ON FIRE and a multiplier of three times.",
 

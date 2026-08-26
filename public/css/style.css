@@ -6611,6 +6611,27 @@ body.scr-rush{--rush-accent:var(--fuse)}
    confirming the find. Transform is GSAP's; this is only the light. */
 .rush-hex.hit{background:#6b4bb0;color:#fff;box-shadow:0 0 24px rgba(255,183,3,.55);transform:scale(1.14)}
 .rush-hex.center.hit{background:linear-gradient(160deg,#fff3c4,var(--fuse));box-shadow:0 0 30px rgba(255,183,3,.8)}
+/* A KEY BEING STRUCK. Every letter owns a note (see THE BOARD IS AN
+   INSTRUMENT in audio-core.js) and this is that note made visible: a fast,
+   small lift on the hex you just played. Deliberately much lighter than
+   `.hit` — this fires on every keystroke, and anything with a glow on it
+   would strobe under a fast typist. */
+.rush-hex.note{background:#4a3382;transform:scale(1.07)}
+.rush-hex.center.note{background:linear-gradient(160deg,#ffd166,var(--fuse))}
+
+/* ---- one ring per word ----
+   The mode's only per-word screen effect. Everything else about a find is
+   already said by something that was on screen anyway — the pop says the
+   number, the chip says the word, the comb says the letters — so the ring
+   only has to say how BIG it was, which is a size and not a shape. It leaves
+   in half a second and word-rush.js never allows more than three at once. */
+.rush-ring{position:fixed;z-index:55;pointer-events:none;
+  width:220px;height:220px;margin:-110px 0 0 -110px;border-radius:50%;
+  border:3px solid rgba(58,214,143,.8);box-shadow:0 0 26px rgba(58,214,143,.35) inset}
+.rush-ring.big{border-color:rgba(255,183,3,.85);border-width:4px;
+  box-shadow:0 0 34px rgba(255,183,3,.45) inset,0 0 24px rgba(255,183,3,.3)}
+.rush-ring.pangram{border-color:#fff;border-width:5px;
+  box-shadow:0 0 44px rgba(255,183,3,.8) inset,0 0 40px rgba(255,183,3,.6)}
 /* Grid placement: three across the top row, centre in the middle, three below.
    Fixed seats, and there is no shuffle to move anything between them — every
    screen in the room shows the same letter in the same place all round, which
@@ -6892,9 +6913,11 @@ body.scr-rush{--rush-accent:var(--fuse)}
   .rush-pangram-flash,.rush-go,#screen-rush.final .rush-clock,#screen-rush.final::before,
   .rush-score.bump,.rush-ladder-label.pop,#screen-rush.shake,
   .rush-heat.dying,#screen-rush.combo-4::after,.rush-combo[data-tier="cosmic"] .rc-tier{animation:none !important}
-  /* The ripple is skipped entirely in JS, but the class must not be able to
-     move a hex even if one is left on screen by a torn-down animation. */
-  .rush-hex.hit{transform:none}
+  /* The ripple, the note bloom and the ring are all skipped in JS, but the
+     classes must not be able to move a hex even if one is left on screen by a
+     torn-down animation. */
+  .rush-hex.hit,.rush-hex.note{transform:none}
+  .rush-ring{display:none}
   .rush-fuse i{transition:none}
   /* The combo still has to READ as about to expire without flashing: the
      panic zone keeps its colour and its border, it just stops pulsing. */

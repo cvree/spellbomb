@@ -27,6 +27,30 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.2",
+      title: "Word Rush had no sound at all. Now the board is an instrument.",
+      at: "2026-08-27T21:15:00Z",
+      intro: "Start with the embarrassing part: Word Rush has been completely SILENT since it shipped. Not quiet \u2014 silent. Every sound in the mode sat behind a check that could never be true, so the keystrokes, the finds, the pangram, the countdown and the explosion all did nothing, and nothing ever went wrong loudly enough for anyone to notice. That is fixed. And rather than just switching the old sounds back on, the whole mode has been rescored around one idea: the honeycomb is an instrument, and you are playing it.",
+      notes: [
+        { ico: "\uD83D\uDD07", head: "The mode was silent. That was a bug, not a style.",
+          text: "Every line of audio in Word Rush was written as \u201Cif the sound system exists, play this\u201D \u2014 and the way it asked for the sound system always came back empty. So the check never passed, the sound never played, and nothing ever threw an error to tell anyone. If you played Word Rush and thought it felt flat: it was, and you were right." },
+        { ico: "\uD83C\uDFB9", head: "Every letter on the board is now a note.",
+          text: "The six outer letters climb left to right, top to bottom, and the centre letter is the low root underneath them \u2014 because it is the letter every word has to start with. Tap or type a letter and you hear its note. Hunting for a word is now something you are audibly doing instead of silence with a verdict at the end of it. This only works because there is no shuffle: a letter that never moves can own a note that never moves." },
+        { ico: "\uD83C\uDFB6", head: "Your word is played back as a tune.",
+          text: "Land a word and the board plays it: its own letters, in the order you spelled them, in time with the light running across the honeycomb. TAIL and PLATINUM are different tunes. Nobody wrote either of them \u2014 you did, by finding them. Longer words play faster, land harder and finish on a bell, so a nine-letter word is audibly an event and a four-letter word is a heartbeat." },
+        { ico: "\uD83C\uDFB2", head: "No two boards sound the same.",
+          text: "Every board rolls its own instrument \u2014 mallet, glass, harp or music box \u2014 plus its own key and its own way of spreading a word out in time. It is rolled from the board itself, which means everyone in the room is playing the same instrument at the same moment, and the board you played on Tuesday sounds like that board again. The roll changes how a board is played and never how loud it is." },
+        { ico: "\uD83D\uDCA5", head: "A pangram is the whole board struck at once.",
+          text: "Which is exactly what a pangram is. All seven letters as one chord, a floor under it, and a tower of bells over the top \u2014 and the honeycomb itself blows apart and springs back. It is the loudest thing in the mode and the only thing allowed to be." },
+        { ico: "\u274C", head: "Being wrong now tells you HOW you were wrong.",
+          text: "Five mistakes, five different sounds, each one about its own mistake. Forgot the centre letter? You get the centre letter played back at you \u2014 the rule, learned in the time it takes to be told off for breaking it. Used a letter that is not on the board? No note at all, because that letter is not on this instrument. Already found it? The same note twice. All of them quiet: the clock is punishment enough." },
+        { ico: "\u23F1\uFE0F", head: "The last ten seconds are a countdown you can hear.",
+          text: "One note per second, climbing as the number falls, in whatever key the board is in \u2014 so the end of a round resolves upward instead of rattling. The last three seconds get a thump under them." },
+        { ico: "\u2728", head: "One ring per word, and never more than three.",
+          text: "A found word throws a single ring out of the honeycomb, sized by what it was worth, and it is gone in half a second. That is the only new thing on screen, on purpose: the pop already says the number, the chip already says the word, the board already says the letters. Fast players never end up with more than three on screen at once." }
+      ]
+    },
+    {
       version: "10.1",
       title: "Word Rush: one board for everybody, and a combo you can watch running out",
       at: "2026-08-27T18:30:00Z",

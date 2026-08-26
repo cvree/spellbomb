@@ -809,6 +809,140 @@ t("the Word Rush combo is its own voice, and it is bigger than the arena's strea
   assert.ok(voices(core.rushComboCue(9)).has("sub"), "a nine does");
 });
 
+t("the board is an instrument: seven seats, seven notes, centre at the root", () => {
+  /* The seats climb in reading order, so the board's geography and its pitch
+     agree — top-left is the lowest petal, bottom-right the highest. */
+  const petals = [0, 1, 2, 4, 5, 6].map(sl => core.rushLetterCue(sl, {})[0].f);
+  for (let i = 1; i < petals.length; i++)
+    assert.ok(petals[i] > petals[i - 1], `seat ${i} does not climb: ${petals}`);
+  // The centre is not a seventh petal — it is the root, an octave below the
+  // run, because it is the letter every legal word opens on.
+  const centre = core.rushLetterCue(3, {})[0].f;
+  assert.ok(centre < petals[0], "the centre must sit under the whole board");
+  assert.ok(Math.abs(centre * 2 - petals[0]) < 1, "…exactly an octave under the first petal");
+  // A keystroke fires dozens of times a minute. It is texture, like a hover.
+  for (let sl = 0; sl < 7; sl++)
+    assert.ok(core.cuePeak(core.rushLetterCue(sl, {})) <= 0.05,
+      `seat ${sl} keystroke peaks at ${core.cuePeak(core.rushLetterCue(sl, {})).toFixed(3)} — that is an effect, not typing`);
+  assert.ok(core.cueLength(core.rushLetterCue(0, {})) <= 0.35, "a keystroke that outlives the keystroke is a rattle");
+});
+
+t("a word is played back as its own melody, and length is the loudest signal", () => {
+  const perf = { key: 0, voice: "mallet", arp: "even", drift: 0 };
+  const tail = core.rushWordCue([3, 0, 4, 2], { ...perf, chain: 1 });
+  const plat = core.rushWordCue([3, 0, 1, 2, 4, 5, 6, 0], { ...perf, chain: 1 });
+  // The tune is the player's word: one note per letter, in the typed order.
+  const notes = c => c.filter(e => e.v === "pluck");
+  assert.strictEqual(notes(tail).length, 4, "a four-letter word is four notes");
+  assert.strictEqual(notes(plat).length, 8, "an eight-letter word is eight");
+  assert.deepStrictEqual(notes(tail).map(e => e.f), [3, 0, 4, 2].map(sl => core.rushLetterCue(sl, perf)[0].f),
+    "each note must be the seat's OWN note — the tune has to match the board");
+  // The phrase resolves rather than stopping.
+  assert.ok(tail.some(e => e.v === "bell"), "a word that just stops is a melody nobody wants again");
+  // A long word is an EVENT: it gets a floor, which a short one never does.
+  assert.ok(!tail.some(e => e.v === "sub"), "a four-letter word is a heartbeat, not an event");
+  assert.ok(plat.some(e => e.v === "sub"), "a big word has to land on something");
+  assert.ok(core.cuePeak(plat) > core.cuePeak(tail), "and it has to land harder");
+
+  /* LENGTH IS THE CURVE, so the cue has to climb with it at every step. A
+     six-letter word landing quieter than a four is the sound telling the
+     player the opposite of what the scoreboard is — and it is exactly what
+     happens if you fight note-stacking by cutting the level per note instead
+     of by thinning the phrase (see `packed`). */
+  const seats = [3, 0, 1, 2, 4, 5, 6, 0, 1, 2];
+  let prev = 0;
+  for (let n = 4; n <= 10; n++) {
+    const p = core.cuePeak(core.rushWordCue(seats.slice(0, n), { ...perf, chain: 1 }));
+    assert.ok(p >= prev, `a ${n}-letter word lands quieter than a ${n - 1}: ${p.toFixed(3)} < ${prev.toFixed(3)}`);
+    prev = p;
+  }
+  const nine = core.rushWordCue([3, 0, 1, 2, 4, 5, 6, 0, 1], { ...perf, chain: 8 });
+  assert.ok(core.cuePeak(nine) < core.cuePeak(core.rushPangramCue(perf)),
+    "no ordinary word may out-shout the pangram");
+  // A word has to be over before the next one is typed.
+  assert.ok(core.cueLength(nine) <= 2.4, "a find that outlives the next find is a smear");
+  // Past ten letters it is a machine gun, not a melody.
+  assert.strictEqual(notes(core.rushWordCue(new Array(30).fill(0), perf)).length, core.RUSH_WORD_MAX);
+});
+
+t("no two boards sound alike, and the whole room hears the same one", () => {
+  /* Seeded by the puzzle id: the same board is always the same instrument
+     (so a room is never split across two performances) and different boards
+     roll different ones (so the hundredth round is not the first). */
+  const a = core.rushPerformance("rush-014"), b = core.rushPerformance("rush-014");
+  assert.deepStrictEqual(a, b, "one board, one performance — the room must agree");
+  const rolls = new Set();
+  for (let i = 0; i < 260; i++) {
+    const p = core.rushPerformance("rush-" + i);
+    rolls.add(p.voice + "/" + p.arp + "/" + p.key);
+    assert.ok(core.RUSH_VOICES[p.voice], "rolled a voice that does not exist: " + p.voice);
+    assert.ok(core.RUSH_ARPS[p.arp], "rolled a phrasing that does not exist: " + p.arp);
+    assert.ok(core.RUSH_KEYS.includes(p.key), "rolled a key off the scale: " + p.key);
+    assert.ok(Math.abs(p.drift) <= 11, "drift must stay inside a struck note, not become a pitch");
+  }
+  assert.ok(rolls.size > 40, "the book of 260 boards only found " + rolls.size + " performances");
+
+  /* A performance changes how a board is PLAYED, never how loud it is — the
+     same rule the chest is held to, and for the same reason: a roll that
+     moves the level makes a board lucky or unlucky rather than different.
+
+     This is the assertion that catches the two ways it can slip. A voice that
+     rings longer overlaps more of its own neighbours, and a tighter arpeggio
+     packs them closer; both make the SAME word sum louder for no reason a
+     player could name. RUSH_VOICES.gain and `packed` in rushWordCue exist
+     entirely to answer that, and this is what proves they still do. */
+  for (const [label, slots] of [["short", [3, 0, 1, 2]], ["mid", [3, 0, 1, 2, 4, 5]],
+                                ["long", [3, 0, 1, 2, 4, 5, 6, 0, 1]]]) {
+    const levels = [];
+    for (const key of core.RUSH_KEYS)
+      for (const voice of Object.keys(core.RUSH_VOICES))
+        for (const arp of Object.keys(core.RUSH_ARPS))
+          levels.push(core.cuePeak(core.rushWordCue(slots, { key, voice, arp, chain: 6 })));
+    const ratio = Math.max(...levels) / Math.min(...levels);
+    assert.ok(ratio <= 1.4,
+      `a ${label} word is ${ratio.toFixed(2)}x louder on one roll than another — the roll is choosing the level`);
+  }
+});
+
+t("every way of being wrong sounds like its own mistake", () => {
+  const perf = { key: 0, voice: "mallet", drift: 0 };
+  const cue = r => core.rushRejectCue(r, perf);
+  const sig = r => JSON.stringify(cue(r).map(e => [e.v, e.f || 0, e.when]));
+  const all = ["short", "no-center", "off-board", "unknown", "duplicate"];
+  assert.strictEqual(new Set(all.map(sig)).size, all.length, "two rejections sound the same");
+
+  /* The teaching one: "must start with the centre letter" IS the centre
+     letter, struck alone. The rule is learned in the time it takes to be told
+     off for breaking it. */
+  const nc = cue("no-center").find(e => e.v === "pluck");
+  assert.ok(Math.abs(nc.f - core.rushLetterCue(3, perf)[0].f) < 1,
+    "no-center must play the centre's own note back at the player");
+  // A letter that is not on this board is not on this instrument.
+  assert.ok(!cue("off-board").some(e => e.v === "pluck"),
+    "off-board must not get one of the board's notes — it is not on the board");
+  // You already played that one.
+  const dupe = cue("duplicate").filter(e => e.v === "pluck");
+  assert.strictEqual(dupe[0].f, dupe[1].f, "a duplicate is the same note twice");
+  // Being wrong is punished by the clock. It must never be punished by volume.
+  for (const r of all)
+    assert.ok(core.cuePeak(cue(r)) <= 0.1, `${r} peaks at ${core.cuePeak(cue(r)).toFixed(3)} — that teaches people to stop typing`);
+});
+
+t("the last ten seconds are a count that resolves upward, not a rattle", () => {
+  let last = 0;
+  for (const s of [10, 8, 6, 4, 2, 1]) {
+    const note = core.rushClockCue(s, {}).find(e => e.v === "pluck");
+    assert.ok(note.f >= last, `second ${s} does not climb`);
+    last = note.f;
+  }
+  assert.ok(core.cuePeak(core.rushClockCue(1, {})) > core.cuePeak(core.rushClockCue(10, {})),
+    "the last second must land harder than the tenth");
+  assert.ok(core.cuePeak(core.rushClockCue(1, {})) <= 0.25, "…but it is still a clock, not the explosion");
+  for (const s of [10, 5, 1])
+    assert.ok(core.cueLength(core.rushClockCue(s, {})) < 1,
+      "a second's cue must be over before the next second starts");
+});
+
 t("losing a combo is the one cue in the game that goes down", () => {
   assert.deepStrictEqual(core.rushComboBreakCue(1), [], "there is nothing to mourn below the first rung");
   const brk = core.rushComboBreakCue(6).filter(e => e.v === "pluck");

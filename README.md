@@ -403,6 +403,19 @@ the same time. No turns, no elimination, nobody watching somebody else's fuse.
   fourth word it is also a multiplier, up to ×3, which applies to the pangram
   bonus too. The combo decays on the clock, never on a wrong guess, so typing
   fast and missing costs you nothing but time
+- **the board is an instrument.** Every seat owns a note — the six petals
+  climb left-to-right, top-to-bottom, and the centre letter is the root an
+  octave below, because it is the letter every legal word opens on. Typing
+  plays those notes, and a word you find is played BACK as a melody: its own
+  letters, in the order you spelled them, in time with the ripple crossing the
+  honeycomb. TAIL and PLATINUM are different tunes and nobody wrote either of
+  them. This is only possible because there is no shuffle: a seat that never
+  moves can own a note that never moves
+- **no two boards sound the same.** Each board rolls its own performance — the
+  instrument (mallet, glass, harp, music-box), the key, and how a word is
+  spread in time — seeded by the puzzle id, so every screen in the room is
+  playing the same instrument at the same moment. The roll changes how a board
+  is played and never how loud it is
 - **the combo bar is time, not length.** It fills the instant a word lands and
   drains toward the moment the streak dies, so the thing on screen is how long
   you have left rather than how well you have done. The last fifth turns red,
@@ -450,6 +463,17 @@ anybody got the pangram, and the great words the whole room walked past.
   scoring, rankings, results, rewards, reconnect and spectator catch-up.
 - `public/js/word-rush.js` + the `#screen-rush` / `#screen-rush-over` screens —
   the client. It owns the fireworks and none of the facts.
+- the Word Rush section of `public/js/audio-core.js` ("THE BOARD IS AN
+  INSTRUMENT") — the mode's whole score as pure data: the seats, the four
+  instruments, the phrasings, the per-board performance, and a cue for every
+  beat (a keystroke, a word, a pangram, each of the five ways to be wrong, and
+  each of the last ten seconds). Rendered by `AudioFX` in `game.js`, asserted
+  in Node by `test/audio.test.js` — 820 cue variants swept for key, voice and
+  level, so a board a player can actually be dealt is a board that has been
+  tested. **Note for anyone adding sound here:** `AudioFX` is a top-level
+  `const` in a classic script, so it is NOT on `window` — reaching for
+  `window.AudioFX` returns undefined and silently swallows the call, which is
+  how this mode came to ship completely silent. `client-ui.test.js` pins it.
 
 **Rewards.** A rush match pays through exactly the same economy as any other:
 the same placement table, the same chest ladder, the same anti-farm gate, the

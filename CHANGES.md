@@ -1,3 +1,205 @@
+# SpellBomb V12.5 — Word Rush had no sound at all, and now the board is an instrument
+
+_Shipped 2026-08-27. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The brief was "the SFX need an utter overhaul". Investigating it turned up
+something better than a brief: there were no SFX. Word Rush has been shipping
+**completely silent** — and it silently swallowed every sound rather than
+failing, which is why nobody had a bug to file.
+
+## 0. THE BUG — the whole mode was mute, and nothing ever threw
+
+`game.js` declares the mixer as:
+
+```js
+const AudioFX = (() => { … })();
+```
+
+at the top level of a **classic script**. A top-level `const` goes into the
+global *lexical* environment and **never onto the global object**. The binding
+is perfectly visible to every later script in the same global scope — and
+`window.AudioFX` is, and always was, `undefined`.
+
+`public/js/word-rush.js` reached for it through `window` **22 times**:
+
+```js
+if (window.AudioFX) AudioFX.play("bomb_explosion", { vol: .55 });
+```
+
+That reads like a defensive guard. It is a guard that can never open. Every
+sound in the mode — the keystrokes, every find, the pangram, the countdown,
+the explosion, the results show, and the combo cues added in V12.4 — was
+behind it. Nothing threw, because the call inside was never reached; nothing
+logged, because there was nothing to log. The mode was not quiet. It was mute.
+
+`public/js/gauntlet-fx.js` had the same line once (`const A =
+window.AudioFX`), silently killing the entire ignition cinematic's audio.
+
+**The fix** is one accessor in each file, reading the binding rather than the
+object, `typeof`-guarded because a temporal-dead-zone reference to an
+unevaluated `const` *throws* rather than returning undefined:
+
+```js
+const AFX = () => (typeof AudioFX !== "undefined" && AudioFX) || null;
+```
+
+**The pin** matters more than the fix. This class of bug is invisible in review
+(the call inside the guard is correct), invisible at runtime (nothing throws),
+and invisible to every unit test (jsdom has no audio anyway). Only a source
+scan catches it, so `client-ui.test.js` now scans five client files for
+`window.AudioFX` and additionally asserts that `AudioFX` is still declared as a
+top-level `const` — because the other way to "fix" this is to assign it to
+`window` as well, which leaves two truths and one of them going stale.
+
+The QA harness asserts the live shape too: `typeof AudioFX === "object" &&
+typeof window.AudioFX === "undefined"`, in a real page.
+
+## 1. THE BOARD IS AN INSTRUMENT
+
+With the mode audible again, turning the old sounds back on was the least
+interesting thing available. The rest of this is a rescore, and it rests on
+something V12.4 made possible without meaning to: **the letters no longer
+move.** A seat that never moves can own a NOTE that never moves.
+
+### 1a. Seven seats, seven notes
+
+`RUSH_SEATS = [0, 1, 2, -5, 3, 4, 5]`. The six petals climb the scale in
+reading order, so the board's geography and its pitch agree — a run of letters
+left-to-right sounds like a run of letters left-to-right.
+
+The centre is **not a seventh petal**: it is the root an octave below the run
+(−5 is one octave in a five-note scale). Every legal word therefore opens on
+the same low grounding note, and the one rule of the mode is something you can
+hear rather than something you have to be told.
+
+`S.seat` in the client is the letter → seat map, rebuilt with the board and
+stamped onto each hex as `data-seat`. Both the note played and the hex lit come
+from that one lookup, so the tune and the light cannot drift apart.
+
+### 1b. Typing plays notes; a word plays back as a melody
+
+`rushLetterCue(slot)` is the quietest cue in the game (peak ≤ 0.03, held to the
+same ceiling as a hover) because it fires on every keystroke of every word.
+Off-board letters get the game's plain keystroke instead — they are not on this
+instrument, so they do not get one of its notes.
+
+`rushWordCue(slots, …)` plays the word BACK: one note per letter, in the typed
+order, on that letter's seat, in time with the ripple already crossing the
+honeycomb. TAIL and PLATINUM are different tunes and nobody authored either —
+the player writes them by playing. This is the answer to "more variation" that
+does not involve shipping more WAVs.
+
+Keyboard input goes through the `input` event rather than `keydown`, because
+that is the only signal covering every way a character can arrive (physical
+keys, phone keyboards, autocorrect, paste). A `rush-cleared` event re-syncs the
+tracker to the box's **current** value on submit/backspace — snapping it to `""`
+would make the next keystroke look like a whole word arriving and play every
+letter of it.
+
+### 1c. Length is the curve, and the curve had to be monotonic
+
+Length is the scoring curve, so it has to be the loudest signal in the cue.
+Getting there took two corrections that are worth recording, because both were
+found by measurement rather than by ear:
+
+* **Overlapping notes sum.** A phrase is played faster than any of its notes
+  decay, so nine notes at the four-letter level summed to a wall — the first
+  draft had a nine-letter word peaking at 0.49, louder than the pangram.
+* **Over-correcting that inverted the curve.** Cutting per-note level with
+  length made a *six*-letter word land quieter than a four — the cue telling
+  the player the exact opposite of what the scoreboard was.
+
+The fix is to thin the phrase rather than turn it down: `ring = min(dur, gap*5)`
+caps how many notes can sound at once (a fast phrase is played staccato, which
+is also just how phrases are played), and `packed = (4/density)^0.55` scales the
+strike by how densely the roll packed them. With overlap bounded, level is free
+to climb with length, and it does — 0.124 → 0.211 across four to ten letters,
+monotonic, pinned per step.
+
+### 1d. One board, one performance
+
+`rushPerformance(seed)` rolls the instrument (mallet / glass / harp / music
+box), the key, the phrasing and a few cents of drift — **seeded by the puzzle
+id**. Two consequences, both load-bearing:
+
+* the same board always sounds like itself, so a room is never split across two
+  performances of the same race; and
+* 260 boards roll 40+ distinct performances, so the hundredth round is not the
+  first.
+
+A performance changes how a board is PLAYED and never how loud it is — the same
+rule the chest is held to. That is not free: a harp rings 0.34s and glass 0.19s,
+so the same phrase sums half again as loud on one as the other, and a tight
+arpeggio packs notes closer than a spilled one. `RUSH_VOICES.gain` answers the
+first (a longer-ringing instrument is struck more softly, as in any real
+arrangement) and `packed` the second. The test sweeps every voice × arp × key at
+three word lengths and holds the spread inside 1.4×.
+
+### 1e. The rest of the beats
+
+* **Pangram** — all seven seats struck as one chord, which is literally what a
+  pangram is, over a floor and under a tower of bells. The loudest cue in the
+  mode (0.45) and the only one allowed to be; still under the leaderboard
+  fanfare (0.64), the one cue in the game permitted to be a performance.
+* **Rejections** — five mistakes, five sounds, each *about* its own mistake.
+  `no-center` plays the centre's own note back at you, so the rule is learned in
+  the time it takes to be told off for breaking it. `off-board` gets no pitched
+  note at all, because a letter that is not on the board is not on the
+  instrument. `duplicate` is the same note twice. All ≤ 0.1: being wrong is
+  already punished by the clock, and a loud rejection teaches people to stop
+  typing.
+* **The last ten seconds** — one note per second, climbing as the number falls,
+  in the board's key, so a round resolves upward instead of rattling.
+* **The board arriving** — played once at GO: the instrument introducing its own
+  range before anybody plays it.
+* **The combo ladder moved.** It fired on every word, which made it wallpaper.
+  It now fires only on a change of RUNG — the thing that actually changed — and
+  is transposed into the board's key so the ladder and the melody are one
+  instrument rather than two things happening at once.
+
+## 2. SCREEN FX, WITHOUT THE CLUTTER
+
+The rule applied throughout: **every effect is anchored to something already on
+screen, and it leaves.**
+
+* **One ring per word**, out of the honeycomb, sized by what the word was
+  worth. It is the mode's only new per-word element, because everything else is
+  already said by something that was there anyway — the pop says the number,
+  the chip says the word, the comb says the letters. Hard-capped at three alive
+  at once, so a fast player cannot bury the board.
+* **The note bloom** — the hex you just played lifts, briefly. Deliberately
+  much lighter than the find-ripple's `.hit`, because it fires on every
+  keystroke and anything with a glow would strobe under a fast typist.
+* **The pangram detonates the honeycomb** — the seven hexes blow outward and
+  spring back on an elastic. No new elements at all, which is why the loudest
+  moment in the mode costs nothing in clutter.
+
+All three are skipped entirely under reduced motion, and the classes are pinned
+so they cannot move a hex even if one is left behind by a torn-down animation.
+
+## 3. TESTS
+
+* `audio.test.js` — five new cases: the seats climb and the centre is exactly
+  an octave under them; a word is its own letters and the length curve never
+  goes backwards; the roll never moves the level (swept over every voice × arp ×
+  key at three lengths); every rejection is distinct and `no-center` really is
+  the centre's note; the clock resolves upward. The whole-game sweeps (one key,
+  renderable voices, nothing silent, nothing scheduled in the past) now cover
+  **820** cue variants, up from 500.
+* `client-ui.test.js` — the `window.AudioFX` scan, an audibility check naming
+  every beat against the call that makes it, and a pin that the note and the
+  hex come from one seat lookup.
+* `word-rush-qa.mjs` — a new section 3c driving the instrument in a real
+  browser: AudioFX is reachable and is NOT on window, the performance is rolled
+  from the puzzle id, typing "tail" plays seats [3,0,2,6], the find plays the
+  same four back, one ring becomes at most three under six rapid words, the
+  ladder fires once across two words inside a rung, the pangram fires, and all
+  five rejections route distinctly.
+
+npm test (27 suites), test:rush (143), test:screens and test:mobile all green.
+
 # SpellBomb V12.4 — Word Rush: one board for everybody, and a combo you can watch running out
 
 _Shipped 2026-08-27. Player-facing notes live in the Updates section of the

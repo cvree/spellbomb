@@ -524,6 +524,81 @@ if (!escapeHandlerMatch) {
       "a badge that appears mid-streak must not push the honeycomb down under a thumb: " + badge);
   });
 
+  t("nothing reaches AudioFX through `window` — that guard never opens", () => {
+    /* THE BUG THIS EXISTS FOR: Word Rush shipped completely silent.
+
+       game.js declares `const AudioFX = (() => {…})()` at the top level of a
+       CLASSIC script. A top-level `const` goes into the global LEXICAL
+       environment and NEVER onto the global object, so `window.AudioFX` is
+       permanently `undefined` while the bare identifier works fine. Twenty-two
+       lines in word-rush.js read `if (window.AudioFX) AudioFX.play(…)`, which
+       looks exactly like a safe guard and is in fact a guard that can never
+       open. No keystrokes, no finds, no pangram, no countdown, no explosion —
+       for the whole mode, since it shipped.
+
+       It is invisible in review (the call inside the guard is correct), and
+       invisible at runtime (nothing throws — it just does nothing). A source
+       scan is the only thing that catches it, so here it is. */
+    const files = ["word-rush.js", "game.js", "fx.js", "gauntlet-fx.js", "cosmetics.js"];
+    for (const f of files) {
+      const src = fs.readFileSync(path.join(__dirname, "..", "public", "js", f), "utf8");
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      assert.ok(!/window\s*\.\s*AudioFX/.test(code),
+        f + " reads AudioFX off `window`, where it does not exist — that code is dead");
+    }
+    // …and the reason it does not exist, pinned, so the fix is not "undone"
+    // later by helpfully assigning it to window and reintroducing two truths.
+    const game = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+    assert.ok(/^const AudioFX = \(\(\) =>/m.test(game),
+      "AudioFX must stay a top-level const — this test's whole premise is that shape");
+  });
+
+  t("the mode is audible: every event in Word Rush reaches a cue", () => {
+    /* The companion to the guard test above. A mode can also go silent by
+       simply never calling anything, so every beat that should make a sound
+       is named here against the call that makes it. */
+    for (const [what, re] of [
+      ["a keystroke", /AFX\(\)[\s\S]{0,80}rushLetter|AudioFX\.rushLetter\(/],
+      ["a found word", /AudioFX\.rushWord\(/],
+      ["a rejection", /AudioFX\.rushReject\(/],
+      ["a pangram", /AudioFX\.rushPangram\(/],
+      ["a new combo rung", /AudioFX\.rushCombo\(/],
+      ["a losing combo", /AudioFX\.rushComboBreak/],
+      ["the last ten seconds", /AudioFX\.rushClock\(/],
+      ["the board arriving", /AudioFX\.rushBoard\(/],
+      ["the board's performance", /AudioFX\.rushPerform\(/]
+    ]) assert.ok(re.test(RUSH_JS), what + " makes no sound");
+    // Guarded, every one of them: an older client without the cue must still
+    // play the round rather than throw on the first keystroke.
+    assert.ok(/const AFX = \(\) =>/.test(RUSH_JS), "the accessor must be the single way in");
+  });
+
+  t("a letter's note and the hex it lights are the same seat", () => {
+    /* The instrument only works because the board never moves: a fixed seat
+       can own a note. If the note came from anywhere other than the seat map
+       the board paints, the tune and the ripple would drift apart. */
+    assert.ok(/data-seat="\$\{i\}"/.test(RUSH_JS), "the hex must carry its own seat");
+    assert.ok(/function seatOf\(/.test(RUSH_JS) && /function seatsOf\(/.test(RUSH_JS),
+      "one seat lookup, used by both the sound and the light");
+    const note = RUSH_JS.slice(RUSH_JS.indexOf("function noteFor("), RUSH_JS.indexOf("function backspace("));
+    assert.ok(/seatOf\(ch\)/.test(note) && /data-letter=/.test(note),
+      "the note played and the hex lit must come from the same lookup: " + note.slice(0, 200));
+  });
+
+  t("sparks burst out of a thing, not out of a coerced element", () => {
+    /* FXE.sparkBurst's signature is (x, y, n, colour) — COORDINATES. Word Rush
+       had been passing it an element with y undefined, which never threw
+       (GSAP coerced the pair into some position) and so quietly scattered
+       sparks at nonsense points across the window instead of at the thing
+       they were meant to come out of. Silent visual clutter is still clutter. */
+    const calls = RUSH_JS.match(/FXE\.sparkBurst\([^)]*\)/g) || [];
+    for (const c of calls)
+      assert.ok(/\bb\.left|getBoundingClientRect|\d/.test(c),
+        "sparkBurst takes coordinates, not an element: " + c);
+    assert.ok(/function sparkAt\(/.test(RUSH_JS),
+      "the element → coordinates conversion belongs in one place");
+  });
+
   t("Word Rush has its own combo voice, and it climbs", () => {
     const GAME = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
     assert.ok(/rushCombo\(chain=1\)\{/.test(GAME), "AudioFX.rushCombo must exist");

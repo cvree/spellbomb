@@ -196,6 +196,12 @@ function escapeHtml(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&
    UI sounds or explosions. sfx = master × per-effect gain.                    */
 const AudioFX = (() => {
   let ctx=null, master=null, muted=false, echo=null, volume=.5, tickBus=null;
+  /* The performance of the Word Rush board currently on screen — which key it
+     is in, which instrument it is played on, how a word is spread in time.
+     Rolled from the puzzle id when the letters land (AudioFX.rushPerform), so
+     every player in the room is holding the same instrument. Null outside the
+     mode, and every rush cue falls back to the home key without one. */
+  let rushPerf=null;
   /* --- sample engine: real SFX pack, routed through the same master gain --- */
   const SFX_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_dropdown_open","ui_dropdown_close","ui_error","ui_success","ui_toggle_on","ui_toggle_off",
     "room_create","room_join","room_copy_code","lobby_player_join","lobby_player_join_hi","lobby_player_join_lo","lobby_player_leave","lobby_ready","lobby_unready","countdown_start","countdown_1","countdown_2","countdown_3","game_start",
@@ -615,6 +621,49 @@ const AudioFX = (() => {
       tone(1568*base,.32,{type:"sine",vol:.08,when:.26,wet:true}); noise(.14,{vol:.05,lp:7000,when:.04});
       if(s>=3) [1319,1568,2093].forEach((f,i)=>tone(f*base,.12,{type:"sine",vol:.07,when:.32+i*.05,wet:true}));
       if(s>=5) tone(2637*base,.4,{type:"sine",vol:.06,when:.5,wet:true}); },
+    /* ---- Word Rush: the board is an instrument ----
+       See "THE BOARD IS AN INSTRUMENT" in audio-core.js for the design. Every
+       call here takes the ROUND's performance (`perf`) — the key, the voice
+       and the phrasing that board is being played in — so the same word on
+       two different boards is two different tunes, and every screen in the
+       room is playing the same instrument.
+
+       All of these are pure cues with no sample under them. That is
+       deliberate: the wav pack has one "correct" hit, and one hit cannot be a
+       melody. The pack is still used where a pack is right (the explosion,
+       the countdown voice); the board itself is played. */
+    /* The performance of THIS board. Set once when the letters land. */
+    rushPerform(seed){ rushPerf = SBAudioCore.rushPerformance ? SBAudioCore.rushPerformance(seed) : null; return rushPerf; },
+    rushPerf(){ return rushPerf; },
+    /* The board arriving — the instrument introducing its own range. */
+    rushBoard(){ renderCue(SBAudioCore.rushBoardCue && SBAudioCore.rushBoardCue(rushPerf)); },
+    /* One keystroke. The quietest thing in the mode: it fires on every letter
+       of every word anybody types, so it is texture, never an effect. */
+    rushLetter(slot){ renderCue(SBAudioCore.rushLetterCue && SBAudioCore.rushLetterCue(slot, rushPerf)); },
+    /* A word, played back as its own melody. `slots` is the seat of each
+       letter in the order it was typed — the tune is the player's, not
+       ours. */
+    rushWord(slots,{chain=1,pangram=false}={}){
+      renderCue(SBAudioCore.rushWordCue && SBAudioCore.rushWordCue(slots,{...(rushPerf||{}),chain,pangram}));
+      /* The pack's "right!" still lands underneath, bent up with the chain —
+         it is the transient the melody hangs on, and without it a find has no
+         attack on a phone speaker. Quiet: the tune is the reward. */
+      const climb=Math.min(Math.max(1,chain|0)-1,8);
+      play(climb>=2&&buffers["word_correct_alt1"]?"word_correct_alt1":"word_correct",{vol:.20+climb*.008,rate:1+climb*.03,verb:.2});
+    },
+    /* The jackpot: the whole board struck as one chord, which is what a
+       pangram is. The loudest cue in the mode, and the only one allowed. */
+    rushPangram(){
+      renderCue(SBAudioCore.rushPangramCue && SBAudioCore.rushPangramCue(rushPerf));
+      play("rare_unlock",{vol:.34});
+    },
+    /* Being told no — five mistakes, five sounds, each about its own mistake.
+       No sample: the pack's error buzz is the same buzz for all five, which is
+       the thing this replaces. */
+    rushReject(reason){ renderCue(SBAudioCore.rushRejectCue && SBAudioCore.rushRejectCue(reason, rushPerf)); },
+    /* One second of the last ten, climbing as the number falls. */
+    rushClock(secs){ renderCue(SBAudioCore.rushClockCue && SBAudioCore.rushClockCue(secs, rushPerf)); },
+
     /* ---- Word Rush: the combo ----
        The arena celebrates a correct word. Word Rush celebrates a RUN, and
        it needs its own voice or the mode sounds like a reskin of the arena.
@@ -629,7 +678,7 @@ const AudioFX = (() => {
        not a chipmunk. */
     rushCombo(chain=1){
       const n=Math.max(1,chain|0), climb=Math.min(n-1,8);
-      renderCue(SBAudioCore.rushComboCue && SBAudioCore.rushComboCue(n));
+      renderCue(SBAudioCore.rushComboCue && SBAudioCore.rushComboCue(n, rushPerf));
       const alt = n>=3 && buffers["word_correct_alt1"] ? "word_correct_alt1" : "word_correct";
       if(play(alt,{vol:.36+climb*.012,rate:1+climb*.037})) return;
       // No pack loaded: the cue above is already the whole feedback, so all
@@ -637,7 +686,7 @@ const AudioFX = (() => {
       tone(520*(1+climb*.05),.05,{type:"triangle",vol:.1});
     },
     /* The combo running out. Deliberately small — see rushComboBreakCue. */
-    rushComboBreak(chain=0){ renderCue(SBAudioCore.rushComboBreakCue && SBAudioCore.rushComboBreakCue(chain)); },
+    rushComboBreak(chain=0){ renderCue(SBAudioCore.rushComboBreakCue && SBAudioCore.rushComboBreakCue(chain, rushPerf)); },
     wrong(){ if(play("word_failed",{vol:.42})) return;
       tone(220,.3,{type:"sawtooth",vol:.16,slide:95}); tone(160,.45,{type:"square",vol:.1,slide:60,when:.08}); },
     deny(){ if(play("ui_error",{vol:.38})) return; tone(220,.25,{type:"square",vol:.12,slide:120}); },

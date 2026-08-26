@@ -671,6 +671,293 @@
     return out;
   }
 
+  /* =====================================================================
+     WORD RUSH — THE BOARD IS AN INSTRUMENT
+     =====================================================================
+     The mode's whole sound design rests on one decision that only became
+     possible when the shuffle was removed: because the seven letters now sit
+     in seven FIXED seats for the whole round, every seat can own a NOTE for
+     the whole round. The honeycomb stops being a keyboard and becomes an
+     instrument you happen to be spelling on.
+
+     What that buys, and why it is the answer to "more variation" rather than
+     "more samples":
+
+       · Typing plays notes. Hunting for a word is now audibly doing
+         something, not silently waiting to be told yes or no.
+       · A found word is played BACK as a melody — its own letters, in the
+         order you spelled them, at the speed of the ripple crossing the
+         board. TAIL and PLATINUM are different tunes. Nobody has to author
+         that: the player writes it by playing.
+       · Two rounds never sound alike, because `rushPerformance` re-rolls the
+         key, the instrument and the arpeggio per BOARD — and it is seeded by
+         the puzzle id, so the whole room is playing the same instrument at
+         the same time. A shared race has to sound shared.
+
+     Everything here is deliberately quiet per event. A keystroke cue fires
+     dozens of times a minute; the melody fires on every find. Texture at the
+     bottom, events at the top — see the level assertions in audio.test.js. */
+
+  /* The instruments a board can be played on. All plucked: a struck note
+     stops dead, which is what lets nine of them inside half a second read as
+     a phrase instead of a smear. */
+  const RUSH_VOICES = {
+    mallet: { tone: 5,  dur: 0.26, verb: 0.30, gain: 1.00 },  // wooden, dry, close
+    glass:  { tone: 11, dur: 0.19, verb: 0.50, gain: 1.14 },  // bright and short, far away
+    harp:   { tone: 7,  dur: 0.34, verb: 0.40, gain: 0.87 },  // longer, singing
+    music:  { tone: 14, dur: 0.22, verb: 0.58, gain: 1.08 }   // music-box: thin, sweet, very wet
+  };
+  /* `gain` is the one number here that is NOT a flavour, and it exists to stop
+     the flavours becoming one. A word is a run of notes played faster than any
+     of them decays, so the notes OVERLAP and their levels sum — which means
+     the same phrase on the harp (ringing 0.34s) sums half again as loud as it
+     does on glass (0.19s), purely because it rings longer. An arrangement
+     answers that by striking the longer instrument more softly, and so does
+     this: every voice is scaled so a given word lands at a given level
+     whichever instrument the board rolled. A performance is allowed to change
+     how a board is PLAYED and never how loud it is — see the same rule for
+     the chest in chestPerformance. */
+  /* Which degree of the scale the whole board is rooted on. Degrees, not
+     semitones — a board is transposed WITHIN the pentatonic, so two rounds in
+     different keys still cannot play a wrong note against each other. */
+  const RUSH_KEYS = [0, 1, 2, 3, -1, -2];
+  /* THE SEATS. The six petals climb the scale in reading order — top-left is
+     the lowest note, bottom-right the highest — so the board's geography and
+     its pitch agree, and a run of letters left-to-right sounds like a run of
+     letters left-to-right.
+
+     The CENTRE is not a seventh petal: it is the letter every word must start
+     with, so it gets the root an octave below the petals (−5 is one octave in
+     a five-note scale). Every word therefore opens on the same low, grounding
+     note, and the rule of the mode is something you can hear. */
+  const RUSH_SEATS = [0, 1, 2, -5, 3, 4, 5];
+  const RUSH_BASE = 8;             // index into SCALE — D4, so the petals span D4…G5
+  function rushSeat(slot) {
+    const i = Math.max(0, Math.min(RUSH_SEATS.length - 1, Math.round(Number(slot) || 0)));
+    return RUSH_SEATS[i];
+  }
+  /* How a found word is spread in time. Same notes, four different phrasings
+     — this is what stops the hundredth word of a session sounding like the
+     first. `gap` is seconds between letters; `swing` delays every other note
+     a hair, which is the difference between a sequencer and a person. */
+  const RUSH_ARPS = {
+    even:    { gap: 0.055, swing: 0.000, lift: 0 },
+    swung:   { gap: 0.058, swing: 0.016, lift: 0 },
+    tight:   { gap: 0.038, swing: 0.000, lift: 1 },
+    spilled: { gap: 0.072, swing: 0.010, lift: -1 }
+  };
+  /* One board, one performance. Seeded by the puzzle id so every screen in
+     the room hears the same instrument — see chestPerformance for the same
+     idea applied to an opening, and for why the level is never rolled. */
+  function rushPerformance(seed) {
+    const h = chestHash(seed);
+    const voices = Object.keys(RUSH_VOICES), arps = Object.keys(RUSH_ARPS);
+    return {
+      seed: h,
+      voice: voices[(h >>> 4) % voices.length],
+      arp: arps[(h >>> 9) % arps.length],
+      key: RUSH_KEYS[(h >>> 13) % RUSH_KEYS.length],
+      // Cents. A board is struck slightly differently from the last one; it
+      // never leaves the key (see the in-key sweep in audio.test.js).
+      drift: Math.round(((((h >>> 21) & 63) / 63) - 0.5) * 18)
+    };
+  }
+  function rushVoice(o) { return RUSH_VOICES[(o && o.voice)] || RUSH_VOICES.mallet; }
+  function rushArp(o) { return RUSH_ARPS[(o && o.arp)] || RUSH_ARPS.even; }
+  function rushKey(o) { return Math.round((o && Number(o.key)) || 0); }
+  function rushDrift(o) { return Math.round((o && Number(o.drift)) || 0); }
+
+  /* ---- one keystroke ----
+     The quietest cue in the mode by a distance: it answers a keypress, and a
+     player hunting a nine-letter word will fire it nine times in two seconds.
+     It is texture. The centre letter is the exception and is allowed to be a
+     little more present — it is the one key that decides whether a word is
+     legal at all. */
+  function rushLetterCue(slot, opts) {
+    const o = opts || {}, v = rushVoice(o), centre = Math.round(Number(slot) || 0) === 3;
+    return [{
+      v: "pluck", f: step(RUSH_BASE + rushSeat(slot) + rushKey(o)), when: 0,
+      dur: centre ? 0.28 : 0.16, vol: (centre ? 0.030 : 0.021) * v.gain,
+      tone: v.tone, verb: v.verb, det: rushDrift(o)
+    }];
+  }
+
+  /* ---- a word, played back ----
+     `slots` is the seat of every letter, in the order they were typed. This
+     is the sound the mode is FOR: your own word, as a melody, landing in time
+     with the ripple crossing the honeycomb.
+
+     Length is the loudest signal in it, because length is the scoring curve:
+     a four-letter word is four notes and gone, a nine-letter word is a phrase
+     with a floor under it and a bell over the end of it. The chain rides on
+     top as level and brightness rather than as more notes — a combo should
+     make the same word sound BETTER, not longer. */
+  const RUSH_WORD_MAX = 10;        // past this a "melody" is just a machine gun
+  function rushWordCue(slots, opts) {
+    const o = opts || {};
+    const list = (slots || []).slice(0, RUSH_WORD_MAX).map(rushSeat);
+    if (!list.length) return [];
+    const v = rushVoice(o), arp = rushArp(o), key = rushKey(o), det = rushDrift(o);
+    const chain = Math.max(1, Math.floor(Number(o.chain) || 1));
+    const heat = Math.min(1, (chain - 1) / 7);
+    const long = Math.min(1, Math.max(0, (list.length - 4) / 5));   // 4 letters → 0, 9+ → 1
+    // Long words play FASTER, or a nine-letter word outlives the next word
+    // somebody is already typing.
+    const gap = arp.gap * (1 - long * 0.34);
+    /* Level CLIMBS with length, gently. Length is the scoring curve, so it has
+       to be the loudest signal in the cue — a six-letter word landing quieter
+       than a four is the cue telling the player the opposite of what the
+       scoreboard is. The anti-wall work is done by `packed` below rather than
+       by cutting the level here, which is what lets this climb at all. */
+    /* A FAST PHRASE IS PLAYED STACCATO. No note may ring more than five notes
+       past itself, whichever instrument the board rolled — which is both how
+       a phrase is actually played when it speeds up, and the thing that stops
+       the four voices summing to four different levels on a long word (a note
+       that rings 0.34s overlaps nearly twice as many neighbours as one that
+       rings 0.19s, and overlapping notes sum). On a short word the cap is
+       slack and each instrument keeps its own ring, which is where the
+       flavour lives anyway. */
+    const ring = Math.min(v.dur, gap * 5);
+    /* …and the strike is scaled by how DENSELY the phrase is packed. `ring /
+       gap` is how many notes are sounding at once, which is set by the roll
+       (a tight arpeggio on the harp stacks five, a spilled one on glass
+       stacks two) — and notes that sound at once sum. Without this the
+       phrasing would be choosing the level, and a board would be lucky or
+       unlucky rather than just different. Reference density is four; the
+       0.55 exponent is because a decaying note contributes less than its
+       peak to the sum. */
+    const density = Math.max(1, ring / gap);
+    const packed = Math.pow(4 / density, 0.55);
+    const out = list.map((seat, i) => ({
+      v: "pluck", f: step(RUSH_BASE + seat + key + arp.lift),
+      when: i * gap + (i % 2 ? arp.swing : 0),
+      dur: ring, vol: (0.029 + heat * 0.010) * (1 + long * 0.16) * v.gain * packed,
+      tone: v.tone + heat * 3, verb: v.verb + heat * 0.12, det
+    }));
+    const end = list.length * gap;
+    /* The phrase RESOLVES. Without this a word just stops, and a melody that
+       stops is a melody nobody wants to hear again. */
+    out.push({ v: "bell", f: step(RUSH_BASE + 7 + key), when: end + 0.015,
+      dur: 0.55 + long * 0.7 + heat * 0.4, vol: 0.018 + long * 0.012 + heat * 0.010,
+      ratio: 2.4, index: 1.3, verb: 0.60 });
+    // A big word lands on a floor. This is the "oh, that was a REAL one" beat.
+    if (list.length >= 7) out.push({ v: "sub", f: hz("G2"), when: 0,
+      dur: 0.42, vol: 0.032 + long * 0.016, drop: 0.90 });
+    if (list.length >= 9) out.push({ v: "air", when: end * 0.4, dur: 0.42, vol: 0.014,
+      from: 4200, to: 9000, q: 0.7, verb: 0.5, fall: true });
+    return out;
+  }
+
+  /* ---- the pangram ----
+     All seven seats at once: the entire board struck as one chord, which is
+     literally what a pangram is. The loudest cue in the mode, and the only
+     one allowed to be — it happens once or twice a round at most, and the
+     whole point of the jackpot is that the room turns round. */
+  function rushPangramCue(opts) {
+    const o = opts || {}, key = rushKey(o), det = rushDrift(o), v = rushVoice(o);
+    const out = [
+      { v: "sub", f: hz("G2"), when: 0, dur: 1.5, vol: 0.098, drop: 0.94 },
+      { v: "impact", when: 0, vol: 0.120, f: hz("G2") / 2, verb: 0.30 },
+      { v: "air", when: 0, dur: 0.70, vol: 0.028, from: 320, to: 6400, q: 0.6, verb: 0.5 }
+    ];
+    // The board itself, bottom to top, struck almost together.
+    RUSH_SEATS.forEach((seat, i) => out.push({
+      v: "pluck", f: step(RUSH_BASE + seat + key), when: 0.02 + i * 0.026,
+      dur: 0.42, vol: 0.030 * v.gain, tone: v.tone + 4, verb: 0.55, det
+    }));
+    // …then the tower over the top of it, arriving late enough to be its own
+    // event rather than part of the chord.
+    [0, 2, 5, 7].forEach((d, i) => out.push({
+      v: "bell", f: step(RUSH_BASE + 5 + d + key), when: 0.24 + i * 0.085,
+      dur: 2.0 - i * 0.2, vol: 0.030 - i * 0.004, ratio: 2.02 + i * 0.24, index: 1.7, verb: 0.66
+    }));
+    out.push({ v: "pad", f: [step(RUSH_BASE + key), step(RUSH_BASE + 2 + key), step(RUSH_BASE + 5 + key)],
+      when: 0.20, dur: 1.9, vol: 0.034, cut: [420, 2900], detune: 7, verb: 0.6 });
+    out.push({ v: "air", when: 0.72, dur: 1.0, vol: 0.022, from: 5200, to: 9600, q: 0.6, verb: 0.55, fall: true });
+    return out;
+  }
+
+  /* ---- being told no ----
+     Five rejections, five different sounds, and each one is ABOUT its own
+     mistake rather than being a generic buzz at five pitches:
+
+       no-center  — the centre note, struck alone and low. The rule you broke,
+                    played at you. Learning it costs one wrong word.
+       duplicate  — the same note twice. You already played that.
+       short      — a rising pair that stops before it arrives.
+       off-board  — no pitched note at all: a letter that is not on this board
+                    is not IN this board's instrument, so it does not get one.
+       unknown    — a falling pair. The only one that means "no", rather than
+                    "not like that".
+
+     All quiet. Being wrong in this mode is already punished by the clock, and
+     a loud rejection is how a game teaches people to stop typing. */
+  function rushRejectCue(reason, opts) {
+    const o = opts || {}, key = rushKey(o), det = rushDrift(o), v = rushVoice(o);
+    const at = d => step(RUSH_BASE + d + key);
+    switch (String(reason || "")) {
+      case "no-center":
+        return [
+          { v: "pluck", f: at(-5), when: 0, dur: 0.42, vol: 0.048, tone: 3, verb: 0.35, det },
+          { v: "sub", f: hz("G2"), when: 0, dur: 0.28, vol: 0.036, drop: 0.96 }
+        ];
+      case "duplicate":
+        return [
+          { v: "pluck", f: at(2), when: 0, dur: 0.18, vol: 0.026, tone: v.tone, verb: 0.3, det },
+          { v: "pluck", f: at(2), when: 0.13, dur: 0.22, vol: 0.022, tone: v.tone, verb: 0.3, det }
+        ];
+      case "short":
+        return [
+          { v: "pluck", f: at(0), when: 0, dur: 0.14, vol: 0.024, tone: 4, verb: 0.25, det },
+          { v: "pluck", f: at(1), when: 0.07, dur: 0.16, vol: 0.020, tone: 4, verb: 0.25, det }
+        ];
+      case "off-board":
+        return [
+          { v: "air", when: 0, dur: 0.24, vol: 0.026, from: 2600, to: 700, q: 1.1, verb: 0.2, fall: true },
+          { v: "sub", f: hz("G2"), when: 0, dur: 0.20, vol: 0.030, drop: 0.82 }
+        ];
+      default:
+        return [
+          { v: "pluck", f: at(1), when: 0, dur: 0.16, vol: 0.026, tone: 3, verb: 0.3, det },
+          { v: "pluck", f: at(-2), when: 0.08, dur: 0.30, vol: 0.024, tone: 2.5, verb: 0.35, det }
+        ];
+    }
+  }
+
+  /* ---- the last ten seconds ----
+     The clock stops being a tick and becomes a COUNT: one note per second,
+     climbing the scale as the number falls, over a floor that gets heavier.
+     `s` is the second being spoken (10 down to 1), so the phrase resolves
+     upward exactly as the round runs out. */
+  function rushClockCue(s, opts) {
+    const o = opts || {}, key = rushKey(o);
+    const n = Math.max(1, Math.min(10, Math.round(Number(s) || 10)));
+    const climb = 10 - n;                        // 0 at ten seconds, 9 at one
+    const heat = climb / 9;
+    const out = [
+      { v: "pluck", f: step(RUSH_BASE + 1 + Math.round(climb * 0.7) + key), when: 0,
+        dur: 0.20 + heat * 0.12, vol: 0.034 + heat * 0.030, tone: 6 + heat * 6, verb: 0.30 },
+      { v: "sub", f: hz("G2"), when: 0, dur: 0.24 + heat * 0.16, vol: 0.042 + heat * 0.034, drop: 0.88 }
+    ];
+    if (n <= 3) out.push({ v: "impact", when: 0, vol: 0.048 + heat * 0.032, f: hz("G2") / 2, verb: 0.25 });
+    return out;
+  }
+
+  /* ---- the board arrives ----
+     Played once, when the letters land. It is the instrument introducing
+     itself: the whole board, bottom to top, so the first thing a player hears
+     is the range they are about to be playing in. */
+  function rushBoardCue(opts) {
+    const o = opts || {}, key = rushKey(o), det = rushDrift(o), v = rushVoice(o);
+    const out = RUSH_SEATS.map((seat, i) => ({
+      v: "pluck", f: step(RUSH_BASE + seat + key), when: i * 0.052,
+      dur: 0.30, vol: 0.024 * v.gain, tone: v.tone, verb: v.verb + 0.2, det
+    }));
+    out.push({ v: "pad", f: [step(RUSH_BASE - 5 + key), step(RUSH_BASE + key), step(RUSH_BASE + 2 + key)],
+      when: 0, dur: 1.5, vol: 0.030, cut: [300, 1900], detune: 6, verb: 0.6 });
+    return out;
+  }
+
   /* ---- the Word Rush combo ----
      Word Rush is not the arena and must not sound like it. The arena's
      streak ladder decorates ONE right answer at a time; a rush combo is a
@@ -687,29 +974,35 @@
      Deliberately louder than `streakCue` and deliberately shorter: this is
      the mode's signature sound, and it has to land inside the gap between
      two words typed by somebody in a hurry. */
-  const RUSH_BASE = 10;            // index into SCALE — G4, same floor as the arena ladder
-  const RUSH_TOP = 8;              // rungs before the climb stops and the room takes over
-  function rushComboCue(n) {
+  const COMBO_BASE = 10;           // index into SCALE — G4, same floor as the arena ladder
+  const COMBO_TOP = 8;             // rungs before the climb stops and the room takes over
+  /* `opts` is the board's performance (see rushPerformance below): the rung
+     is transposed into the SAME key the honeycomb is being played in, so the
+     ladder and the melody are one instrument rather than two things happening
+     at once. Called with no opts it stays in the home key, which is what the
+     ladder tests pin. */
+  function rushComboCue(n, opts) {
     const s = Math.max(1, Math.floor(Number(n) || 0));
     if (s < 2) return [];          // one word is a find, not a combo
-    const climb = Math.min(s - 1, RUSH_TOP);
-    const heat = climb / RUSH_TOP;
+    const key = rushKey(opts), det = rushDrift(opts);
+    const climb = Math.min(s - 1, COMBO_TOP);
+    const heat = climb / COMBO_TOP;
     const out = [
       // The rung itself: one clean step of the scale per word, no fractions.
-      { v: "pluck", f: step(RUSH_BASE + climb), when: 0, dur: 0.22 + heat * 0.16,
-        vol: 0.048 + heat * 0.030, tone: 6 + heat * 4, verb: 0.28 + heat * 0.32 },
+      { v: "pluck", f: step(COMBO_BASE + climb + key), when: 0, dur: 0.22 + heat * 0.16,
+        vol: 0.048 + heat * 0.030, tone: 6 + heat * 4, verb: 0.28 + heat * 0.32, det },
       // …with its own octave under it from the start, so even a NICE has a body.
-      { v: "pluck", f: step(RUSH_BASE + climb - 5), when: 0.012, dur: 0.26 + heat * 0.2,
-        vol: 0.022 + heat * 0.016, tone: 4, verb: 0.30 }
+      { v: "pluck", f: step(COMBO_BASE + climb - 5 + key), when: 0.012, dur: 0.26 + heat * 0.2,
+        vol: 0.022 + heat * 0.016, tone: 4, verb: 0.30, det }
     ];
     // ON FIRE and up gets a bell hung over the top: the run starts ringing.
-    if (climb >= 3) out.push({ v: "bell", f: step(RUSH_BASE + 7), when: 0.06, dur: 0.7 + heat * 0.9,
+    if (climb >= 3) out.push({ v: "bell", f: step(COMBO_BASE + 7 + key), when: 0.06, dur: 0.7 + heat * 0.9,
       vol: 0.022 + heat * 0.020, ratio: 2.4, index: 1.3, verb: 0.62 });
     // UNREAL and up gets a floor. This is the rung people describe as "heavy".
     if (climb >= 5) out.push({ v: "sub", f: hz("G2"), when: 0, dur: 0.4, vol: 0.055 + heat * 0.045, drop: 0.9 });
     // At the ceiling the pitch stops and the ROOM opens instead — the same
     // trick the arena ladder uses, for the same reason: no dog whistles.
-    if (climb >= RUSH_TOP) out.push({ v: "air", when: 0.05, dur: 0.5, vol: 0.024,
+    if (climb >= COMBO_TOP) out.push({ v: "air", when: 0.05, dur: 0.5, vol: 0.024,
       from: 5200, to: 9600, q: 0.6, verb: 0.6, fall: true });
     return out;
   }
@@ -721,13 +1014,14 @@
      punished by the meter reaching zero in front of them.
 
      Silent below the first named rung: there is nothing to mourn. */
-  function rushComboBreakCue(n) {
+  function rushComboBreakCue(n, opts) {
     const s = Math.max(0, Math.floor(Number(n) || 0));
     if (s < 2) return [];
+    const key = rushKey(opts);
     const big = Math.min(1, (s - 2) / 6);      // how much there was to lose
     return [
-      { v: "pluck", f: step(RUSH_BASE - 1), when: 0, dur: 0.24, vol: 0.026 + big * 0.014, tone: 3, verb: 0.35 },
-      { v: "pluck", f: step(RUSH_BASE - 4), when: 0.09, dur: 0.34, vol: 0.022 + big * 0.012, tone: 2.5, verb: 0.4 },
+      { v: "pluck", f: step(COMBO_BASE - 1 + key), when: 0, dur: 0.24, vol: 0.026 + big * 0.014, tone: 3, verb: 0.35 },
+      { v: "pluck", f: step(COMBO_BASE - 4 + key), when: 0.09, dur: 0.34, vol: 0.022 + big * 0.012, tone: 2.5, verb: 0.4 },
       { v: "air", when: 0.02, dur: 0.34, vol: 0.010 + big * 0.008, from: 3400, to: 900, q: 0.7, verb: 0.4, fall: true }
     ];
   }
@@ -1022,6 +1316,25 @@
     for (const n of [2, 3, 5, 8, 14]) out["streak:" + n] = streakCue(n);
     for (const n of [2, 3, 4, 6, 9, 20]) out["rush:" + n] = rushComboCue(n);
     for (const n of [2, 5, 12]) out["rushbreak:" + n] = rushComboBreakCue(n);
+    /* THE WHOLE INSTRUMENT, in every key and on every voice it can be rolled
+       into — the sweeps (one key, renderable voices, nothing silent, nothing
+       in the past) have to hold for the board a player actually gets, and
+       every board is a variant. */
+    for (const k of RUSH_KEYS)
+      for (const voice of Object.keys(RUSH_VOICES)) {
+        const perf = { key: k, voice, drift: 9 };
+        for (let slot = 0; slot < 7; slot++) out["rushletter:" + k + ":" + voice + ":" + slot] = rushLetterCue(slot, perf);
+        for (const arp of Object.keys(RUSH_ARPS)) {
+          const p2 = { ...perf, arp };
+          out["rushword:" + k + ":" + voice + ":" + arp] = rushWordCue([3, 0, 4, 2], { ...p2, chain: 1 });
+          out["rushword9:" + k + ":" + voice + ":" + arp] = rushWordCue([3, 0, 1, 2, 4, 5, 6, 0, 1], { ...p2, chain: 8 });
+        }
+        out["rushpangram:" + k + ":" + voice] = rushPangramCue(perf);
+        out["rushboard:" + k + ":" + voice] = rushBoardCue(perf);
+        for (const r of ["short", "no-center", "off-board", "unknown", "duplicate"])
+          out["rushreject:" + k + ":" + voice + ":" + r] = rushRejectCue(r, perf);
+      }
+    for (const k of RUSH_KEYS) for (const sec of [10, 6, 3, 1]) out["rushclock:" + k + ":" + sec] = rushClockCue(sec, { key: k });
     for (const p of [1, 2, 3, 0]) out["victory:" + p] = victoryCue(p);
     for (const r of Object.keys(RARITY_HEAT)) {
       out["reveal:" + r] = chestRevealCue(r, 0);
@@ -1061,8 +1374,11 @@
     /* the house band, playing the whole game — see THE HOUSE BAND above */
     hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
     SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
-    /* Word Rush's own voice — see the combo cue above */
+    /* Word Rush's own voice — see THE BOARD IS AN INSTRUMENT above */
     rushComboCue, rushComboBreakCue,
+    RUSH_VOICES, RUSH_KEYS, RUSH_ARPS, RUSH_SEATS, RUSH_BASE, RUSH_WORD_MAX,
+    rushPerformance, rushSeat, rushLetterCue, rushWordCue, rushPangramCue,
+    rushRejectCue, rushClockCue, rushBoardCue,
     RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
     /* one opening, one performance — see the long note above chestPerformance */
     CHEST_KEYS, PAYOFF_SHAPES, REVEAL_SHAPES, COIN_SHAPES,

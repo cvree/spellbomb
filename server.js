@@ -1247,7 +1247,8 @@ function getProfile(pid, name, avatar) {
   if (p) {
     if (!p.gauntlet || typeof p.gauntlet !== "object") {
       p.gauntlet = { bestDepth: 0, bestScore: 0, bestAt: 0, runs: 0, totalDepth: 0,
-                     goldDate: null, todayGold: 0, todayRuns: 0, lastRun: null, run: null };
+                     goldDate: null, todayGold: 0, todayRuns: 0, chestKeys: [],
+                     lastRun: null, run: null };
     } else {
       const g = p.gauntlet;
       if (typeof g.bestDepth !== "number") g.bestDepth = 0;
@@ -1258,6 +1259,7 @@ function getProfile(pid, name, avatar) {
       if (g.goldDate === undefined) g.goldDate = null;
       if (typeof g.todayGold !== "number") g.todayGold = 0;
       if (typeof g.todayRuns !== "number") g.todayRuns = 0;
+      if (!Array.isArray(g.chestKeys)) g.chestKeys = [];
       if (g.lastRun === undefined) g.lastRun = null;
       if (g.run === undefined) g.run = null;
     }
@@ -2226,8 +2228,51 @@ function gauntletUnlocked(prof) {
 function gauntletDay(prof) {
   const today = todayKey();
   const g = prof.gauntlet;
-  if (g.goldDate !== today) { g.goldDate = today; g.todayGold = 0; g.todayRuns = 0; }
+  /* `chestKeys` is today's spent rungs of the chest ladder, and it rolls over
+     here with everything else.
+
+     IT IS DELIBERATELY NOT IN prof.claims. The general claims list is a FIFO
+     capped at ANTI_FARM.claimHistory, and one match mints one key into it —
+     so a player who plays forty matches can push the morning's Gauntlet
+     claims off the end of it and re-earn rungs they already took. That was a
+     one-key exposure when the mode paid a single chest; with a ladder of
+     eight it would be a farm. This list is bounded by the ladder itself (at
+     most eight entries), self-cleaning on the day boundary, and cannot be
+     evicted by anything the player does elsewhere in the game. */
+  if (g.goldDate !== today) { g.goldDate = today; g.todayGold = 0; g.todayRuns = 0; g.chestKeys = []; }
+  if (!Array.isArray(g.chestKeys)) g.chestKeys = [];
   return g;
+}
+
+/* TODAY'S CHEST LADDER, with what is still on the table.
+
+   The rungs and their rewards come from lib/gauntlet.js; the only thing this
+   adds is `got`, read from the claims set — the same set the payout spends,
+   so the ladder a player reads before a run and the one that pays after it
+   can never disagree.
+
+   It is published deliberately and in full. The house position on budgets
+   (see lib/economy.js ANTI_FARM, and GOLD_DAILY_CAP above) is that a reward
+   a player can see and plan around is a rule, and one they discover by
+   watching a payout silently fail to arrive is a betrayal. */
+function gauntletLadder(prof) {
+  const spent = (prof && prof.gauntlet) ? gauntletDay(prof).chestKeys : [];
+  return GAUNTLET.chestLadder().map(rung => ({
+    ...rung,
+    info: chestBrief(rung.chest),
+    got: spent.includes(rung.key)
+  }));
+}
+
+/* The four fields a chest needs to be NAMED on a screen, and nothing else.
+   ECON.chestInfo() builds the full inspector payload — the whole pool, the
+   exclusives, the duplicate-gold table — and the ladder is drawn on every
+   summary push, for eight rungs at a time. Paying for that eight times to
+   print an emoji and a name is how a cheap payload becomes an expensive
+   one without anybody noticing. */
+function chestBrief(id) {
+  const c = ECON.CHESTS[id];
+  return c ? { id: c.id, name: c.name, emoji: c.emoji, blurb: c.blurb } : null;
 }
 
 /* What the client is allowed to know about the state of the mode. Note what
@@ -2253,7 +2298,8 @@ function gauntletSummary(prof) {
     todayRuns: g.todayRuns || 0,
     goldLeft: Math.max(0, GAUNTLET.GOLD_DAILY_CAP - (g.todayGold || 0)),
     inRun: !!(g.run && !g.run.over),
-    lastRun: g.lastRun || null
+    lastRun: g.lastRun || null,
+    chestLadder: gauntletLadder(prof)
   };
 }
 
@@ -5410,6 +5456,14 @@ io.on("connection", socket => {
       chests: chestsAwarded,
       chestInfo: chestsAwarded.length ? ECON.chestInfo(chestsAwarded[0].chest) : null,
       chestMinCorrect: ECON.DAILY_CHEST_MIN_CORRECT,
+      /* THE KEY TURNING AND THE DOOR OPENING, IN ONE MESSAGE.
+         Finishing the Daily is the exact instant the Gauntlet unlocks, and
+         the Gauntlet is a section of the screen the player is looking at
+         right now — so its summary rides along with the result rather than
+         waiting on a gauntlet_get round trip. Without this the mode appears
+         a beat late, under a result the player has already started reading,
+         which is the one moment it must not do that. */
+      gauntlet: gauntletSummary(prof),
       profile: publicProfile(prof)
     });
   }
@@ -5571,7 +5625,6 @@ io.on("connection", socket => {
     if (!run) return;
     if (!run.over) { GAUNTLET.retire(run); }
     const sum = GAUNTLET.summarize(run);
-    const today = todayKey();
 
     const isBest = sum.depth > (g.bestDepth || 0);
     const gold = GAUNTLET.payableGold(sum.banked, g.todayGold || 0);
@@ -5584,19 +5637,21 @@ io.on("connection", socket => {
       g.todayGold = (g.todayGold || 0) + gold;
     }
 
-    /* Chests. A record run pays one, once per day, and only past a depth
-       where "record" means something (your first ever run is a record by
-       definition). A genuinely deep run pays a better one on the same
-       once-a-day key. Both are idempotent against the claims set, so a
-       double-fired game over cannot mint two. */
+    /* CHESTS ARE THE PAYOUT. The gold above is the consolation; this is the
+       thing the player came back for. lib/gauntlet.js owns which rungs of
+       the ladder a run earned (chestsFor) and every rung is spent through
+       claimOnce on a per-day key, so:
+         · a second run cannot re-earn a rung the first one took,
+         · a double-fired game over cannot mint two of anything,
+         · and the whole ladder resets with the Daily that unlocks it.
+       No rung can be bought, waited out, or farmed by repetition. */
     const chests = [];
-    if (isBest && sum.depth >= GAUNTLET.BEST_CHEST_MIN_DEPTH) {
-      const deep = sum.depth >= GAUNTLET.DEEP_CHEST_DEPTH;
-      const id = deep ? GAUNTLET.DEEP_CHEST : GAUNTLET.BEST_CHEST;
-      if (claimOnce(prof, "gauntlet:" + today + ":best")) {
-        grantChest(prof, id, 1);
-        chests.push({ chest: id, reason: deep ? "Depth " + sum.depth + " — a genuinely deep run" : "New personal best" });
-      }
+    for (const award of GAUNTLET.chestsFor(sum, { isBest })) {
+      if (g.chestKeys.includes(award.key)) continue;   // already taken today
+      g.chestKeys.push(award.key);
+      grantChest(prof, award.chest, 1);
+      chests.push({ key: award.key, chest: award.chest, reason: award.reason,
+                    info: chestBrief(award.chest) });
     }
 
     if (isBest) { g.bestDepth = sum.depth; g.bestScore = Math.max(g.bestScore || 0, sum.banked); g.bestAt = Date.now(); }
@@ -5615,6 +5670,7 @@ io.on("connection", socket => {
       isBest, prevBest: isBest ? (g.bestDepth === sum.depth ? null : g.bestDepth) : g.bestDepth,
       chests,
       chestInfo: chests.length ? ECON.chestInfo(chests[0].chest) : null,
+      chestLadder: gauntletLadder(prof),
       ending: GAUNTLET.endingLine(sum, { isBest }),
       reason
     };

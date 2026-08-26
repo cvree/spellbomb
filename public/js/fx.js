@@ -444,6 +444,22 @@ window.FXE = (() => {
   }
 
   /* ---------------- screen transitions ---------------- */
+  /* Light the room for a MODE rather than a screen.
+
+     The Gauntlet is a section of the Daily now rather than a screen of its
+     own, so screenChange() will never be called with its name again — but a
+     live Gauntlet run is still a different room from the Daily that opened
+     it, and it already has weather and a colour defined above. This is the
+     mood half of screenChange with the ARRIVAL half deliberately left out:
+     no scroll to top, no bloom, no title sheen, because nothing arrived.
+     Moving the page under somebody mid-run to announce a colour change is
+     exactly the kind of motion the rest of this file refuses. */
+  function mood(name) {
+    setMood(MOODS[name] ? name : "page");
+    accentNow = accentFor(name);
+    document.documentElement.style.setProperty("--scr-accent", accentNow);
+  }
+
   function screenChange(name) {
     // Every screen with weather of its own gets it; the rest fall to `page`.
     setMood(MOODS[name] ? name : "page");
@@ -896,6 +912,7 @@ window.FXE = (() => {
     lift: on(lift), drop: on(drop),
     reduced: reducedMotionNow,
     screenChange: on(screenChange),
+    mood: on(mood),
     bombPass: on(bombPass),
     explosion: on(explosion),
     correct: on(correct),

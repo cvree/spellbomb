@@ -232,6 +232,146 @@ t("a strong run is worth roughly a multiplayer podium — a reason to play alone
     "a good solo run should land in the same neighbourhood as a podium, not replace the economy (got " + strong.toFixed(0) + ")");
 });
 
+console.log("\n— the chest ladder: the mode's real payout —");
+
+/* The Gauntlet used to pay one chest on one condition and a coin trickle for
+   everything else. It pays a LADDER now, and these are the properties that
+   have to hold or the ladder becomes either a farm or a lottery. */
+
+t("the ladder is published in full — every rung has a chest, a reason and a key", () => {
+  const rungs = G.chestLadder();
+  assert.ok(rungs.length >= 6, "a ladder of one rung is not a ladder (got " + rungs.length + ")");
+  const keys = rungs.map(r => r.key);
+  assert.strictEqual(new Set(keys).size, keys.length,
+    "every key must be unique — the server spends them as claim ids, and two rungs sharing one would silently eat a reward");
+  for (const r of rungs) {
+    assert.ok(r.key && r.chest && r.reason, "a rung with no reason is a payout nobody can plan around: " + JSON.stringify(r));
+    assert.ok(r.kind === "depth" || r.kind === "nerve", "every rung is either about how far or about how: " + r.key);
+  }
+  assert.ok(rungs.some(r => r.kind === "nerve"),
+    "a ladder made only of depth rungs is one strategy wearing several hats");
+});
+
+t("showing up and clearing floor one always pays something", () => {
+  const won = G.chestsFor({ depth: G.FLOOR_SIZE, banked: 100, wrong: 1 });
+  assert.ok(won.some(w => w.key === "run"),
+    "the Daily's key has to be worth turning on a day you do not beat your record");
+});
+
+t("…but quitting on word one pays nothing at all", () => {
+  assert.deepStrictEqual(G.chestsFor({ depth: 0, banked: 0, wrong: 0 }), [],
+    "a run that never happened cannot mint a chest");
+  assert.deepStrictEqual(G.chestsFor({ depth: 1, banked: 0, wrong: 1 }), [],
+    "one word is not a run");
+});
+
+t("the depth rungs only ever pay for depth actually reached", () => {
+  for (const rung of G.DEPTH_CHESTS) {
+    const just = G.chestsFor({ depth: rung.depth, banked: 500, wrong: 1 }).map(w => w.key);
+    const shy  = G.chestsFor({ depth: rung.depth - 1, banked: 500, wrong: 1 }).map(w => w.key);
+    assert.ok(just.includes(rung.key), rung.key + " must pay at exactly its own depth");
+    assert.ok(!shy.includes(rung.key), rung.key + " must NOT pay one word short of it");
+  }
+});
+
+t("the ladder only ever gets better as you go deeper", () => {
+  const rank = { bronze: 0, silver: 1, daily: 1, golden: 2, ultra: 3 };
+  let prev = -1;
+  for (const rung of G.DEPTH_CHESTS) {
+    assert.ok(rank[rung.chest] >= prev,
+      "a deeper rung must never pay a worse chest than a shallower one (" + rung.key + ")");
+    prev = rank[rung.chest];
+  }
+});
+
+t("NERVE pays for pushing AND banking — never for pushing alone", () => {
+  const brave = G.chestsFor({ depth: 20, banked: 3000, wrong: 1, bestPushed: G.NERVE_FLOORS });
+  assert.ok(brave.some(w => w.key === "nerve"), "carrying a pot three floors and banking it is the whole mode");
+  const reckless = G.chestsFor({ depth: 20, banked: 0, wrong: 3, bestPushed: 6 });
+  assert.ok(!reckless.some(w => w.key === "nerve"),
+    "pushing and losing it all pays nothing here, exactly as it pays nothing in gold");
+  const timid = G.chestsFor({ depth: 20, banked: 3000, wrong: 1, bestPushed: G.NERVE_FLOORS - 1 });
+  assert.ok(!timid.some(w => w.key === "nerve"), "banking every floor is safe, and safe is not brave");
+});
+
+t("FLAWLESS means flawless — one miss and it is gone", () => {
+  const clean = G.chestsFor({ depth: G.FLAWLESS_MIN_DEPTH, banked: 2000, wrong: 0 });
+  assert.ok(clean.some(w => w.key === "flawless"), "a clean deep run is the hardest thing in the mode");
+  const one = G.chestsFor({ depth: G.FLAWLESS_MIN_DEPTH, banked: 2000, wrong: 1 });
+  assert.ok(!one.some(w => w.key === "flawless"), "one miss is not flawless");
+});
+
+t("a personal best pays, but only once it means something", () => {
+  const real = G.chestsFor({ depth: G.BEST_CHEST_MIN_DEPTH, banked: 900, wrong: 1 }, { isBest: true });
+  assert.ok(real.some(w => w.key === "best"), "beating your own record is the one guard that never needs tuning");
+  const first = G.chestsFor({ depth: 5, banked: 100, wrong: 1 }, { isBest: true });
+  assert.ok(!first.some(w => w.key === "best"),
+    "your first ever run is a record by definition, and paying for that is a farm");
+});
+
+t("EVERY award a run can earn is a rung of the published ladder", () => {
+  // The screen shows the ladder before the run; the payout must never invent
+  // a reward that was not on it.
+  const published = new Set(G.chestLadder().map(r => r.key));
+  const monster = G.chestsFor(
+    { depth: 60, banked: 40000, wrong: 0, bestPushed: 9 }, { isBest: true });
+  for (const w of monster) assert.ok(published.has(w.key), "unpublished award: " + w.key);
+  assert.ok(monster.length >= 6, "a perfect monster run should light most of the ladder (got " + monster.length + ")");
+});
+
+t("the same run never awards the same rung twice", () => {
+  const won = G.chestsFor({ depth: 60, banked: 40000, wrong: 0, bestPushed: 9 }, { isBest: true });
+  const keys = won.map(w => w.key);
+  assert.strictEqual(new Set(keys).size, keys.length, "duplicate award in one run: " + keys.join(","));
+});
+
+t("the run's high-water push survives the bank that earns the nerve chest", () => {
+  const run = G.newRun({ startedAt: 1 });
+  for (let i = 0; i < G.FLOOR_SIZE; i++) G.applyAnswer(run, { ok: true, difficulty: 40 });
+  G.push(run);
+  for (let i = 0; i < G.FLOOR_SIZE; i++) G.applyAnswer(run, { ok: true, difficulty: 40 });
+  G.push(run);
+  for (let i = 0; i < G.FLOOR_SIZE; i++) G.applyAnswer(run, { ok: true, difficulty: 40 });
+  G.push(run);
+  for (let i = 0; i < G.FLOOR_SIZE; i++) G.applyAnswer(run, { ok: true, difficulty: 40 });
+  G.bank(run);
+  assert.strictEqual(run.floorsPushed, 0, "banking resets the live carry, as it always has");
+  const sum = G.summarize(run);
+  assert.strictEqual(sum.bestPushed, 3, "…but the high-water mark is what the nerve chest reads");
+  assert.ok(G.chestsFor(sum, {}).some(w => w.key === "nerve"),
+    "push three floors and bank it and the nerve chest is earned, not lost to the bank that earned it");
+});
+
+console.log("\n— the ladder, as the SERVER spends it —");
+
+/* These are asserted against the real server source rather than the pure
+   module, because the property that matters here is WHERE the once-per-day
+   guarantee is stored — and no test of lib/gauntlet.js can see that. */
+const SERVER = require("fs").readFileSync(require("path").join(__dirname, "..", "server.js"), "utf8");
+
+t("a spent rung is recorded on the rolling day record, never in the FIFO claims list", () => {
+  const day = SERVER.slice(SERVER.indexOf("function gauntletDay"), SERVER.indexOf("function gauntletLadder"));
+  assert.ok(/chestKeys\s*=\s*\[\]/.test(day),
+    "the day rollover must clear today's spent rungs along with the gold budget");
+
+  const fin = SERVER.slice(SERVER.indexOf("function finishGauntlet"));
+  const payout = fin.slice(fin.indexOf("GAUNTLET.chestsFor"), fin.indexOf("GAUNTLET.chestsFor") + 400);
+  assert.ok(/g\.chestKeys\.includes\(award\.key\)/.test(payout),
+    "the payout must check today's spent rungs before granting one");
+  assert.ok(!/claimOnce\(prof, "gauntlet:/.test(SERVER),
+    "prof.claims is a FIFO capped at ANTI_FARM.claimHistory and one MATCH mints one key into it — " +
+    "a player who plays enough matches could push the morning's Gauntlet claims off the end and re-earn " +
+    "rungs they already took. An eight-rung ladder must not be stored there.");
+});
+
+t("the ladder a player READS and the ladder that PAYS read the same list", () => {
+  const lad = SERVER.slice(SERVER.indexOf("function gauntletLadder"), SERVER.indexOf("function chestBrief"));
+  assert.ok(/gauntletDay\(prof\)\.chestKeys/.test(lad),
+    "`got` must come from the same day record the payout writes to, or the screen can lie about what is left");
+  assert.ok(/GAUNTLET\.chestLadder\(\)/.test(lad),
+    "…and the rungs themselves come from the rules module, not a second copy in the server");
+});
+
 console.log("\n— rank titles —");
 
 t("every rank is reachable and they only ever climb", () => {

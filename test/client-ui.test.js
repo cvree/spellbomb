@@ -289,7 +289,7 @@ if (!escapeHandlerMatch) {
     assert.deepStrictEqual(calls, { navOpen: [], goNav: [] });
   });
   t("…same for the Gauntlet's floor decision — the one modal with no neutral outcome", () => {
-    const calls = runEscape({ gaSheetHidden: false, screen: "gauntlet" });
+    const calls = runEscape({ gaSheetHidden: false, screen: "daily" });
     assert.deepStrictEqual(calls, { navOpen: [], goNav: [] },
       "Escape must not open the nav on top of a bank-or-push decision, and must not resolve it either");
   });

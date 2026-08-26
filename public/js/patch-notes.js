@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "9.8",
+      title: "The Gauntlet leaves the menu, arrives like a film, and pays in chests",
+      at: "2026-08-26T21:30:00Z",
+      intro: "The Gauntlet was a tab you could open before you had earned it \u2014 a locked door sitting in a menu that already had too many things in it. It is not a tab any more. Finish today's Daily and the mode appears underneath your result, right where you are standing, with a full-screen ignition that is different every single time it fires. And it pays in CHESTS now: a ladder of eight of them, every rung once a day, published before the run instead of after it.",
+      notes: [
+        { ico: "\uD83D\uDEAA", head: "One fewer tab. The Daily is the only door.",
+          text: "The Gauntlet has left the menu. It lives inside the Daily Challenge now, directly under today's result \u2014 and it is not hidden behind a locked card you can stand and look at, it simply is not on the page until today's Daily is done. Finish the Daily and it is there. That is the whole deal, and it is worth playing seven words for." },
+        { ico: "\uD83C\uDFAC", head: "It arrives like a film, and never the same one twice.",
+          text: "Opening the Gauntlet fires a full-screen ignition: a storm of letters, shockwaves, letterbox bars and a title that slams, glitches, shatters or spins its way in. The palette, the treatment, the screen effect, the tagline and the sound are all rolled fresh every time, out of hundreds of combinations, so it never becomes a loading screen. Any press skips it, and there is a \uD83C\uDFAC button if you want to see it again." },
+        { ico: "\u26A1", head: "Been in already? Then you get the short version, and a better screen.",
+          text: "The second time you open it in a session you get a fast re-entry beat instead of the whole show \u2014 and the screen underneath is denser to make up for it: today's chest ladder, what is still on the table, and a recap of your last run. The satisfaction on the first visit is the fireworks. On the fifth it is a screen that already knows you and gets out of the way." },
+        { ico: "\uD83C\uDF81", head: "Chests are the payout now, not a coin trickle.",
+          text: "The mode used to pay one chest, on one condition. It pays a ladder of eight now: clearing floor one, depth 10, 15, 25 and 40, a new personal best, banking a pot you pushed three floors, and getting to depth 15 without a single miss. Every rung is once a day and the screen tells you which ones are still open BEFORE you press start \u2014 and during the run it tells you how many words away the next one is." },
+        { ico: "\uD83D\uDD01", head: "Enter on an empty box says the word again.",
+          text: "Under a five-second clock the reflex when you did not catch the word is to hit the one key your hands are already on. That used to answer you with a message telling you to type something first, which cost you the second you spent reading it. It re-speaks the word now. Enter with something in the box still submits, exactly as before." },
+        { ico: "\uD83D\uDCF1", head: "And a live run owns the screen.",
+          text: "While the fuse is burning, the Daily's own cards get out of the way and the banner shrinks to a strip, so the answer box is never pushed below the fold at the exact moment you need to be typing into it. The reckoning at the end replaces the menu instead of hiding underneath it." }
+      ]
+    },
+    {
       version: "9.7",
       title: "The Daily opens a door, your rival gets a name, and coming back is worth something",
       at: "2026-08-26T18:00:00Z",

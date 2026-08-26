@@ -1,3 +1,192 @@
+# SpellBomb V12.1 — the Gauntlet leaves the menu, arrives like a film, and pays in chests
+
+_Shipped 2026-08-26. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+V12.0 shipped the Gauntlet as a **nav destination**. That was wrong in two
+directions at once, and the two mistakes were the same mistake: the mode was a
+row in a menu that already had eight rows in it, and one of those rows was a
+locked door. A player who had not done today's Daily could open the Gauntlet,
+read a card explaining that they could not play it, and leave. A locked room
+you can walk into is not a gate — it is a dead end with a sign on it.
+
+## 0. ONE FEWER TAB — the Gauntlet is now a section of the Daily
+
+The `#screen-gauntlet` section is gone. Its states live inside `#screen-daily`,
+in `#gaHost`, directly under today's result — and `#gaHost` is `hidden` until
+`renderGauntlet()` takes it off, which happens only when the server's summary
+says `unlocked`. There is no locked state and there are no styles for one.
+
+That is the whole retention design restated as markup:
+
+* the mode is **not on the page** before today's Daily is done, so there is
+  nothing to poke at, nothing to bounce off, and no dead end to leave from;
+* the only route to it is through the Daily, so the Daily is what gets played;
+* `NAV_SCREENS` loses an entry, and the nav sheet loses a row.
+
+The encouragement the locked tab was trying to be is now one line on the Daily
+hero (`.gauntlet-tease`): *finish it and The Gauntlet opens right here — a
+chest ladder, once a day.* It names the prize without putting the door on
+screen.
+
+### The handoff got a beat shorter
+
+`daily_result` now carries `gauntlet: gauntletSummary(prof)`. Finishing the
+Daily is the exact instant the mode unlocks, and the mode is a section of the
+screen the player is already looking at — waiting on a `gauntlet_get` round
+trip made it appear a beat late, underneath a result they had already started
+reading. The key turning and the door opening are one message now.
+
+### A live run owns the screen
+
+`body.ga-in-run` hides the Daily's own cards and collapses the banner to a
+strip while the fuse is burning. On a 430px phone the Daily hero was pushing
+the answer box below the fold at the exact moment it had to be typed into.
+
+The reckoning also **replaces** the ready card rather than appending under it —
+`renderGauntlet()` now decides between three mutually exclusive states, and it
+is called *after* `#gaOver` has content rather than before, which is what used
+to leave the rules panel sitting on top of the result the player just earned.
+
+## 1. THE CHEST LADDER — the mode's payout stops being a coin trickle
+
+The Gauntlet paid **one** chest, on one condition (a personal best past depth
+10), and everything else it gave you was gold. That is backwards for a
+press-your-luck mode: gold is a number that goes up, a chest is a thing that
+gets *opened*, and the opening is the payoff people come back for.
+
+`lib/gauntlet.js` now owns a ladder of eight rungs, in two deliberate kinds —
+a ladder of one kind is one strategy wearing eight hats:
+
+| rung | chest | earned by | kind |
+|---|---|---|---|
+| `run` | Bronze | clear floor one | depth |
+| `depth10` | Bronze | depth 10 | depth |
+| `depth15` | Silver | depth 15 | depth |
+| `depth25` | Golden | depth 25 | depth |
+| `depth40` | Ultra | depth 40 | depth |
+| `best` | Silver / Golden | a new personal best past depth 10 | nerve |
+| `nerve` | Silver | bank a pot you pushed 3 floors | nerve |
+| `flawless` | Golden | depth 15+ with zero misses | nerve |
+
+**Every rung is once per day.** Each carries a stable `key` and the server
+spends it through `claimOnce("gauntlet:<day>:<key>")`, so a second run cannot
+re-earn a rung the first one took, a double-fired game over cannot mint two,
+and the whole ladder resets with the Daily that unlocks it. Nothing on it can
+be bought, waited out, or farmed by repetition.
+
+`chestsFor(sum, {isBest})` is pure and knows nothing about claims — that stays
+on the server, which means the function has exactly one behaviour to test.
+
+### The one rule that made `nerve` work
+
+`nerve` pays for pushing **and banking**. Pushing and losing it all pays
+nothing here for the same reason it pays nothing in gold. But `bank()` resets
+`floorsPushed` to zero, so the number the chest reads had to survive the bank
+that earns it — hence `run.bestPushed`, a high-water mark set in `push()` and
+surfaced through `summarize()`. A unit test pins exactly that sequence.
+
+### It is published BEFORE the run, not discovered after it
+
+`gauntletLadder(prof)` rides on every summary and on the results payload, with
+`got` read from the same claims set the payout spends. The ready card draws it
+as a rail of real buttons (press one, it tells you what is in that chest); the
+run HUD draws the *next* rung live (`🥉 Bronze Chest in 2 words`); the results
+screen lists every chest won, each openable where it was won, and names the one
+the run just missed and by how much.
+
+Same house rule as `GOLD_DAILY_CAP`: a reward you can see and plan around is a
+rule, and one you discover by its silent absence is a betrayal.
+
+`chestBrief()` exists because `ECON.chestInfo()` builds the full inspector
+payload — the whole pool, the exclusives, the duplicate-gold table — and the
+ladder is drawn on every summary push, eight rungs at a time.
+
+## 2. THE IGNITION — a cinematic that is never the same twice
+
+`public/js/gauntlet-fx.js`. A mode that *appears* has to arrive like it means
+it, or it reads as a card you had not scrolled to.
+
+Every entry rolls a fresh combination: **8 palettes × 7 title treatments × 7
+screen effects** (392 combinations), plus a glyph set, ring count, storm
+density, kicker, tagline, spin direction, letterbox axis and sound stack. The
+JS owns *which* combination; `style.css` owns what each one looks like, which
+is what lets "the intro feels stale" be a two-line change.
+
+The rule it is built around: **a cinematic you have memorised is a loading
+screen.**
+
+### Two lengths, and the second one is the interesting one
+
+* `ignite()` — the full show, ~2.6s. First reveal of a session, or on demand
+  from the 🎬 button.
+* `reprise()` — ~0.9s. Every open after that. Deliberately not the same show
+  at lower volume: a different, denser beat that hands the screen straight
+  back, over a ready card carrying *more* (the chest ladder, a last-run recap).
+
+The satisfaction on visit one is the show; on visit five it is a screen that
+already knows you and gets out of the way. A cinematic that plays in full every
+time you tap into a section is a toll booth, and by visit three nobody is
+watching it — they are waiting for it.
+
+### What it is not allowed to do
+
+* **L1** — nothing outlives the show. Every node the roll builds is destroyed
+  at teardown; `skip()` tears it down immediately; leaving the Daily calls it.
+* **L4** — transform and opacity only.
+* **prefers-reduced-motion** — it does not play at all, in the JS *and* in a
+  belt-and-braces `display:none` so a stale cached script cannot either.
+  Reduced motion means no motion, not slower motion.
+* It never traps focus and never gates a decision.
+* Any input skips it — and **that input does nothing else**. Capture phase
+  plus `stopPropagation`, because without it the Escape that skipped the show
+  would go straight on to throw the nav sheet open behind it.
+* If the file fails to load, `await` resolves against `undefined` and the mode
+  simply opens. It is never the reason a run cannot start.
+
+The one place it is forbidden to fire on its own: while the Daily's **result
+card** is on screen. That is precisely the moment the player is reading what
+they just scored, and a full-screen cinematic over it is a cinematic nobody
+watches and a result nobody finishes reading. There, the reveal is quiet and
+the "🔥 Enter the Gauntlet" button plays the show — a press, then the payoff.
+
+`FXE.mood(name)` is new: the mood half of `screenChange()` with the arrival
+half left out (no scroll, no bloom, no title sheen, because nothing arrived).
+The Gauntlet's weather and accent have existed in `fx.js` since V12.0 and had
+no screen to hang off once the mode moved indoors; a live run now lights the
+room with them and hands it back to the Daily when it ends.
+
+## 3. Enter on an empty box says the word again
+
+Under a five-second clock, the reflex when you did not catch the word is to hit
+the one key your hands are already on. The old behaviour answered that reflex
+with `toast("Type the word first — then GO.")` — useless (you would if you
+could) and expensive (it costs the second you spent reading it).
+
+Enter on an empty `#gaInput` now re-speaks the word, sharing one debounced
+`gaRepeat()` with the Re-listen button. Enter with something in the box still
+submits, unchanged. The Daily has behaved this way for a while; this is the
+same rule reaching the mode that actually has a clock on it.
+
+## Tests
+
+* `test/gauntlet.test.js` — 11 new cases on the ladder: every rung is
+  published, keys are unique (they are claim ids), depth rungs pay at exactly
+  their depth and not one word short, the chests never get worse as you go
+  deeper, `nerve` refuses a reckless run and a timid one, `flawless` refuses
+  one miss, a first-ever run is not a payable "record", no award is ever
+  invented that was not on the published ladder, and `bestPushed` survives the
+  bank that earns it. 37 passing.
+* `test/gauntlet-qa.mjs` — rewritten for the merged screen and extended to 86
+  checks: no nav entry and no screen to deep-link to; the host absent before
+  the Daily is done; the ladder drawn, interrogable and honest about spent
+  rungs; Enter-on-empty re-speaking without burning the answer; the next rung
+  counting down in words during a run; every earned chest listed and openable;
+  the missed rung named; and the ignition — on screen, carrying its rolled
+  classes, per-letter title, skippable by any press that then does nothing
+  else, torn down to zero nodes, and reprising rather than repeating.
+
 # SpellBomb V12.0 — the Daily opens a door, the rival gets a name, and coming back is a gift
 
 _Shipped 2026-08-26. Player-facing notes live in the Updates section of the

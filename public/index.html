@@ -63,7 +63,6 @@
   <div class="nav-items" data-lenis-prevent>
     <button class="nav-item" data-nav="rooms"><span class="ni-ico">🎮</span>Rooms</button>
     <button class="nav-item" data-nav="daily"><span class="ni-ico">📅</span>Daily<span class="nav-dot" id="navDailyDot"></span></button>
-    <button class="nav-item" data-nav="gauntlet"><span class="ni-ico">🔥</span>Gauntlet<span class="nav-dot" id="navGauntletDot"></span></button>
     <button class="nav-item" data-nav="leaderboard"><span class="ni-ico">🏆</span>Leaderboard</button>
     <button class="nav-item" data-nav="drops"><span class="ni-ico">🎁</span>Rewards<span class="nav-dot" id="navDropsDot"></span></button>
     <button class="nav-item" data-nav="shop"><span class="ni-ico">🛒</span>Shop</button>
@@ -513,6 +512,10 @@
     <div><span class="daily-streak" id="dailyStreak">🔥 0 day streak</span></div>
     <p class="daily-desc">Listen to each word, then spell it at your own pace — no timer, no fuse.</p>
     <p class="daily-reward-hint">🪙 8 per correct word · ✨ perfect run = +20 coins & +10 ⭐</p>
+    <!-- The encouragement that used to be a locked tab. It names the prize
+         behind the door without putting the door on screen: finish this and
+         the Gauntlet — and a whole ladder of chests — is open for the day. -->
+    <p class="daily-reward-hint gauntlet-tease">🔥 Finish it and <b>The Gauntlet</b> opens right here — a chest ladder, once a day.</p>
     <button class="btn primary" id="dailyStartBtn">▶️ Play today's challenge</button>
     <div class="daily-countdown" id="dailyResetHint" style="margin-top:8px"></div>
     <div class="daily-done" id="dailyDoneBox" style="display:none">
@@ -531,87 +534,147 @@
     <div class="repeat-row"><button class="btn ghosty action-btn" id="dailyRepeatBtn" type="button">🔁 Re-listen</button></div>
   </div>
   <div class="card" id="dailyResult" style="display:none"></div>
+  <!-- ================= THE GAUNTLET — a section of the Daily, not a tab =================
+       The Gauntlet used to be its own nav entry, which meant it was a tab you
+       could open before you had earned it: eight items in the menu, one of them
+       a locked door. Both halves of that were wrong.
+
+       It lives INSIDE the Daily now, directly under today's result, and it does
+       not exist in the DOM's eyes until the Daily is done — `hidden` comes off
+       in renderGauntlet() and nowhere else. That is the entire retention design
+       stated as markup: the only route to this mode is through today's Daily,
+       so the Daily is what gets played.
+
+       Three states live in here and exactly one is ever visible: READY (the
+       records, the chest ladder, and the button), RUN (the HUD), and OVER (the
+       reckoning). There is no LOCKED state any more, because a locked state is
+       a thing you can look at, and this is a thing you cannot. -->
+  <div class="ga-host" id="gaHost" hidden>
+    <!-- The banner is the seam between the two modes. It says, every time, WHY
+         this is on screen — the Daily is the key, and it turned. -->
+    <div class="ga-banner" id="gaBanner">
+      <div class="gab-flames" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="gab-body">
+        <div class="gab-key" id="gaBannerKey">🔓 TODAY'S DAILY OPENED THIS</div>
+        <h2 class="gab-title">The Gauntlet</h2>
+        <p class="gab-sub">Words get harder. The clock gets shorter. Bank or push.</p>
+      </div>
+      <button class="btn ghosty gab-replay" id="gaReplayIntro" type="button" title="Play the intro again" aria-label="Play the Gauntlet intro again">🎬</button>
+    </div>
+
+    <!-- READY: your records, today's chest ladder, and the button -->
+    <div class="card ga-ready" id="gaReady" style="display:none">
+      <div class="ga-rank-badge" id="gaRankBadge"><span class="ga-rank-ico">🎖️</span><span class="ga-rank-title">Unranked</span></div>
+      <div class="ga-bests">
+        <div class="ga-best"><b id="gaBestDepth">0</b><span>deepest</span></div>
+        <div class="ga-best"><b id="gaBestScore">0</b><span>best pot</span></div>
+        <div class="ga-best"><b id="gaRuns">0</b><span>runs</span></div>
+      </div>
+
+      <!-- TODAY'S CHEST LADDER. Every rung is once per day and the server says
+           which ones are already spent, so this is the honest answer to "what
+           is still on the table" — published before a run rather than
+           discovered by a payout that quietly fails to arrive. Each rung is a
+           real button: press it and it tells you what is in that chest. -->
+      <div class="ga-ladder-wrap" id="gaLadderWrap" hidden>
+        <div class="ga-ladder-head">
+          <span class="gal-title">🎁 Today's chest ladder</span>
+          <span class="gal-left" id="gaLadderLeft"></span>
+        </div>
+        <div class="ga-ladder" id="gaLadder" role="list"></div>
+        <div class="gal-detail" id="gaLadderDetail" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- The last run, when there was one this session. Part of the "second
+           visit is more developed, not more cinematic" trade: the show gets
+           shorter, the screen gets denser. -->
+      <div class="ga-lastrun" id="gaLastRun" hidden></div>
+
+      <div class="ga-rules">
+        <div class="ga-rule"><span class="gar-ico">❤️</span><span><b>3 lives.</b> A miss or a timeout costs one.</span></div>
+        <div class="ga-rule"><span class="gar-ico">🔥</span><span><b>Heat.</b> Every word in a row is worth more, up to ×3.</span></div>
+        <div class="ga-rule"><span class="gar-ico">🏦</span><span><b>Every 5 words you choose.</b> Bank what you're holding, or push — the pot grows <b id="gaCarryPct">50%</b> the moment you do.</span></div>
+        <div class="ga-rule"><span class="gar-ico">🎁</span><span><b>Chests are the payout.</b> Depth, nerve and a clean run each open a different one — every rung once a day.</span></div>
+        <div class="ga-rule danger"><span class="gar-ico">💥</span><span><b>Lose all 3 lives and the pot is gone.</b> Only banked points pay.</span></div>
+      </div>
+      <button class="btn primary ga-start" id="gaStartBtn">▶️ Enter the Gauntlet</button>
+      <div class="ga-budget" id="gaBudget"></div>
+    </div>
+
+    <!-- RUN: the HUD -->
+    <div class="ga-run" id="gaRun" style="display:none">
+      <div class="ga-hud">
+        <div class="ga-hud-cell ga-lives" id="gaLives" aria-label="Lives remaining"></div>
+        <div class="ga-hud-cell ga-depth"><b id="gaDepth">0</b><span>depth</span></div>
+        <div class="ga-hud-cell ga-heat" id="gaHeatCell"><b id="gaHeat">×1.0</b><span>heat</span></div>
+      </div>
+      <div class="ga-pots">
+        <div class="ga-pot at-risk" id="gaPotBox">
+          <span class="gap-label">POT · at risk</span>
+          <b class="gap-num" id="gaPot">0</b>
+        </div>
+        <div class="ga-pot safe">
+          <span class="gap-label">BANKED · safe</span>
+          <b class="gap-num" id="gaBanked">0</b>
+        </div>
+      </div>
+      <div class="ga-floorbar" aria-hidden="true"><i id="gaFloorFill"></i></div>
+      <div class="ga-floorlabel" id="gaFloorLabel">Floor 1</div>
+      <!-- The next rung of the ladder, live, during the run. The chest you are
+           four words away from is a far better reason to keep typing than a
+           number going up. -->
+      <div class="ga-nextchest" id="gaNextChest" hidden></div>
+
+      <div class="card ga-play">
+        <div class="ga-fuse" aria-hidden="true"><i id="gaFuseFill"></i></div>
+        <div class="ga-word-hint" id="gaWordHint"></div>
+        <div class="answer-row">
+          <input id="gaInput" aria-label="Type the word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go">
+          <button class="btn good" id="gaGoBtn" type="button">GO</button>
+        </div>
+        <div class="repeat-row">
+          <button class="btn ghosty action-btn" id="gaRepeatBtn" type="button">🔁 Re-listen</button>
+          <button class="btn ghosty action-btn ga-retire" id="gaRetireBtn" type="button">🏳️ Cash out</button>
+        </div>
+        <div class="ga-flash" id="gaFlash" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <!-- OVER: the reckoning -->
+    <div class="card ga-over" id="gaOver" style="display:none"></div>
+  </div>
 </section>
 
-<!-- ============================== THE GAUNTLET ==============================
-     The solo mode the Daily unlocks. Four states live in this one section and
-     exactly one is ever visible: LOCKED (finish the Daily first), READY (the
-     records, and the button), RUN (the HUD), and OVER (the reckoning).
+<!-- ===================== THE GAUNTLET IGNITION =====================
+     The cinematic. It fires when the mode opens and it is deliberately not
+     the same twice: gauntlet-fx.js rolls a palette, a title treatment, a
+     screen effect and a tagline every single time, so the mode never stops
+     feeling like an event.
 
-     The floor decision — #gaSheet — is the whole mode. It is a real modal
-     with real focus handling because it is the only moment in SpellBomb where
-     the player is asked to risk something they can already see. -->
-<section class="screen page" id="screen-gauntlet">
-  <div class="page-head">
-    <h1>🔥 The Gauntlet</h1>
-    <p class="page-sub">Words get harder. The clock gets shorter. Bank or push.</p>
+     It is skippable by any input (tap, click, key) and it is entirely
+     skipped under prefers-reduced-motion — the reveal still happens, just
+     without the show. It is also NOT a modal: it never traps focus and it
+     never gates a decision, because the only thing behind it is a screen the
+     player already asked for.
+
+     Every layer here is empty in the markup. Everything inside is built by
+     the roll, and torn down when it ends — an overlay that keeps forty
+     animated glyphs alive behind a screen nobody is looking at is exactly
+     what design law L1 forbids. -->
+<div class="ga-cinema" id="gaCinema" hidden aria-hidden="true">
+  <div class="gac-wash" id="gaCinemaWash"></div>
+  <div class="gac-rings" id="gaCinemaRings"></div>
+  <div class="gac-storm" id="gaCinemaStorm"></div>
+  <div class="gac-bars" id="gaCinemaBars"><i></i><i></i></div>
+  <div class="gac-center">
+    <div class="gac-kicker" id="gaCinemaKicker"></div>
+    <div class="gac-title" id="gaCinemaTitle"></div>
+    <div class="gac-tag" id="gaCinemaTag"></div>
+    <div class="gac-stats" id="gaCinemaStats"></div>
   </div>
-
-  <!-- LOCKED: the Daily is the key -->
-  <div class="card ga-locked" id="gaLocked" style="display:none">
-    <div class="ga-lock-ico">🔒</div>
-    <h2 class="ga-lock-title">Today's Daily opens the Gauntlet</h2>
-    <p class="ga-lock-sub">Seven words. Ninety seconds. Then the real mode is yours for the rest of the day.</p>
-    <button class="btn primary" id="gaGoDaily">📅 Play today's Daily</button>
-    <div class="ga-lock-best" id="gaLockedBest"></div>
-  </div>
-
-  <!-- READY: your records, and the button -->
-  <div class="card ga-ready" id="gaReady" style="display:none">
-    <div class="ga-rank-badge" id="gaRankBadge"><span class="ga-rank-ico">🎖️</span><span class="ga-rank-title">Unranked</span></div>
-    <div class="ga-bests">
-      <div class="ga-best"><b id="gaBestDepth">0</b><span>deepest</span></div>
-      <div class="ga-best"><b id="gaBestScore">0</b><span>best pot</span></div>
-      <div class="ga-best"><b id="gaRuns">0</b><span>runs</span></div>
-    </div>
-    <div class="ga-rules">
-      <div class="ga-rule"><span class="gar-ico">❤️</span><span><b>3 lives.</b> A miss or a timeout costs one.</span></div>
-      <div class="ga-rule"><span class="gar-ico">🔥</span><span><b>Heat.</b> Every word in a row is worth more, up to ×3.</span></div>
-      <div class="ga-rule"><span class="gar-ico">🏦</span><span><b>Every 5 words you choose.</b> Bank what you're holding, or push — the pot grows <b id="gaCarryPct">50%</b> the moment you do.</span></div>
-      <div class="ga-rule danger"><span class="gar-ico">💥</span><span><b>Lose all 3 lives and the pot is gone.</b> Only banked points pay.</span></div>
-    </div>
-    <button class="btn primary ga-start" id="gaStartBtn">▶️ Enter the Gauntlet</button>
-    <div class="ga-budget" id="gaBudget"></div>
-  </div>
-
-  <!-- RUN: the HUD -->
-  <div class="ga-run" id="gaRun" style="display:none">
-    <div class="ga-hud">
-      <div class="ga-hud-cell ga-lives" id="gaLives" aria-label="Lives remaining"></div>
-      <div class="ga-hud-cell ga-depth"><b id="gaDepth">0</b><span>depth</span></div>
-      <div class="ga-hud-cell ga-heat" id="gaHeatCell"><b id="gaHeat">×1.0</b><span>heat</span></div>
-    </div>
-    <div class="ga-pots">
-      <div class="ga-pot at-risk" id="gaPotBox">
-        <span class="gap-label">POT · at risk</span>
-        <b class="gap-num" id="gaPot">0</b>
-      </div>
-      <div class="ga-pot safe">
-        <span class="gap-label">BANKED · safe</span>
-        <b class="gap-num" id="gaBanked">0</b>
-      </div>
-    </div>
-    <div class="ga-floorbar" aria-hidden="true"><i id="gaFloorFill"></i></div>
-    <div class="ga-floorlabel" id="gaFloorLabel">Floor 1</div>
-
-    <div class="card ga-play">
-      <div class="ga-fuse" aria-hidden="true"><i id="gaFuseFill"></i></div>
-      <div class="ga-word-hint" id="gaWordHint"></div>
-      <div class="answer-row">
-        <input id="gaInput" aria-label="Type the word" placeholder="type the word…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go">
-        <button class="btn good" id="gaGoBtn" type="button">GO</button>
-      </div>
-      <div class="repeat-row">
-        <button class="btn ghosty action-btn" id="gaRepeatBtn" type="button">🔁 Re-listen</button>
-        <button class="btn ghosty action-btn ga-retire" id="gaRetireBtn" type="button">🏳️ Cash out</button>
-      </div>
-      <div class="ga-flash" id="gaFlash" role="status" aria-live="polite"></div>
-    </div>
-  </div>
-
-  <!-- OVER: the reckoning -->
-  <div class="card ga-over" id="gaOver" style="display:none"></div>
-</section>
+  <div class="gac-scan" id="gaCinemaScan"></div>
+  <div class="gac-skip" id="gaCinemaSkip">tap to skip</div>
+</div>
 
 <!-- The floor decision. The one moment the game asks you to be brave. -->
 <div class="ga-sheet-veil" id="gaSheetVeil" hidden></div>
@@ -1119,6 +1182,7 @@
      connects on. On the website this file costs one `if` and loads nothing —
      the Discord SDK is only ever fetched from inside Discord's iframe. -->
 <script src="/js/discord.js"></script>
+<script src="/js/gauntlet-fx.js"></script>
 <script src="/js/game.js"></script>
 <!-- WORD RUSH. Loads AFTER game.js and deliberately so: it reads game.js's
      socket, screen switcher, audio and cosmetic helpers rather than owning a

@@ -99,12 +99,16 @@ function applyCardBackground(el, bg){
   if(has) el.classList.add(bgClass(bg));
   el.classList.toggle("has-bg", has);
 }
-const NAV_SCREENS=["daily","gauntlet","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
+/* The Gauntlet is deliberately NOT in this list any more. It stopped being
+   a destination the day it moved inside the Daily: there is no route to it
+   that is not through today's Daily Challenge, which is the whole point of
+   the mode existing. See #gaHost in index.html. */
+const NAV_SCREENS=["daily","leaderboard","drops","shop","profile","settings","about"]; // "words" hidden for now; updates live inside About
 /* Screens that get a SCORED arrival (SBAudioCore.SCREEN_CUES) rather than the
    flat page-open whoosh. The leaderboard is handled separately — it owns a
    bigger cue than any of these — and the arena, the results screen and Word
    Rush are absent on purpose: they announce themselves by happening. */
-const SCORED_ARRIVALS=new Set(["home","lobby","daily","gauntlet","drops","shop","profile","settings","about","words"]);
+const SCORED_ARRIVALS=new Set(["home","lobby","daily","drops","shop","profile","settings","about","words"]);
 window.VOICE_RATE = parseFloat(localStorage.getItem("spellbomb_rate")||"1")||1;
 window.SHAKE_ON = localStorage.getItem("spellbomb_shake")!=="off";
 /* ---- Word Length Helper (personal, default OFF) ---------------------------
@@ -140,6 +144,12 @@ function showScreen(name){
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
+  /* The Gauntlet run itself lives on the SERVER and is resumed on the way
+     back in — but the fuse animation, the floor sheet and the ignition
+     cinematic are local, and a RAF left running behind another screen is
+     exactly the kind of timer design law L1 exists to forbid. It hangs off
+     the DAILY now, because that is the only screen it lives on. */
+  if(prevName==="daily" && nextName!=="daily" && typeof abandonGauntletView!=="undefined") abandonGauntletView();
   // The match settings sheet belongs to the lobby. Leaving for the game with
   // it still open would leave a modal (and body.settings-open's scroll lock)
   // sitting over the arena.
@@ -153,11 +163,6 @@ function onScreenLeaving(prevName,nextName){
      with it open would leave it (and its scroll lock) sitting over whatever
      screen you walked to. */
   if(prevName==="leaderboard" && nextName!=="leaderboard" && typeof closeSpellerCard!=="undefined") closeSpellerCard(true);
-  /* The Gauntlet run itself lives on the SERVER and is resumed on the way
-     back in — but the fuse animation and the floor sheet are local, and a
-     RAF left running behind another screen is exactly the kind of timer
-     design law L1 exists to forbid. */
-  if(prevName==="gauntlet" && nextName!=="gauntlet" && typeof abandonGauntletView!=="undefined") abandonGauntletView();
 }
 function abandonDailyRun(){
   if(!dailyState) return; // nothing in progress, nothing to clean up
@@ -4295,8 +4300,11 @@ function onScreenShown(name){
      push happened to arrive first, which is why it so often looked empty.
      Opening it now always asks the server for a fresh settlement. */
   if(name==="drops") Drops.open();
-  if(name==="daily") socket.emit("daily_get");
-  if(name==="gauntlet"){ socket.emit("gauntlet_get"); renderGauntlet(); }
+  /* One screen, two modes: opening the Daily asks for today's Daily AND the
+     Gauntlet summary, because the Gauntlet is a section of this page now and
+     arriving to a blank one while the socket answers is the shape of bug the
+     Rewards screen used to have. */
+  if(name==="daily"){ socket.emit("daily_get"); socket.emit("gauntlet_get"); renderGauntlet(); }
   if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
@@ -4516,8 +4524,15 @@ socket.on("profile_update", ({profile})=>{ PROFILE=profile; renderHeader(); rend
   if(active){ const n=active.id.replace("screen-","");
     if(n==="shop"){ renderShop(); refreshRail(); } if(n==="profile") renderProfile(); }
 });
+/* Set by updateGauntletDot, read here. A plain flag rather than a call into
+   the Gauntlet block, because that block's state lives at the bottom of this
+   file behind a `let` — reaching down into it from a function this high up
+   would be a temporal-dead-zone throw waiting for the first caller that runs
+   before the script finishes. */
+let gauntletPending = false;
 function updateDailyDot(){
-  $("navDailyDot").classList.toggle("show", !!DAILY && !DAILY.completedToday);
+  // The Daily's dot now speaks for the Gauntlet too — see updateGauntletDot.
+  $("navDailyDot").classList.toggle("show", (!!DAILY && !DAILY.completedToday) || gauntletPending);
   // Reward drops advertise themselves the same way, from the count the server
   // stamps on every profile push — no extra round trip per screen change.
   if(typeof Drops!=="undefined") Drops.updateDot();
@@ -9065,7 +9080,13 @@ socket.on("daily_result", res=>{
     if(res.streak>1) AudioFX.play("daily_streak",{vol:.05,when:.7,lp:2400});
   } else AudioFX.play("daily_failed",{vol:.05,lp:2200});
   PROFILE=res.profile; renderHeader(); saveProfileBackup();
-  DAILY={...(DAILY||{}), completedToday:true, streak:res.streak}; updateDailyDot();
+  DAILY={...(DAILY||{}), completedToday:true, streak:res.streak};
+  /* The result carries the Gauntlet's summary, so the mode below this card
+     is unlocked in the same frame the card appears in. renderGauntlet() is
+     what takes `hidden` off the host — and because the host was hidden a
+     moment ago, that call is also what fires the ignition cinematic. */
+  if(res.gauntlet){ GA=res.gauntlet; }
+  updateDailyDot();
   $("dailyPlay").style.display="none"; $("dailyIntro").style.display="none";
   const box=$("dailyResult"); box.style.display="";
   // The Daily Chest is granted the instant the run completes — no coming back
@@ -9097,10 +9118,14 @@ socket.on("daily_result", res=>{
     <!-- THE HANDOFF. Finishing the Daily is the exact moment the Gauntlet
          opens, and it is the only moment the player is guaranteed to be
          looking at this screen. Announcing it anywhere else means most
-         people never find out the mode exists. -->
+         people never find out the mode exists.
+
+         It is no longer a link to somewhere else: the mode is directly
+         below this card now, so the button scrolls to it and fires the
+         ignition. Nobody has to go and find it. -->
     <div class="daily-unlock" id="dailyUnlock">
       <div class="du-key">🔓 THE GAUNTLET IS OPEN</div>
-      <p class="du-line">Words that keep getting harder. Bank your pot or push it deeper. Open for the rest of today.</p>
+      <p class="du-line">Words that keep getting harder. Bank your pot or push it deeper — and every chest on today's ladder is still on the table. Open for the rest of today.</p>
       <button class="btn primary" id="dailyGauntletBtn">🔥 Enter the Gauntlet</button>
     </div>
     <button class="btn primary" id="dailyShareBtn" style="margin-top:12px">📣 Share result</button>
@@ -9124,14 +9149,20 @@ socket.on("daily_result", res=>{
     else toast("Copy this: "+text);
   });
   $("dailyBackBtn").addEventListener("click",()=>renderDailyIntro());
-  /* The Gauntlet just unlocked — ask the server for its state so the screen
-     is already painted with the player's records when they arrive. */
+  /* The Gauntlet just unlocked. It is a section of THIS page, so there is
+     nowhere to navigate to — openGauntlet scrolls to it and fires the
+     ignition cinematic, which on the day's first open is the full show. */
   $("dailyGauntletBtn").addEventListener("click",()=>{
     AudioFX.play("ui_click",{vol:.3});
-    socket.emit("gauntlet_get");
-    showScreen("gauntlet");
+    openGauntlet();
   });
   $("dailyLbBtn").addEventListener("click",()=>{ lbTab="daily"; $("lbTabs").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.lb==="daily")); showScreen("leaderboard"); });
+  /* The mode appears underneath the result. Deliberately AFTER the result
+     card is built and its own celebration has fired: two shows in the same
+     frame is one show nobody sees. The ignition rides the reveal (see
+     renderGauntlet), so the player finishes reading "THE GAUNTLET IS OPEN"
+     and the thing it names arrives. */
+  setTimeout(()=>{ if(CURRENT_SCREEN==="daily") renderGauntlet(); }, 1200);
 });
 
 /* ====================== RIVALS — one pinned name ======================
@@ -9252,16 +9283,112 @@ let GA = null;            // last gauntlet summary from the server
 let gaRun = null;         // { word, ms, at, floor, index, locked }
 let gaFuseRaf = 0, gaSheetOpen = false;
 
+/* ---- the session's memory of this mode ----
+   THE ONE PIECE OF STATE THE CINEMATIC IS BUILT AROUND.
+
+   The first time the Gauntlet appears in a session it gets the full show —
+   it has to, because a mode that materialises under a screen you were
+   already looking at is otherwise indistinguishable from a card you had not
+   scrolled to. Every appearance after that in the same session gets the
+   REPRISE instead: a fast beat that hands the screen straight back, and a
+   ready card carrying more (the chest ladder, the last-run recap) rather
+   than more fireworks.
+
+   That trade is the whole rule. The satisfaction on visit one is the show;
+   the satisfaction on visit five is that the screen already knows you and
+   gets out of the way. A cinematic that plays in full every time you tap
+   back into a section is a toll booth, and by visit three nobody is
+   watching it — they are waiting for it.
+
+   It lives in memory only, deliberately: a reload is a new session and a
+   new session deserves the show again. */
+let gaSessionOpens = 0;   // how many times the mode has been revealed this session
+let gaShowing = false;    // a cinematic is on screen right now
+let gaLadderPick = null;  // which rung of the chest ladder the player last tapped
+let gaArrivalPending = false;  // the mode appeared and owes the player its arrival beat
+
 function gaFmt(n){ return Math.max(0,Math.round(Number(n)||0)).toLocaleString(); }
 
-/* ---- painting the three resting states ---- */
+/* Open the Gauntlet. There is exactly one door and this is it: the mode is
+   a section of the Daily, so "opening" it means being on the Daily screen,
+   scrolled to it, with the arrival beat playing.
+
+   `force` is the 🎬 button — it asks for the full show regardless of how
+   many times the mode has already been opened, because a player who
+   explicitly presses "play that again" has asked for the long one. */
+function openGauntlet({ force=false, scroll=true }={}){
+  if(!GA || !GA.unlocked){
+    // The only honest failure: the key has not been turned today.
+    toast("📅 Finish today's Daily Challenge to open the Gauntlet.");
+    showScreen("daily");
+    return;
+  }
+  if(CURRENT_SCREEN!=="daily") showScreen("daily");
+  socket.emit("gauntlet_get");
+  gaArrivalPending = false;   // this press IS the arrival — never two of them
+  renderGauntlet();
+  const host=$("gaHost");
+  if(scroll && host) requestAnimationFrame(()=>host.scrollIntoView({behavior:prefersReducedMotion()?"auto":"smooth",block:"start"}));
+  gaPlayArrival({ force });
+}
+
+/* The arrival beat. Full cinematic on the first reveal of a session (or on
+   demand), a reprise after that. Both are progressive enhancements: if
+   gauntlet-fx.js is missing, or the player prefers reduced motion, this is
+   a no-op and the mode is simply there. */
+function gaPlayArrival({ force=false }={}){
+  const FX=window.GauntletFX;
+  gaSessionOpens++;
+  const host=$("gaHost");
+  if(host && !prefersReducedMotion()){
+    host.classList.remove("arrive"); void host.offsetWidth; host.classList.add("arrive");
+  }
+  if(!FX) return;
+  gaShowing=true;
+  const first = force || gaSessionOpens<=1;
+  const done=()=>{ gaShowing=false; };
+  (first ? FX.ignite({summary:GA}) : FX.reprise({summary:GA})).then(done,done);
+}
+
+/* ---- painting the resting states ----
+   THE HOST IS HIDDEN UNTIL THE DAILY IS DONE, and this is the only function
+   that ever takes `hidden` off it. That single line is the retention design:
+   there is no tab, no locked card and no teaser to poke at — the mode does
+   not exist on the page until today's Daily has been played. */
 function renderGauntlet(){
   const g = GA || {};
+  const host = $("gaHost");
+  if(!host) return;
   const unlocked = !!g.unlocked, inRun = !!gaRun;
-  $("gaLocked").style.display = (!unlocked && !inRun) ? "" : "none";
-  $("gaReady").style.display  = ( unlocked && !inRun) ? "" : "none";
+  const wasHidden = host.hidden;
+  host.hidden = !unlocked;
+  if(!unlocked){
+    // Locked means gone, not greyed out. Anything left rendering under a
+    // hidden host is a timer behind a screen nobody is looking at (L1).
+    abandonGauntletView();
+    return;
+  }
+  // Newly revealed. The beat it owes is fired at the bottom of this
+  // function, once the card underneath it has actually been painted.
+  if(wasHidden) gaArrivalPending = true;
+
+  /* THREE STATES, AND EXACTLY ONE OF THEM IS EVER VISIBLE.
+     The reckoning used to be appended UNDER the ready card, which meant that
+     after every run the player had to scroll past the whole rules panel to
+     find out what they had just scored. A results screen is not a footnote
+     to the menu it came from. */
+  /* A LIVE RUN OWNS THE SCREEN.
+     The Gauntlet shares a page with the Daily now, and a five-second clock
+     cannot share a page with "▶️ Play today's challenge" sitting above it:
+     the furniture is noise at best and, on a phone, it pushes the answer box
+     below the fold at the exact moment the player needs to be typing into
+     it. While a run is live the Daily's own cards are hidden and the banner
+     collapses to a strip — see body.ga-in-run in style.css. */
+  document.body.classList.toggle("ga-in-run", inRun);
+  const showingOver = !inRun && !!$("gaOver").innerHTML;
+  $("gaReady").style.display  = (inRun || showingOver) ? "none" : "";
   $("gaRun").style.display    = inRun ? "" : "none";
-  if(!inRun) $("gaOver").style.display = $("gaOver").innerHTML ? "" : "none";
+  $("gaOver").style.display   = showingOver ? "" : "none";
 
   const best = g.bestDepth||0;
   const rank = g.bestRank || {title:"Unranked", ico:"🎖️"};
@@ -9272,11 +9399,15 @@ function renderGauntlet(){
   $("gaRankBadge").querySelector(".ga-rank-title").textContent = rank.title||"Unranked";
   if(g.pushCarry) $("gaCarryPct").textContent = Math.round((g.pushCarry-1)*100)+"%";
 
-  // The locked screen still shows your record: a wall you have already been
-  // over is an invitation, not a barrier.
-  $("gaLockedBest").innerHTML = best
-    ? `Your record: <b>depth ${best}</b> — ${escapeHtml(rank.title)}`
-    : "";
+  /* The banner's kicker earns its keep by changing: on the first open it is
+     the handoff from the Daily, afterwards it is a status line. */
+  const key=$("gaBannerKey");
+  if(key) key.textContent = (g.todayRuns>0)
+    ? `🔥 ${g.todayRuns} run${g.todayRuns===1?"":"s"} today · open until the reset`
+    : "🔓 TODAY'S DAILY OPENED THIS";
+
+  renderGaLadder();
+  renderGaLastRun();
 
   /* The daily gold budget, stated before it bites. A cap a player discovers
      by watching a payout silently shrink is the thing this codebase's
@@ -9285,7 +9416,96 @@ function renderGauntlet(){
   $("gaBudget").innerHTML = left==null ? "" :
     (left>0
       ? `Today's Gauntlet gold: <b>${gaFmt(left)}</b> of ${gaFmt(g.goldCap)} left`
-      : `<b>Today's gold is spent.</b> Runs still count for records — come back tomorrow for more gold.`);
+      : `<b>Today's gold is spent.</b> Chests and records still pay — come back tomorrow for more gold.`);
+
+  /* THE ARRIVAL BEAT, AND THE ONE PLACE IT IS NOT ALLOWED TO FIRE.
+
+     The mode appearing is an event and it gets the show — unless the Daily's
+     RESULT card is on screen, which is precisely the moment the player is
+     reading what they just scored. A full-screen cinematic over that is a
+     cinematic nobody watches and a result nobody finishes reading. In that
+     one case the reveal is quiet and the "🔥 Enter the Gauntlet" button
+     three lines above it is what plays the show — a press, then the payoff,
+     which is the right order. */
+  if(gaArrivalPending && CURRENT_SCREEN==="daily" && !inRun){
+    const resultUp = $("dailyResult") && $("dailyResult").style.display!=="none" && $("dailyResult").innerHTML;
+    if(!resultUp){ gaArrivalPending=false; gaPlayArrival(); }
+  }
+}
+
+/* ---- today's chest ladder ----
+   Every rung once a day, and the server has already told us which ones are
+   spent. Publishing that BEFORE a run rather than after it is the same
+   house rule the gold cap follows: a reward you can see and plan around is
+   a rule; one you discover by its silent absence is a betrayal.
+
+   Each rung is a real button. Pressing it says what is in that chest, which
+   is how an economy teaches itself without a wiki. */
+function renderGaLadder(){
+  const wrap=$("gaLadderWrap"), rail=$("gaLadder"); if(!wrap||!rail) return;
+  const rungs=(GA&&GA.chestLadder)||[];
+  if(!rungs.length){ wrap.hidden=true; return; }
+  wrap.hidden=false;
+  const open=rungs.filter(r=>!r.got).length;
+  $("gaLadderLeft").textContent = open ? `${open} still open today` : "all claimed today";
+  // The "next" rung is the cheapest depth rung not yet taken — the one thing
+  // a player about to press START actually wants pointed at.
+  const next=rungs.find(r=>!r.got && r.depth!=null);
+  rail.innerHTML = rungs.map(r=>{
+    const info=r.info||{};
+    const when = r.depth!=null ? (r.key==="run" ? "any run" : "depth "+r.depth)
+               : (r.key==="best" ? "new best" : r.key==="nerve" ? "nerve" : "no misses");
+    return `<button type="button" class="gal-rung ${r.kind==="nerve"?"nerve":""} ${r.got?"got":""} ${next&&next.key===r.key?"next":""}"
+      role="listitem" data-rung="${escapeHtml(r.key)}"
+      aria-label="${escapeHtml((info.name||r.chest)+" — "+r.reason+(r.got?" (already earned today)":""))}">
+      <span class="glr-ico">${escapeHtml(r.got?"✅":(info.emoji||info.icon||"🎁"))}</span>
+      <span class="glr-when">${escapeHtml(when)}</span>
+    </button>`;
+  }).join("");
+  rail.querySelectorAll("[data-rung]").forEach(b=>b.addEventListener("click",()=>{
+    gaLadderPick = b.dataset.rung;
+    AudioFX.play("ui_click",{vol:.22});
+    paintGaLadderDetail();
+  }));
+  paintGaLadderDetail();
+}
+function paintGaLadderDetail(){
+  const box=$("gaLadderDetail"); if(!box) return;
+  const rungs=(GA&&GA.chestLadder)||[];
+  const r = rungs.find(x=>x.key===gaLadderPick) || rungs.find(x=>!x.got) || rungs[0];
+  if(!r){ box.textContent=""; return; }
+  const info=r.info||{};
+  box.innerHTML = `<b>${escapeHtml(info.name||r.chest)}</b> — ${escapeHtml(r.reason)}.` +
+    (r.got ? ` <span style="color:var(--good)">Already earned today.</span>` : "") +
+    (info.blurb ? `<br>${escapeHtml(info.blurb)}` : "");
+}
+
+/* The last run of the session. Only ever present on a repeat visit — this
+   is the other half of "more developed instead of more cinematic". */
+function renderGaLastRun(){
+  const box=$("gaLastRun"); if(!box) return;
+  const last=GA&&GA.lastRun;
+  if(!last || gaSessionOpens<=1){ box.hidden=true; box.innerHTML=""; return; }
+  box.hidden=false;
+  box.innerHTML = `<span>Last run:</span> <b>depth ${last.depth}</b>` +
+    ` · <b>${gaFmt(last.banked)}</b> banked · <b>🪙 ${gaFmt(last.gold)}</b>` +
+    (last.isBest ? ` <span class="glr-best">PERSONAL BEST</span>` : "") +
+    (last.rank && last.rank.title ? ` · ${escapeHtml((last.rank.ico||"")+" "+last.rank.title)}` : "");
+}
+
+/* The live next-rung readout during a run: the chest you are four words away
+   from is a far better reason to keep typing than a number going up. */
+function paintGaNextChest(st){
+  const box=$("gaNextChest"); if(!box) return;
+  const rungs=(GA&&GA.chestLadder)||[];
+  const depth=(st&&st.depth)||0;
+  const next=rungs.filter(r=>!r.got && r.depth!=null && r.depth>depth).sort((a,b)=>a.depth-b.depth)[0];
+  if(!next){ box.hidden=true; box.textContent=""; return; }
+  const away=next.depth-depth;
+  const info=next.info||{};
+  box.hidden=false;
+  box.classList.toggle("close", away<=2);
+  box.innerHTML = `${escapeHtml(info.emoji||info.icon||"🎁")} <b>${escapeHtml(info.name||next.chest)}</b> in ${away} word${away===1?"":"s"}`;
 }
 
 /* ---- the HUD ---- */
@@ -9307,6 +9527,7 @@ function paintGaState(st){
   $("gaFloorFill").style.transform = `scaleX(${(st.inFloor||0)/per})`;
   $("gaFloorLabel").textContent = `Floor ${st.floor}` +
     (st.floorsPushed ? ` · pushed ×${st.floorsPushed}` : "");
+  paintGaNextChest(st);
 }
 
 /* ---- the fuse bar: a rendering of the server's allowance ---- */
@@ -9327,13 +9548,26 @@ function gaStopFuse(){ cancelAnimationFrame(gaFuseRaf); gaFuseRaf = 0; }
 /* ---- socket wiring ---- */
 socket.on("gauntlet_data", d=>{ GA = d; updateGauntletDot();
   if(d.state && d.state.awaitingChoice) return;   // the sheet owns the screen
-  if(!gaRun) renderGauntlet(); });
+  if(!gaRun) renderGauntlet();
+  // Mid-run the HUD owns the screen, but the ladder behind it is still the
+  // server's latest word on what is left to earn today.
+  else { renderGaLadder(); }
+});
 
 socket.on("gauntlet_begin", ({state,summary})=>{
   GA = summary; gaRun = { locked:false };
+  // The Gauntlet lives under the Daily now — a run that starts while the
+  // player is looking at something else has to bring the screen with it,
+  // and put the answer box where the hands already are.
+  if(CURRENT_SCREEN!=="daily") showScreen("daily");
+  requestAnimationFrame(()=>$("gaHost")?.scrollIntoView({behavior:prefersReducedMotion()?"auto":"smooth",block:"start"}));
   $("gaOver").innerHTML = ""; $("gaOver").style.display="none";
   renderGauntlet(); paintGaState(state);
   AudioFX.play("game_start",{vol:.3}) || AudioFX.play("countdown_start",{vol:.3});
+  /* A live run is a different room from the Daily that opened it, and the
+     Gauntlet's own weather and colour have existed in fx.js since the mode
+     shipped — they simply had no screen to hang off once it moved in here. */
+  if(window.FXE && FXE.mood) FXE.mood("gauntlet");
 });
 
 socket.on("gauntlet_word", w=>{
@@ -9395,14 +9629,34 @@ socket.on("gauntlet_chose", res=>{
 
 socket.on("gauntlet_over", res=>{
   gaStopFuse(); gaRun=null; window.CURRENT_WORD=null;
+  if(window.FXE && FXE.mood) FXE.mood("daily");
   GA = res.summary; PROFILE = res.profile;
   renderHeader(); saveProfileBackup(); updateGauntletDot();
-  closeGaSheet(); renderGauntlet();
-  const chests=(res.chests||[]).map(c=>{
-    const info=res.chestInfo||{};
-    return `<div class="ga-chest"><span class="gac-ico">${escapeHtml(info.icon||"🎁")}</span>
-      <b>${escapeHtml(info.name||c.chest)}</b><span>${escapeHtml(c.reason)}</span></div>`;
-  }).join("");
+  closeGaSheet();
+  /* THE HAUL. A run now pays a LADDER of chests rather than a single record
+     chest — depth rungs, a nerve rung, a flawless rung — so this is a list,
+     each with its own reason, each openable right here. Coming back hours
+     later to "unlock" something you already earned is the pattern the Daily
+     Chest refuses and this refuses it for the same reason. */
+  const won=res.chests||[];
+  const chests = won.length ? `<div class="ga-haul">
+      <div class="ga-haul-head">🎁 ${won.length} chest${won.length===1?"":"s"} earned</div>
+      ${won.map(c=>{
+        const info=c.info||chestInfoOf(c.chest)||{};
+        return `<div class="ga-chest">
+          <span class="gac-ico">${escapeHtml(info.emoji||info.icon||"🎁")}</span>
+          <div class="gac-body"><b>${escapeHtml(info.name||c.chest)}</b><span>${escapeHtml(c.reason)}</span></div>
+          <button class="btn good gac-open" data-openchest="${escapeHtml(c.chest)}">Open 🎁</button>
+        </div>`;
+      }).join("")}
+    </div>` : "";
+  /* What the run MISSED, stated plainly. A ladder whose unclaimed rungs are
+     invisible is just a payout that varies for reasons nobody can see — and
+     "depth 15 was two words away" is the single most effective retry button
+     this screen could carry. */
+  const missed=(res.chestLadder||[]).filter(r=>!r.got && r.depth!=null && r.depth>res.depth)
+    .sort((a,b)=>a.depth-b.depth).slice(0,1)
+    .map(r=>`<p class="ga-missed">${escapeHtml((r.info&&(r.info.emoji||r.info.icon))||"🎁")} <b>${escapeHtml((r.info&&r.info.name)||r.chest)}</b> was ${r.depth-res.depth} word${r.depth-res.depth===1?"":"s"} away — still open today.</p>`).join("");
   const box=$("gaOver"); box.style.display="";
   box.innerHTML = `
     <div class="ga-over-rank ${res.isBest?"best":""}">
@@ -9418,14 +9672,24 @@ socket.on("gauntlet_over", res=>{
       <div class="gao-cell gold"><b>🪙 ${gaFmt(res.gold)}</b><span>earned</span></div>
       <div class="gao-cell"><b>${res.correct}/${res.depth}</b><span>correct</span></div>
     </div>
-    ${res.capped>0?`<p class="ga-capped">Today's Gauntlet gold cap held back ${gaFmt(res.capped)}. Records still count — more gold tomorrow.</p>`:""}
-    ${chests}
+    ${res.capped>0?`<p class="ga-capped">Today's Gauntlet gold cap held back ${gaFmt(res.capped)}. Chests and records still count — more gold tomorrow.</p>`:""}
+    ${chests}${missed}
     <div class="ga-over-actions">
       <button class="btn primary" id="gaAgainBtn">🔥 Again</button>
       <button class="btn ghosty" id="gaDoneBtn">Done</button>
     </div>`;
+  box.querySelectorAll("[data-openchest]").forEach(b=>b.addEventListener("click",()=>openChests(b.dataset.openchest,1)));
+  if(won.length){ AudioFX.play("chest_open",{vol:.3,when:.45}); burstFX(10+won.length*4,["🎁","✨","⭐"], box); }
+  /* Repaint AFTER the reckoning has content, not before: renderGauntlet
+     decides which of the three states is visible by asking whether this box
+     is empty, and asking that a frame too early is how the ready card ends
+     up sitting on top of the result the player just earned. */
+  renderGauntlet();
   $("gaAgainBtn").addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.3}); socket.emit("gauntlet_start"); });
   $("gaDoneBtn").addEventListener("click",()=>{ box.innerHTML=""; box.style.display="none"; renderGauntlet(); });
+  // The run ended somewhere down a long page; put its reckoning on screen.
+  if(CURRENT_SCREEN==="daily") requestAnimationFrame(()=>
+    box.scrollIntoView({behavior:prefersReducedMotion()?"auto":"smooth",block:"center"}));
   if(res.isBest){ AudioFX.play("personal_best",{vol:.4}); if(window.FXE&&FXE.confetti) FXE.confetti(); }
   else if(res.retired) AudioFX.play("round_over",{vol:.3});
   else AudioFX.play("lose_sting",{vol:.3});
@@ -9464,37 +9728,62 @@ function closeGaSheet(){
 function gaSubmit(){
   if(!gaRun || !gaRun.word || $("gaInput").disabled) return;
   const v=$("gaInput").value.trim();
-  if(!v) return toast("Type the word first — then GO.");
+  if(!v){ gaRepeat(); return; }
   $("gaInput").disabled = true;
   gaStopFuse();
   socket.emit("gauntlet_answer",{guess:v});
 }
-$("gaGoBtn").addEventListener("click",gaSubmit);
-$("gaInput").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); gaSubmit(); } });
-$("gaStartBtn").addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.3}); socket.emit("gauntlet_start"); });
-$("gaGoDaily").addEventListener("click",()=>showScreen("daily"));
-$("gaBankBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"bank"}));
-$("gaPushBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"push"}));
-$("gaRepeatBtn").addEventListener("click",()=>{
-  if(!gaRun||!gaRun.word) return;
-  const now=Date.now();
-  if($("gaRepeatBtn")._lastAt && now-$("gaRepeatBtn")._lastAt<800) return;
-  $("gaRepeatBtn")._lastAt=now;
+/* Say it again. Unlimited, with a short debounce so a panicked double-tap
+   does not stack two utterances on top of each other. */
+function gaRepeat(){
+  if(!gaRun || !gaRun.word) return;
+  const btn=$("gaRepeatBtn"), now=Date.now();
+  if(btn._lastAt && now-btn._lastAt<800) return;
+  btn._lastAt=now;
   AudioFX.play("word_repeat",{vol:.1,lp:3200});
   speak(gaRun.word);
+}
+$("gaGoBtn").addEventListener("click",gaSubmit);
+/* ENTER ON AN EMPTY BOX IS "SAY IT AGAIN", NOT AN ERROR.
+
+   Under a five-second clock the reflex when you did not catch the word is
+   to hit the one key your hands are already on. The old behaviour answered
+   that reflex with a toast telling you to type something — which is both
+   useless (you would if you could) and expensive (it costs the second you
+   spent reading it). Enter on an empty box now re-speaks the word, which is
+   what the player was asking for. The Daily has done this for a while; this
+   is the same rule reaching the mode that actually has a clock on it.
+
+   Enter with something in the box still submits, unchanged. */
+$("gaInput").addEventListener("keydown",e=>{
+  if(e.key!=="Enter") return;
+  e.preventDefault();
+  if(!$("gaInput").value.trim()){ gaRepeat(); return; }
+  gaSubmit();
 });
+$("gaStartBtn").addEventListener("click",()=>{ AudioFX.play("ui_click",{vol:.3}); socket.emit("gauntlet_start"); });
+/* "Play that again" — an explicit request always gets the full show, however
+   many times the mode has already been opened this session. */
+$("gaReplayIntro").addEventListener("click",()=>{ gaPlayArrival({force:true}); });
+$("gaBankBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"bank"}));
+$("gaPushBtn").addEventListener("click",()=>socket.emit("gauntlet_choose",{choice:"push"}));
+$("gaRepeatBtn").addEventListener("click",gaRepeat);
 $("gaRetireBtn").addEventListener("click",()=>{
   if(!gaRun) return;
   socket.emit("gauntlet_retire");
 });
 
-/* The nav dot: the Gauntlet is open and you have not run it today. A dot for
-   "there is something here you have not done" — never a nag, never a count
-   of things you are behind on. */
+/* The nav dot. The Gauntlet has no menu entry of its own any more, so the
+   thing it has to say — "the mode is open and you have not run it today" —
+   is said on the DAILY's dot, which is the only door to it.
+
+   Still one dot meaning "there is something here you have not done", never
+   a nag and never a count of things you are behind on: it is on when the
+   Daily is unplayed, and it stays on when the Daily is done but the mode it
+   opened has not been touched. */
 function updateGauntletDot(){
-  const d=$("navGauntletDot"); if(!d) return;
-  const show = !!(GA && GA.unlocked && !(GA.todayRuns>0));
-  d.style.display = show ? "" : "none";
+  gauntletPending = !!(GA && GA.unlocked && !(GA.todayRuns>0));
+  updateDailyDot();
 }
 
 /* Leaving mid-run: the run lives on the server and is resumed on the way
@@ -9504,6 +9793,14 @@ function updateGauntletDot(){
    left over from a screen nobody is looking at). */
 function abandonGauntletView(){
   gaStopFuse(); closeGaSheet();
+  document.body.classList.remove("ga-in-run");
+  // Give the room back to the Daily, whichever way the run ended.
+  if(window.FXE && FXE.mood && CURRENT_SCREEN==="daily") FXE.mood("daily");
+  /* The ignition cinematic is forty animated nodes over a fixed overlay.
+     Walking away mid-show has to tear it down, not leave it playing over
+     the shop — the same law that kills the fuse RAF (L1). */
+  if(window.GauntletFX && GauntletFX.playing()) GauntletFX.skip();
+  gaShowing=false;
   gaRun=null; window.CURRENT_WORD=null;
 }
 

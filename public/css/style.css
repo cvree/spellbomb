@@ -7650,13 +7650,106 @@ body.settings-open{overflow:hidden}
        number and every sound.
    ================================================================ */
 
-/* ---------------- the locked state ---------------- */
-.ga-locked{text-align:center;padding:30px 20px}
-.ga-lock-ico{font-size:2.6rem;filter:grayscale(.4) opacity(.85)}
-.ga-lock-title{margin:10px 0 6px;font-size:1.25rem;font-weight:1000}
-.ga-lock-sub{color:var(--dim);margin:0 auto 18px;max-width:34ch;line-height:1.5}
-.ga-lock-best{margin-top:14px;color:var(--dim);font-size:.9rem}
-.ga-lock-best b{color:var(--fuse)}
+/* ---------------- the host: the Gauntlet as a section of the Daily ----------------
+   There is no locked state here any more and there are no styles for one.
+   The mode is not a door you can look at before you have the key — it is
+   simply absent from the page until renderGauntlet() takes `hidden` off
+   #gaHost, which happens only once today's Daily is done. */
+/* The line on the Daily hero that names what finishing it opens. This is
+   the encouragement the old locked Gauntlet tab was trying to be, minus the
+   door you could stand in front of. */
+.daily-reward-hint.gauntlet-tease{color:var(--fuse)}
+.daily-reward-hint.gauntlet-tease b{color:var(--coin)}
+
+.ga-host{margin-top:18px}
+.ga-host[hidden]{display:none}
+/* The arrival. Fired once, by the class going on, never by a timer — the
+   host is revealed by an event (the summary saying `unlocked`) and the
+   entrance rides that same event. */
+.ga-host.arrive{animation:gaHostIn .62s cubic-bezier(.2,1.3,.35,1) both}
+@keyframes gaHostIn{from{opacity:0;transform:translate3d(0,26px,0) scale(.97)}to{opacity:1;transform:none}}
+
+/* The seam between the two modes. It says, every time, WHY this is on
+   screen: the Daily is the key, and it turned. */
+.ga-banner{position:relative;display:flex;align-items:center;gap:14px;overflow:hidden;
+  padding:16px 16px 16px 18px;border-radius:20px;margin-bottom:12px;
+  background:linear-gradient(115deg,rgba(255,77,109,.22),rgba(255,183,3,.12) 55%,transparent);
+  border:1px solid rgba(255,107,61,.42)}
+.gab-body{flex:1;min-width:0;position:relative}
+.gab-key{font-size:.62rem;letter-spacing:.16em;text-transform:uppercase;font-weight:1000;color:var(--coin)}
+.gab-title{margin:3px 0 2px;font-size:1.5rem;font-weight:1000;line-height:1.05;
+  background:linear-gradient(100deg,var(--fuse),var(--coin));-webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;color:var(--fuse)}
+.gab-sub{margin:0;font-size:.85rem;color:var(--dim);line-height:1.4}
+.gab-replay{flex:0 0 auto;padding:8px 11px;font-size:1rem;line-height:1;align-self:flex-start}
+/* Five flames on a slow, offset drift. Transform only, and the whole strip
+   is aria-hidden — it is texture, not information. */
+.gab-flames{position:absolute;inset:0;pointer-events:none;opacity:.5}
+.gab-flames i{position:absolute;bottom:-14px;width:34px;height:34px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,107,61,.7),transparent 68%);
+  animation:gabFlame 3.4s ease-in-out infinite}
+.gab-flames i:nth-child(1){left:4%;animation-delay:0s}
+.gab-flames i:nth-child(2){left:24%;animation-delay:.5s}
+.gab-flames i:nth-child(3){left:48%;animation-delay:1.1s}
+.gab-flames i:nth-child(4){left:70%;animation-delay:1.7s}
+.gab-flames i:nth-child(5){left:88%;animation-delay:2.3s}
+@keyframes gabFlame{0%,100%{transform:translate3d(0,0,0) scale(.7);opacity:.25}
+  50%{transform:translate3d(0,-22px,0) scale(1.15);opacity:.75}}
+
+/* A LIVE RUN OWNS THE SCREEN.
+   The mode shares a page with the Daily, and a five-second clock cannot
+   share it with the Daily's own hero card: on a phone that furniture pushes
+   the answer box below the fold at the exact moment it has to be typed into.
+   While a run is live the Daily's cards are gone and the banner is a strip. */
+body.ga-in-run #dailyIntro,
+body.ga-in-run #dailyPlay,
+body.ga-in-run #dailyResult{display:none !important}
+body.ga-in-run #screen-daily .page-head{display:none}
+body.ga-in-run .ga-host{margin-top:0}
+body.ga-in-run .ga-banner{padding:9px 12px;margin-bottom:10px}
+body.ga-in-run .gab-title{font-size:1rem}
+body.ga-in-run .gab-sub,body.ga-in-run .gab-flames,body.ga-in-run .gab-replay{display:none}
+
+/* ---------------- today's chest ladder ----------------
+   Every rung once a day, and the screen says which ones are spent BEFORE a
+   run rather than after. Each rung is a real button: pressing it explains
+   what is in that chest, which is how a reward ladder teaches an economy
+   without a wiki. */
+.ga-ladder-wrap{margin:0 0 18px;text-align:left}
+.ga-ladder-wrap[hidden]{display:none}
+.ga-ladder-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px}
+.gal-title{font-size:.74rem;letter-spacing:.1em;text-transform:uppercase;font-weight:1000;color:var(--dim)}
+.gal-left{font-size:.74rem;font-weight:900;color:var(--coin);font-variant-numeric:tabular-nums}
+.ga-ladder{display:flex;gap:7px;flex-wrap:wrap}
+.gal-rung{flex:1 1 auto;min-width:72px;display:flex;flex-direction:column;align-items:center;gap:2px;
+  padding:9px 6px;border-radius:13px;background:var(--panel);border:1px solid var(--line);
+  transition:transform .18s cubic-bezier(.3,1.4,.4,1),border-color .18s,background .18s}
+.gal-rung:hover,.gal-rung:focus-visible{transform:translateY(-3px);border-color:rgba(255,183,3,.5)}
+.gal-rung .glr-ico{font-size:1.25rem;line-height:1}
+.gal-rung .glr-when{font-size:.62rem;font-weight:900;color:var(--dim);text-align:center;line-height:1.2}
+.gal-rung.nerve{border-style:dashed}
+.gal-rung.got{opacity:.5;border-color:rgba(61,220,151,.45)}
+.gal-rung.got .glr-when{color:var(--good)}
+.gal-rung.next{border-color:var(--fuse);box-shadow:0 0 18px rgba(255,107,61,.22)}
+.gal-detail{min-height:2.4em;margin-top:9px;font-size:.8rem;line-height:1.4;color:var(--dim)}
+.gal-detail b{color:var(--text)}
+
+/* The live next-rung readout during a run. */
+.ga-nextchest{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 0 10px;
+  font-size:.8rem;font-weight:850;color:var(--dim)}
+.ga-nextchest[hidden]{display:none}
+.ga-nextchest b{color:var(--coin)}
+.ga-nextchest.close{color:var(--coin);animation:gaNextPulse 1.4s ease-in-out infinite}
+@keyframes gaNextPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+
+/* The last-run recap. Only ever present on a second visit — it is half of
+   what "more developed instead of more cinematic" actually means. */
+.ga-lastrun{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+  padding:10px 12px;margin:0 0 16px;border-radius:14px;text-align:left;
+  background:var(--panel);border:1px solid var(--line);font-size:.82rem;color:var(--dim)}
+.ga-lastrun[hidden]{display:none}
+.ga-lastrun b{color:var(--text);font-variant-numeric:tabular-nums}
+.ga-lastrun .glr-best{color:var(--coin);font-weight:1000}
 
 /* ---------------- the ready state ---------------- */
 .ga-ready{text-align:center;padding:24px 18px}
@@ -7779,12 +7872,201 @@ body.ga-choosing{overflow:hidden}
 .gao-cell.gold b{color:var(--coin)}
 .gao-cell.lost b{color:var(--hot)}
 .ga-capped{font-size:.8rem;color:var(--dim);margin:0 auto 14px;max-width:40ch;line-height:1.45}
-.ga-chest{display:flex;align-items:center;gap:10px;justify-content:center;padding:11px;
+/* THE HAUL. A run pays a LADDER of chests now, not one record chest, so
+   this is a list and every row is openable where it was won — the same
+   refusal the Daily Chest makes of "come back later to unlock it". */
+.ga-haul{margin:0 0 14px;text-align:left}
+.ga-haul-head{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:1000;
+  color:var(--coin);margin-bottom:8px;text-align:center}
+.ga-chest{display:flex;align-items:center;gap:10px;padding:11px;
   background:linear-gradient(135deg,rgba(255,183,3,.14),transparent);
-  border:1px solid rgba(255,183,3,.34);border-radius:14px;margin-bottom:10px}
-.ga-chest span:last-child{color:var(--dim);font-size:.8rem}
-.gac-ico{font-size:1.35rem}
+  border:1px solid rgba(255,183,3,.34);border-radius:14px;margin-bottom:8px;text-align:left}
+.gac-body{flex:1;min-width:0}
+.gac-body b{display:block;font-weight:1000;line-height:1.2}
+.gac-body span{color:var(--dim);font-size:.78rem;line-height:1.35}
+.gac-open{flex:0 0 auto;padding:9px 13px;font-size:.82rem}
+.gac-ico{font-size:1.35rem;flex:0 0 auto}
+/* What the run just missed, and by how much. The most effective retry
+   button this screen could carry is a sentence, not a button. */
+.ga-missed{font-size:.84rem;color:var(--dim);margin:0 auto 12px;max-width:40ch;line-height:1.45}
+.ga-missed b{color:var(--coin)}
 .ga-over-actions{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap}
+
+/* ================================================================
+   THE GAUNTLET IGNITION — the cinematic
+   ================================================================
+   Seven title treatments × seven screen effects × eight palettes, rolled
+   fresh by public/js/gauntlet-fx.js on every single entry. The JS owns
+   WHICH combination; this file owns what each one looks like. Splitting it
+   that way is what lets "the intro feels stale" be a two-line change.
+
+   Every rule in here obeys the same house laws as the rest of the mode:
+     L4  transform + opacity only. Nothing animates a width, a top/left or
+         a box-shadow spread — filter is used for the chroma/VHS effects
+         and is confined to layers that are composited anyway.
+     L1  none of these animations can outlive the show: the overlay's
+         children are built at ignition and destroyed at teardown, so a
+         forty-glyph storm cannot keep running behind another screen.
+     ·   under prefers-reduced-motion the whole overlay is suppressed —
+         the JS never plays it, and the belt-and-braces rule at the bottom
+         of this block makes sure a cached script cannot either.
+   ================================================================ */
+.ga-cinema{position:fixed;inset:0;z-index:120;display:flex;align-items:center;justify-content:center;
+  overflow:hidden;pointer-events:auto;background:var(--ga-c,#140a2a);
+  --ga-a:#ff4d6d;--ga-b:#ffb703;--ga-c:#2a1020;--ga-spin:1}
+.ga-cinema[hidden]{display:none}
+.ga-cinema.out{opacity:0;transition:opacity .18s linear}
+
+/* the ground wash — two radial pools of the rolled palette, breathing */
+.gac-wash{position:absolute;inset:-25%;
+  background:radial-gradient(circle at 30% 32%,var(--ga-a),transparent 55%),
+             radial-gradient(circle at 72% 68%,var(--ga-b),transparent 52%);
+  opacity:.5;animation:gacWash 2.6s ease-in-out both}
+@keyframes gacWash{0%{transform:scale(1.5) rotate(0deg);opacity:0}
+  22%{opacity:.62}80%{opacity:.42}100%{transform:scale(1) rotate(calc(14deg * var(--ga-spin)));opacity:.2}}
+
+/* shockwave rings — one to four of them, staggered off --d */
+.gac-rings{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.gac-rings i{position:absolute;width:34vmin;height:34vmin;border-radius:50%;
+  border:2px solid var(--ga-b);opacity:0;
+  animation:gacRing 1.5s cubic-bezier(.16,.9,.3,1) var(--d,0s) both}
+@keyframes gacRing{0%{transform:scale(.2);opacity:.9}100%{transform:scale(4.6);opacity:0}}
+
+/* the glyph storm — every particle carries its own lane, spin and life */
+.gac-storm{position:absolute;inset:0;pointer-events:none}
+.gac-storm i{position:absolute;top:112%;left:var(--x,50vw);font-style:normal;font-weight:1000;
+  font-size:calc(1.4rem * var(--s,1));color:var(--ga-b);opacity:0;will-change:transform,opacity;
+  animation:gacGlyph var(--t,1.6s) linear var(--d,0s) both}
+@keyframes gacGlyph{
+  0%{transform:translate3d(0,0,0) rotate(0deg);opacity:0}
+  12%{opacity:var(--o,.5)}
+  100%{transform:translate3d(var(--dx,0),-130vh,0) rotate(var(--r,180deg));opacity:0}}
+
+/* letterbox bars — the "this is a cutscene" cue, in one of two directions */
+.gac-bars{position:absolute;inset:0;pointer-events:none}
+.gac-bars i{position:absolute;background:rgba(0,0,0,.72)}
+.ga-cinema[data-bars="h"] .gac-bars i{left:0;right:0;height:14vh;animation:gacBarH .5s cubic-bezier(.2,1,.3,1) both}
+.ga-cinema[data-bars="h"] .gac-bars i:nth-child(1){top:0}
+.ga-cinema[data-bars="h"] .gac-bars i:nth-child(2){bottom:0}
+.ga-cinema[data-bars="v"] .gac-bars i{top:0;bottom:0;width:10vw;animation:gacBarV .5s cubic-bezier(.2,1,.3,1) both}
+.ga-cinema[data-bars="v"] .gac-bars i:nth-child(1){left:0}
+.ga-cinema[data-bars="v"] .gac-bars i:nth-child(2){right:0}
+@keyframes gacBarH{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes gacBarV{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+/* the centre column */
+.gac-center{position:relative;z-index:3;text-align:center;padding:0 18px;max-width:min(760px,94vw)}
+.gac-kicker{font-size:.72rem;letter-spacing:.28em;text-transform:uppercase;font-weight:1000;
+  color:var(--ga-b);animation:gacKick .5s cubic-bezier(.2,1.3,.35,1) both}
+@keyframes gacKick{from{opacity:0;transform:translate3d(0,-14px,0);letter-spacing:.6em}
+  to{opacity:1;transform:none;letter-spacing:.28em}}
+.gac-tag{margin-top:10px;font-size:.9rem;letter-spacing:.2em;text-transform:uppercase;font-weight:900;
+  color:#fff;opacity:.86;animation:gacTag .6s cubic-bezier(.2,1.2,.35,1) .85s both}
+@keyframes gacTag{from{opacity:0;transform:translate3d(0,16px,0)}to{opacity:.86;transform:none}}
+.gac-stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.gacs{display:flex;flex-direction:column;gap:2px;padding:8px 14px;border-radius:12px;
+  background:rgba(0,0,0,.34);border:1px solid rgba(255,255,255,.18);
+  animation:gacStat .5s cubic-bezier(.2,1.3,.35,1) calc(1.05s + var(--i,0) * .08s) both}
+.gacs span{font-size:.56rem;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--ga-b)}
+.gacs b{font-size:1rem;font-weight:1000;color:#fff;font-variant-numeric:tabular-nums}
+@keyframes gacStat{from{opacity:0;transform:translate3d(0,14px,0) scale(.9)}to{opacity:1;transform:none}}
+
+.gac-skip{position:absolute;bottom:22px;left:0;right:0;text-align:center;z-index:4;
+  font-size:.66rem;letter-spacing:.2em;text-transform:uppercase;font-weight:800;color:rgba(255,255,255,.42);
+  animation:gacSkip .4s ease-out .9s both}
+@keyframes gacSkip{from{opacity:0}to{opacity:1}}
+
+/* ---- the title, and its seven treatments ----
+   Each treatment is one class on .gac-title; the per-letter stagger is
+   always driven off --i, so no treatment needs to know the word length. */
+.gac-title{display:flex;justify-content:center;flex-wrap:wrap;margin-top:6px;
+  font-size:clamp(2.2rem,11vw,5.2rem);font-weight:1000;line-height:.95;letter-spacing:-.02em;color:#fff}
+.gact{display:inline-block;will-change:transform,opacity}
+.gact.sp{width:.34em}
+
+.t-slam .gact{animation:gacSlam .42s cubic-bezier(.15,1.7,.4,1) calc(var(--i) * .035s) both}
+@keyframes gacSlam{from{opacity:0;transform:translate3d(0,-70px,0) scale(2.4)}to{opacity:1;transform:none}}
+
+.t-glitch .gact{animation:gacGlitch .5s steps(3,end) calc(var(--i) * .028s) both;
+  text-shadow:.05em 0 var(--ga-a),-.05em 0 var(--ga-b)}
+@keyframes gacGlitch{0%{opacity:0;transform:translate3d(-24px,8px,0) skewX(28deg)}
+  40%{opacity:1;transform:translate3d(14px,-6px,0) skewX(-16deg)}
+  70%{transform:translate3d(-6px,3px,0) skewX(8deg)}100%{opacity:1;transform:none}}
+
+.t-wobble .gact{animation:gacWobble .8s cubic-bezier(.3,1.5,.4,1) calc(var(--i) * .05s) both}
+@keyframes gacWobble{0%{opacity:0;transform:translate3d(0,40px,0) rotate(calc(-22deg * var(--ga-spin)))}
+  55%{opacity:1;transform:translate3d(0,-10px,0) rotate(calc(9deg * var(--ga-spin)))}
+  100%{opacity:1;transform:none}}
+
+.t-shatter .gact{animation:gacShatter .62s cubic-bezier(.2,1.4,.35,1) calc(var(--i) * .03s) both}
+@keyframes gacShatter{from{opacity:0;transform:translate3d(0,0,0) scale(3.6) rotate(calc(40deg * var(--ga-spin)));filter:blur(9px)}
+  to{opacity:1;transform:none;filter:none}}
+
+.t-typewriter .gact{animation:gacType .01s linear calc(var(--i) * .07s) both}
+@keyframes gacType{from{opacity:0}to{opacity:1}}
+.t-typewriter{position:relative}
+.t-typewriter::after{content:"";width:.08em;height:.9em;margin-left:.04em;background:var(--ga-a);
+  align-self:center;animation:gacCaret .5s steps(1) infinite}
+@keyframes gacCaret{0%,50%{opacity:1}51%,100%{opacity:0}}
+
+.t-spin .gact{animation:gacSpin .66s cubic-bezier(.2,1.35,.4,1) calc(var(--i) * .04s) both}
+@keyframes gacSpin{from{opacity:0;transform:rotate(calc(360deg * var(--ga-spin))) scale(.2)}to{opacity:1;transform:none}}
+
+.t-zoom .gact{animation:gacZoom .5s cubic-bezier(.16,1,.3,1) calc(var(--i) * .022s) both}
+@keyframes gacZoom{from{opacity:0;transform:scale(.1) translate3d(0,0,0)}
+  70%{opacity:1;transform:scale(1.18)}to{opacity:1;transform:none}}
+
+/* ---- the seven screen effects ---- */
+.gac-scan{position:absolute;inset:0;pointer-events:none;opacity:0}
+
+.e-scan .gac-scan{opacity:.3;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.55) 0 2px,transparent 2px 4px);
+  animation:gacScan 2.6s linear both}
+@keyframes gacScan{from{transform:translate3d(0,-4px,0)}to{transform:translate3d(0,4px,0)}}
+
+.e-chroma .gac-center{animation:gacChroma 2.6s ease-out both}
+@keyframes gacChroma{0%{filter:drop-shadow(6px 0 var(--ga-a)) drop-shadow(-6px 0 var(--ga-b))}
+  60%{filter:drop-shadow(2px 0 var(--ga-a)) drop-shadow(-2px 0 var(--ga-b))}
+  100%{filter:none}}
+
+.e-strobe .gac-wash{animation:gacStrobe .18s steps(2) 8 both,gacWash 2.6s ease-in-out both}
+@keyframes gacStrobe{0%{opacity:.72}100%{opacity:.15}}
+
+.e-tilt .gac-center{animation:gacTilt 2.6s cubic-bezier(.2,1,.3,1) both}
+@keyframes gacTilt{0%{transform:rotate(calc(-9deg * var(--ga-spin))) scale(1.2)}
+  100%{transform:rotate(0) scale(1)}}
+
+.e-punch .gac-center{animation:gacPunch 2.6s cubic-bezier(.16,1,.3,1) both}
+@keyframes gacPunch{0%{transform:scale(2.1)}18%{transform:scale(.94)}30%{transform:scale(1.05)}100%{transform:scale(1)}}
+
+.e-warp .gac-storm{animation:gacWarp 2.6s ease-out both}
+@keyframes gacWarp{from{transform:scale(1.9) rotate(calc(9deg * var(--ga-spin)))}to{transform:none}}
+.e-warp .gac-center{animation:gacWarpC 2.6s cubic-bezier(.16,1,.3,1) both}
+@keyframes gacWarpC{from{transform:perspective(600px) rotateX(58deg) scale(1.5)}to{transform:none}}
+
+.e-vhs .gac-scan{opacity:.42;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.09) 0 1px,transparent 1px 3px);
+  animation:gacVhs .9s linear infinite}
+@keyframes gacVhs{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,3px,0)}}
+.e-vhs .gac-title{text-shadow:.03em 0 rgba(255,0,80,.8),-.03em 0 rgba(0,220,255,.8)}
+
+/* the reprise: shorter, denser, and it does not shout */
+.ga-cinema.m-reprise{background:transparent;backdrop-filter:blur(7px)}
+.ga-cinema.m-reprise .gac-wash{opacity:.34;animation-duration:.9s}
+.ga-cinema.m-reprise .gac-bars{display:none}
+.ga-cinema.m-reprise .gac-title{font-size:clamp(1.5rem,6vw,2.6rem)}
+.ga-cinema.m-reprise .gac-skip{display:none}
+.ga-cinema.m-reprise .gacs{animation-delay:calc(.2s + var(--i,0) * .05s)}
+
+/* Reduced motion: the show never plays. gauntlet-fx.js returns before it
+   builds anything, and this is the belt to that braces — a stale cached
+   script cannot put motion on a screen that asked for none. */
+@media(prefers-reduced-motion:reduce){
+  .ga-cinema{display:none !important}
+  .ga-host.arrive{animation:none}
+  .gab-flames i,.ga-nextchest.close{animation:none}
+  .gal-rung{transition:none}
+}
 
 /* ---------------- the rival strip ---------------- */
 .rival-strip{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:10px;

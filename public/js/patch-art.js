@@ -145,6 +145,59 @@
   }
 
   const ART = {
+    /* ---- 9.8 : the Gauntlet leaves the menu, and pays in chests ----
+       Two panels, because the update is two things wearing one coat.
+
+       LEFT is the move: a menu with one of its rows crossed out and an arrow
+       running from that row down into a calendar, with the mode sitting
+       inside the calendar. The crossed-out row is the whole "one fewer tab"
+       half of the note, and you can read it without reading anything.
+
+       RIGHT is the payout: a ladder with a chest on every rung, climbing.
+       Chests going UP a ladder is the only thing worth drawing about a
+       reward that gets better the deeper you go, and the top one is the
+       Ultra swirl nobody will ever reach. */
+    "9.8": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled ONE FEWER TAB, a menu list with the row reading GAUNTLET crossed out, and an arrow curving from it down into a calendar page with a small flame inside. On the right, labelled A LADDER OF CHESTS, a ladder standing upright with an open treasure chest sitting on each of its four rungs, getting bigger toward the top.",
+
+      // one dividing line: two halves of one change
+      '<path d="M150 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE MOVE =================
+      label(76, 26, "ONE FEWER TAB", 10, PAL.navy) +
+      // the menu, with four rows in it
+      '<rect x="16" y="34" width="106" height="62" ' + fill(PAL.white) + "/>" +
+      '<path d="M16 50 l106 0 M16 66 l106 0 M16 82 l106 0" ' + INK2 + "/>" +
+      // three rows that stay, drawn as the squiggle everybody draws for text
+      '<path d="M24 43 l40 0 M24 59 l52 0 M24 91 l34 0" ' + INK2 + "/>" +
+      // the row that leaves, crossed out
+      '<path d="M24 75 l48 0" ' + INK2 + "/>" +
+      '<path d="M20 75 l86 0" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      // it does not vanish — it moves. the arrow says where.
+      '<path d="M112 84 q22 24 -8 40" ' + INK + "/>" +
+      '<path d="M104 124 l12 -8 M104 124 l13 6" ' + INK + "/>" +
+      // the calendar it moved into: the Daily
+      '<rect x="40" y="112" width="60" height="52" ' + fill(PAL.white) + "/>" +
+      '<rect x="40" y="112" width="60" height="13" ' + fill(PAL.red) + "/>" +
+      '<path d="M54 112 l0 -8 M86 112 l0 -8" ' + INK + "/>" +
+      // the mode, sitting inside it, lit
+      '<path d="M70 156 l-9 -12 l5 -1 l-4 -12 l12 12 l-4 2 l9 11 z" ' + fill(PAL.yellow) + "/>" +
+
+      // ================= RIGHT: THE LADDER =================
+      label(238, 26, "A LADDER OF CHESTS", 10, PAL.navy) +
+      // the ladder itself. It starts below the caption on purpose — a label
+      // sitting on the rung it describes is the one Paint mistake that reads
+      // as a mistake rather than as a style.
+      '<path d="M186 172 l0 -116 M290 172 l0 -116 M186 156 l104 0 M186 122 l104 0 M186 88 l104 0 M186 58 l104 0" ' + INK + "/>" +
+      // a chest on every rung, better the higher it goes
+      chest(238, 156) +
+      chest(238, 122) +
+      chest(238, 88) +
+      // the top one is the one nobody reaches — drawn as the swirl, not a box
+      '<circle cx="238" cy="46" r="12" ' + fill(PAL.magenta) + "/>" +
+      '<path d="M238 40 q8 6 0 12 q-8 -6 0 -12" ' + INK2 + "/>"
+    ),
+
     /* ---- 9.7 : the Gauntlet, the rival, and the way back in ----
        Three changes, so three panels. On the left, THE DECISION — the only
        thing worth drawing about the Gauntlet, because it is the whole mode:

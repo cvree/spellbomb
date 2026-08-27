@@ -629,8 +629,12 @@ if (!escapeHandlerMatch) {
     // …and every path through the caller arms the countdown.
     const at = RUSH_JS.indexOf("function openTheMatch(");
     assert.ok(at > 0, "openTheMatch must exist");
-    const open = RUSH_JS.slice(at, at + 1400);
+    // Bounded by the function's own closing brace, not by a character count —
+    // a window that has to be widened every time a comment is added is a
+    // window that will one day be widened past the thing it is guarding.
+    const open = RUSH_JS.slice(at);
     const body = open.slice(0, open.indexOf("\n  }") + 4);
+    assert.ok(body.length > 100 && body.length < 4000, "the body must be the FUNCTION: " + body.length);
     assert.strictEqual((body.match(/runIntro\(startsAt\)/g) || []).length, 3,
       "runIntro must be armed on all three paths (declined, resolved, rejected): " + body);
     assert.ok(/\.catch\(/.test(body), "a cinematic that throws must not swallow the countdown");
@@ -640,8 +644,9 @@ if (!escapeHandlerMatch) {
     /* Rounds two and three of a best-of are the same sixty seconds
        continuing. A film in front of each of them is a toll booth. */
     const at = RUSH_JS.indexOf("function openTheMatch(");
-    const open = RUSH_JS.slice(at, at + 1400);
-    assert.ok(/S\.round \|\| 1\) <= 1/.test(open), "the film must be gated to the first round: " + open.slice(0, 300));
+    const open = RUSH_JS.slice(at);
+    const body = open.slice(0, open.indexOf("\n  }") + 4);
+    assert.ok(/S\.round \|\| 1\) <= 1/.test(body), "the film must be gated to the first round: " + body.slice(0, 300));
   });
 
   t("…and nothing it builds is left running behind a screen nobody is on", () => {
@@ -671,6 +676,127 @@ if (!escapeHandlerMatch) {
     // Variety, asserted rather than assumed.
     for (const k of ["PALETTES", "ARRIVALS", "EFFECTS", "KICKERS", "TAGLINES"])
       assert.ok(new RegExp("const " + k + " = \\[").test(FX), "missing roll table: " + k);
+  });
+
+  t("the film does not end — it hands the board over", () => {
+    /* A film that fades out and hands over to a countdown over a board that
+       was already sitting there moves the original complaint 2.5 seconds
+       later rather than answering it. The last act is a FLIP onto the real
+       element, and these pin the three things that keep it honest. */
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    const h = FX.slice(FX.indexOf("function handoff("), FX.indexOf("* Play the opening."));
+    // It measures BOTH real elements. A handoff that positions by hand is a
+    // handoff that is wrong the first time anything about the layout changes.
+    assert.ok(/getBoundingClientRect/.test(h) && /dest\.children/.test(h),
+      "the flight must be measured off the live comb, not assumed: " + h.slice(0, 300));
+    // It refuses rather than guesses.
+    assert.ok(/seats\.length !== ghosts\.length/.test(h), "a different number of seats must refuse");
+    assert.ok(/!b\.width \|\| !b\.height/.test(h), "a destination with no box (a screen nobody is on) must refuse");
+    assert.ok((h.match(/return false/g) || []).length >= 3, "every refusal must fall back, never throw");
+    // Transform and opacity only — the house rule the whole overlay lives by.
+    assert.ok(/--hx/.test(h) && /--hs/.test(h) && !/\.style\.(top|left|width|height)\s*=/.test(h),
+      "the flight must be transform-only");
+  });
+
+  t("…and the flight is paid for out of the film's budget, never the countdown", () => {
+    /* The 3·2·1 is the part that tells a player when to start typing. A tail
+       that grew from 170ms to 420ms and took the difference out of the
+       reserve would be the film costing the round exactly what it promises
+       never to cost it. */
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    assert.ok(/const SHOW_MS = FULL_MS - HANDOFF_MS/.test(FX),
+      "the show must be the budget MINUS the flight");
+    assert.ok(/r\.showMs = budget - r\.handMs/.test(FX),
+      "the split must come out of the budget the film already had");
+    // …and the timeline is scaled by the SHOW, so a short window plays a
+    // faster film plus a shorter flight rather than a clipped one.
+    assert.ok(/--rfx-t", \(r\.showMs \/ SHOW_MS\)/.test(FX),
+      "the timeline must be scaled by the show, not by the whole budget");
+  });
+
+  t("…and seven letters in the air still count as a film on screen", () => {
+    /* `playing()` is what rush_go, a resync and a lobby exit ask before
+       killing whatever is up. If it went false when the FLIGHT started rather
+       than when the last node went, a round could start underneath letters
+       still moving — which is the one thing those three deadlines exist to
+       stop. */
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    const fin = FX.slice(FX.indexOf("const finish = how =>"), FX.indexOf("const timer = setTimeout"));
+    assert.ok(!/live = null;/.test(fin.slice(0, fin.indexOf("function settle"))),
+      "live must stay armed through the flight: " + fin.slice(0, 400));
+    assert.ok(/live = \(\) => \{ clearTimeout\(end\); settle\(\); \}/.test(fin),
+      "and calling it must end the flight now rather than wait it out");
+    assert.ok(/function settle\(\)[\s\S]*live = null;[\s\S]*teardown\(root, dest\)/.test(fin),
+      "…and only the teardown may clear it");
+  });
+
+  t("the match keeps the colour it was opened in", () => {
+    /* The film rolled one of six palettes and used to take it with it — two
+       and a half seconds of one colour scheme, then sixty of another. */
+    assert.ok(/function keepTheRoom\(/.test(RUSH_JS) && /function dropTheRoom\(/.test(RUSH_JS),
+      "the roll must be kept, and the room must belong to the match");
+    const keep = RUSH_JS.slice(RUSH_JS.indexOf("function keepTheRoom("), RUSH_JS.indexOf("function dropTheRoom("));
+    for (const v of ["--rush-a", "--rush-b", "--rush-c"])
+      assert.ok(keep.includes(v), "the whole roll must reach the stylesheet: " + v);
+    // A palette left behind is a screen that is a different colour for reasons
+    // nobody can see, so it is dropped on both ends of a match.
+    const reset = RUSH_JS.slice(RUSH_JS.indexOf("RUSH.reset = () =>"));
+    assert.ok(/dropTheRoom\(\)/.test(reset), "a lobby exit must take the room with it");
+    assert.ok((RUSH_JS.match(/dropTheRoom\(\)/g) || []).length >= 3,
+      "…and so must a new match starting");
+
+    /* THE SAFETY PROPERTY. The stylesheet's defaults ARE the values that were
+       hardcoded in it before any of this existed, so no film — declined,
+       reduced motion, a late join, the script failing to load — is the mode
+       exactly as it was. */
+    const decl = CSS.slice(CSS.indexOf("#screen-rush{max-width:1100px"), CSS.indexOf("#screen-rush.active{"));
+    assert.ok(/--rush-a:var\(--fuse\)/.test(decl), "the hero must default to the old honey: " + decl);
+    assert.ok(/--rush-b:#ff9e00/.test(decl), "…and so must the accent it burned into");
+    assert.ok(/--rush-c:#1a1030/.test(decl), "…and the ground");
+  });
+
+  t("…but a signal never depends on a dice roll", () => {
+    /* Red at ten seconds and green on GO are things a player learns once. A
+       signal that changes colour between matches is one they have to re-read
+       instead of recognise, so the escalation overrides the palette outright
+       rather than tinting with it. */
+    const fin = CSS.slice(CSS.indexOf("#screen-rush.final{"), CSS.indexOf("@keyframes rushPulse"));
+    assert.ok(/--rush-accent:var\(--hot\)/.test(fin) && !/var\(--rush-a\)/.test(fin),
+      "the last ten seconds must be red whatever was rolled: " + fin.slice(0, 400));
+    const go = CSS.slice(CSS.indexOf(".rush-go{"), CSS.indexOf("@keyframes rushGo"));
+    assert.ok(/color:var\(--good\)/.test(go) && !/--rush-a/.test(go),
+      "GO must be green whatever was rolled: " + go);
+  });
+
+  t("…and a board that was flown into its seats is not dealt a second time", () => {
+    /* combArrive deals the seven hexes in from nothing, which is right when GO
+       is the first time a player has seen them and wrong when the film put
+       them there four seconds ago — that is the film and the round disagreeing
+       about what just happened, which is the seam this removes. */
+    assert.ok(/function combIgnite\(/.test(RUSH_JS), "a handed-over board needs its own GO");
+    assert.ok(/if \(S\.handedOff\) \{ combIgnite\(\); S\.handedOff = false; \}\s*\n\s*else combArrive\(\);/.test(RUSH_JS),
+      "GO must choose between waking the board and dealing it");
+    const ign = RUSH_JS.slice(RUSH_JS.indexOf("function combIgnite("), RUSH_JS.indexOf("/* …and the board shutting"));
+    assert.ok(/querySelectorAll\("\.rush-hex"\)/.test(ign) && !/createElement/.test(ign),
+      "…and must cost no new elements: " + ign.slice(0, 300));
+  });
+
+  t("the letterbox is one element, so the screen changes shape twice a match", () => {
+    /* Bars that lived on the overlay would blink out in the gap between the
+       countdown being cleared and GO arriving — one frame of the screen
+       changing shape twice, which is the opposite of what they are for. */
+    const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+    assert.ok(/class="rush-curtain"/.test(html), "the letterbox needs an element of its own");
+    assert.ok(/#screen-rush\.lit\.opening \.rush-curtain i\{transform:translateY\(0\)/.test(CSS),
+      "it must be at rest while the opening runs, not animating in");
+    assert.ok(/#screen-rush\.lit\.curtain-up \.rush-curtain\{visibility:visible\}/.test(CSS),
+      "…and go up exactly once");
+    // Off-screen and inert unless a palette was actually kept.
+    assert.ok(/\.rush-curtain\{[^}]*visibility:hidden\}/.test(CSS),
+      "a match with no film must have no letterbox at all");
+    // Every gate in the blend hangs off `lit`, which only a kept roll sets.
+    for (const rule of ["#screen-rush.lit::before", "#screen-rush.lit .rush-overlay.intro"])
+      assert.ok(CSS.includes(rule), "the blend must be gated on a kept palette: " + rule);
   });
 
   t("sparks burst out of a thing, not out of a coerced element", () => {

@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.6",
+      title: "Word Rush: the film does not end \u2014 it becomes your board",
+      at: "2026-08-28T21:00:00Z",
+      intro: "Last update gave Word Rush a proper opening film. It was a good film and it ended like a banner: it faded out, and then a countdown appeared over a board that had been sitting there the whole time \u2014 which is exactly the thing the film was made to fix, two and a half seconds later. Nothing new has been added here. The seam between the film and the round has been taken out.",
+      notes: [
+        { ico: "\uD83E\uDDF2", head: "The seven letters fly into your actual board.",
+          text: "The film does not fade any more. Its last act is to take the seven letters it just slammed into place and fly them onto the real honeycomb you are about to play \u2014 the real seats, at the real size \u2014 while the board comes up underneath to meet them. What dissolves is the picture. What is left is the thing." },
+        { ico: "\uD83C\uDFA8", head: "And the match keeps the colour it was opened in.",
+          text: "The opening rolls one of six palettes and it used to take it with it: two and a half seconds of one colour scheme, then sixty seconds of another. That roll now stays for the whole match. The centre letter, the clock, the fuse, the countdown, the rings and the word box are all the colours the letters arrived in, so every match looks like the film that opened it." },
+        { ico: "\uD83C\uDFAC", head: "The letterbox stays down until GO.",
+          text: "The black bars used to lift halfway through the film, so the screen changed shape before the thing they were announcing had happened. They now close once and hold \u2014 through the flight, through the 3\u00B72\u00B71 \u2014 and go up exactly once, on GO, which is also the moment you can start typing." },
+        { ico: "\u26A1", head: "…and your board is not dealt to you twice.",
+          text: "GO used to drop the seven hexes in from nothing, which was odd when the film had put them there four seconds earlier. If the film handed your board over, GO now lights it up from the centre outwards instead \u2014 the letter every word has to start with, first." },
+        { ico: "\u23F1\uFE0F", head: "None of it costs you a millisecond.",
+          text: "The flight is taken out of the film's own time, not out of your countdown \u2014 the wait in front of a round is exactly as long as it was. And every part of this only happens if a film actually played: skip it, join late, or turn on reduced motion and Word Rush is precisely the mode it has always been, right down to the honey." }
+      ]
+    },
+    {
       version: "10.5",
       title: "Word Rush opens with a film \u2014 and it is about YOUR board",
       at: "2026-08-28T03:30:00Z",

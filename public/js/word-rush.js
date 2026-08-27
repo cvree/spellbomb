@@ -124,7 +124,13 @@
     tickHandle: null,
     finalCalled: false, tenseCalled: false, lastSecondSpoken: null,
     callTimer: null, overlayTimer: null, recapTimer: null,
-    showTimers: []
+    showTimers: [],
+    /* THE OPENING'S LEGACY. The roll the film was shot in lives on
+       #screen-rush as CSS variables (see keepTheRoom) rather than here,
+       because the stylesheet is the only thing that reads it. This is the one
+       fact the SCRIPT still needs afterwards: the film flew the seven letters
+       onto the live comb, so GO must not deal a board that is already there. */
+    handedOff: false
   };
   /* A one-round match is the default and is not a "match" in any sense the
      player needs told about: there is no round 2 to count towards, no standings
@@ -771,6 +777,31 @@
     g.fromTo(hexes, { scale: .2, opacity: 0, y: -26 },
       { scale: 1, opacity: 1, y: 0, duration: .42, ease: "back.out(2.2)", stagger: .045, clearProps: "transform" });
   }
+  /* GO, WHEN THE FILM ALREADY PUT THE BOARD THERE.
+
+     combArrive deals the seven hexes in from nothing, which is right when GO
+     is the first time a player has seen them. After a handoff it is wrong
+     twice over: the board arrived four seconds ago, and dealing it a second
+     time is the film and the round disagreeing about what just happened —
+     the exact seam this is all here to remove.
+
+     So the board does not arrive. It WAKES: one beat outward from the centre
+     seat, which is the seat every word has to start on, over hexes that never
+     leave their places. Same seven elements, no new ones, and the eye follows
+     the same path the arrival taught it. */
+  function combIgnite() {
+    const comb = el("rushComb"), g = G();
+    if (!comb || !g || reduced()) return;
+    const hexes = [...comb.querySelectorAll(".rush-hex")];
+    if (!hexes.length) return;
+    g.killTweensOf(hexes);
+    // DOM order is p0 p1 p2 · CENTRE · p3 p4 p5, so this is centre first, then
+    // the two seats it touches, then the corners.
+    const out = [3, 1, 4, 0, 2, 5, 6].map(i => hexes[i]).filter(Boolean);
+    g.fromTo(out, { scale: .93 }, { scale: 1, duration: .4, ease: "back.out(3.4)",
+      stagger: .038, clearProps: "transform" });
+  }
+
   /* …and the board shutting at 0:00. The mirror of the arrival, which is what
      makes the minute read as a thing with two ends rather than a screen that
      stopped accepting input. */
@@ -1220,6 +1251,7 @@
     S.rounds = rounds || 1; S.roundMs = roundMs || 60000; S.rules = rules || null;
     S.words = []; S.score = 0; S.roundScore = 0; S.chain = 0;
     clearShowTimers();
+    dropTheRoom();          // whatever the last match was lit in is not this one
     goRushScreen();
   });
 
@@ -1271,13 +1303,80 @@
   function openTheMatch(board, startsAt) {
     const first = (S.round || 1) <= 1;
     const cinema = window.RushFX && first && S.phase === "intro"
-      ? RushFX.open({ board, round: S.round, rounds: S.rounds, msLeft: startsAt - serverNow() })
+      ? RushFX.open({ board, round: S.round, rounds: S.rounds, msLeft: startsAt - serverNow(),
+                      /* WHERE THE FILM PUTS THE BOARD DOWN. The film's last
+                         act is flying its seven letters onto these exact
+                         seats — the real ones, measured off the real element
+                         — so the thing that lands is the board rather than a
+                         picture of it. paintComb has already run by here (see
+                         rush_round_intro), which is what makes the seats
+                         measurable. */
+                      handoffTo: "#rushComb",
+                      /* …and the live screen puts this roll's colours on
+                         BEFORE the overlay tears down, not after. Waiting for
+                         the promise would mean the film handing over to a
+                         screen that is still the old colour with no letterbox
+                         on it — one frame of flicker in the exact place this
+                         is trying to be seamless. */
+                      onHand: keepTheRoom })
       : null;
     if (!cinema || typeof cinema.then !== "function") return runIntro(startsAt);
     // The countdown is armed the moment the film ends — or immediately, if it
-    // declined to play. Nothing here can leave the intro unarmed.
-    cinema.then(() => { if (S.phase === "intro") runIntro(startsAt); })
+    // declined to play. Nothing here can leave the intro unarmed. keepTheRoom
+    // is idempotent, so the belt-and-braces call costs nothing.
+    cinema.then(roll => { keepTheRoom(roll); if (S.phase === "intro") runIntro(startsAt); })
       .catch(() => { if (S.phase === "intro") runIntro(startsAt); });
+  }
+
+  /* ---------------------------------------------------------------------
+     THE MATCH KEEPS THE COLOUR IT WAS OPENED IN.
+
+     The film rolls one of six palettes and used to take it with it, which
+     made the opening a thing that happened TO the mode rather than a thing
+     the mode did — two and a half seconds of one colour scheme, then sixty
+     of another. The roll now stays on #screen-rush for the whole match, and
+     every accent in the mode's stylesheet reads off --rush-a/b/c, so the
+     centre letter, the clock, the fuse, the countdown, the rings and the
+     word box are all the colours the letters arrived in.
+
+     WHAT IT DELIBERATELY DOES NOT TOUCH: the escalation. Red at ten seconds
+     and green on GO are signals, and a signal that changes colour between
+     matches is one a player has to re-read instead of recognise, so the
+     stylesheet overrides the palette outright for both.
+
+     Nothing here is load-bearing. No film (declined, reduced motion, a late
+     join, the script failing to load) means no roll, means the defaults in
+     the stylesheet — which are the values that were hardcoded there before
+     any of this existed. The mode is exactly what it was.
+     --------------------------------------------------------------------- */
+  function keepTheRoom(roll) {
+    const screen = el("screen-rush");
+    if (!screen || !roll || !roll.palette) return;
+    S.handedOff = !!roll.handed;
+    screen.style.setProperty("--rush-a", roll.palette.a);
+    screen.style.setProperty("--rush-b", roll.palette.b);
+    screen.style.setProperty("--rush-c", roll.palette.c);
+    screen.dataset.palette = roll.palette.name;
+    // `lit` turns the palette on; `opening` holds the letterbox down from the
+    // film handing over until GO, so the screen changes shape twice in a match
+    // rather than once per overlay that happens to be up. The letterbox is
+    // only ever right while the round is still ahead of the player: a roll
+    // that arrives after a cut (rush_go took the screen back) keeps its
+    // colour and gets no bars.
+    screen.classList.add("lit");
+    if (S.phase === "intro") { screen.classList.add("opening"); screen.classList.remove("curtain-up"); }
+  }
+
+  /* The room belongs to the match. A new match rolls its own, and a lobby
+     exit leaves the screen the way it found it — a palette left behind is a
+     screen that is a different colour for reasons nobody can see. */
+  function dropTheRoom() {
+    const screen = el("screen-rush");
+    S.handedOff = false;
+    if (!screen) return;
+    screen.classList.remove("lit", "opening", "curtain-up");
+    ["--rush-a", "--rush-b", "--rush-c"].forEach(v => screen.style.removeProperty(v));
+    delete screen.dataset.palette;
   }
 
   /* THE BOARD'S OWN PERFORMANCE. Seeded by the PUZZLE ID, which means two
@@ -1301,7 +1400,20 @@
     if (round) S.round = round; if (rounds) S.rounds = rounds;
     clearOverlay();
     overlay(`<div class="rush-go">GO!</div>`, { cls: "go", ms: 700 });
-    combArrive();
+    /* THE CURTAIN GOES UP. The letterbox has been down since the film handed
+       the board over; this is the one frame in the whole opening where the
+       screen gets its full shape back, and it is the same frame a player is
+       allowed to start typing in. */
+    const scr = el("screen-rush");
+    if (scr && scr.classList.contains("opening")) {
+      scr.classList.remove("opening");
+      scr.classList.add("curtain-up");
+      later(() => scr.classList.remove("curtain-up"), 700);
+    }
+    /* A board the film already flew into its seats does not get dealt a
+       second time — it wakes. See combIgnite. */
+    if (S.handedOff) { combIgnite(); S.handedOff = false; }
+    else combArrive();
     setInput(true);
     startClock();
     if (AFX()) {
@@ -1372,6 +1484,11 @@
     noteNow(data.now);
     // Catching up is not a moment for a film — the round is already happening.
     if (window.RushFX && RushFX.playing()) RushFX.skip();
+    // …and it is not a moment for a curtain either. Whatever the opening was
+    // doing, this client is arriving into a round that is already running.
+    S.handedOff = false;
+    const scr0 = el("screen-rush");
+    if (scr0) scr0.classList.remove("opening", "curtain-up");
     S.active = true;
     S.board = data.board; S.petals = data.board.outer.slice();
     S.round = data.round; S.rounds = data.rounds; S.rules = data.rules || S.rules;
@@ -1841,7 +1958,7 @@
   RUSH.reset = () => {
     S.active = false; S.phase = "idle";
     if (window.RushFX && RushFX.playing()) RushFX.skip();
-    stopClock(); resetCombo(); clearShowTimers(); clearOverlay();
+    stopClock(); resetCombo(); clearShowTimers(); clearOverlay(); dropTheRoom();
     // The show's return deadline belongs to the match that just ended.
     if (typeof stopLobbyCountdown === "function") stopLobbyCountdown();
   };

@@ -470,6 +470,21 @@ left; too little left (a late join, a slow load, a resync into a live round)
 and it declines to play rather than truncating. Any input skips it, reduced
 motion never sees it, and the round starts on time on every path.
 
+**And the film does not end — it becomes the board.** Its last act is a
+handoff: the seven letters fly onto the seats the live honeycomb is actually
+using (measured off the real element, so it is right at every size), the board
+comes up to meet them, and what dissolves is the picture while the thing is
+left. The match then **keeps the colour it was opened in** — the rolled palette
+stays on `#screen-rush` for the whole minute, so the centre letter, the clock,
+the fuse, the countdown, the rings and the word box are all the colours the
+letters arrived in, and the letterbox stays down across the 3·2·1 and goes up
+once, on GO, which is also the frame you may start typing in. Two things never
+follow the roll: the last ten seconds are red and GO is green, because a signal
+that changes colour between matches is one you have to re-read instead of
+recognise. The flight is paid for out of the film's own budget, so the
+countdown reserve is untouched; a match with no film gets the mode exactly as
+it was, down to the honey.
+
 **Where it lives**
 
 - `lib/word-rush.js` — the rules engine. Pure: scoring, the combo (the
@@ -491,9 +506,12 @@ motion never sees it, and the round starts on time on every path.
   scoring, rankings, results, rewards, reconnect and spectator catch-up.
 - `public/js/word-rush.js` + the `#screen-rush` / `#screen-rush-over` screens —
   the client. It owns the fireworks and none of the facts.
-- `public/js/rush-fx.js` — the match opening. Pure decoration over the wait in
-  front of a round: it can decline to play, be skipped, or fail to load, and
-  the round opens identically. Never called on the critical path.
+- `public/js/rush-fx.js` — the match opening, and the handoff that turns it
+  into the live board. Pure decoration over the wait in front of a round: it
+  can decline to play, be skipped, or fail to load, and the round opens
+  identically. The handoff refuses rather than guesses — no destination, a
+  different number of seats, or a destination with no box (a screen nobody is
+  on) all fall back to the plain fade. Never called on the critical path.
 - the Word Rush section of `public/js/audio-core.js` ("THE BOARD IS AN
   INSTRUMENT") — the mode's whole score as pure data: the seats, the four
   instruments, the phrasings, the per-board performance, and a cue for every

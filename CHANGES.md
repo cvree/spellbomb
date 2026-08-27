@@ -1,3 +1,228 @@
+# SpellBomb V12.9 — the film does not end, it becomes the board
+
+_Shipped 2026-08-28. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+V12.8 gave Word Rush a film. It was a good film and it ended the way a banner
+ends: a 170ms fade to nothing, and then a countdown over a board that had been
+sitting there the whole time — which is, word for word, the complaint the film
+was written to answer, moved two and a half seconds later. The seam was
+everywhere. The film rolled one of six palettes and took it with it, so the
+mode was two and a half seconds of one colour scheme and then sixty of another.
+The film's letterbox retracted inside the film, so the screen changed shape
+twice before the round started. And GO then *dealt the board in from nothing*,
+four seconds after the film had already slammed it into place.
+
+Nothing in this release is a new feature. It is the join.
+
+## 1. THE FILM DOES NOT END. IT BECOMES THE BOARD.
+
+The last act of the show is a **handoff**: a plain FLIP against the real
+element. `handoff()` measures where the seven `.rfxh` of the show are, measures
+where the seven `.rush-hex` of the live comb are, and writes `--hx/--hy/--hs`
+per hex — centre-to-centre, so it is right whatever the two combs size
+themselves to (the show's is deliberately smaller than the board's). Nothing is
+cloned, nothing is positioned by hand and nothing assumes a layout, which is
+why it keeps working on a phone, in landscape, and at every one of the five
+arrivals.
+
+Underneath, `.rush-comb.rfx-taking` brings the real board up to full strength
+over the first 62% of the flight, and the ghosts hold full opacity until the
+last third and then dissolve. So what lands is the board and what leaves is the
+picture — never a board appearing out of nothing when the picture goes.
+
+It is a **dissolve rather than a swap** because the two objects are now the same
+object: `.rush-hex.center` is painted from `--rush-a`/`--rush-b` with the same
+gradient and the same angle as `.rfxh.ctr`.
+
+**It refuses rather than guesses.** No destination, a different number of seats,
+or any rect with no width or height (a screen nobody is on, a comb not painted
+yet) returns `false`, and the caller falls back to exactly the fade it did
+before. Three `return false`s, pinned in `client-ui.test.js`.
+
+The QA does not assert this by class name. It samples the seven ghosts and the
+seven seats in mid-air, twice, and asserts the worst centre-to-centre distance
+is **converging** and finishes **under 6px**.
+
+## 2. AND IT IS PAID FOR OUT OF THE FILM'S OWN BUDGET
+
+The 3·2·1 is the part that tells a player when to start typing, and it is never
+allowed to be the part that gets shortened. A tail that grew from 170ms to
+420ms and took the difference out of the reserve would be the film costing the
+round exactly what it promises never to cost it.
+
+So the budget is **split**, not extended:
+
+```
+FULL_MS   = 2500                       // the whole opening, unchanged
+HANDOFF_MS= 420 ; SHOW_MS = FULL_MS - HANDOFF_MS
+r.handMs  = min(HANDOFF_MS, budget * 0.32)
+r.showMs  = budget - r.handMs          // and --rfx-t = showMs / SHOW_MS
+```
+
+The total wait is what it always was, `COUNTDOWN_RESERVE_MS` is untouched, and
+on a short window the flight shrinks with everything else rather than being the
+one thing that does not scale. The film's own tail was tightened to match
+(title 1.02→.96s, tag 1.34→1.16s, stats 1.46→1.30s, skip 1.7→1.48s) so the
+show is settled before the flight starts rather than still arriving into it.
+
+The QA asserts the arithmetic (`SHOW_MS + HANDOFF_MS === FULL_MS`,
+`showMs + handMs === ms`) and then the property that actually matters, in
+milliseconds rather than in which digit is on screen: **the countdown is still
+handed its full reserve** off the room's clock the moment it is armed.
+
+### …and seven letters in the air still count as a film on screen
+
+`playing()` is what `rush_go`, `rush_resync` and `RUSH.reset` ask before killing
+whatever is up. It used to go false when `finish()` ran — which, with a 170ms
+fade, was close enough to true. With a 420ms flight it is a bug: a round could
+start underneath letters still moving, which is the one thing those three
+deadlines exist to stop. `live` now stays armed until the last node is gone,
+and calling it ends the flight *this frame* instead of waiting it out. The QA
+waits for the `.fly` class, then fires `rush_go`, and asserts the overlay is
+hidden, empty and the board typable 60ms later.
+
+Three ways out, differing only in how the board is left behind:
+
+| exit | when | what happens |
+|---|---|---|
+| `hand` | the show ran its length | the letters fly home over `handMs` |
+| `fast` | the player skipped | they still fly home, capped at `SKIP_MS` (170) |
+| `cut` | the ROUND took the screen back | the old hard fade, no flight |
+
+A skip is the player saying "get out of the way", not a request to be punished
+with a hard cut — but a `cut` is `rush_go` arriving, and a flight there would be
+a cinematic playing over a live round.
+
+## 3. THE MATCH KEEPS THE COLOUR IT WAS OPENED IN
+
+`keepTheRoom(roll)` writes the roll onto `#screen-rush` as `--rush-a` (hero),
+`--rush-b` (accent) and `--rush-c` (ground), and every accent in the mode's
+stylesheet now reads off those three instead of a hardcoded honey: the centre
+hex and its hover/used/hit/note states, the clock and its glow, the fuse, the
+countdown digit, the board hint, the word box's border and its worth readout,
+and the per-word rings.
+
+**The safety property is the defaults.** `#screen-rush` declares
+`--rush-a:var(--fuse); --rush-b:#ff9e00; --rush-c:#1a1030` — the exact values
+that were hardcoded in those rules before this existed. No film (declined,
+reduced motion, a late join, `rush-fx.js` failing to load) means no roll, means
+every rule computes to what it always computed to. A whole QA section
+(`3j`) plays the no-film path and asserts the board and the clock are still
+`rgb(255, 183, 3)`.
+
+`--rush-accent`, declared in V12.1 and read by nothing, now points at
+`--rush-a` and is finally true.
+
+**Two things never follow the roll.** `#screen-rush.final` is red and `.rush-go`
+is green, whatever was rolled, because a signal that changes colour between
+matches is one a player has to re-read instead of recognise. Both are pinned:
+the escalation block must not mention `--rush-a`, and neither must GO.
+
+`dropTheRoom()` runs on `rush_match_start` and on `RUSH.reset` — a palette left
+behind is a screen that is a different colour for reasons nobody can see, two
+matches later.
+
+### The room itself
+
+`#screen-rush::before` was the last-ten-seconds vignette and is now the base
+layer too: a `--rush-c` wash that is **transparent across the middle 40%** and
+only paints the periphery, for the same reason the red one is — nothing a
+player reads for sixty seconds may ever be tinted. `.final` overrides it
+outright rather than blending with it.
+
+## 4. THE SCREEN CHANGES SHAPE TWICE IN A MATCH, NOT FIVE TIMES
+
+The letterbox was the tell that something was about to happen, and it was
+throwing itself away: `rfxBarTop`/`rfxBarBot` retracted at 82% of the film, so
+the bars lifted *before* the thing they were announcing, and the countdown then
+had no letterbox at all.
+
+They now close once and hold. `.rush-curtain` — one element, two `<i>`, off
+screen and `visibility:hidden` by default — takes over the identical rectangles
+in the identical place when the overlay tears down, and `#screen-rush.opening`
+holds them down through the 3·2·1. **GO is the only thing that lifts them**,
+which is also the frame a player may start typing in.
+
+They are on an element rather than on `.rush-overlay` for a specific reason: the
+overlay is cleared when the count hits zero and rebuilt when `rush_go` lands,
+and bars living on it would blink out in that gap — one frame of the screen
+changing shape twice, which is the opposite of what they are for. At `z-index:98`
+they sit above the app header (96) and below the film (120), because a letterbox
+that stops at the top of the page chrome is not a letterbox.
+
+### The countdown is the same shot
+
+Under `.lit`, `.rush-overlay.intro` stops being a flat `rgba(10,7,20,.7)` scrim
+and becomes the film's own ground in the film's own rolled colour, at **exactly**
+the alpha `.rfx.hand` settles that ground to (.88 both sides — the film's ground
+moved onto `.rfx::before` so it could be faded rather than only cut). The film
+tears down and the overlay takes over inside one frame, painting the identical
+pixels — so what the player sees is the ground they already had, now with the
+board they were just handed showing through it.
+
+`keepTheRoom` is called by `onHand`, a callback `rush-fx.js` fires the instant
+the last act begins, **not** on the promise. Waiting for the promise meant the
+film handing over to a screen that was still the old colour with no letterbox
+on it: one frame of flicker in the exact place this is trying to be seamless.
+It is still called on `.then()` as well — it is idempotent, and the belt costs
+nothing.
+
+The board also stops being dimmed twice. `.rush-comb.dead` puts the hexes at
+50% for the whole intro and the scrim is already saying "not yet"; under
+`.lit.opening` the hexes stay at full, so the seven letters land on a solid
+board. Still not clickable — `pointer-events:none` is untouched.
+
+## 5. GO NO LONGER DEALS A BOARD THAT IS ALREADY THERE
+
+`combArrive` deals the seven hexes in from `scale:.2, y:-26`, which is right
+when GO is the first time a player has seen them and wrong when the film put
+them there four seconds ago. Dealing it twice is the film and the round
+disagreeing about what just happened.
+
+`combIgnite` is the handed-over case: one beat outward from the centre seat —
+the seat every word has to start on — over hexes that never leave their places
+(`[3,1,4,0,2,5,6]`, centre first, then the two seats it touches, then the
+corners). Same seven elements, no new ones, and the eye follows the path the
+arrival taught it. `S.handedOff` chooses, and is cleared by the round starting,
+by a resync, and by `dropTheRoom`.
+
+## 6. HOUSE RULES, unchanged and re-observed
+
+* **Transform and opacity only.** The flight writes three custom properties and
+  nothing else; `client-ui.test.js` asserts `handoff()` never touches `top`,
+  `left`, `width` or `height`. The copy around the board fades and drifts but
+  keeps its box, so the comb the ghosts fly out of cannot move under them.
+* **Nothing is left running behind a screen nobody is on.** `teardown` gained
+  one job — giving `.rfx-taking` back to the live comb — and it is unconditional
+  on every exit, including the mid-flight kill.
+* **Reduced motion does not play at all.** It never reaches any of this: the
+  film declines, so no roll is ever kept, so `.lit` never goes on and every gate
+  in the blend hangs off `.lit`. The belt-and-braces block names the new layers
+  anyway.
+* **Progressive enhancement.** `onHand` is called inside a `try/catch`: a caller
+  that throws must not be able to strand a cinematic on screen.
+
+## Tests
+
+`npm test` (27 suites, 1146 checks), `test:rush` (223, up from 194),
+`test:screens` (34), `test:mobile` (172) and `test:board` (94) all green.
+
+New QA sections: **3i** (the handoff, measured in the air), **3i·2** (the round
+starting kills a flight mid-air) and **3j** (no film means the mode is exactly
+what it was). Seven new `client-ui.test.js` cases cover the FLIP's refusals, the
+budget split, `playing()` through the flight, the kept palette and its defaults,
+the two signals that never follow the roll, `combIgnite`, and the curtain.
+
+One existing test was repaired rather than relaxed: the "runIntro is armed on
+all three paths" case sliced `openTheMatch` to a fixed 1400 characters, which a
+longer comment walked past. It is bounded by the function's own closing brace
+now — a window that has to be widened every time a comment is added is a window
+that will one day be widened past the thing it is guarding.
+
+---
+
 # SpellBomb V12.8 — Word Rush opens with a film, and it is about your board
 
 _Shipped 2026-08-28. Player-facing notes live in the Updates section of the

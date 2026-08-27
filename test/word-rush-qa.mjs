@@ -692,6 +692,244 @@ section("3h. Any input skips the film — and does nothing else");
 }
 
 // ============================================================
+section("3i. The film does not end — it becomes the board");
+{
+  /* The complaint the film was written to answer was "a countdown appears
+     over a board that was already sitting there". A film that FADES OUT and
+     hands over to that same countdown moves the complaint 2.5 seconds later
+     rather than answering it. So the last act of the show is a handoff: the
+     seven letters fly onto the seats the LIVE comb is really using, and the
+     match keeps the colour it was opened in. These pin all of it — and pin,
+     first and hardest, that none of it costs the round a millisecond. */
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+
+  // The split is arithmetic, and it has to add back up to the budget the film
+  // always had: the flight comes out of the SHOW, never out of the countdown.
+  const split = await page.evaluate(() => {
+    const T = RushFX.TIMING;
+    return { T, sum: T.SHOW_MS + T.HANDOFF_MS };
+  });
+  ok("the handoff is paid for out of the film's own budget", split.sum === split.T.FULL_MS,
+    JSON.stringify(split));
+
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  await sleep(300);
+  const budget = await page.evaluate(() => {
+    const r = RushFX.lastRoll();
+    return { ms: r.ms, showMs: r.showMs, handMs: r.handMs, pal: r.palette.name };
+  });
+  ok("…and the show plus the flight is exactly what the show used to be",
+    budget.showMs + budget.handMs === budget.ms, JSON.stringify(budget));
+
+  /* THE FLIGHT ITSELF. Sampled in the air: the seven letters have to be
+     CONVERGING on the live comb's real seats, and by the last frame they have
+     to be on them. Measured off both real elements, because a handoff that is
+     asserted by class name is a handoff that can silently land in the wrong
+     place. */
+  await page.waitForFunction(() => document.getElementById("rushCinema").classList.contains("fly"),
+    null, { timeout: 4000 }).catch(() => {});
+  const gap = () => page.evaluate(() => {
+    const g = [...document.querySelectorAll("#rfxComb .rfxh")];
+    const s = [...document.querySelectorAll("#rushComb .rush-hex")];
+    if (g.length !== 7 || s.length !== 7) return null;
+    // Worst centre-to-centre distance between a flying letter and its seat.
+    return Math.max(...g.map((n, i) => {
+      const a = n.getBoundingClientRect(), b = s[i].getBoundingClientRect();
+      return Math.hypot((a.left + a.width / 2) - (b.left + b.width / 2),
+                        (a.top + a.height / 2) - (b.top + b.height / 2));
+    }));
+  });
+  const early = await gap();
+  await sleep(260);
+  const late = await gap();
+  ok("the seven letters fly to the seats the LIVE comb is using",
+    early != null && late != null && late < early, `${early} → ${late}`);
+  ok("…and land on them", late != null && late < 6, String(late));
+
+  // …and the countdown is armed on the other side of it, with its full 3·2·1.
+  await page.waitForFunction(() => !RushFX.playing(), null, { timeout: 4000 }).catch(() => {});
+  const after = await page.evaluate(() => {
+    const S = window.WordRush.state;
+    return {
+      handed: RushFX.lastRoll().handed,
+      hidden: document.getElementById("rushCinema").hidden,
+      ghosts: document.getElementById("rfxComb").children.length,
+      borrowed: document.getElementById("rushComb").classList.contains("rfx-taking"),
+      count: (document.getElementById("rushIntroCount") || {}).textContent,
+      // What the countdown has left on the ROOM's clock the moment it is armed.
+      left: S.startsAt - (Date.now() + S.skew),
+      reserve: RushFX.TIMING.COUNTDOWN_RESERVE_MS
+    };
+  });
+  ok("the film reports that it handed the board over", after.handed === true);
+  ok("…and still tears down every node it built", after.hidden && after.ghosts === 0, JSON.stringify(after));
+  ok("…and hands the live comb straight back", after.borrowed === false);
+  /* THE ONE THAT MATTERS, and the reason it is measured in MILLISECONDS LEFT
+     rather than in which digit is on screen. The film is given a budget and
+     the flight is taken out of it, so the countdown must still be handed the
+     whole reserve it was promised — that is the contract, and it is the thing
+     a longer tail could quietly eat. (Which digit that reserve buys is a
+     separate design question: at 1.9s it buys 2·1 and a glimpse of 3, and
+     asserting the glimpse would be asserting harness latency.) */
+  ok("…and the countdown is still handed its full reserve",
+    after.left >= after.reserve - 80, `${Math.round(after.left)}ms left of ${after.reserve}`);
+  ok("…and is genuinely counting when it gets there", /^[123]$/.test(after.count || ""), after.count);
+
+  /* THE MATCH KEEPS THE COLOUR IT WAS OPENED IN. Not "a class is set" — the
+     centre hex a player is about to type into is painted in the colour the
+     film's centre hex was painted in. */
+  const room = await page.evaluate(() => {
+    const scr = document.getElementById("screen-rush");
+    const cs = getComputedStyle(scr);
+    const hex = document.querySelector("#rushComb .rush-hex.center");
+    return {
+      lit: scr.classList.contains("lit"),
+      opening: scr.classList.contains("opening"),
+      name: scr.dataset.palette,
+      a: cs.getPropertyValue("--rush-a").trim(),
+      clock: getComputedStyle(document.getElementById("rushClock")).color,
+      centre: getComputedStyle(hex).backgroundImage,
+      curtain: getComputedStyle(document.querySelector(".rush-curtain")).visibility,
+      bar: getComputedStyle(document.querySelector(".rush-curtain i")).transform
+    };
+  });
+  const hex2rgb = h => `rgb(${parseInt(h.slice(1, 3), 16)}, ${parseInt(h.slice(3, 5), 16)}, ${parseInt(h.slice(5, 7), 16)})`;
+  const rolled = await page.evaluate(() => RushFX.lastRoll().palette);
+  ok("the match keeps the palette it was opened in", room.lit && room.a === rolled.a,
+    JSON.stringify({ kept: room.a, rolled: rolled.a, name: room.name }));
+  ok("…so the board is the one the film handed over, not a repaint of it",
+    room.centre.includes(hex2rgb(rolled.a)), room.centre);
+  ok("…and the clock is lit by the same roll", room.clock === hex2rgb(rolled.a), room.clock);
+  /* The letterbox was the tell that something was about to happen. Taking it
+     away before the thing happens throws the tell away, so it stays down
+     across the countdown — one element, so it cannot blink between the
+     overlays that would otherwise own it. */
+  ok("the letterbox stays down through the countdown",
+    room.opening && room.curtain === "visible" && /matrix\(1, 0, 0, 1, 0, 0\)|none/.test(room.bar),
+    JSON.stringify({ curtain: room.curtain, bar: room.bar }));
+
+  /* GO IS THE CURTAIN GOING UP — and a board that was flown into its seats
+     four seconds ago is never dealt a second time. */
+  await server(page, "rush_go", { endsAt: Date.now() + 60000, now: Date.now(), roundMs: 60000, board: BOARD, round: 1, rounds: 1 });
+  await sleep(80);
+  const go = await page.evaluate(() => {
+    const scr = document.getElementById("screen-rush");
+    return { opening: scr.classList.contains("opening"), up: scr.classList.contains("curtain-up"),
+             lit: scr.classList.contains("lit"),
+             bar: getComputedStyle(document.querySelector(".rush-curtain i")).transform };
+  });
+  ok("GO takes the letterbox up", !go.opening && go.up, JSON.stringify(go));
+  ok("…and the room stays lit for the whole match", go.lit);
+  await sleep(900);
+  ok("…and the curtain is gone once it is up",
+    (await page.evaluate(() => getComputedStyle(document.querySelector(".rush-curtain")).visibility)) === "hidden");
+
+  /* The room belongs to the MATCH. A screen left a different colour for
+     reasons nobody can see is a bug that only shows up two matches later. */
+  await server(page, "back_to_lobby", {});
+  await sleep(80);
+  const gone = await page.evaluate(() => {
+    const scr = document.getElementById("screen-rush");
+    return { lit: scr.classList.contains("lit"), a: scr.style.getPropertyValue("--rush-a"),
+             pal: scr.dataset.palette };
+  });
+  ok("leaving takes the room with it", !gone.lit && !gone.a && !gone.pal, JSON.stringify(gone));
+  ok("no fatal JS errors across the handoff", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("3i·2. The round starting kills a flight in mid-air");
+{
+  /* The flight is the last 420ms of the show, and for those 420ms there are
+     seven letters moving across the screen. `playing()` is what rush_go, a
+     resync and a lobby exit ask before killing whatever is up — so if it went
+     false when the FLIGHT started rather than when the last node went, a
+     round could start underneath letters still in the air, which is the one
+     thing the film's three hard deadlines exist to prevent. */
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  // Wait until the letters are actually in the air, then take the screen back.
+  await page.waitForFunction(() => document.getElementById("rushCinema").classList.contains("fly"),
+    null, { timeout: 4000 }).catch(() => {});
+  ok("the show is still 'playing' while the letters are in the air",
+    await page.evaluate(() => RushFX.playing()));
+  await server(page, "rush_go", { endsAt: Date.now() + 60000, now: Date.now(), roundMs: 60000, board: BOARD, round: 1, rounds: 1 });
+  await sleep(60);
+  const killed = await page.evaluate(() => ({
+    playing: RushFX.playing(),
+    hidden: document.getElementById("rushCinema").hidden,
+    ghosts: document.getElementById("rfxComb").children.length,
+    borrowed: document.getElementById("rushComb").classList.contains("rfx-taking"),
+    typable: !document.getElementById("rushInput").disabled
+  }));
+  ok("…and the round starting ends it that frame, mid-flight",
+    !killed.playing && killed.hidden && killed.ghosts === 0, JSON.stringify(killed));
+  ok("…giving the live comb back on the way out", killed.borrowed === false);
+  ok("…and the board is playable immediately", killed.typable);
+  ok("no fatal JS errors killing a flight", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("3j. No film means the mode is exactly what it was");
+{
+  /* The whole blend is gated on a palette actually having been kept. A window
+     too short to play a film, a reduced-motion player, a late join, the script
+     failing to load — all of them land here, and here has to be the mode
+     before any of this existed: the old honey, no letterbox, no room. */
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+  // Too short a window for the letters to land: the film declines outright.
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 2200, now: Date.now(), standings: [] });
+  await sleep(400);
+  const plain = await page.evaluate(() => {
+    const scr = document.getElementById("screen-rush");
+    return {
+      rolls: RushFX.rolls(),
+      lit: scr.classList.contains("lit"),
+      countdown: !!document.getElementById("rushIntroCount"),
+      curtain: getComputedStyle(document.querySelector(".rush-curtain")).visibility,
+      centre: getComputedStyle(document.querySelector("#rushComb .rush-hex.center")).backgroundImage,
+      clock: getComputedStyle(document.getElementById("rushClock")).color
+    };
+  });
+  ok("no film, no room", plain.rolls === 0 && !plain.lit, JSON.stringify(plain));
+  ok("…and no letterbox to lift", plain.curtain === "hidden", plain.curtain);
+  ok("…and the countdown runs exactly as it always did", plain.countdown);
+  /* The defaults in the stylesheet ARE the values that were hardcoded there,
+     so an unlit board is the board the mode always had — honey #ffb703. */
+  ok("…and the board is the honey it always was",
+    plain.centre.includes("rgb(255, 183, 3)"), plain.centre);
+  ok("…and so is the clock", plain.clock === "rgb(255, 183, 3)", plain.clock);
+  ok("no fatal JS errors on the plain path", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
 section("4. Every rejection says something different");
 {
   const { page, errors, ctx } = await newClient();

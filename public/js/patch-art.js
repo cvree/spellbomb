@@ -167,6 +167,65 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    /* ---- 10.6 : the film does not end, it becomes the board ----
+       The whole update is a JOIN, and a join is the hardest thing to draw:
+       the honest picture of it is one screen that never changes, which is a
+       picture of nothing. So it is drawn as a BEFORE and an AFTER of the same
+       instant, split by a line, with the letterbox running unbroken across
+       BOTH halves — because the bars staying down is half the change and a
+       line drawn through them is the only way to say "this did not move".
+
+       LEFT is what it was: the film's honeycomb shrinking away inside a fading
+       box, and a separate, greyed-out board underneath it that was there all
+       along. Two objects.
+
+       RIGHT is what it is: the same seven tiles on dashed arrows landing into
+       the seats of the board itself, which is drawn in the film's own colours.
+       One object. The centre tile is gold in both halves so the eye has
+       something to follow across the gap. */
+    "10.6": () => canvas(
+      "A hand-drawn picture in two panels, with thick black letterbox bars running unbroken across the top and bottom of both. The left panel, labelled BEFORE, shows a small honeycomb inside a fading dashed box with a large crossed-out arrow, and a separate grey honeycomb below it. The right panel, labelled NOW, shows seven coloured letter tiles travelling down dashed arrows into the seats of one honeycomb, whose centre tile is gold. Underneath, the words ONE BOARD, NOT TWO.",
+
+      // The letterbox, drawn FIRST and drawn across the whole width, because
+      // the bars not moving is the thing both panels have in common.
+      '<rect x="0" y="0" width="320" height="18" ' + fill(PAL.black) + "/>" +
+      '<rect x="0" y="162" width="320" height="18" ' + fill(PAL.black) + "/>" +
+      label(160, 13, "THE BARS STAY DOWN", 8, PAL.white) +
+
+      // The split.
+      '<path d="M160 24 l0 116" stroke="' + PAL.black + '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(78, 33, "BEFORE", 10, PAL.grey) +
+      label(182, 33, "NOW", 10, PAL.black) +
+
+      // ---- LEFT: two objects. The film, in a box that is going away…
+      '<rect x="28" y="42" width="94" height="46" fill="none" stroke="' + PAL.grey +
+        '" stroke-width="3" stroke-dasharray="5 4"/>' +
+      hex(60, 56, 8, PAL.silver) + hex(78, 56, 8, PAL.silver) + hex(96, 56, 8, PAL.silver) +
+      hex(78, 72, 9, PAL.yellow) +
+      // …crossed out, because drawing the thing you deleted is the only way a
+      // picture can say "this is gone". An empty space says nothing at all.
+      '<path d="M32 86 l86 -42 M32 44 l86 42" stroke="' + PAL.red + '" stroke-width="3" fill="none"/>' +
+      // …and the board that had been sitting there the whole time, greyed out.
+      hex(60, 110, 9, PAL.silver) + hex(80, 110, 9, PAL.silver) + hex(100, 110, 9, PAL.silver) +
+      hex(80, 128, 10, PAL.silver) +
+      label(80, 154, "TWO BOARDS", 9, PAL.grey) +
+
+      // ---- RIGHT: one object. The tiles on their way into the seats they
+      // land in, and the board drawn in the film's own colours.
+      // Each tile sits directly over the seat it is going to, in that seat's
+      // own colour: the arrows have to land ON the board, not between it.
+      hex(200, 40, 8, PAL.cyan) + hex(224, 34, 8, PAL.lime) + hex(248, 40, 8, PAL.magenta) +
+      '<path d="M200 50 l0 14 M224 44 l0 20 M248 50 l0 14" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="5 4" fill="none"/>' +
+      '<path d="M200 70 l-5 -8 l10 0 z M224 70 l-5 -8 l10 0 z M248 70 l-5 -8 l10 0 z" ' + fill(PAL.black) + "/>" +
+      hex(200, 86, 11, PAL.cyan) + hex(224, 86, 11, PAL.lime) + hex(248, 86, 11, PAL.magenta) +
+      hex(224, 108, 12, PAL.yellow) +
+      hex(200, 130, 11, PAL.teal) + hex(224, 130, 11, PAL.blue) + hex(248, 130, 11, PAL.red) +
+      label(292, 104, "ONE", 10, PAL.black) +
+      label(292, 118, "BOARD", 10, PAL.black) +
+      label(160, 176, "ONE BOARD, NOT TWO", 9, PAL.white)
+    ),
+
     "10.5": () => canvas(
       "A hand-drawn picture of a cinema screen. Thick black letterbox bars run across the top and bottom. In the middle a honeycomb of seven coloured letter tiles has assembled, with one more tile still flying in from the left on a dashed arrow and loose letters tumbling past at the edges. Under the honeycomb the words WORD RUSH, and beneath that two small boxes reading 40 WORDS and 1 PANGRAM. A stopwatch in the bottom-left corner is labelled STILL 4.6 SECONDS.",
 

@@ -6430,9 +6430,37 @@ body:not(.kb-open) #screen-game.active .arena{
    Each one is a class flip in word-rush.js off the SERVER's clock, so the
    colour of the screen and the number in the corner can never disagree.
    ===================================================================== */
-#screen-rush{max-width:1100px;display:none}
+#screen-rush{max-width:1100px;display:none;
+  /* ---- THE MATCH KEEPS THE COLOUR IT WAS OPENED IN ----
+     rush-fx.js rolls a palette for the opening film and word-rush.js writes
+     that roll onto this element for the whole match (keepTheRoom). Every
+     accent in the mode below reads off these three rather than off a
+     hardcoded honey, so the board you were handed is the board you play in
+     the room you were handed it in.
+
+     The defaults ARE the old hardcoded values, which is the whole safety
+     property: no film — declined, reduced motion, a late join, the script
+     failing to load — and every rule below computes to exactly what it
+     computed to before any of this existed. */
+  --rush-a:var(--fuse);      /* the hero: the centre letter, the clock */
+  --rush-b:#ff9e00;          /* the accent it burns into */
+  --rush-c:#1a1030;          /* the ground the room is lit with */
+  --rush-accent:var(--rush-a)}
 #screen-rush.active{display:flex;flex-direction:column;gap:var(--sp-3)}
 body.scr-rush{--rush-accent:var(--fuse)}
+
+/* THE ROOM THE FILM WAS SHOT IN, still lit. `.lit` goes on when a palette has
+   actually been kept, so an unlit match is untouched.
+
+   Periphery only — transparent across the whole middle of the screen — for
+   the same reason the final-ten vignette is: nothing a player is reading may
+   ever be tinted, and colour that has to stay legible for sixty seconds is
+   colour that belongs at the edges. */
+#screen-rush::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;
+  background:radial-gradient(ellipse at 50% 45%,transparent 40%,
+    color-mix(in srgb,var(--rush-c) 78%,transparent) 100%);
+  opacity:0;transition:opacity .7s ease}
+#screen-rush.lit::before{opacity:1}
 
 /* ---- HUD: round, clock, your score ---- */
 .rush-hud{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:var(--sp-3)}
@@ -6441,10 +6469,11 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-round small{opacity:.6;font-size:.8em}
 .rush-clock-wrap{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:min(320px,52vw)}
 .rush-clock{font-family:var(--font-display);font-weight:900;font-size:clamp(2rem,7vw,3.2rem);
-  line-height:1;color:var(--fuse);text-shadow:0 0 26px rgba(255,183,3,.35);font-variant-numeric:tabular-nums}
+  line-height:1;color:var(--rush-a);
+  text-shadow:0 0 26px color-mix(in srgb,var(--rush-a) 35%,transparent);font-variant-numeric:tabular-nums}
 .rush-fuse{width:100%;height:10px;border-radius:999px;background:#1a1030;border:1px solid var(--line);overflow:hidden}
 .rush-fuse i{display:block;height:100%;width:100%;border-radius:999px;
-  background:linear-gradient(90deg,var(--good),var(--fuse) 55%,var(--hot));
+  background:linear-gradient(90deg,var(--good),var(--rush-a) 55%,var(--hot));
   transition:width .12s linear}
 .rush-mine{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .rush-score{font-family:var(--font-display);font-weight:900;font-size:clamp(1.5rem,5vw,2.2rem);
@@ -6455,7 +6484,12 @@ body.scr-rush{--rush-accent:var(--fuse)}
 
 /* Escalation. Nothing here moves anything — only colour and glow change, so a
    screen that turns red never also reflows under a player mid-word. */
-#screen-rush.tense .rush-clock{color:#ffd166;text-shadow:0 0 30px rgba(255,183,3,.6)}
+#screen-rush.tense .rush-clock{color:color-mix(in srgb,var(--rush-a) 62%,#fff);
+  text-shadow:0 0 30px color-mix(in srgb,var(--rush-a) 60%,transparent)}
+/* RED ALWAYS WINS. The last ten seconds are the one thing in the mode that is
+   never allowed to depend on a dice roll: a player has to be able to learn
+   what the screen going red means once and have it be true in every match. So
+   the escalation overrides the palette outright rather than tinting with it. */
 #screen-rush.final{--rush-accent:var(--hot)}
 #screen-rush.final .rush-clock{color:var(--hot);text-shadow:0 0 34px rgba(255,77,109,.75);animation:rushPulse .5s infinite alternate}
 #screen-rush.final .rush-comb{filter:drop-shadow(0 0 18px rgba(255,77,109,.4))}
@@ -6466,7 +6500,8 @@ body.scr-rush{--rush-accent:var(--fuse)}
    belongs. */
 #screen-rush.final::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;
   background:radial-gradient(ellipse at 50% 50%,rgba(255,77,109,0) 45%,rgba(255,77,109,.22) 100%);
-  box-shadow:inset 0 0 180px rgba(255,77,109,.45);animation:rushPulse .55s infinite alternate}
+  box-shadow:inset 0 0 180px rgba(255,77,109,.45);
+  opacity:1;transition:none;animation:rushPulse .55s infinite alternate}
 #screen-rush.final .rush-fuse{box-shadow:0 0 20px rgba(255,77,109,.6)}
 #screen-rush.final #rushInput{border-color:var(--hot);box-shadow:0 0 26px rgba(255,77,109,.3)}
 @keyframes rushPulse{from{opacity:.55}to{opacity:1}}
@@ -6605,24 +6640,50 @@ body.scr-rush{--rush-accent:var(--fuse)}
   transition:background .15s ease,transform .12s ease,color .15s ease}
 .rush-hex:hover{background:#3a2a5f}
 .rush-hex:active{transform:scale(.94)}
-.rush-hex.center{background:linear-gradient(160deg,var(--fuse),#ff9e00);color:#1a1030;
-  box-shadow:0 0 30px rgba(255,183,3,.35)}
-.rush-hex.center:hover{background:linear-gradient(160deg,#ffd166,var(--fuse))}
+/* The centre is painted from the SAME two colours the opening film painted
+   its centre with (.rfxh.ctr, same gradient, same angle), which is what lets
+   the handoff be a dissolve rather than a swap: at the instant the seven
+   letters land, the picture and the board are the same object. */
+.rush-hex.center{background:linear-gradient(160deg,var(--rush-a),var(--rush-b));color:#1a1030;
+  box-shadow:0 0 30px color-mix(in srgb,var(--rush-a) 35%,transparent)}
+.rush-hex.center:hover{background:linear-gradient(160deg,color-mix(in srgb,var(--rush-a) 55%,#fff),var(--rush-a))}
 .rush-hex.used{background:#453070;color:#fff}
-.rush-hex.center.used{background:linear-gradient(160deg,#ffe08a,#ffb703)}
+.rush-hex.center.used{background:linear-gradient(160deg,color-mix(in srgb,var(--rush-a) 45%,#fff),var(--rush-a))}
 .rush-comb.dead .rush-hex{opacity:.5;pointer-events:none}
+/* …except while the opening is running. The board is `dead` through the whole
+   intro (nobody may type yet) and the countdown scrim is already saying so;
+   half-strength hexes underneath it say it twice, and turn the moment the
+   seven letters land into a fade instead of an arrival. Still not clickable —
+   this is opacity, and `pointer-events:none` above is untouched. */
+#screen-rush.lit.opening .rush-comb.dead .rush-hex{opacity:1}
+
+/* THE BOARD COMING UP TO MEET THE FILM. rush-fx.js borrows this element for
+   the length of the flight (rfx-taking) and hands it straight back. It rises
+   to full strength well before the letters arrive, so the last thing that
+   happens is a picture dissolving off a board that is already there — never
+   a board appearing out of nothing when the picture leaves. */
+/* On the COMB and not on the hexes, deliberately: the hexes are `.dead` for
+   the whole intro (nobody may type yet) and carry .5 opacity from it. An
+   animation on them would out-rank that, land at full strength, and then drop
+   back to half the frame the class was removed — a flinch at the exact moment
+   this is trying to be seamless. The container multiplies instead, so what
+   the letters land on is the board at the strength the countdown wants it. */
+.rush-comb.rfx-taking{animation:rushTakeover var(--rfx-h,.42s) ease-out both}
+@keyframes rushTakeover{from{opacity:0}62%{opacity:1}to{opacity:1}}
 /* The board agreeing with you. word-rush.js walks the letters of an accepted
    word in order and flashes each one — half a second of the honeycomb itself
    confirming the find. Transform is GSAP's; this is only the light. */
-.rush-hex.hit{background:#6b4bb0;color:#fff;box-shadow:0 0 24px rgba(255,183,3,.55);transform:scale(1.14)}
-.rush-hex.center.hit{background:linear-gradient(160deg,#fff3c4,var(--fuse));box-shadow:0 0 30px rgba(255,183,3,.8)}
+.rush-hex.hit{background:#6b4bb0;color:#fff;
+  box-shadow:0 0 24px color-mix(in srgb,var(--rush-a) 55%,transparent);transform:scale(1.14)}
+.rush-hex.center.hit{background:linear-gradient(160deg,color-mix(in srgb,var(--rush-a) 22%,#fff),var(--rush-a));
+  box-shadow:0 0 30px color-mix(in srgb,var(--rush-a) 80%,transparent)}
 /* A KEY BEING STRUCK. Every letter owns a note (see THE BOARD IS AN
    INSTRUMENT in audio-core.js) and this is that note made visible: a fast,
    small lift on the hex you just played. Deliberately much lighter than
    `.hit` — this fires on every keystroke, and anything with a glow on it
    would strobe under a fast typist. */
 .rush-hex.note{background:#4a3382;transform:scale(1.07)}
-.rush-hex.center.note{background:linear-gradient(160deg,#ffd166,var(--fuse))}
+.rush-hex.center.note{background:linear-gradient(160deg,color-mix(in srgb,var(--rush-a) 55%,#fff),var(--rush-a))}
 
 /* ---- one ring per word ----
    The mode's only per-word screen effect. Everything else about a find is
@@ -6633,10 +6694,12 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-ring{position:fixed;z-index:55;pointer-events:none;
   width:220px;height:220px;margin:-110px 0 0 -110px;border-radius:50%;
   border:3px solid rgba(58,214,143,.8);box-shadow:0 0 26px rgba(58,214,143,.35) inset}
-.rush-ring.big{border-color:rgba(255,183,3,.85);border-width:4px;
-  box-shadow:0 0 34px rgba(255,183,3,.45) inset,0 0 24px rgba(255,183,3,.3)}
+.rush-ring.big{border-color:color-mix(in srgb,var(--rush-a) 85%,transparent);border-width:4px;
+  box-shadow:0 0 34px color-mix(in srgb,var(--rush-a) 45%,transparent) inset,
+             0 0 24px color-mix(in srgb,var(--rush-a) 30%,transparent)}
 .rush-ring.pangram{border-color:#fff;border-width:5px;
-  box-shadow:0 0 44px rgba(255,183,3,.8) inset,0 0 40px rgba(255,183,3,.6)}
+  box-shadow:0 0 44px color-mix(in srgb,var(--rush-a) 80%,transparent) inset,
+             0 0 40px color-mix(in srgb,var(--rush-a) 60%,transparent)}
 /* Grid placement: three across the top row, centre in the middle, three below.
    Fixed seats, and there is no shuffle to move anything between them — every
    screen in the room shows the same letter in the same place all round, which
@@ -6666,21 +6729,23 @@ body.scr-rush{--rush-accent:var(--fuse)}
   font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
 .rush-worth span{opacity:.75}
 .rush-worth i{font-style:normal;color:var(--good);font-size:.86rem}
-.rush-worth b{color:#1a1030;background:var(--fuse);padding:2px 6px;border-radius:6px;font-size:.62rem;letter-spacing:.08em}
+.rush-worth b{color:#1a1030;background:var(--rush-a);padding:2px 6px;border-radius:6px;font-size:.62rem;letter-spacing:.08em}
 /* Three rungs of "that is getting big", then the jackpot. Border and glow
    only — nothing here may move the box, because the box is under a thumb. */
 .rush-box.worth-1 #rushInput{border-color:#4a3382}
 .rush-box.worth-2 #rushInput{border-color:var(--good);box-shadow:0 0 20px rgba(61,220,151,.22)}
 .rush-box.worth-2 .rush-worth i{color:var(--good)}
-.rush-box.worth-3 #rushInput{border-color:var(--fuse);box-shadow:0 0 26px rgba(255,183,3,.34)}
-.rush-box.worth-3 .rush-worth i{color:var(--fuse)}
+.rush-box.worth-3 #rushInput{border-color:var(--rush-a);
+  box-shadow:0 0 26px color-mix(in srgb,var(--rush-a) 34%,transparent)}
+.rush-box.worth-3 .rush-worth i{color:var(--rush-a)}
 .rush-box.pangram #rushInput{border-color:var(--fuse);color:#ffe08a;
   box-shadow:0 0 34px rgba(255,183,3,.6),inset 0 0 24px rgba(255,183,3,.16);
   animation:rushPangramReady .5s ease-in-out infinite alternate}
-.rush-box.pangram .rush-worth i{color:var(--fuse)}
+.rush-box.pangram .rush-worth i{color:var(--rush-a)}
 @keyframes rushPangramReady{from{box-shadow:0 0 22px rgba(255,183,3,.4),inset 0 0 16px rgba(255,183,3,.1)}
   to{box-shadow:0 0 44px rgba(255,183,3,.8),inset 0 0 30px rgba(255,183,3,.22)}}
-#rushInput:focus{outline:none;border-color:var(--fuse);box-shadow:0 0 24px rgba(255,183,3,.25)}
+#rushInput:focus{outline:none;border-color:var(--rush-a);
+  box-shadow:0 0 24px color-mix(in srgb,var(--rush-a) 25%,transparent)}
 #rushInput.off-board{border-color:var(--hot);color:var(--hot)}
 #rushInput.no-center{border-color:#ff9e57}
 #rushInput:disabled{opacity:.45}
@@ -6816,19 +6881,74 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-overlay.show{display:flex}
 .rush-overlay.recap{background:rgba(10,7,20,.86);backdrop-filter:blur(4px)}
 .rush-overlay.intro{background:rgba(10,7,20,.7)}
+
+/* =========================================================================
+   THE COUNTDOWN IS THE SAME SHOT AS THE FILM.
+
+   Everything in this block is gated on #screen-rush.lit — a match that got no
+   film gets exactly the countdown it always got, on the flat scrim it always
+   had. When there WAS a film, the join has to be invisible, and it is made
+   invisible by matching rather than by fading:
+
+     · the scrim is the film's own ground, in the film's own rolled colour, at
+       the exact alpha .rfx.hand settles that ground to. The film tears down
+       and this takes over inside one frame, painting the identical pixels —
+       so what the player sees is the ground it already had, now with the
+       board they were just handed showing through it.
+     · the letterbox stays DOWN. The bars were the tell that something was
+       about to happen; taking them away before the thing happens throws the
+       tell away. They are already at rest here — no entrance — because they
+       never left.
+     · the count is in the palette, and it punches in on the same curve the
+       seven letters landed on.
+   ========================================================================= */
+#screen-rush.lit .rush-overlay.intro{
+  background:radial-gradient(ellipse at 50% 45%,
+    color-mix(in srgb,var(--rush-c) 88%,transparent) 0%,rgba(5,3,13,.88) 78%)}
+/* THE LETTERBOX, on an element of its own rather than on the overlay, and for
+   a specific reason: the overlay is torn down and rebuilt between the
+   countdown ending and GO arriving, and bars that live on it would blink out
+   in that gap — one frame of the screen changing shape twice, which is the
+   opposite of the thing they are for. This is one element that is simply
+   down for the whole opening and goes up once, on GO.
+
+   It is off-screen and inert by default, so a match with no film never has a
+   letterbox at all. */
+/* Above the app header (96), below the film itself (120) — because the film's
+   own bars cover the header, and a letterbox that stops at the top of the page
+   chrome is not a letterbox. Inert throughout: it never takes a pointer. */
+.rush-curtain{position:fixed;inset:0;z-index:98;pointer-events:none;visibility:hidden}
+.rush-curtain i{position:absolute;left:0;right:0;height:12vh;background:#05030d;
+  transition:transform .52s cubic-bezier(.3,.9,.2,1)}
+.rush-curtain i:first-child{top:0;transform:translateY(-100%)}
+.rush-curtain i:last-child{bottom:0;transform:translateY(100%)}
+/* Down for the opening: the film's bars were at rest here, so these come in
+   already at rest — the handoff is a swap of two identical black rectangles
+   and there is nothing to animate. */
+#screen-rush.lit.opening .rush-curtain{visibility:visible}
+#screen-rush.lit.opening .rush-curtain i{transform:translateY(0);transition:none}
+/* …and GO is the bars going up. The round starting is the film ending, and
+   this is the only frame in the whole opening where the screen gets its full
+   shape back — which is exactly the moment a player is allowed to type. */
+#screen-rush.lit.curtain-up .rush-curtain{visibility:visible}
+
 .rush-intro{text-align:center}
 .ri-round{font-weight:900;letter-spacing:var(--ls-caps);color:var(--dim);font-size:.9rem}
 .ri-round small{opacity:.7}
 /* The count is now a single node whose TEXT changes, animated per digit by
    word-rush.js — the overlay is built once. It used to be rebuilt eight times
    a second, which is why no animation on it ever survived to play. */
-.ri-count{font-family:var(--font-display);font-size:clamp(3.4rem,18vw,8rem);line-height:1;color:var(--fuse);
-  text-shadow:0 0 40px rgba(255,183,3,.6);min-height:1em;display:flex;align-items:center;justify-content:center}
+.ri-count{font-family:var(--font-display);font-size:clamp(3.4rem,18vw,8rem);line-height:1;color:var(--rush-a);
+  text-shadow:0 0 40px color-mix(in srgb,var(--rush-a) 60%,transparent);
+  min-height:1em;display:flex;align-items:center;justify-content:center}
 /* "GET READY" is a word, not a digit, and at digit size it would not fit a
    phone. Same node, two jobs. */
 .ri-count.word{font-size:clamp(1.4rem,6vw,2.4rem);letter-spacing:.14em;color:var(--text);text-shadow:none}
 .ri-hint{color:var(--dim);font-weight:800;font-size:.9rem}
-.ri-hint b{color:var(--fuse);font-size:1.05em}
+.ri-hint b{color:var(--rush-a);font-size:1.05em}
+/* GO stays green whatever was rolled, for the same reason the final ten stay
+   red: it is a signal, and a signal that changes colour between matches is a
+   signal a player has to re-read instead of recognise. */
 .rush-go{font-family:var(--font-display);font-size:clamp(3rem,16vw,7rem);color:var(--good);
   text-shadow:0 0 46px rgba(61,220,151,.7);animation:rushGo .7s ease-out forwards}
 @keyframes rushGo{0%{transform:scale(.5);opacity:0}25%{transform:scale(1.1);opacity:1}100%{transform:scale(1.6);opacity:0}}
@@ -8596,11 +8716,18 @@ body.ga-choosing{overflow:hidden}
    ========================================================================= */
 .rfx{position:fixed;inset:0;z-index:120;pointer-events:none;overflow:hidden;
   display:flex;align-items:center;justify-content:center;
-  background:radial-gradient(ellipse at 50% 45%,var(--rfx-c,#1a1030) 0%,#05030d 78%);
   opacity:1;transition:opacity .17s ease;
-  --rfx-a:#ffb703;--rfx-b:#ff7a45;--rfx-c:#1a1030;--rfx-spin:1;--rfx-t:1}
+  --rfx-a:#ffb703;--rfx-b:#ff7a45;--rfx-c:#1a1030;--rfx-spin:1;--rfx-t:1;--rfx-h:.42s}
 .rfx[hidden]{display:none}
 .rfx.out{opacity:0}
+/* THE GROUND, on its own layer rather than on the root, for one reason: the
+   handoff has to be able to fade it to EXACTLY the darkness the countdown
+   scrim behind it is already at (see .rush-overlay.intro on a lit screen), so
+   that when the film tears down and the overlay takes over, nothing changes
+   brightness. A background on the root could only be cut. */
+.rfx::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse at 50% 45%,var(--rfx-c,#1a1030) 0%,#05030d 78%);
+  transition:opacity calc(var(--rfx-h) * .8) ease}
 
 /* The wash: the hero colour breathing behind everything, so the palette roll
    is felt before any letter has landed. */
@@ -8639,8 +8766,13 @@ body.ga-choosing{overflow:hidden}
 @keyframes rfxBar{0%{transform:translateY(0)}18%{transform:translateY(0)}100%{transform:translateY(0)}}
 .rfx.on .rfx-bars i:first-child{animation-name:rfxBarTop}
 .rfx.on .rfx-bars i:last-child{animation-name:rfxBarBot}
-@keyframes rfxBarTop{0%{transform:translateY(-100%)}22%{transform:translateY(0)}82%{transform:translateY(0)}100%{transform:translateY(-100%)}}
-@keyframes rfxBarBot{0%{transform:translateY(100%)}22%{transform:translateY(0)}82%{transform:translateY(0)}100%{transform:translateY(100%)}}
+/* DOWN ONCE, AND THEY STAY DOWN. These used to retract inside the film, which
+   meant the screen changed shape twice before the round had even started and
+   then a THIRD time when the countdown put a letterbox back. The bars now
+   close and hold: .rush-curtain takes over the identical rectangles when this
+   overlay tears down, and GO is the only thing that ever lifts them. */
+@keyframes rfxBarTop{0%{transform:translateY(-100%)}22%{transform:translateY(0)}100%{transform:translateY(0)}}
+@keyframes rfxBarBot{0%{transform:translateY(100%)}22%{transform:translateY(0)}100%{transform:translateY(0)}}
 
 .rfx-stage{position:relative;z-index:3;display:flex;flex-direction:column;align-items:center;
   gap:clamp(6px,1.4vh,14px);padding:0 var(--sp-4);text-align:center}
@@ -8693,13 +8825,13 @@ body.ga-choosing{overflow:hidden}
 .rfxt{display:inline-block;color:#fff;
   text-shadow:0 0 30px color-mix(in srgb,var(--rfx-a) 90%,transparent);
   animation:rfxLetter calc(.5s * var(--rfx-t)) cubic-bezier(.2,1.6,.3,1) both;
-  animation-delay:calc((1.02s + var(--i) * .036s) * var(--rfx-t))}
+  animation-delay:calc((.96s + var(--i) * .036s) * var(--rfx-t))}
 .rfxt.sp{width:.4em}
 @keyframes rfxLetter{from{opacity:0;transform:translateY(26px) scale(.7)}to{opacity:1;transform:none}}
 
 .rfx-tag{font-weight:900;font-size:clamp(.64rem,2.6vw,.86rem);letter-spacing:.16em;
   color:color-mix(in srgb,var(--rfx-a) 88%,#fff);text-transform:uppercase;
-  animation:rfxUp calc(.6s * var(--rfx-t)) ease-out both;animation-delay:calc(1.34s * var(--rfx-t))}
+  animation:rfxUp calc(.6s * var(--rfx-t)) ease-out both;animation-delay:calc(1.16s * var(--rfx-t))}
 
 /* What is actually hiding in the board you are about to play. Real numbers
    off the board payload — this is what makes it an intro rather than a
@@ -8709,7 +8841,7 @@ body.ga-choosing{overflow:hidden}
   padding:6px 12px;border-radius:12px;background:rgba(255,255,255,.06);
   border:1px solid color-mix(in srgb,var(--rfx-a) 34%,transparent);
   animation:rfxUp calc(.5s * var(--rfx-t)) ease-out both;
-  animation-delay:calc((1.46s + var(--i) * .08s) * var(--rfx-t))}
+  animation-delay:calc((1.3s + var(--i) * .08s) * var(--rfx-t))}
 .rfxs span{font-size:.56rem;font-weight:900;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
 .rfxs b{font-family:var(--font-display);font-size:clamp(.95rem,3.4vw,1.3rem);
   color:color-mix(in srgb,var(--rfx-a) 90%,#fff);font-variant-numeric:tabular-nums}
@@ -8717,7 +8849,7 @@ body.ga-choosing{overflow:hidden}
 .rfx-scan{position:absolute;inset:0;pointer-events:none;opacity:0}
 .rfx-skip{position:absolute;bottom:calc(12vh + 12px);left:0;right:0;text-align:center;
   font-size:.6rem;font-weight:800;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;
-  animation:rfxUp calc(.5s * var(--rfx-t)) ease-out both;animation-delay:calc(1.7s * var(--rfx-t))}
+  animation:rfxUp calc(.5s * var(--rfx-t)) ease-out both;animation-delay:calc(1.48s * var(--rfx-t))}
 
 /* ---- the screen effects. Exactly one is on at a time. ---- */
 .rfx.e-scan .rfx-scan{opacity:1;
@@ -8740,6 +8872,54 @@ body.ga-choosing{overflow:hidden}
 .rfx.e-tilt .rfx-stage{animation:rfxTilt calc(2s * var(--rfx-t)) cubic-bezier(.2,.9,.25,1) both}
 @keyframes rfxTilt{0%{transform:rotate(calc(-5deg * var(--rfx-spin))) scale(1.1)}100%{transform:none}}
 
+/* =========================================================================
+   THE HANDOFF — the film becoming the board.
+
+   The show used to fade out and a countdown appeared over a board that had
+   been sitting there the whole time, which is the exact thing the film was
+   written to answer, moved two and a half seconds later. So the last act is
+   a FLIP onto the real element: rush-fx.js measures both combs and writes
+   --hx/--hy/--hs per hex, and everything below is what makes those three
+   numbers read as one continuous shot.
+
+   Nothing here changes layout. The copy around the board fades and drifts
+   but keeps its box, so the comb the ghosts are flying out of never moves
+   under them mid-flight.
+   ========================================================================= */
+
+/* Everything that was the SHOW leaves; everything that is the BOARD stays.
+   The animations have to be killed first — an animation with `both` owns the
+   property it animates, and a transition cannot argue with it. */
+.rfx.hand :is(.rfx-wash,.rfx-kicker,.rfx-tag,.rfx-scan,.rfx-skip,.rfx-stage,.rfxh){animation:none !important}
+.rfx.hand :is(.rfx-wash,.rfx-rings,.rfx-storm,.rfx-scan,.rfx-skip,.rfx-kicker){
+  opacity:0;transition:opacity calc(var(--rfx-h) * .55) ease}
+.rfx.hand :is(.rfx-title,.rfx-tag,.rfx-stats){
+  opacity:0;transform:translateY(12px);
+  transition:opacity calc(var(--rfx-h) * .6) ease,transform var(--rfx-h) cubic-bezier(.4,0,.7,1)}
+/* The ground does NOT go to nothing. It settles to the darkness the countdown
+   scrim is at, so the frame the film hands over is the frame the countdown
+   starts on — see .rush-overlay.intro under a lit screen, which paints the
+   identical gradient at the identical alpha. */
+.rfx.hand::before{opacity:.88}
+/* The stage stops being a stage: no perspective, no filter, no scale, so the
+   rects rush-fx.js measured stay true for the length of the flight. */
+.rfx.hand .rfx-stage{filter:none !important;transform:none !important}
+/* The letterbox is NOT part of the show that leaves. It is the one thing the
+   film hands to the live screen unchanged, and it is still down when the last
+   node goes — .rush-curtain is already holding identical bars in the same
+   place, so the swap is two black rectangles trading places. */
+.rfx.hand .rfx-bars,.rfx.hand .rfx-bars i{opacity:1}
+
+/* THE FLIGHT. One transition per hex, transform and opacity only. The
+   letters hold full strength almost the whole way and only give up in the
+   last third, landing as the real board reaches full strength underneath —
+   so what dissolves is the picture and what is left is the thing. */
+.rfx.hand .rfxh{opacity:1;transform:none;
+  transition:transform var(--rfx-h) cubic-bezier(.24,.72,.2,1),
+             opacity calc(var(--rfx-h) * .34) linear calc(var(--rfx-h) * .66)}
+.rfx.fly .rfxh{opacity:0;
+  transform:translate3d(var(--hx,0),var(--hy,0),0) scale(var(--hs,1))}
+
 /* Colour is doing a lot of work above; in forced colours it is doing none, so
    the board gets an outline and the centre a thicker one — the same way the
    live comb is handled. */
@@ -8750,8 +8930,13 @@ body.ga-choosing{overflow:hidden}
 }
 /* Reduced motion never gets here — rush-fx.js declines to play at all rather
    than playing slowly, and the round starts on time either way. This is the
-   belt-and-braces: if the overlay is ever left on screen it is simply still. */
+   belt-and-braces: if the overlay is ever left on screen it is simply still.
+   The same goes for everything the film hands to the live screen: no film
+   means no palette is ever kept, so `.lit` never goes on and none of it can
+   appear — and if it somehow did, it would not move. */
 @media(prefers-reduced-motion:reduce){
   .rfx,.rfx *{animation:none !important;transition:none !important}
   .rfx{display:none !important}
+  .rush-curtain,.rush-curtain i,#screen-rush::before,
+  .rush-comb.rfx-taking{animation:none !important;transition:none !important}
 }

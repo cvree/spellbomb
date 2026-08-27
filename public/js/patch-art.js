@@ -167,6 +167,43 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    "10.3": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled SOMETHING TO CHASE, a progress bar most of the way full with the word WICKED above it and the words GENIUS IN 105 beside it, and a small stick figure climbing a ladder next to it. On the right, labelled FEEL THE ROOM, three stacked scoreboard rows, the middle one flashing with lines coming off it, and an arrow showing a player swapping places with the one above.",
+
+      '<path d="M150 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE LADDER =================
+      label(76, 26, "SOMETHING TO CHASE", 9, PAL.navy) +
+      label(52, 52, "WICKED", 15, PAL.red) +
+      // the bar, most of the way to the next rung — a finish line in reach
+      '<rect x="16" y="62" width="118" height="16" ' + fill(PAL.white) + "/>" +
+      '<rect x="19" y="65" width="76" height="10" ' + fill(PAL.yellow) + "/>" +
+      label(74, 92, "GENIUS IN 105", 9, PAL.navy) +
+      // a ladder, because that is what it is called
+      '<path d="M30 108 l0 56 M62 108 l0 56 M30 120 l32 0 M30 134 l32 0 M30 148 l32 0" ' + INK + "/>" +
+      // somebody most of the way up it
+      '<circle cx="46" cy="112" r="6" ' + fill(PAL.skin) + "/>" +
+      '<path d="M46 118 l0 14 M46 122 l-10 6 M46 122 l10 6 M46 132 l-8 10 M46 132 l8 10" ' + INK2 + "/>" +
+      label(104, 140, "EVEN", 10, PAL.black) + label(104, 154, "IN LAST", 10, PAL.black) +
+
+      // ================= RIGHT: THE ROOM =================
+      label(238, 26, "FEEL THE ROOM", 10, PAL.navy) +
+      // three scoreboard rows; the middle one is going off
+      [46, 82, 118].map((y, i) =>
+        '<rect x="176" y="' + y + '" width="120" height="26" ' +
+          fill(i === 1 ? PAL.lime : PAL.silver) + "/>" +
+        '<circle cx="192" cy="' + (y + 13) + '" r="7" ' + fill(PAL.white) + "/>" +
+        label(240, y + 18, ["YOU", "BOB", "MIA"][i], 11, PAL.black)
+      ).join("") +
+      // the middle row is FLASHING — somebody just found one
+      '<path d="M300 88 l14 -6 M300 95 l16 0 M300 102 l14 6 M172 88 l-14 -6 M172 95 l-16 0 M172 102 l-14 6" ' +
+        'stroke="' + PAL.lime + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      // …and you swapping places with the row above
+      '<path d="M164 56 l0 30" stroke="' + PAL.red + '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      '<path d="M158 62 l6 -10 l6 10 z" ' + fill(PAL.red) + "/>" +
+      label(238, 158, "PASSED BOB!", 11, PAL.red)
+    ),
+
     "10.2": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled EVERY LETTER IS A NOTE, a honeycomb of seven letter tiles with a musical note drawn rising out of each one, the notes getting higher from left to right. On the right, labelled YOUR WORD IS A TUNE, four coloured bars of increasing height like a bar of music, above a crossed-out speaker to show the old silence.",
 

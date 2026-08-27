@@ -80,6 +80,18 @@ async function newClient() {
   return { ctx, page, errors };
 }
 const server = (page, ev, payload) => page.evaluate(([e, p]) => window.__mock.server(e, p), [ev, payload]);
+/* The score ROLLS to its new value over ~340ms rather than snapping (a number
+   that lands already correct is information, not a reward). So every read of
+   it here waits for the roll to settle first — and the thing being asserted is
+   the property that actually matters: wherever it travels, it lands exactly on
+   the server's number. */
+const settledScore = async (page, id = "rushScore") => {
+  await page.waitForFunction(el => {
+    const n = document.getElementById(el);
+    return n && n.dataset.v != null && n.textContent.trim() === n.dataset.v;
+  }, id, { timeout: 3000 }).catch(() => {});
+  return page.evaluate(el => document.getElementById(el).textContent.trim(), id);
+};
 const emits = page => page.evaluate(() => window.__mock.emits.map(x => ({ ev: x.ev, payload: x.payload })));
 
 /* Land in a live round, as a seated player, with the clock running. `left` is
@@ -187,13 +199,13 @@ section("3. A valid word lands instantly");
     ladder: { key: "solid", label: "Solid", index: 1, frac: .1, next: null }, msLeft: 40000
   });
   await sleep(80);
+  const settled = await settledScore(page);
   const after = await page.evaluate(() => ({
-    score: document.getElementById("rushScore").textContent,
     chips: [...document.querySelectorAll("#rushFound .rush-chip")].map(c => c.textContent),
     count: document.getElementById("rushFoundCount").textContent,
     ladder: document.getElementById("rushLadderLabel").textContent
   }));
-  ok("the score updates to the server's number", after.score === "55", after.score);
+  ok("the score rolls up and lands on the server's number", settled === "55", settled);
   ok("the word appears in your own list", after.chips.length === 1 && /CAPTAIN/.test(after.chips[0]), JSON.stringify(after.chips));
   ok("with its points on it", /\+55/.test(after.chips[0]), after.chips[0]);
   ok("the word count updates", /1 word/.test(after.count), after.count);
@@ -224,11 +236,12 @@ section("3. A valid word lands instantly");
 
   await server(page, "rush_word", { ok: true, word: "catnip", points: 555, base: 35, bonus: 150, mult: 3, chain: 7, pangram: true, score: 850, roundScore: 850, found: 3, ladder: { key: "genius", label: "GENIUS", index: 5, frac: .5, next: null } });
   await sleep(80);
+  const pangScore = await settledScore(page);
   const pang = await page.evaluate(() => ({
     flash: !!document.querySelector(".rush-pangram-flash"),
-    chip: !!document.querySelector("#rushFound .rush-chip.pangram"),
-    score: document.getElementById("rushScore").textContent
+    chip: !!document.querySelector("#rushFound .rush-chip.pangram")
   }));
+  pang.score = pangScore;
   ok("a pangram fires the jackpot moment", pang.flash);
   ok("…is marked in your word list", pang.chip);
   ok("…and the total is the server's", pang.score === "850", pang.score);
@@ -379,6 +392,101 @@ section("3c. The board is an instrument, and it is actually audible");
   ok("every way of being wrong routes to its own sound",
     JSON.stringify(rej) === JSON.stringify(["short", "no-center", "off-board", "unknown", "duplicate"]), JSON.stringify(rej));
   ok("no fatal JS errors anywhere in the instrument", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
+section("3d. The ladder, the room, and your own place");
+{
+  const { page, errors, ctx } = await newClient();
+  await intoRound(page);
+  /* THE LADDER is the mode's only solo progression: it measures you against
+     the BOARD, not the other players, so it keeps paying out to somebody in
+     last place having a great minute. It shipped as a six-character label in
+     the corner of a header, which is why nobody chased it. */
+  await server(page, "rush_word", { ok: true, word: "captain", points: 200, base: 55, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 200, roundScore: 200, found: 1, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "sharp", label: "Sharp", index: 2, frac: .13, at: 195, next: { key: "hot", label: "On Fire", at: 330 } } });
+  await settledScore(page);
+  const lad = await page.evaluate(() => ({
+    rung: document.getElementById("rushLadderLabel").textContent,
+    next: document.getElementById("rushLadderNext").textContent,
+    fill: parseFloat(document.getElementById("rushLadderFill").style.width),
+    tag: document.getElementById("rushLadder").dataset.rung
+  }));
+  ok("the ladder names the rung you are on", lad.rung === "Sharp", lad.rung);
+  ok("…and how many points to the next one", /ON FIRE IN 130|On Fire in 130/i.test(lad.next), lad.next);
+  ok("…and fills through the CURRENT rung, not the whole board", lad.fill > 0 && lad.fill < 10, String(lad.fill));
+  ok("…and the rail is tagged with the rung, so colour can carry it", lad.tag === "sharp", lad.tag);
+
+  await server(page, "rush_word", { ok: true, word: "platinum", points: 400, base: 80, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 600, roundScore: 600, found: 2, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "wicked", label: "Wicked", index: 4, frac: .33, at: 495, next: { key: "genius", label: "GENIUS", at: 720 } } });
+  await sleep(140);
+  const climbed = await page.evaluate(() => ({
+    call: document.getElementById("rushCall").textContent,
+    up: document.getElementById("rushLadder").className,
+    rung: document.getElementById("rushLadderLabel").textContent
+  }));
+  ok("climbing a rung is an event, not a relabel", /WICKED/i.test(climbed.call), climbed.call);
+  ok("…and the rail itself reacts", /\bup\b/.test(climbed.up), climbed.up);
+  ok("…and the new rung is shown", climbed.rung === "Wicked", climbed.rung);
+
+  /* FEELING THE ROOM. The worst seconds in the mode are the ones where you
+     cannot see a word — and the room is not idle in them. Rivals' word COUNTS
+     were already on the wire every tick; now finding one is felt. Never a
+     letter: the mode's one secret is not bent here. */
+  const stand = (w1, w2) => ([
+    { id: "me1", name: "Me", score: 600, words: 2, pangrams: 0 },
+    { id: "p2", name: "Bob", score: 400, words: w1, pangrams: 0 },
+    { id: "p3", name: "Mia", score: 300, words: w2, pangrams: 0 }
+  ]);
+  await server(page, "rush_tick", { msLeft: 30000, now: Date.now(), endsAt: Date.now() + 30000, standings: stand(3, 2) });
+  await sleep(80);
+  await server(page, "rush_tick", { msLeft: 29000, now: Date.now(), endsAt: Date.now() + 29000, standings: stand(4, 2) });
+  await sleep(80);
+  const pulsed = await page.evaluate(() => ({
+    bob: document.querySelector('[data-rid="p2"]').className,
+    mia: document.querySelector('[data-rid="p3"]').className
+  }));
+  ok("a rival finding a word pulses their row", /scored/.test(pulsed.bob), pulsed.bob);
+  ok("…and a rival who found nothing does not", !/scored/.test(pulsed.mia), pulsed.mia);
+  ok("…and no letters of theirs ever reach the screen",
+    !/[a-z]{4,}/.test(await page.evaluate(() => document.getElementById("rushRanks").textContent.replace(/Me|Bob|Mia/g, ""))));
+
+  /* YOUR OWN PLACE CHANGING — the most personal thing in a race, and
+     previously two characters quietly rewriting themselves in a corner. */
+  await server(page, "rush_tick", { msLeft: 28000, now: Date.now(), endsAt: Date.now() + 28000, standings: [
+    { id: "p2", name: "Bob", score: 900, words: 6, pangrams: 0 },
+    { id: "me1", name: "Me", score: 600, words: 2, pangrams: 0 },
+    { id: "p3", name: "Mia", score: 300, words: 2, pangrams: 0 }] });
+  await sleep(120);
+  const passed = await page.evaluate(() => document.getElementById("rushCall").textContent);
+  ok("being overtaken names the person who did it", /BOB JUST PASSED YOU/i.test(passed), passed);
+  await server(page, "rush_tick", { msLeft: 27000, now: Date.now(), endsAt: Date.now() + 27000, standings: [
+    { id: "me1", name: "Me", score: 1200, words: 4, pangrams: 0 },
+    { id: "p2", name: "Bob", score: 900, words: 6, pangrams: 0 },
+    { id: "p3", name: "Mia", score: 300, words: 2, pangrams: 0 }] });
+  await sleep(120);
+  const took = await page.evaluate(() => ({ call: document.getElementById("rushCall").textContent,
+    place: document.getElementById("rushPlace").className }));
+  ok("taking the lead is its own headline", /YOU TOOK THE LEAD/i.test(took.call), took.call);
+  ok("…and your place badge reacts to the climb", /\bup\b/.test(took.place), took.place);
+
+  // A big word takes the middle of the screen — but only a genuinely big one.
+  await server(page, "rush_word", { ok: true, word: "platinum", points: 240, base: 80, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 1440, roundScore: 1440, found: 5, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "wicked", label: "Wicked", index: 4, frac: .33, at: 495, next: { key: "genius", label: "GENIUS", at: 720 } } });
+  await sleep(120);
+  ok("an eight-letter word is thrown across the screen",
+    await page.evaluate(() => { const n = document.querySelector(".rush-bigword"); return !!n && n.textContent === "PLATINUM"; }));
+  await server(page, "rush_word", { ok: true, word: "tail", points: 10, base: 10, bonus: 0, mult: 1, chain: 1,
+    pangram: false, score: 1450, roundScore: 1450, found: 6, now: Date.now(), chainEndsAt: Date.now() + 6500,
+    ladder: { key: "wicked", label: "Wicked", index: 4, frac: .33, at: 495, next: { key: "genius", label: "GENIUS", at: 720 } } });
+  await sleep(1200);
+  ok("…a four-letter one is not — a flourish that is common is background",
+    await page.evaluate(() => document.querySelectorAll(".rush-bigword").length) === 0);
+  ok("no fatal JS errors across the ladder and the rail", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }
 
@@ -756,9 +864,9 @@ section("9. Reconnect and spectate");
     round: document.getElementById("rushRoundPill").textContent,
     clock: document.getElementById("rushClock").textContent,
     chips: document.querySelectorAll("#rushFound .rush-chip").length,
-    score: document.getElementById("rushScore").textContent,
     canType: !document.getElementById("rushInput").disabled
   }));
+  back.score = await settledScore(page);
   ok("a reconnect lands straight back on the live board", back.screen === "screen-rush", back.screen);
   ok("…on the right round", /ROUND 2/.test(back.round), back.round);
   ok("…with the real remaining time, not a fresh minute", /0:2[0-4]/.test(back.clock), back.clock);

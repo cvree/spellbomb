@@ -475,13 +475,34 @@
         <div class="rush-reason" id="rushReason" role="status" aria-live="polite"></div>
       </div>
       <div class="rush-found-wrap">
-        <div class="rush-found-head"><span id="rushFoundCount">0 words</span><span id="rushLadderLabel" class="rush-ladder-label"></span></div>
+        <div class="rush-found-head"><span id="rushFoundCount">0 words</span><span id="rushFoundBest" class="rush-found-best"></span></div>
         <div class="rush-found" id="rushFound"></div>
       </div>
     </div>
     <aside class="rush-side">
       <h3 class="rush-side-head">LIVE</h3>
       <div class="rush-ranks" id="rushRanks"></div>
+      <!-- THE LADDER. The mode's only solo progression, and the only thing on
+           this screen that still means something to a player who is not going
+           to win: everybody climbs, whatever place they are in. It shipped as
+           a six-character label in the corner of a header, which is why nobody
+           was chasing it.
+
+           It lives HERE, next to the standings, for a reason that is purely
+           about the fold: the main column is the board, and the board plus the
+           input already fills a laptop window, so anything under them is
+           off-screen exactly when it matters. The side rail was half empty on
+           desktop, and on a phone it is the strip that rides ABOVE the board —
+           so this is the one place in the layout that is always visible in
+           both. It also belongs next to the scoreboard by meaning: this is the
+           half of "how am I doing" that is not about anybody else. -->
+      <div class="rush-ladder" id="rushLadder" aria-hidden="true">
+        <div class="rl-top">
+          <span class="rl-rung" id="rushLadderLabel"></span>
+          <span class="rl-next" id="rushLadderNext"></span>
+        </div>
+        <div class="rl-track"><i class="rl-fill" id="rushLadderFill"></i></div>
+      </div>
       <div class="rush-tip" id="rushTip"></div>
     </aside>
   </div>

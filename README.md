@@ -416,6 +416,17 @@ the same time. No turns, no elimination, nobody watching somebody else's fuse.
   spread in time — seeded by the puzzle id, so every screen in the room is
   playing the same instrument at the same moment. The roll changes how a board
   is played and never how loud it is
+- **the ladder is the reason to keep typing when you are losing.** It measures
+  you against the BOARD, not the other players — Warming Up → Solid → Sharp →
+  On Fire → Wicked → GENIUS → LEGENDARY — so it keeps paying out to somebody
+  in last place having a great minute. The rail names the rung you are on, how
+  many points to the next one, and fills through the *current* rung so there is
+  always a finish line inside reach
+- **you feel the room race you.** Every word somebody else finds pulses their
+  row on the scoreboard — a count, never a letter — so the fifteen seconds
+  where you cannot see a word are full of other people finding them instead of
+  being dead air. Your own place changing gets called by name in both
+  directions: "YOU PASSED BOB", "MIA JUST PASSED YOU"
 - **the combo bar is time, not length.** It fills the instant a word lands and
   drains toward the moment the streak dies, so the thing on screen is how long
   you have left rather than how well you have done. The last fifth turns red,

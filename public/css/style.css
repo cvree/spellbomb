@@ -6489,8 +6489,13 @@ body.scr-rush{--rush-accent:var(--fuse)}
 /* ---- layout ---- */
 .rush-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:var(--sp-4);align-items:start}
 .rush-main{display:flex;flex-direction:column;gap:var(--sp-3);min-width:0}
+/* `min-width:0` for the same reason .rush-main has it: a grid item defaults to
+   min-width:auto, so the horizontally-scrolling rank strip inside this panel
+   would otherwise force the panel wider than the column it lives in — and
+   everything else in it, the ladder included, gets pushed off the edge with
+   it. The scroller is allowed to scroll; the panel is not allowed to grow. */
 .rush-side{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:var(--sp-3);
-  display:flex;flex-direction:column;gap:var(--sp-2)}
+  display:flex;flex-direction:column;gap:var(--sp-2);min-width:0}
 .rush-side-head{margin:0;font-size:var(--fs-h2);letter-spacing:var(--ls-caps);color:var(--dim);text-transform:uppercase}
 .rush-tip{font-size:.72rem;color:var(--dim);line-height:1.5;border-top:1px solid var(--line);padding-top:8px}
 .rush-tip b{color:var(--fuse)}
@@ -6660,8 +6665,50 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rush-found-wrap{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:var(--sp-3)}
 .rush-found-head{display:flex;justify-content:space-between;align-items:center;
   font-size:.74rem;font-weight:900;letter-spacing:var(--ls-caps);color:var(--dim);text-transform:uppercase;margin-bottom:8px}
-.rush-ladder-label{color:var(--fuse)}
-.rush-ladder-label.pop{animation:rushBump .4s cubic-bezier(.2,1.6,.4,1)}
+.rush-found-best{color:var(--sky);font-variant-numeric:tabular-nums}
+
+/* ---- the ladder ----
+   The mode's only SOLO progression, and the only thing on the screen that
+   still means something to a player who is not going to win. It shipped as a
+   six-character label in the corner of a header, which is why nobody chased
+   it; it is now a rail with a finish line on it.
+
+   The bar measures progress through the CURRENT rung, not across the whole
+   board — a bar that creeps 4% per word for sixty seconds is a bar nobody
+   looks at twice, and this one always has a reachable end. Both thresholds
+   come from the server (see ladderRank), so the bar and the label cannot
+   disagree. */
+.rush-ladder{display:flex;flex-direction:column;gap:5px;padding:8px 10px;
+  background:#1a1030;border:1px solid var(--line);border-radius:12px}
+.rl-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0}
+/* THE NUMBER NEVER SHRINKS. In a row too narrow for both, the flex default is
+   to squeeze whichever item can be squeezed — which was collapsing "GENIUS in
+   105" to nothing and leaving the rung name, i.e. keeping the label and
+   throwing away the goal. It is the wrong way round: the rung name is a word,
+   the number is the thing a player is chasing, so the name gives way first
+   (and it is still the largest text in the rail even truncated). */
+.rl-rung{font-family:var(--font-display);font-weight:900;font-size:.92rem;
+  letter-spacing:var(--ls-caps);color:var(--fuse);text-transform:uppercase;
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl-next{flex:0 0 auto;font-size:.68rem;font-weight:800;letter-spacing:.04em;color:var(--dim);
+  text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rl-track{height:7px;border-radius:999px;background:#1a1030;overflow:hidden}
+.rl-fill{display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,var(--sky),var(--fuse));transition:width .35s cubic-bezier(.2,.9,.3,1)}
+/* The rungs get hotter as they get rarer, so the rail's colour alone tells a
+   player across a table roughly how their minute is going. */
+.rush-ladder[data-rung="hot"] .rl-rung{color:#ff9e57}
+.rush-ladder[data-rung="wicked"] .rl-rung{color:#ff7a45}
+.rush-ladder[data-rung="genius"] .rl-rung{color:var(--hot);text-shadow:0 0 18px rgba(255,77,109,.6)}
+.rush-ladder[data-rung="legend"] .rl-rung{color:#fff;text-shadow:0 0 22px rgba(255,183,3,.95),0 0 8px rgba(255,77,109,.7)}
+.rush-ladder[data-rung="genius"] .rl-fill,.rush-ladder[data-rung="legend"] .rl-fill{
+  background:linear-gradient(90deg,var(--fuse),var(--hot))}
+/* Climbing a rung is an EVENT — the one moment a losing player gets. */
+.rush-ladder.up{animation:rushRung .9s ease-out}
+@keyframes rushRung{
+  0%{border-color:var(--fuse);box-shadow:0 0 0 rgba(255,183,3,0)}
+  22%{border-color:var(--fuse);box-shadow:0 0 32px rgba(255,183,3,.55);transform:scale(1.03)}
+  100%{border-color:var(--line);box-shadow:0 0 0 rgba(255,183,3,0);transform:scale(1)}}
 .rush-found{display:flex;flex-wrap:wrap;gap:6px;max-height:120px;overflow:auto}
 .rush-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
   background:#2c1e4a;border:1px solid var(--line);font-weight:800;font-size:.76rem;letter-spacing:.04em}
@@ -6685,6 +6732,34 @@ body.scr-rush{--rush-accent:var(--fuse)}
 .rr-words{display:none}
 .rr-score{font-weight:900;font-size:.9rem;color:var(--fuse);font-variant-numeric:tabular-nums}
 .rush-rank.bot .rr-name{color:var(--dim)}
+/* SOMEBODY ELSE JUST FOUND ONE. The worst seconds in the mode are the ones
+   where you cannot see a word — and the room is not idle in them, it is three
+   people finding words while you stare. That was a number quietly changing in
+   a list; now it is a pulse, so the dead air fills with people racing you.
+   A count, never a letter: the mode's one secret is not being bent here. */
+.rush-rank.scored{animation:rushScored .65s ease-out}
+@keyframes rushScored{
+  0%{background:#3a2a5f;border-color:var(--good);transform:translateX(3px)}
+  100%{background:#1e1436;border-color:var(--line);transform:translateX(0)}}
+.rush-rank.me.scored{animation:none}
+
+/* Your own place changing — the most personal thing in a race, and previously
+   two characters quietly rewriting themselves in a corner. */
+.rush-place.up{animation:rushPlaceUp .6s cubic-bezier(.2,1.6,.4,1)}
+.rush-place.down{animation:rushPlaceDown .6s ease-out}
+@keyframes rushPlaceUp{0%{transform:translateY(10px) scale(1.5);color:var(--good)}100%{transform:none;color:var(--sky)}}
+@keyframes rushPlaceDown{0%{transform:translateY(-8px) scale(1.2);color:var(--hot)}100%{transform:none;color:var(--sky)}}
+
+/* ---- a genuinely big word ----
+   Seven letters and up, which is a handful a round at most. That rarity is
+   what buys it the middle of the screen: a flourish common enough to become
+   background is a flourish that has stopped working. The WORD, not the score
+   — at this size the word is the reward, and the points are already flying
+   past on the pop. */
+.rush-bigword{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);
+  z-index:58;pointer-events:none;font-family:var(--font-display);font-weight:900;
+  font-size:clamp(2rem,9vw,4.2rem);color:#fff;
+  text-shadow:0 0 34px rgba(255,183,3,.85),0 4px 18px rgba(0,0,0,.7)}
 
 /* ---- score pops ---- */
 .rush-pop{position:fixed;z-index:60;transform:translate(-50%,-50%);pointer-events:none;
@@ -6860,6 +6935,10 @@ body.scr-rush{--rush-accent:var(--fuse)}
   .rush-rank{grid-template-columns:16px 22px auto auto;min-width:150px;flex:0 0 auto}
   .rush-side-head{display:none}
   .rush-tip{display:none}
+  /* On a phone the side rail is the strip ABOVE the board, so the ladder is
+     the first thing under the standings and the last thing before the game —
+     which is exactly where a goal should be. */
+  .rush-ladder{padding:6px 10px}
 }
 @media(max-width:520px){
   .rush-found{max-height:88px}
@@ -6894,6 +6973,11 @@ body.scr-rush{--rush-accent:var(--fuse)}
 @media(max-height:520px){
   .rush-found-wrap{display:none}
   .rush-heat{height:16px}
+  /* The ladder survives where the word list does not: on a short screen it is
+     the only thing left telling a losing player they are getting somewhere. */
+  .rush-ladder{padding:5px 10px;gap:3px}
+  .rl-rung{font-size:.78rem}
+  .rl-next{font-size:.6rem}
 }
 /* The combo badge shrinks with the board rather than being dropped: on a short
    phone it is the second most useful thing on the screen after the honeycomb,
@@ -6917,7 +7001,11 @@ body.scr-rush{--rush-accent:var(--fuse)}
      classes must not be able to move a hex even if one is left on screen by a
      torn-down animation. */
   .rush-hex.hit,.rush-hex.note{transform:none}
-  .rush-ring{display:none}
+  .rush-ring,.rush-bigword{display:none}
+  .rush-ladder.up,.rush-rank.scored,.rush-place.up,.rush-place.down{animation:none !important}
+  /* The rail still MOVES — it is the state, not the decoration. It just moves
+     instantly rather than easing there. */
+  .rl-fill{transition:none}
   .rush-fuse i{transition:none}
   /* The combo still has to READ as about to expire without flashing: the
      panic zone keeps its colour and its border, it just stops pulsing. */
@@ -6930,6 +7018,10 @@ body.scr-rush{--rush-accent:var(--fuse)}
   /* Colour carries the rung everywhere else; in forced colours a border has
      to, or every tier is the same badge. */
   .rush-combo.show{border:2px solid CanvasText;border-radius:12px;padding:4px 10px}
+  /* Colour carries the rung on the ladder too, so in forced colours the bar
+     needs an edge or every rung looks identical. */
+  .rl-track{border:1px solid CanvasText}
+  .rush-rank.scored{outline:2px solid Highlight}
 }
 
 /* =========================================================================

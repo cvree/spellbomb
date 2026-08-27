@@ -73,6 +73,20 @@
      directly rather than through `window`. */
   const AFX = () => (typeof AudioFX !== "undefined" && AudioFX) || null;
 
+  /* THE PHONE FEELS IT. A sixty-second mode played mostly on a thumb has one
+     channel of feedback the desktop does not, and Word Rush was not using it
+     at all. Every pattern here is short — a find is a tap, not a rumble —
+     because the mode fires them dozens of times a minute.
+
+     Gated by the SAME switch as the screen shake (`window.SHAKE_ON`), which is
+     the control a player reaches for when they want the game to stop hitting
+     them, and by reduced motion. Silently absent on every device without a
+     motor. */
+  function haptic(pattern) {
+    if (!navigator.vibrate || window.SHAKE_ON === false || reduced()) return;
+    try { navigator.vibrate(pattern); } catch (e) {}
+  }
+
   const AVA = window.SBAvatars || null;
   function avatarHtml(row, className) {
     if (!AVA || !row) return "";
@@ -105,6 +119,7 @@
        the word that earned it. */
     chainEndsAt: 0, comboTier: null, comboMult: 1, comboRaf: null, comboWarned: false,
     standings: [], place: 0,
+    rivalWords: {},          // id → words last tick, so a rival finding one is felt
     lastTickAt: 0,
     tickHandle: null,
     finalCalled: false, tenseCalled: false, lastSecondSpoken: null,
@@ -316,6 +331,33 @@
     if (res.pangram) pangramMoment(res);
     else if (AFX() && AudioFX.rushWord) AudioFX.rushWord(seatsOf(res.word), { chain: res.chain });
     else if (AFX()) AudioFX.correct(Math.min(8, res.chain));
+    // The tap scales with the word: a four-letter find is a tick, a monster is
+    // a thump. Same curve the pop and the ring are drawn from.
+    if (!res.pangram) haptic(res.points >= 200 ? [18, 26, 22] : res.points >= 90 ? 22 : 12);
+    if (res.word.length >= 7 && !res.pangram) bigWordMoment(res);
+  }
+
+  /* A GENUINELY BIG WORD gets its own second. Seven letters and up is rare —
+     a handful a round at most — which is exactly why it can afford to take
+     the middle of the screen: the thing that must never happen is a flourish
+     so common it becomes the background. The word itself, because at that
+     size the word IS the reward; the points are already flying past on the
+     pop. */
+  function bigWordMoment(res) {
+    const host = el("screen-rush");
+    if (!host || reduced()) return;
+    const n = document.createElement("div");
+    n.className = "rush-bigword";
+    n.setAttribute("aria-hidden", "true");
+    n.textContent = res.word.toUpperCase();
+    host.appendChild(n);
+    const g = G();
+    if (g) {
+      g.fromTo(n, { scale: .6, opacity: 0, letterSpacing: "-.06em" },
+        { scale: 1, opacity: 1, letterSpacing: ".08em", duration: .3, ease: "back.out(2.2)" });
+      g.to(n, { scale: 1.14, opacity: 0, duration: .45, delay: .5, ease: "power2.in",
+        onComplete: () => n.remove() });
+    } else setTimeout(() => n.remove(), 900);
   }
 
   /* One ring, out of the honeycomb, sized by what the word was worth. This is
@@ -621,6 +663,7 @@
       } else badge.classList.remove("show");
     }
     if (lost >= 2 && AFX()) AudioFX.rushComboBreak ? AudioFX.rushComboBreak(lost) : AudioFX.play("ui_click_lo", { vol: .2 });
+    if (lost >= 4) haptic([12, 70, 12]);   // the shape of something letting go
     // Only a run worth losing gets a line. Losing a two is a Tuesday.
     if (lost >= 4) showCall({ tone: "tense", text: `COMBO GONE \u2014 ${lost} IN A ROW`, key: "combobreak" }, { local: true });
   }
@@ -641,6 +684,7 @@
       }
     }
     combDetonate();
+    haptic([50, 60, 40, 60, 90]);
     if (window.FXE) FXE.confetti && FXE.confetti();
     if (AFX()) {
       // The whole board struck as one chord — which is literally what a
@@ -683,21 +727,102 @@
   }
 
   function paintMine(ladder) {
+    paintScore();
+    paintLadder(ladder);
+    paintBest();
+  }
+
+  /* THE SCORE COUNTS. It used to snap from 340 to 395, which tells you the
+     number changed and nothing else — a number that lands already correct is
+     information, not a reward. Rolling it up over a third of a second is the
+     oldest trick there is and it is the difference between reading your score
+     and watching it grow. FXE.countTo falls back to a straight assignment
+     under reduced motion, which is exactly right: the number is still true. */
+  function paintScore() {
     const score = el("rushScore");
-    if (score) score.textContent = String(S.score);
-    const lab = el("rushLadderLabel");
-    if (lab && ladder) {
-      const was = lab.dataset.key;
-      lab.textContent = ladder.label;
-      lab.dataset.key = ladder.key;
-      // Climbing a rung is its own small event, even for a player who is
-      // losing the race — see the ladder in lib/word-rush.js.
-      if (was && was !== ladder.key) {
-        lab.classList.remove("pop"); void lab.offsetWidth; lab.classList.add("pop");
-        if (AFX()) AudioFX.play("personal_best", { vol: .3 });
-        showCall({ tone: "good", text: `${ladder.label}!`, key: "ladder" }, { local: true });
-      }
+    if (!score) return;
+    const to = S.score;
+    const g = G();
+    /* ONE TWEEN, KILLED AND REPLACED. Two words 200ms apart start two counts,
+       and two counts both writing textContent every frame fight over it — the
+       number flickers between two ranges and can settle on the older one.
+       FXE.countTo cannot help here: it tweens a fresh object each call, so its
+       own killTweensOf has nothing to kill. So the rush owns its counter,
+       keeps it on the element, and a new find always kills the one in flight —
+       starting from whatever is on screen RIGHT NOW, which is also what makes
+       a fast run read as one continuously climbing number rather than a
+       series of restarts. */
+    if (score._sbCount) { g && g.killTweensOf(score._sbCount); score._sbCount = null; }
+    const from = Number(score.dataset.shown || score.dataset.v || 0);
+    score.dataset.v = String(to);
+    if (g && !reduced() && from !== to) {
+      const o = score._sbCount = { v: from };
+      g.to(o, { v: to, duration: .34, ease: "power2.out",
+        onUpdate: () => { const n = Math.round(o.v); score.dataset.shown = String(n); score.textContent = String(n); },
+        onComplete: () => { score.dataset.shown = String(to); score.textContent = String(to); score._sbCount = null; } });
+    } else { score.dataset.shown = String(to); score.textContent = String(to); }
+    score.classList.remove("bump"); void score.offsetWidth; score.classList.add("bump");
+  }
+
+  /* ---------------------------------------------------------------------
+     THE LADDER — the reason to keep typing when you are losing.
+
+     Word Rush is a race, and in a race most people are not winning. The
+     ladder is the mode's answer to that: a private climb through Warming Up →
+     Solid → Sharp → On Fire → Wicked → GENIUS → LEGENDARY, measured against
+     the BOARD rather than against the other players, so it keeps paying out
+     to somebody in last place who is having a great minute.
+
+     It shipped as a six-character label in the corner of a header, which is
+     why nobody was chasing it. It is now a rail: the rung you are on, a bar
+     filling toward the next one, and — the important part — the exact number
+     of points between you and it. "GENIUS in 140" is a goal. "Wicked" is a
+     word.
+     --------------------------------------------------------------------- */
+  function paintLadder(ladder) {
+    const wrap = el("rushLadder"), lab = el("rushLadderLabel"),
+          next = el("rushLadderNext"), fill = el("rushLadderFill");
+    if (!wrap || !ladder) return;
+    const was = lab && lab.dataset.key;
+    if (lab) { lab.textContent = ladder.label; lab.dataset.key = ladder.key; }
+    wrap.dataset.rung = ladder.key;
+    /* The bar measures the CURRENT rung, not the whole board: a bar that
+       creeps 4% per word for sixty seconds is a bar nobody looks at twice.
+       Between rungs it fills all the way and resets, so there is always a
+       finish line inside reach. */
+    if (next) next.textContent = ladder.next ? `${ladder.next.label} in ${Math.max(1, ladder.next.at - S.score)}` : "TOP OF THE BOARD";
+    if (fill) {
+      // Progress THROUGH this rung, from the two absolute thresholds the
+      // server sends. At the top of the ladder there is nothing left to climb,
+      // so the bar is simply full.
+      const from = Number(ladder.at) || 0;
+      const to = ladder.next ? Number(ladder.next.at) : 0;
+      const frac = ladder.next && to > from ? Math.max(0, Math.min(1, (S.score - from) / (to - from))) : 1;
+      fill.style.width = (frac * 100).toFixed(1) + "%";
     }
+    // Climbing is an EVENT — the one moment a player who is losing gets to
+    // have, so it is allowed to interrupt the screen the way a lead change is.
+    if (was && was !== ladder.key) rungUp(ladder);
+  }
+
+  function rungUp(ladder) {
+    const wrap = el("rushLadder");
+    if (wrap) { wrap.classList.remove("up"); void wrap.offsetWidth; wrap.classList.add("up");
+      later(() => wrap.classList.remove("up"), 1200); }
+    showCall({ tone: "big", text: `${ladder.label}!`, key: "ladder" }, { local: true });
+    if (AFX()) AudioFX.play("personal_best", { vol: .38 });
+    haptic([28, 40, 28]);
+    sparkAt(wrap, 12, "#ffb703");
+  }
+
+  /* Your best word so far, kept in front of you. A small thing, but it turns
+     a list of chips into a personal best worth beating — and it is the line
+     people read out at the end of a round. */
+  function paintBest() {
+    const best = el("rushFoundBest");
+    if (!best) return;
+    const top = S.words.reduce((b, w) => (w.word.length > (b ? b.word.length : 0) ? w : b), null);
+    best.textContent = top && top.word.length >= 6 ? `BEST: ${top.word.toUpperCase()}` : "";
   }
 
   /* =====================================================================
@@ -706,11 +831,15 @@
   function paintRanks(standings) {
     const rail = el("rushRanks");
     if (!rail || !standings) return;
+    const wasPlace = S.place;
+    const wasLeader = (S.standings[0] || {}).id;
     S.standings = standings;
     const mine = standings.findIndex(r => r.id === ME) + 1;
     S.place = mine;
     const place = el("rushPlace");
     if (place) place.textContent = mine ? `#${mine}` : "👀";
+    feelTheRoom(standings);
+    callMyPlace(mine, wasPlace, standings, wasLeader);
 
     const Flip = window.Flip;
     const state = (Flip && !reduced() && rail.children.length) ? Flip.getState(rail.querySelectorAll(".rush-rank")) : null;
@@ -751,6 +880,74 @@
       Flip.from(state, { duration: .5, ease: "power3.inOut" });
     }
   }
+  /* ---------------------------------------------------------------------
+     FEELING THE ROOM
+
+     The worst fifteen seconds in Word Rush are the ones where you cannot see
+     a word. The board is static, nothing is happening, and the mode goes
+     completely dead in exactly the moment it most needs to keep hold of you.
+
+     But the room is NOT dead in those fifteen seconds — three other people are
+     finding words, and the server has been sending their word counts on every
+     tick the whole time. That was arriving as a number quietly changing in a
+     list nobody was watching. Now every word somebody else finds pulses their
+     row, so the dead air fills up with other people racing you.
+
+     It reveals nothing it should not: a COUNT, never a letter. That rule is
+     the mode's one real secret and it is not being bent here — you learn that
+     Mia found something, exactly as the scoreboard already told you, you just
+     finally feel it. */
+  function feelTheRoom(standings) {
+    const rail = el("rushRanks");
+    if (!rail || S.phase !== "live") return;
+    const before = S.rivalWords || (S.rivalWords = {});
+    let loudest = null;
+    for (const r of standings) {
+      const had = before[r.id];
+      const now = r.words || 0;
+      before[r.id] = now;
+      if (r.id === ME || had == null || now <= had) continue;
+      const row = rail.querySelector(`[data-rid="${cssEscape(r.id)}"]`);
+      if (row && !reduced()) {
+        row.classList.remove("scored"); void row.offsetWidth; row.classList.add("scored");
+        later(() => row.classList.remove("scored"), 700);
+      }
+      if (!loudest || (r.score || 0) > (loudest.score || 0)) loudest = r;
+    }
+    /* One sound for the whole tick, not one per rival: four bots finding a
+       word on the same tick is four rows lighting up, and four separate
+       clicks is a machine gun. Quiet — this is somebody ELSE's good news. */
+    if (loudest && AFX()) AudioFX.play("leaderboard_row_lo", { vol: .13 });
+  }
+
+  /* YOUR OWN PLACE CHANGING is the most personal thing that can happen in a
+     race, and it was a two-character label quietly rewriting itself in the
+     corner. Overtaking somebody and being overtaken are different events and
+     get different tones — the first is the payoff for the last ten seconds of
+     typing, the second is the reason to type for the next ten. */
+  function callMyPlace(mine, was, standings, wasLeader) {
+    if (!mine || !was || mine === was || S.phase !== "live") return;
+    if (!S.words.length && !(standings.find(r => r.id === ME) || {}).score) return;
+    const el2 = el("rushPlace");
+    if (el2) { el2.classList.remove("up", "down"); void el2.offsetWidth; el2.classList.add(mine < was ? "up" : "down"); }
+    if (mine < was) {
+      // Taking the lead outright is its own headline; anything else names the
+      // person you just went past, because you are not racing a number.
+      const passed = standings[mine] ? standings[mine].name : null;
+      const tookLead = mine === 1 && wasLeader && wasLeader !== ME;
+      showCall({ tone: tookLead ? "jackpot" : "big", key: "myplace",
+        text: tookLead ? "YOU TOOK THE LEAD!" : passed ? `YOU PASSED ${up(passed)}!` : `YOU'RE #${mine}!` });
+      haptic([22, 34, 30]);
+      sparkAt(el2, 10, "#5eb6ff");
+    } else {
+      const by = standings[mine - 2];
+      showCall({ tone: "danger", key: "myplace",
+        text: by ? `${up(by.name)} JUST PASSED YOU` : `YOU'VE DROPPED TO #${mine}` });
+      haptic([10, 60, 10]);
+    }
+  }
+  function up(n) { return String(n || "").toUpperCase(); }
+
   // CSS.escape is not everywhere, and a socket id is safe anyway — this is
   // belt-and-braces so a future id format cannot break the selector.
   function cssEscape(v) { return String(v).replace(/["\\]/g, "\\$&"); }
@@ -790,6 +987,7 @@
         bigCount(s);
         // One note per second, climbing as the number falls, in the board's own
         // key — so the last ten seconds resolve upward instead of rattling.
+        if (s <= 3) haptic(s === 1 ? 60 : 26);
         if (AFX()) {
           if (AudioFX.rushClock) AudioFX.rushClock(s);
           else AudioFX.play("fuse_tick_hi", { vol: .34, rate: 1 + (10 - s) * .04 }) || AudioFX.heartbeat();
@@ -898,6 +1096,7 @@
     S.round = round; S.rounds = rounds; S.board = board; S.startsAt = startsAt;
     S.petals = (board && board.outer ? board.outer.slice() : []);
     S.words = []; S.roundScore = 0; S.chain = 0;
+    S.rivalWords = {}; S.place = 0;
     S.finalCalled = false; S.tenseCalled = false; S.lastSecondSpoken = null;
     const screen = el("screen-rush");
     if (screen) screen.classList.remove("tense", "final", "locked");
@@ -905,6 +1104,9 @@
     rollPerformance(board);
     if (standings) paintRanks(standings);
     paintRoundPill();
+    const sc = el("rushScore");
+    if (sc) { const g = G(); if (sc._sbCount && g) g.killTweensOf(sc._sbCount); sc._sbCount = null;
+      sc.dataset.v = String(S.score); sc.dataset.shown = String(S.score); sc.textContent = String(S.score); }
     const clock = el("rushClock"); if (clock) clock.textContent = "1:00";
     const fill = el("rushFuseFill"); if (fill) fill.style.width = "100%";
     const tip = el("rushTip");

@@ -1,3 +1,156 @@
+# SpellBomb V12.6 — Word Rush: something to chase when you are losing, and a room you can feel
+
+_Shipped 2026-08-27. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+The brief was "max out user satisfaction". The useful way to read that is: find
+where satisfaction is LEAKING, rather than add another effect on top of the
+ones that are already landing. Two leaks, and they are both structural.
+
+## 1. THE LADDER — the mode had nothing to say to a losing player
+
+Word Rush is a race, and in a sixty-second race with four people, three of them
+are not winning. `lib/word-rush.js` has always had the answer to that: the
+progress ladder, a private climb measured against the BOARD rather than against
+the other players — Warming Up → Solid → Sharp → On Fire → Wicked → GENIUS →
+LEGENDARY. You can be dead last and having a LEGENDARY minute.
+
+It shipped as this:
+
+```html
+<span id="rushLadderLabel" class="rush-ladder-label"></span>
+```
+
+Six characters of grey text in the corner of the found-words header, showing
+only the CURRENT rung name. No indication that there was a next one, no
+indication of how far away it was, and a "climb" that consisted of the word
+quietly changing. Nobody was chasing it because there was nothing there to
+chase.
+
+### What it is now
+
+A rail: the rung, the next rung, **and the exact points between you and it**.
+"GENIUS in 105" is a goal; "Wicked" is a word. The bar fills through the
+*current* rung rather than across the whole board, so there is always a finish
+line inside sprinting distance — a bar that creeps 4% per word for sixty
+seconds is a bar nobody looks at twice.
+
+Climbing a rung is now an event on the scale of a lead change (flash, sound,
+haptic, a line across the screen), because for most of the room it is the only
+event they are going to get.
+
+### The server sends both thresholds
+
+`ladderRank` returned `frac` (score ÷ perfect) and `next.at` (the next rung's
+absolute score). Drawing a bar through the *current* rung from that means
+reverse-engineering the rung's start out of a fraction and a board total, and a
+bar that computes its own origin will eventually disagree with the label above
+it. So `ladderRank` now also returns `at` — the score this rung began at — and
+the client's arithmetic is `(score - at) / (next.at - at)`. Two numbers on the
+wire, no derivation, impossible to drift.
+
+### …and it has to be on screen
+
+Putting it under the honeycomb, where the old label was, is where I first put
+it, and it was below the fold on a 1100×880 window — the board plus the input
+already fills a laptop. So it lives in the side rail beside the standings,
+which was half empty on desktop and is the strip that rides ABOVE the board on
+a phone: the one place in the layout visible in both. It also belongs there by
+meaning — it is the half of "how am I doing" that is not about anybody else.
+
+## 2. FEELING THE ROOM — the dead air was the biggest leak
+
+The worst fifteen seconds in Word Rush are the ones where you cannot see a
+word. The board is static, nothing happens, and the mode goes completely dead
+in exactly the moment it most needs to hold on to you.
+
+But the room is not dead in those fifteen seconds — three other people are
+finding words, and the server has been sending their word counts on every tick
+the entire time. That was arriving as a number quietly changing in a list
+nobody watches. Now every word somebody else finds pulses their row, so the
+dead air fills with people racing you.
+
+It reveals nothing new: a COUNT, never a letter, exactly as the scoreboard
+already showed. The mode's one real secret-keeping rule is not being bent, and
+the QA asserts no rival letters ever reach the screen.
+
+One sound per TICK rather than per rival — four bots finding a word on the same
+tick is four rows lighting up, and four separate clicks is a machine gun.
+
+### Your own place changing
+
+The most personal thing that can happen in a race, and it was a two-character
+label quietly rewriting itself in a corner. It is now called by name in both
+directions — "YOU PASSED BOB!", "MIA JUST PASSED YOU" — with taking the lead
+outright getting its own headline. Both directions matter: the first is the
+payoff for the last ten seconds of typing, the second is the reason to type for
+the next ten.
+
+## 3. THE SCORE CLIMBS, AND A COUNT-UP BUG WORTH RECORDING
+
+The score snapped from 340 to 395. A number that lands already correct is
+information, not a reward, so it now rolls over ~340ms.
+
+`FXE.countTo` could not be used as-is, and the reason is a real trap: it tweens
+a **fresh object** each call, so its own `killTweensOf(o)` has nothing to kill.
+Two words 200ms apart start two tweens that both write `textContent` every
+frame; they fight, and the number can settle on the older one's target. Word
+Rush therefore owns its counter, keeps it on the element, and a new find kills
+the one in flight and starts from **whatever is on screen right now** — which
+is also what makes a fast run read as one continuously climbing number instead
+of a series of restarts.
+
+The QA now waits for the roll to settle and asserts the property that actually
+matters: wherever it travels, it lands exactly on the server's number.
+
+## 4. HAPTICS, AND ONE MORE FLOURISH
+
+A sixty-second mode played mostly on a thumb had one whole feedback channel
+switched off. Every pattern is short — a find is a tap, not a rumble — and all
+of them are gated by the same `window.SHAKE_ON` switch as the screen shake,
+which is the control a player reaches for when they want the game to stop
+hitting them. A find scales with the word, a rung is a double tap, a lost combo
+is the shape of something letting go, a pangram is a five-beat thump, and each
+of the last three seconds gets its own.
+
+Seven letters and up also throws the WORD itself across the middle of the
+board. Only seven-plus: a flourish common enough to become background has
+stopped being a flourish.
+
+## 5. TWO LAYOUT BUGS THE LADDER EXPOSED
+
+Both pre-existing, both invisible until something with text in it was put in
+that panel:
+
+* **`.rush-side` had no `min-width: 0`.** A grid item defaults to
+  `min-width: auto`, so the horizontally-scrolling rank strip inside it forced
+  the whole panel 110px wider than its column on a phone. The scroller is
+  allowed to scroll; the panel is not allowed to grow. `.rush-main` had always
+  had the fix; the side rail had never needed it because nothing in it reached
+  its right edge.
+* **The ladder's points-to-next was the thing being squeezed.** In a row too
+  narrow for both, flex squeezes whatever can be squeezed — which collapsed
+  "GENIUS in 105" to **zero width** and kept the rung name. That is exactly the
+  wrong way round: the name is a word, the number is the goal. The number is
+  now `flex: 0 0 auto` and the name truncates instead.
+
+## 6. TESTS
+
+* `word-rush-qa.mjs` — a new section 3d (16 checks): the ladder names its rung,
+  its next rung and the points between, fills through the current rung only,
+  and reacts when climbed; a rival finding a word pulses their row and one who
+  did not is untouched; no rival letters ever reach the screen; being passed
+  names the passer and taking the lead is its own headline; an eight-letter
+  word is thrown across the screen and a four-letter one is not. Every score
+  read in the file now goes through `settledScore`, which waits for the roll
+  and asserts it lands on the server's number.
+* `word-rush.test.js` / `audio.test.js` / `client-ui.test.js` unchanged and
+  green.
+
+npm test (27 suites, 1133 checks), test:rush (159), test:screens (34),
+test:mobile (172) and test:board (94) all green.
+
 # SpellBomb V12.5 — Word Rush had no sound at all, and now the board is an instrument
 
 _Shipped 2026-08-27. Player-facing notes live in the Updates section of the

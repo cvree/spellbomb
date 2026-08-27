@@ -27,6 +27,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.3",
+      title: "Word Rush: something to chase when you are losing, and a room you can feel",
+      at: "2026-08-27T23:40:00Z",
+      intro: "Most people in a sixty-second race are not winning it, and Word Rush had almost nothing to say to them. The ladder \u2014 the private climb from Warming Up all the way to LEGENDARY \u2014 existed, but it was six characters of grey text in the corner of a header, so nobody was chasing it. It is now a proper rail with the next rung and the exact points to it, and it sits next to the scoreboard where you can actually see it. The other change is about the worst fifteen seconds in the mode: the ones where you cannot see a word. The room is not idle in those seconds, and now you can feel it.",
+      notes: [
+        { ico: "\uD83E\uDDD7", head: "The ladder is a real thing now, and it tells you the number.",
+          text: "WICKED \u2014 GENIUS IN 105. That is a goal. \u201CWicked\u201D on its own was a word. The bar fills through the rung you are currently on rather than across the whole board, so there is always a finish line close enough to sprint for, and climbing one is now an event with a sound, a flash and a line across the screen instead of a label quietly changing. It measures you against the BOARD, not the other players \u2014 which is the point: you can be dead last and still be having a LEGENDARY minute." },
+        { ico: "\uD83D\uDC40", head: "You can feel the other players finding words.",
+          text: "Every word somebody else lands now pulses their row on the scoreboard. It was always there as a number quietly ticking up in a list nobody watches; now it is something you notice out of the corner of your eye while you are stuck. Still a count and never a letter \u2014 nobody learns what anyone found until the round ends. It just means the seconds where you cannot see a word are full of other people finding them." },
+        { ico: "\u2694\uFE0F", head: "Overtaking somebody is finally an event.",
+          text: "\u201CYOU PASSED BOB!\u201D \u2014 by name. Taking the lead outright gets its own headline. And it works in the other direction too, because being passed is the reason to keep typing: \u201CMIA JUST PASSED YOU\u201D. Previously the only sign was a small #2 quietly becoming a #3 in the corner." },
+        { ico: "\uD83D\uDD22", head: "Your score climbs instead of jumping.",
+          text: "It used to snap from 340 to 395, which tells you the number changed and nothing else. It now rolls up over a third of a second \u2014 and a fast run reads as one continuously climbing number rather than a series of jumps, because a new word takes over the count already in progress instead of restarting it." },
+        { ico: "\uD83D\uDCA5", head: "A really big word takes over the screen.",
+          text: "Seven letters or more and the word itself is thrown across the middle of the board for half a second. Only seven-plus \u2014 a flourish you see every few seconds stops being a flourish and becomes the background." },
+        { ico: "\uD83D\uDCF3", head: "Your phone feels all of it.",
+          text: "A find is a tap that scales with the word, a new combo rung is a double-tap, losing a big combo is the feeling of something letting go, a pangram is a five-beat thump, and the last three seconds each get their own. Rides the same Screen shake setting as everything else, so turning that off turns this off." },
+        { ico: "\uD83D\uDCD0", head: "…and the ladder actually fits on your phone.",
+          text: "Two layout bugs went with it: the scoreboard strip was quietly forcing its own panel wider than the screen on a phone, and in the ladder the points-to-next-rung was the bit being squeezed to nothing when space ran short \u2014 keeping the label and throwing away the goal, which is exactly the wrong way round." }
+      ]
+    },
+    {
       version: "10.2",
       title: "Word Rush had no sound at all. Now the board is an instrument.",
       at: "2026-08-27T21:15:00Z",

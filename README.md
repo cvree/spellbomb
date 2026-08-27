@@ -459,6 +459,17 @@ would rather not be handed), and finally the shared **word wall**: what
 everyone found, what only you found, the biggest words in the room, whether
 anybody got the pangram, and the great words the whole room walked past.
 
+**The opening.** A match starts with a short film (`public/js/rush-fx.js`),
+and it is deliberately not a title card: the seven letters you are about to
+play fly out of a storm of letters into their real seats, the centre ignites,
+and a strip underneath names what is hiding in this board. Palette, arrival,
+screen effect and copy are rolled fresh every time. It is **deadline-driven,
+not duration-driven** — the server starts the clock at a fixed instant, so the
+film reserves the 3·2·1 out of the intro budget first and fits into what is
+left; too little left (a late join, a slow load, a resync into a live round)
+and it declines to play rather than truncating. Any input skips it, reduced
+motion never sees it, and the round starts on time on every path.
+
 **Where it lives**
 
 - `lib/word-rush.js` — the rules engine. Pure: scoring, the combo (the
@@ -480,6 +491,9 @@ anybody got the pangram, and the great words the whole room walked past.
   scoring, rankings, results, rewards, reconnect and spectator catch-up.
 - `public/js/word-rush.js` + the `#screen-rush` / `#screen-rush-over` screens —
   the client. It owns the fireworks and none of the facts.
+- `public/js/rush-fx.js` — the match opening. Pure decoration over the wait in
+  front of a round: it can decline to play, be skipped, or fail to load, and
+  the round opens identically. Never called on the critical path.
 - the Word Rush section of `public/js/audio-core.js` ("THE BOARD IS AN
   INSTRUMENT") — the mode's whole score as pure data: the seats, the four
   instruments, the phrasings, the per-board performance, and a cue for every

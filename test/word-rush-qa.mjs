@@ -565,6 +565,133 @@ section("3e. Typing is forward-looking, and the round arrives");
 }
 
 // ============================================================
+section("3f. The match opens with a film — that never costs a second");
+{
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "3", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 3, roundMs: 60000, rules: RULES });
+  await server(page, "rush_round_intro", { round: 1, rounds: 3, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  await sleep(600);
+
+  const show = await page.evaluate(() => {
+    const r = RushFX.lastRoll();
+    return {
+      playing: RushFX.playing(), rolls: RushFX.rolls(),
+      roll: r && { pal: r.palette.name, arrival: r.arrival, effect: r.effect, ms: r.ms },
+      letters: [...document.querySelectorAll("#rfxComb .rfxh")].map(h => h.textContent).join(""),
+      centre: (document.querySelector("#rfxComb .rfxh.ctr") || {}).textContent,
+      stats: [...document.querySelectorAll("#rfxStats .rfxs b")].map(b => b.textContent),
+      title: [...document.querySelectorAll("#rfxTitle .rfxt")].map(t => t.textContent).join("")
+    };
+  });
+  ok("a match opens with a film", show.playing && show.rolls === 1, JSON.stringify(show.roll));
+  /* IT IS ABOUT THIS BOARD, not about the mode. A cinematic that announces a
+     title over a picture of nothing is a splash screen, and a splash screen is
+     a toll booth you pay every match. */
+  ok("…showing the REAL letters you are about to play", show.letters === "ACITPNL", show.letters);
+  ok("…with the centre letter in the centre seat", show.centre === "T", show.centre);
+  ok("…and what is actually hiding in this board", show.stats.includes("40") && show.stats.includes("1"), JSON.stringify(show.stats));
+  ok("…and it does say its own name", show.title.replace(/\s+/g, " ") === "WORD RUSH", JSON.stringify(show.title));
+
+  // It hands over to the countdown and takes all of its own nodes with it.
+  await sleep(2500);
+  const after = await page.evaluate(() => ({
+    playing: RushFX.playing(),
+    hidden: document.getElementById("rushCinema").hidden,
+    children: document.getElementById("rfxStorm").children.length + document.getElementById("rfxComb").children.length,
+    countdown: !!document.getElementById("rushIntroCount")
+  }));
+  ok("the film ends and hands over to the countdown", !after.playing && after.countdown);
+  ok("…and tears down every node it built", after.hidden && after.children === 0, JSON.stringify(after));
+
+  /* ONCE PER MATCH, not once per round. Rounds two and three are the same
+     sixty seconds continuing; a film in front of each is a toll booth. */
+  await server(page, "rush_go", { endsAt: Date.now() + 1500, now: Date.now(), roundMs: 60000, board: BOARD, round: 1, rounds: 3 });
+  await sleep(150);
+  await server(page, "rush_round_intro", { round: 2, rounds: 3, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  await sleep(500);
+  ok("round two of the same match does not replay it",
+    (await page.evaluate(() => RushFX.rolls())) === 1);
+  ok("…and round two still gets its countdown", await page.evaluate(() => !!document.getElementById("rushIntroCount")));
+  await ctx.close();
+}
+
+// ============================================================
+section("3g. The film is decoration over the wait, never a cost");
+{
+  /* The server starts the clock at a fixed instant whatever this client is
+     doing. So the film is given a DEADLINE, not a length: it reserves the
+     3·2·1 out of what is left and fits into the remainder — and if there is
+     not enough for the letters to land, it declines entirely. Half a
+     cinematic is worse than none. */
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+  const timing = await page.evaluate(() => RushFX.TIMING);
+  ok("the countdown is reserved before the film gets anything", timing.COUNTDOWN_RESERVE_MS >= 1800, JSON.stringify(timing));
+
+  // A window too short for the letters to land: declined, countdown intact.
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 2200, now: Date.now(), standings: [] });
+  await sleep(400);
+  ok("a short window plays no film at all", (await page.evaluate(() => RushFX.rolls())) === 0);
+  ok("…and the countdown runs exactly as it always did",
+    await page.evaluate(() => !!document.getElementById("rushIntroCount")));
+  ok("…with the overlay never shown", await page.evaluate(() => document.getElementById("rushCinema").hidden));
+  await ctx.close();
+}
+
+// ============================================================
+section("3h. Any input skips the film — and does nothing else");
+{
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  await sleep(500);
+  ok("the film is playing", await page.evaluate(() => RushFX.playing()));
+  await page.keyboard.press("KeyQ");
+  await sleep(350);
+  const skipped = await page.evaluate(() => ({
+    playing: RushFX.playing(),
+    typed: document.getElementById("rushInput").value,
+    countdown: !!document.getElementById("rushIntroCount")
+  }));
+  ok("a keypress skips it", !skipped.playing);
+  /* The press that dismisses an overlay must not ALSO reach the page behind
+     it — or the key that skipped the show lands in the word box. */
+  ok("…and that keypress does nothing else", skipped.typed === "", JSON.stringify(skipped.typed));
+  ok("…and the countdown is armed the moment the film is gone", skipped.countdown);
+
+  // The round starting is the hard deadline, whatever the film's own timer thinks.
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 4600, now: Date.now(), standings: [] });
+  await sleep(400);
+  await server(page, "rush_go", { endsAt: Date.now() + 30000, now: Date.now(), roundMs: 60000, board: BOARD, round: 1, rounds: 1 });
+  await sleep(250);
+  ok("a round starting kills any film still on screen", !(await page.evaluate(() => RushFX.playing())));
+  ok("…and the board is playable immediately", await page.evaluate(() => !document.getElementById("rushInput").disabled));
+  ok("no fatal JS errors across the whole opening", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
 section("4. Every rejection says something different");
 {
   const { page, errors, ctx } = await newClient();

@@ -696,6 +696,26 @@
      the roll, and torn down when it ends — an overlay that keeps forty
      animated glyphs alive behind a screen nobody is looking at is exactly
      what design law L1 forbids. -->
+<!-- WORD RUSH — the match opening. Built and driven by rush-fx.js; every
+     child is created per show and torn down when it ends, so this is empty
+     and `hidden` at rest. Deliberately NOT a title card: the honeycomb below
+     is the real board, in its real seats, flying into place. -->
+<div class="rfx" id="rushCinema" hidden aria-hidden="true">
+  <div class="rfx-wash"></div>
+  <div class="rfx-rings" id="rfxRings"></div>
+  <div class="rfx-storm" id="rfxStorm"></div>
+  <div class="rfx-bars"><i></i><i></i></div>
+  <div class="rfx-stage">
+    <div class="rfx-kicker" id="rfxKicker"></div>
+    <div class="rfx-comb" id="rfxComb"></div>
+    <div class="rfx-title" id="rfxTitle"></div>
+    <div class="rfx-tag" id="rfxTag"></div>
+    <div class="rfx-stats" id="rfxStats"></div>
+  </div>
+  <div class="rfx-scan"></div>
+  <div class="rfx-skip">tap to skip</div>
+</div>
+
 <div class="ga-cinema" id="gaCinema" hidden aria-hidden="true">
   <div class="gac-wash" id="gaCinemaWash"></div>
   <div class="gac-rings" id="gaCinemaRings"></div>
@@ -1245,6 +1265,7 @@
      second copy of any of them. The mode is a first-class SpellBomb game mode
      that happens to live in its own file, because 900 lines of honeycomb does
      not belong in an 8,000-line module. -->
+<script src="/js/rush-fx.js"></script>
 <script src="/js/word-rush.js"></script>
 </body>
 </html>

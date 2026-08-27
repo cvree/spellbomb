@@ -958,6 +958,44 @@
     return out;
   }
 
+  /* ---- the match opening ----
+     The one cue in the mode that is allowed to be a PERFORMANCE rather than
+     feedback: it plays once, at the top of a match, over a cinematic nobody is
+     trying to type through. Everything else in Word Rush is answering an
+     action and is held under 0.13; this is announcing that the next sixty
+     seconds have started.
+
+     Still the board's own instrument, in the board's own key — the letters
+     land on the notes they will keep for the whole round, so by the time the
+     player types their first letter they have already heard it. */
+  function rushCinemaCue(opts) {
+    const o = opts || {}, key = rushKey(o), det = rushDrift(o), v = rushVoice(o);
+    const out = [
+      // The room opening up: air rising into the first hit.
+      { v: "air", when: 0, dur: 0.62, vol: 0.030, from: 260, to: 5200, q: 0.7, verb: 0.5 },
+      { v: "impact", when: 0.58, vol: 0.150, f: hz("G2") / 2, verb: 0.34 },
+      { v: "sub", f: hz("G2"), when: 0.58, dur: 1.6, vol: 0.105, drop: 0.93 }
+    ];
+    /* THE SEVEN LETTERS LANDING, in seat order, each on the note that seat
+       will own for the whole round. This is the instrument being tuned in
+       front of you. */
+    RUSH_SEATS.forEach((seat, i) => out.push({
+      v: "pluck", f: step(RUSH_BASE + seat + key), when: 0.62 + i * 0.088,
+      dur: 0.34, vol: 0.034 * v.gain, tone: v.tone + 3, verb: v.verb + 0.2, det
+    }));
+    // …and the centre igniting last, underneath, because it is the rule.
+    out.push({ v: "impact", when: 1.24, vol: 0.100, f: hz("G2") / 2, verb: 0.3 });
+    out.push({ v: "pad", f: [step(RUSH_BASE - 5 + key), step(RUSH_BASE + key), step(RUSH_BASE + 2 + key)],
+      when: 1.20, dur: 1.5, vol: 0.042, cut: [380, 2600], detune: 7, verb: 0.62 });
+    // The title, over the top.
+    [0, 2, 5].forEach((d, i) => out.push({
+      v: "bell", f: step(RUSH_BASE + 5 + d + key), when: 1.30 + i * 0.10,
+      dur: 1.9 - i * 0.2, vol: 0.032 - i * 0.005, ratio: 2.02 + i * 0.3, index: 1.7, verb: 0.66
+    }));
+    out.push({ v: "air", when: 1.9, dur: 0.7, vol: 0.020, from: 5000, to: 9400, q: 0.6, verb: 0.55, fall: true });
+    return out;
+  }
+
   /* ---- the announcer ----
      The banner across the top of a live round fires constantly — lead
      changes, pangrams, streaks, milestones, your own place moving — and it
@@ -1399,6 +1437,8 @@
       }
     for (const k of RUSH_KEYS) for (const sec of [10, 6, 3, 1]) out["rushclock:" + k + ":" + sec] = rushClockCue(sec, { key: k });
     for (const k of RUSH_KEYS) for (const t of RUSH_CALL_TONES) out["rushcall:" + k + ":" + t] = rushCallCue(t, { key: k });
+    for (const k of RUSH_KEYS)
+      for (const voice of Object.keys(RUSH_VOICES)) out["rushcinema:" + k + ":" + voice] = rushCinemaCue({ key: k, voice, drift: 7 });
     for (const p of [1, 2, 3, 0]) out["victory:" + p] = victoryCue(p);
     for (const r of Object.keys(RARITY_HEAT)) {
       out["reveal:" + r] = chestRevealCue(r, 0);
@@ -1442,7 +1482,7 @@
     rushComboCue, rushComboBreakCue,
     RUSH_VOICES, RUSH_KEYS, RUSH_ARPS, RUSH_SEATS, RUSH_BASE, RUSH_WORD_MAX,
     rushPerformance, rushSeat, rushLetterCue, rushWordCue, rushPangramCue,
-    rushRejectCue, rushClockCue, rushBoardCue, rushCallCue, RUSH_CALL_TONES,
+    rushRejectCue, rushClockCue, rushBoardCue, rushCallCue, RUSH_CALL_TONES, rushCinemaCue,
     RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
     /* one opening, one performance — see the long note above chestPerformance */
     CHEST_KEYS, PAYOFF_SHAPES, REVEAL_SHAPES, COIN_SHAPES,

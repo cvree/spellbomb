@@ -8572,3 +8572,186 @@ body.ga-choosing{overflow:hidden}
   border:1px solid rgba(255,107,61,.42)}
 .du-key{font-size:.72rem;letter-spacing:.14em;font-weight:1000;color:var(--fuse)}
 .du-line{color:var(--dim);font-size:.86rem;line-height:1.45;margin:7px auto 12px;max-width:34ch}
+
+/* =========================================================================
+   WORD RUSH — THE MATCH OPENING
+   =========================================================================
+   The film in front of a match. See public/js/rush-fx.js for the roll table
+   and for why this is about THE BOARD rather than about the mode's name — a
+   cinematic that announces a title over a picture of nothing is a splash
+   screen, and a splash screen is a toll booth you pay every match.
+
+   TWO RULES HOLD EVERYTHING HERE TOGETHER:
+
+   1. TRANSFORM AND OPACITY ONLY. Forty animated children on a phone is only
+      affordable if none of them touch layout. Nothing here animates width,
+      top, left or a box-shadow spread.
+
+   2. EVERY DURATION IS SCALED BY --rfx-t. The server starts the round at a
+      fixed instant whatever the client is doing, so the show is given a
+      BUDGET rather than a length (rush-fx.js reserves the 3·2·1 out of it
+      first). A short window plays a faster version of the same film instead
+      of a truncated one, and every timing below is written as a fraction of
+      it — which is why they are all `calc(... * var(--rfx-t))`.
+   ========================================================================= */
+.rfx{position:fixed;inset:0;z-index:120;pointer-events:none;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(ellipse at 50% 45%,var(--rfx-c,#1a1030) 0%,#05030d 78%);
+  opacity:1;transition:opacity .17s ease;
+  --rfx-a:#ffb703;--rfx-b:#ff7a45;--rfx-c:#1a1030;--rfx-spin:1;--rfx-t:1}
+.rfx[hidden]{display:none}
+.rfx.out{opacity:0}
+
+/* The wash: the hero colour breathing behind everything, so the palette roll
+   is felt before any letter has landed. */
+.rfx-wash{position:absolute;inset:-20%;
+  background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--rfx-a) 26%,transparent) 0%,transparent 62%);
+  animation:rfxWash calc(1.6s * var(--rfx-t)) ease-out both}
+@keyframes rfxWash{from{transform:scale(.4);opacity:0}55%{opacity:1}to{transform:scale(1.25);opacity:.55}}
+
+/* Shockwave rings out of the middle, one per --d. */
+.rfx-rings{position:absolute;inset:0;display:grid;place-items:center}
+.rfx-rings i{position:absolute;width:34vmin;height:34vmin;border-radius:50%;
+  border:2px solid color-mix(in srgb,var(--rfx-b) 70%,transparent);
+  animation:rfxRing calc(1.5s * var(--rfx-t)) cubic-bezier(.15,.7,.3,1) both;
+  animation-delay:calc(var(--d) * var(--rfx-t))}
+@keyframes rfxRing{from{transform:scale(.15);opacity:.9}to{transform:scale(3.4);opacity:0}}
+
+/* The storm the letters come out of. Always letters — the mode is a word
+   game and the debris should be the raw material. */
+.rfx-storm{position:absolute;inset:0}
+.rfx-storm i{position:absolute;top:-14vh;left:var(--x);
+  font-family:var(--font-display);font-weight:900;font-size:calc(2.6rem * var(--s));
+  color:color-mix(in srgb,var(--rfx-a) 60%,#fff);opacity:0;font-style:normal;
+  animation:rfxGlyph calc(var(--t) * var(--rfx-t)) linear both;
+  animation-delay:calc(var(--d) * var(--rfx-t))}
+@keyframes rfxGlyph{
+  0%{opacity:0;transform:translate3d(0,0,0) rotate(0)}
+  12%{opacity:var(--o)}
+  100%{opacity:0;transform:translate3d(var(--dx),126vh,0) rotate(var(--r))}}
+
+/* Letterbox. The screen changing shape is the whole tell that something is
+   about to happen. */
+.rfx-bars i{position:absolute;left:0;right:0;height:12vh;background:#05030d;
+  animation:rfxBar calc(2.2s * var(--rfx-t)) cubic-bezier(.2,.9,.2,1) both}
+.rfx-bars i:first-child{top:0;transform:translateY(-100%)}
+.rfx-bars i:last-child{bottom:0;transform:translateY(100%)}
+@keyframes rfxBar{0%{transform:translateY(0)}18%{transform:translateY(0)}100%{transform:translateY(0)}}
+.rfx.on .rfx-bars i:first-child{animation-name:rfxBarTop}
+.rfx.on .rfx-bars i:last-child{animation-name:rfxBarBot}
+@keyframes rfxBarTop{0%{transform:translateY(-100%)}22%{transform:translateY(0)}82%{transform:translateY(0)}100%{transform:translateY(-100%)}}
+@keyframes rfxBarBot{0%{transform:translateY(100%)}22%{transform:translateY(0)}82%{transform:translateY(0)}100%{transform:translateY(100%)}}
+
+.rfx-stage{position:relative;z-index:3;display:flex;flex-direction:column;align-items:center;
+  gap:clamp(6px,1.4vh,14px);padding:0 var(--sp-4);text-align:center}
+
+.rfx-kicker{font-weight:900;font-size:clamp(.62rem,2.4vw,.8rem);letter-spacing:.24em;
+  color:color-mix(in srgb,var(--rfx-b) 80%,#fff);text-transform:uppercase;
+  animation:rfxUp calc(.7s * var(--rfx-t)) ease-out both;animation-delay:calc(.12s * var(--rfx-t))}
+@keyframes rfxUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* ---- THE BOARD ITSELF ----
+   The same seven cells in the same seven seats the live comb uses, because
+   this is a preview of the thing you are about to play and not a decorative
+   hexagon pattern. `--i` is the seat, so every arrival below staggers off one
+   variable without knowing how many hexes there are. */
+.rfx-comb{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(4px,1vw,7px);
+  width:min(340px,64vw);justify-items:center;margin:clamp(2px,1vh,10px) 0}
+.rfxh{width:100%;aspect-ratio:1/1.1;max-width:104px;font-style:normal;
+  clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+  background:#2c1e4a;color:#fff;font-family:var(--font-display);font-weight:900;
+  font-size:clamp(1.1rem,4.4vw,1.9rem);display:flex;align-items:center;justify-content:center;
+  opacity:0;animation-fill-mode:both;
+  animation-duration:calc(.62s * var(--rfx-t));
+  animation-delay:calc((.34s + var(--i) * .075s) * var(--rfx-t));
+  animation-timing-function:cubic-bezier(.2,1.5,.35,1)}
+.rfxh.p0{grid-area:1/1}.rfxh.p1{grid-area:1/2}.rfxh.p2{grid-area:1/3}
+.rfxh.ctr{grid-area:2/2}
+.rfxh.p3{grid-area:3/1}.rfxh.p4{grid-area:3/2}.rfxh.p5{grid-area:3/3}
+/* The centre ignites, and lands LAST, because it is the letter every word has
+   to start with — the rule of the mode, told as an entrance. */
+.rfxh.ctr{background:linear-gradient(160deg,var(--rfx-a),var(--rfx-b));color:#1a1030;
+  animation-delay:calc(.86s * var(--rfx-t))}
+.rfx.on .rfxh.ctr::after{content:"";position:absolute}
+.rfx-comb.a-slam .rfxh{animation-name:rfxSlam}
+.rfx-comb.a-spiral .rfxh{animation-name:rfxSpiral}
+.rfx-comb.a-cascade .rfxh{animation-name:rfxCascade}
+.rfx-comb.a-swarm .rfxh{animation-name:rfxSwarm}
+.rfx-comb.a-fold .rfxh{animation-name:rfxFold}
+@keyframes rfxSlam{from{opacity:0;transform:scale(2.4)}to{opacity:1;transform:scale(1)}}
+@keyframes rfxSpiral{from{opacity:0;transform:scale(.2) rotate(calc(300deg * var(--rfx-spin)))}
+  to{opacity:1;transform:scale(1) rotate(0)}}
+@keyframes rfxCascade{from{opacity:0;transform:translateY(-140px) scale(.7)}to{opacity:1;transform:none}}
+@keyframes rfxSwarm{from{opacity:0;transform:translate3d(calc(var(--i) * 14px - 42px),90px,0) scale(.4) rotate(-40deg)}
+  to{opacity:1;transform:none}}
+@keyframes rfxFold{from{opacity:0;transform:perspective(600px) rotateX(88deg) scale(.8)}
+  to{opacity:1;transform:perspective(600px) rotateX(0) scale(1)}}
+
+.rfx-title{display:flex;justify-content:center;flex-wrap:wrap;
+  font-family:var(--font-display);font-weight:900;line-height:1;
+  font-size:clamp(1.7rem,8vw,3.6rem);letter-spacing:.05em}
+.rfxt{display:inline-block;color:#fff;
+  text-shadow:0 0 30px color-mix(in srgb,var(--rfx-a) 90%,transparent);
+  animation:rfxLetter calc(.5s * var(--rfx-t)) cubic-bezier(.2,1.6,.3,1) both;
+  animation-delay:calc((1.02s + var(--i) * .036s) * var(--rfx-t))}
+.rfxt.sp{width:.4em}
+@keyframes rfxLetter{from{opacity:0;transform:translateY(26px) scale(.7)}to{opacity:1;transform:none}}
+
+.rfx-tag{font-weight:900;font-size:clamp(.64rem,2.6vw,.86rem);letter-spacing:.16em;
+  color:color-mix(in srgb,var(--rfx-a) 88%,#fff);text-transform:uppercase;
+  animation:rfxUp calc(.6s * var(--rfx-t)) ease-out both;animation-delay:calc(1.34s * var(--rfx-t))}
+
+/* What is actually hiding in the board you are about to play. Real numbers
+   off the board payload — this is what makes it an intro rather than a
+   splash screen. */
+.rfx-stats{display:flex;gap:clamp(6px,2vw,14px);flex-wrap:wrap;justify-content:center;margin-top:2px}
+.rfxs{display:flex;flex-direction:column;align-items:center;gap:2px;
+  padding:6px 12px;border-radius:12px;background:rgba(255,255,255,.06);
+  border:1px solid color-mix(in srgb,var(--rfx-a) 34%,transparent);
+  animation:rfxUp calc(.5s * var(--rfx-t)) ease-out both;
+  animation-delay:calc((1.46s + var(--i) * .08s) * var(--rfx-t))}
+.rfxs span{font-size:.56rem;font-weight:900;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+.rfxs b{font-family:var(--font-display);font-size:clamp(.95rem,3.4vw,1.3rem);
+  color:color-mix(in srgb,var(--rfx-a) 90%,#fff);font-variant-numeric:tabular-nums}
+
+.rfx-scan{position:absolute;inset:0;pointer-events:none;opacity:0}
+.rfx-skip{position:absolute;bottom:calc(12vh + 12px);left:0;right:0;text-align:center;
+  font-size:.6rem;font-weight:800;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;
+  animation:rfxUp calc(.5s * var(--rfx-t)) ease-out both;animation-delay:calc(1.7s * var(--rfx-t))}
+
+/* ---- the screen effects. Exactly one is on at a time. ---- */
+.rfx.e-scan .rfx-scan{opacity:1;
+  background:repeating-linear-gradient(0deg,rgba(0,0,0,.34) 0 2px,transparent 2px 4px);
+  animation:rfxScan calc(2.2s * var(--rfx-t)) linear both}
+@keyframes rfxScan{from{transform:translateY(-6px)}to{transform:translateY(6px)}}
+.rfx.e-chroma .rfx-stage{animation:rfxChroma calc(1.6s * var(--rfx-t)) steps(2) both}
+@keyframes rfxChroma{
+  0%{filter:drop-shadow(3px 0 0 var(--rfx-b)) drop-shadow(-3px 0 0 var(--rfx-a))}
+  60%{filter:drop-shadow(1px 0 0 var(--rfx-b)) drop-shadow(-1px 0 0 var(--rfx-a))}
+  100%{filter:none}}
+.rfx.e-punch .rfx-stage{animation:rfxPunch calc(1.9s * var(--rfx-t)) cubic-bezier(.2,1.5,.3,1) both}
+@keyframes rfxPunch{0%{transform:scale(.86)}30%{transform:scale(1.05)}100%{transform:scale(1)}}
+.rfx.e-warp .rfx-stage{animation:rfxWarp calc(2s * var(--rfx-t)) ease-out both}
+@keyframes rfxWarp{0%{transform:perspective(900px) rotateY(calc(26deg * var(--rfx-spin))) scale(.9)}
+  100%{transform:perspective(900px) rotateY(0) scale(1)}}
+.rfx.e-bloom .rfx-wash{animation-duration:calc(2.2s * var(--rfx-t));filter:blur(6px)}
+.rfx.e-bloom .rfx-stage{animation:rfxBloom calc(1.8s * var(--rfx-t)) ease-out both}
+@keyframes rfxBloom{0%{filter:brightness(2.4) blur(7px)}45%{filter:brightness(1.15) blur(0)}100%{filter:none}}
+.rfx.e-tilt .rfx-stage{animation:rfxTilt calc(2s * var(--rfx-t)) cubic-bezier(.2,.9,.25,1) both}
+@keyframes rfxTilt{0%{transform:rotate(calc(-5deg * var(--rfx-spin))) scale(1.1)}100%{transform:none}}
+
+/* Colour is doing a lot of work above; in forced colours it is doing none, so
+   the board gets an outline and the centre a thicker one — the same way the
+   live comb is handled. */
+@media (forced-colors: active){
+  .rfxh{border:1px solid CanvasText}
+  .rfxh.ctr{border-width:3px}
+  .rfxs{border:1px solid CanvasText}
+}
+/* Reduced motion never gets here — rush-fx.js declines to play at all rather
+   than playing slowly, and the round starts on time either way. This is the
+   belt-and-braces: if the overlay is ever left on screen it is simply still. */
+@media(prefers-reduced-motion:reduce){
+  .rfx,.rfx *{animation:none !important;transition:none !important}
+  .rfx{display:none !important}
+}

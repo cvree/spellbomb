@@ -667,6 +667,9 @@ const AudioFX = (() => {
        announcer note in audio-core.js for why six borrowed samples from three
        other parts of the game had to go. */
     rushCall(tone){ renderCue(SBAudioCore.rushCallCue && SBAudioCore.rushCallCue(tone, rushPerf)); },
+    /* The match opening. The one cue in the mode allowed to be a performance
+       — it plays once, over a cinematic nobody is trying to type through. */
+    rushCinema(){ renderCue(SBAudioCore.rushCinemaCue && SBAudioCore.rushCinemaCue(rushPerf)); },
 
     /* ---- Word Rush: the combo ----
        The arena celebrates a correct word. Word Rush celebrates a RUN, and

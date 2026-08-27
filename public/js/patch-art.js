@@ -167,6 +167,49 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    "10.5": () => canvas(
+      "A hand-drawn picture of a cinema screen. Thick black letterbox bars run across the top and bottom. In the middle a honeycomb of seven coloured letter tiles has assembled, with one more tile still flying in from the left on a dashed arrow and loose letters tumbling past at the edges. Under the honeycomb the words WORD RUSH, and beneath that two small boxes reading 40 WORDS and 1 PANGRAM. A stopwatch in the bottom-left corner is labelled STILL 4.6 SECONDS.",
+
+      // The letterbox. The screen changing shape is the whole tell that
+      // something is about to happen, so it is the first thing drawn.
+      '<rect x="0" y="0" width="320" height="20" ' + fill(PAL.black) + "/>" +
+      '<rect x="0" y="160" width="320" height="20" ' + fill(PAL.black) + "/>" +
+
+      // The storm, kept to the far edges so it never fights the board.
+      label(16, 52, "K", 13, PAL.silver) + label(16, 104, "E", 13, PAL.silver) +
+      label(304, 62, "Z", 13, PAL.silver) + label(304, 112, "W", 13, PAL.silver) +
+
+      // One shockwave out of the middle, inside the bars.
+      '<circle cx="160" cy="70" r="44" fill="none" stroke="' + PAL.maroon + '" stroke-width="2"/>' +
+
+      // THE BOARD, assembled: three across, the centre gold, three below.
+      hex(134, 46, 12, PAL.cyan) + hex(160, 46, 12, PAL.lime) + hex(186, 46, 12, PAL.magenta) +
+      hex(160, 70, 13, PAL.yellow) +
+      hex(134, 94, 12, PAL.silver) + hex(160, 94, 12, PAL.teal) + hex(186, 94, 12, PAL.blue) +
+
+      // …and one more still in the air, on its way to a seat.
+      hex(76, 78, 11, PAL.red) +
+      '<path d="M88 74 l28 -14" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-linecap="square" stroke-dasharray="5 4" fill="none"/>' +
+      '<path d="M120 58 l-14 2 l6 10 z" ' + fill(PAL.black) + "/>" +
+
+      // The title, in black on the white canvas so it can actually be read.
+      label(160, 130, "WORD RUSH", 18, PAL.black) +
+
+      // What is actually hiding in this board. This is the bit that makes the
+      // film a briefing instead of a splash screen, so it is in the drawing.
+      '<rect x="86" y="138" width="66" height="16" ' + fill(PAL.white) + "/>" +
+      label(119, 150, "40 WORDS", 8, PAL.black) +
+      '<rect x="168" y="138" width="74" height="16" ' + fill(PAL.white) + "/>" +
+      label(205, 150, "1 PANGRAM", 8, PAL.black) +
+
+      // The stopwatch: the film never costs the round a second.
+      '<circle cx="40" cy="132" r="14" ' + fill(PAL.white) + "/>" +
+      '<path d="M40 132 l0 -9 M40 132 l7 5" ' + INK2 + "/>" +
+      '<path d="M35 117 l10 0" ' + INK + "/>" +
+      label(40, 174, "STILL 4.6s", 9, PAL.lime)
+    ),
+
     "10.4": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled WORTH IT, a text box containing the letters T A C and a small tag reading plus 35 at its right-hand end, with a bigger box below it glowing and labelled PANGRAM plus 205. On the right, labelled THE ROUND ARRIVES, a big number 3 with motion lines around it above a honeycomb whose tiles are dropping into place on dashed arrows.",
 

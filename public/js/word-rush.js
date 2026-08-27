@@ -1246,8 +1246,39 @@
     if (tip) tip.innerHTML = tipHtml(board);
     setInput(false);
     goRushScreen();
-    runIntro(startsAt);
+    openTheMatch(board, startsAt);
   });
+
+  /* THE MATCH OPENS WITH A FILM, and then hands straight over to the
+     countdown. Two rules govern it, and both are about not taking anything
+     from the player:
+
+       · ONCE PER MATCH, not once per round. The cinematic announces that the
+         next sixty seconds have started; rounds two and three of a best-of
+         are the same sixty seconds continuing, and a film in front of each of
+         them is a toll booth. They get the countdown alone, which is what
+         they had.
+       · IT IS GIVEN A DEADLINE, NOT A LENGTH. The server starts the clock at
+         a fixed instant whatever this client is doing, so RushFX is told when
+         the round begins and fits itself into what is left after the 3·2·1
+         has been paid for (see the timing constants in rush-fx.js). Too
+         little left — a late join, a slow load — and it declines to play. The
+         countdown then runs exactly as it always did.
+
+     `runIntro` is called EITHER WAY and is never awaited on the critical
+     path: if the cinematic throws, fails to load, or is declined for reduced
+     motion, the round opens exactly as it did before this file existed. */
+  function openTheMatch(board, startsAt) {
+    const first = (S.round || 1) <= 1;
+    const cinema = window.RushFX && first && S.phase === "intro"
+      ? RushFX.open({ board, round: S.round, rounds: S.rounds, msLeft: startsAt - serverNow() })
+      : null;
+    if (!cinema || typeof cinema.then !== "function") return runIntro(startsAt);
+    // The countdown is armed the moment the film ends — or immediately, if it
+    // declined to play. Nothing here can leave the intro unarmed.
+    cinema.then(() => { if (S.phase === "intro") runIntro(startsAt); })
+      .catch(() => { if (S.phase === "intro") runIntro(startsAt); });
+  }
 
   /* THE BOARD'S OWN PERFORMANCE. Seeded by the PUZZLE ID, which means two
      things that both matter: the same board always sounds like itself, and
@@ -1261,6 +1292,10 @@
 
   socket.on("rush_go", ({ endsAt, now, roundMs, board, round, rounds } = {}) => {
     noteNow(now);
+    // Belt and braces: the round starting is the hard deadline for the film,
+    // whatever its own timer thinks. A cinematic still on screen when the
+    // clock is running is a cinematic playing over a round.
+    if (window.RushFX && RushFX.playing()) RushFX.skip();
     S.phase = "live"; S.endsAt = endsAt; S.roundMs = roundMs || S.roundMs;
     if (board) { S.board = board; if (!S.petals.length) S.petals = board.outer.slice(); paintComb(); rollPerformance(board); }
     if (round) S.round = round; if (rounds) S.rounds = rounds;
@@ -1335,6 +1370,8 @@
   socket.on("rush_resync", data => {
     if (!data) return;
     noteNow(data.now);
+    // Catching up is not a moment for a film — the round is already happening.
+    if (window.RushFX && RushFX.playing()) RushFX.skip();
     S.active = true;
     S.board = data.board; S.petals = data.board.outer.slice();
     S.round = data.round; S.rounds = data.rounds; S.rules = data.rules || S.rules;
@@ -1803,6 +1840,7 @@
   RUSH.isActive = () => S.active;
   RUSH.reset = () => {
     S.active = false; S.phase = "idle";
+    if (window.RushFX && RushFX.playing()) RushFX.skip();
     stopClock(); resetCombo(); clearShowTimers(); clearOverlay();
     // The show's return deadline belongs to the match that just ended.
     if (typeof stopLobbyCountdown === "function") stopLobbyCountdown();

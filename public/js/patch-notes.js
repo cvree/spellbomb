@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.5",
+      title: "Word Rush opens with a film \u2014 and it is about YOUR board",
+      at: "2026-08-28T03:30:00Z",
+      intro: "Word Rush used to start the way a form starts: a countdown appeared over a board that was already sitting there. The Gauntlet gets a film when it opens and Word Rush got a number, which is the wrong way round \u2014 the Gauntlet is a mode you unlock once a day, and this is the one you race your friends in. So a match now opens with a proper cinematic. It is not a title card: the seven letters you are about to play come out of a storm of letters and slam into their seats, the centre letter ignites, and the strip underneath tells you what is actually hiding in there.",
+      notes: [
+        { ico: "\uD83C\uDFAC", head: "A match opens with a film now.",
+          text: "Letterbox bars close in, a storm of letters blows past, shockwaves go out from the middle, and the honeycomb assembles itself in front of you \u2014 then WORD RUSH lands over the top of it. It takes about two and a half seconds and any tap or key skips it." },
+        { ico: "\uD83C\uDFAF", head: "It is about YOUR board, not about the mode.",
+          text: "Those are the real seven letters, in the real seven seats you are about to play them in, with the real centre letter glowing gold in the middle. Underneath it tells you how many words are hiding in this board and how many pangrams. A cinematic that just says the name of the game over a picture of nothing is a splash screen \u2014 this one is a briefing, and because every board is different it has something new to say every single time." },
+        { ico: "\uD83C\uDFB2", head: "It is never the same twice.",
+          text: "The palette, the way the letters fly in (they slam, spiral, cascade, swarm or fold), the effect over the whole screen, the storm, the line at the top and the line at the bottom are all rolled fresh \u2014 over a thousand combinations before the wording is counted. A cinematic you have memorised is a loading screen." },
+        { ico: "\u23F1\uFE0F", head: "And it never costs you a second of your round.",
+          text: "The clock starts when the clock starts, whatever your screen is doing. So the film is given a deadline rather than a length: it takes the 3\u00B72\u00B71 out of the budget first and fits itself into whatever is left. Join late, load slowly, or come back into a round already running and it simply does not play \u2014 you get the countdown exactly as before. Half a cinematic is worse than none." },
+        { ico: "\uD83D\uDD0A", head: "And the board tunes up in front of you.",
+          text: "The opening is scored on the same instrument the board is played on \u2014 the seven letters land on the exact notes those seats will keep for the whole round. By the time you type your first letter you have already heard it." }
+      ]
+    },
+    {
       version: "10.4",
       title: "Word Rush: the box tells you what a word is worth before you send it",
       at: "2026-08-28T01:20:00Z",

@@ -1,3 +1,120 @@
+# SpellBomb V12.8 — Word Rush opens with a film, and it is about your board
+
+_Shipped 2026-08-28. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Word Rush started the way a form starts: a countdown appeared over a board that
+was already sitting there. The Gauntlet gets a film when it opens and Word Rush
+got a number, which is exactly the wrong way round — the Gauntlet is a mode you
+unlock once a day, and this is the one people race their friends in.
+
+`public/js/rush-fx.js` is new: the match opening.
+
+## 1. IT IS ABOUT THE BOARD, NOT ABOUT THE MODE
+
+The obvious version of this feature is a title card — the name of the mode over
+some particles. That is a splash screen, and a splash screen is a toll booth
+you pay every match, which is why the Gauntlet's own note calls a memorised
+cinematic "a loading screen".
+
+So this one is a BRIEFING. The seven letters you are about to play come out of
+a storm of letters and slam into their **real seats** — same three-column grid,
+same centre — the centre ignites last because it is the letter every word has
+to start with, and the strip underneath is the actual board payload: how many
+words are hiding in there, how many pangrams, which round. Every board is
+different, so it has new content every single time by construction rather than
+by authoring.
+
+`buildComb` reads `board.outer` and `board.center`; `buildStats` reads
+`totalWords` / `totalPangrams`. Both are pinned in `client-ui.test.js`, and the
+QA asserts the rendered letters are the board's own (`ACITPNL`, centre `T`).
+
+## 2. IT CANNOT COST THE PLAYER A SECOND OF THEIR ROUND
+
+This is the part that took the design work. `startRushRound` emits
+`rush_round_intro` with `startsAt = now() + RUSH_INTRO_MS` (4.6s) and schedules
+`goRushRound` on the same timer. **The clock starts when the clock starts,
+whatever the client is doing.** A cinematic that thinks in durations therefore
+eats the 3·2·1 — the part that tells a player when to start typing.
+
+So `RushFX.open()` is told when the round begins and works backwards:
+
+```
+budget = min(FULL_MS, msLeft - COUNTDOWN_RESERVE_MS)   // 2500, reserve 1900
+if (budget < MIN_MS) return null                        // 1100
+```
+
+* The countdown is reserved **first**, always.
+* A window too short for the letters to land is **declined outright**, not
+  truncated — half a cinematic is worse than none. A late join, a slow load or
+  a resync into a running round simply gets the countdown it always got.
+* The whole timeline is scaled by `--rfx-t` (`budget / FULL_MS`), so a short
+  window plays a *faster* version of the same film rather than a clipped one.
+  Every duration in the CSS is written as `calc(… * var(--rfx-t))`.
+
+And `runIntro` is armed on **all three paths** — declined, resolved, rejected —
+so a cinematic that throws cannot swallow the countdown. `client-ui.test.js`
+counts the three call sites; the QA drives a 2200ms window and asserts no film
+plays and the countdown is intact.
+
+Three more hard deadlines kill a film that is somehow still on screen:
+`rush_go` (the round is running), `rush_resync` (catching up is not a moment
+for a film) and `RUSH.reset`.
+
+## 3. ONCE PER MATCH
+
+Rounds two and three of a best-of are the same sixty seconds continuing; a film
+in front of each is a toll booth. Gated to round one, pinned in both suites.
+
+## 4. NEVER THE SAME TWICE
+
+Six palettes × five arrivals (`slam`, `spiral`, `cascade`, `swarm`, `fold`) ×
+six screen effects, before the kickers and taglines are counted — over a
+thousand combinations. The storm is always **letters**, never emoji the way the
+Gauntlet's is: the mode is a word game and the debris should be the raw
+material.
+
+## 5. THE BOARD TUNES UP IN FRONT OF YOU
+
+`rushCinemaCue` is the one cue in the mode allowed to be a performance rather
+than feedback — it plays once, over something nobody is trying to type through
+(everything else in Word Rush is held under 0.13; this peaks at 0.38, still
+under the leaderboard fanfare's 0.64). The seven letters land on the **exact
+notes those seats will own for the whole round**, so by the time a player types
+their first letter they have already heard it.
+
+## 6. HOUSE RULES
+
+Straight from `gauntlet-fx.js`, because they are load-bearing: transform and
+opacity only; every node the roll builds is torn down when it ends; reduced
+motion means it does not play **at all** rather than playing slowly; and any
+input skips it — with `stopPropagation` in the capture phase, so the key that
+skips the film does not also land in the word box. That last one is asserted
+directly: after a keypress, the input is still empty.
+
+It is a progressive enhancement in the strictest sense. `word-rush.js` calls it
+inside a guard and ignores the result; if `rush-fx.js` fails to load, the round
+opens exactly as it did before.
+
+## 7. TESTS
+
+* `word-rush-qa.mjs` — three new sections (20 checks): the film plays with a
+  rolled palette/arrival/effect and shows the board's own letters, centre and
+  counts; it hands over to the countdown and tears down every node; round two
+  does not replay it; a short window declines with the countdown intact; a
+  keypress skips it and does nothing else; a round starting kills it and the
+  board is immediately playable.
+* `client-ui.test.js` — four structural pins: the countdown is reserved by
+  name, a short window is declined rather than rushed, `runIntro` is armed on
+  all three paths, the film is gated to round one, teardown both empties and
+  hides, all three skip sites exist, and the comb/stats are built from the
+  board payload.
+* `audio.test.js` — the opening cue is swept with the rest (880 variants now).
+
+npm test (27 suites, 1136 checks), test:rush (194), test:screens (34),
+test:mobile (172) and test:board (94) all green.
+
 # SpellBomb V12.7 — Word Rush: the box knows what a word is worth, and the round arrives
 
 _Shipped 2026-08-28. Player-facing notes live in the Updates section of the

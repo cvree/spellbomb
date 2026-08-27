@@ -615,6 +615,64 @@ if (!escapeHandlerMatch) {
     assert.ok(/rushIntroCount/.test(body), "…and only the digit inside it updated");
   });
 
+  t("the match film is decoration over the wait, never a cost to the round", () => {
+    /* The server starts the clock at a FIXED instant whatever the client is
+       doing (RUSH_INTRO_MS), so a cinematic that thinks in durations instead
+       of deadlines eats the 3·2·1 — the part that tells a player when to
+       start typing. These pin the three properties that stop that: the
+       countdown is reserved first, a window too short is declined outright
+       rather than truncated, and the countdown is armed on every path. */
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    assert.ok(/COUNTDOWN_RESERVE_MS/.test(FX), "the countdown must be reserved by name");
+    assert.ok(/budget\s*<\s*MIN_MS/.test(FX), "too short a window must be declined, not rushed");
+    assert.ok(/reducedNow\(\)/.test(FX), "reduced motion must not play at all");
+    // …and every path through the caller arms the countdown.
+    const at = RUSH_JS.indexOf("function openTheMatch(");
+    assert.ok(at > 0, "openTheMatch must exist");
+    const open = RUSH_JS.slice(at, at + 1400);
+    const body = open.slice(0, open.indexOf("\n  }") + 4);
+    assert.strictEqual((body.match(/runIntro\(startsAt\)/g) || []).length, 3,
+      "runIntro must be armed on all three paths (declined, resolved, rejected): " + body);
+    assert.ok(/\.catch\(/.test(body), "a cinematic that throws must not swallow the countdown");
+  });
+
+  t("…and it is once per MATCH, not once per round", () => {
+    /* Rounds two and three of a best-of are the same sixty seconds
+       continuing. A film in front of each of them is a toll booth. */
+    const at = RUSH_JS.indexOf("function openTheMatch(");
+    const open = RUSH_JS.slice(at, at + 1400);
+    assert.ok(/S\.round \|\| 1\) <= 1/.test(open), "the film must be gated to the first round: " + open.slice(0, 300));
+  });
+
+  t("…and nothing it builds is left running behind a screen nobody is on", () => {
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    assert.ok(/function teardown\(/.test(FX), "the overlay's animated children must have one place to stop existing");
+    const td = FX.slice(FX.indexOf("function teardown("), FX.indexOf("function skip("));
+    assert.ok(/hidden = true/.test(td) && /clear\(/.test(td), "teardown must empty AND hide: " + td);
+    // The round starting is the hard deadline, whatever the film's timer thinks.
+    assert.ok(/RushFX\.playing\(\)\) RushFX\.skip\(\)/.test(RUSH_JS),
+      "a round starting, a resync and a lobby exit must each kill a film still on screen");
+    assert.strictEqual((RUSH_JS.match(/RushFX\.skip\(\)/g) || []).length, 3,
+      "all three of rush_go, rush_resync and reset must kill it");
+  });
+
+  t("the film is about THIS board, not about the mode's name", () => {
+    /* A cinematic that announces a title over a picture of nothing is a
+       splash screen, and a splash screen is a toll booth you pay every match.
+       This one is built from the board payload, so it has real content every
+       time by construction. */
+    const FX = fs.readFileSync(path.join(__dirname, "..", "public", "js", "rush-fx.js"), "utf8");
+    const comb = FX.slice(FX.indexOf("function buildComb("), FX.indexOf("function buildStorm("));
+    assert.ok(/board\.outer/.test(comb) && /board\.center/.test(comb),
+      "the comb must be built from the real board: " + comb.slice(0, 200));
+    const stats = FX.slice(FX.indexOf("function buildStats("), FX.indexOf("function buildTitle("));
+    assert.ok(/totalWords/.test(stats) && /totalPangrams/.test(stats),
+      "the stat strip must be real numbers off the board payload");
+    // Variety, asserted rather than assumed.
+    for (const k of ["PALETTES", "ARRIVALS", "EFFECTS", "KICKERS", "TAGLINES"])
+      assert.ok(new RegExp("const " + k + " = \\[").test(FX), "missing roll table: " + k);
+  });
+
   t("sparks burst out of a thing, not out of a coerced element", () => {
     /* FXE.sparkBurst's signature is (x, y, n, colour) — COORDINATES. Word Rush
        had been passing it an element with y undefined, which never threw

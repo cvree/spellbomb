@@ -566,7 +566,8 @@ if (!escapeHandlerMatch) {
       ["a losing combo", /AudioFX\.rushComboBreak/],
       ["the last ten seconds", /AudioFX\.rushClock\(/],
       ["the board arriving", /AudioFX\.rushBoard\(/],
-      ["the board's performance", /AudioFX\.rushPerform\(/]
+      ["the board's performance", /AudioFX\.rushPerform\(/],
+      ["the announcer's banner", /AudioFX\.rushCall\(/]
     ]) assert.ok(re.test(RUSH_JS), what + " makes no sound");
     // Guarded, every one of them: an older client without the cue must still
     // play the round rather than throw on the first keystroke.
@@ -583,6 +584,35 @@ if (!escapeHandlerMatch) {
     const note = RUSH_JS.slice(RUSH_JS.indexOf("function noteFor("), RUSH_JS.indexOf("function backspace("));
     assert.ok(/seatOf\(ch\)/.test(note) && /data-letter=/.test(note),
       "the note played and the hex lit must come from the same lookup: " + note.slice(0, 200));
+  });
+
+  t("what you are typing is worth something — and it is never a hint", () => {
+    /* Typing used to be neutral: letters assembled in silence, verdict after
+       the enter key. The box now says what a word of that SHAPE would pay.
+       The line that must never be crossed is that it stays arithmetic on the
+       player's own letters — it knows the scoring table, it does not know the
+       answer list, and a real word and a nonsense word of the same shape are
+       told exactly the same thing. */
+    const fn = RUSH_JS.slice(RUSH_JS.indexOf("function paintWorth("), RUSH_JS.indexOf("function wordBase("));
+    assert.ok(fn, "paintWorth must exist");
+    assert.ok(!/wordSet|answers|puzzle\.words|totalWords/.test(fn),
+      "the readout may not consult anything about which words exist: " + fn.slice(0, 200));
+    assert.ok(/S\.rules|rules\./.test(fn), "…it reads the scoring table the server sent");
+    assert.ok(/raw\.length < min/.test(fn), "…and says nothing about a word too short to score");
+    // The curve it promises has to be the curve the server pays.
+    const base = RUSH_JS.slice(RUSH_JS.indexOf("function wordBase("), RUSH_JS.indexOf("function wordBase(") + 500);
+    assert.ok(/baseByLen/.test(base), "the curve must come from the server's own table");
+  });
+
+  t("the round intro is built once, not retyped eight times a second", () => {
+    /* It used to rewrite the whole overlay's innerHTML every 120ms, which
+       restarted every animation on it before it had played two frames — the
+       reason the intro could not feel like anything. */
+    const fn = RUSH_JS.slice(RUSH_JS.indexOf("function runIntro("), RUSH_JS.indexOf("SOCKET"));
+    const body = fn.slice(0, fn.indexOf("\n  }") + 4);
+    assert.ok((body.match(/overlay\(/g) || []).length === 1,
+      "the overlay must be built exactly once per intro: " + body.slice(0, 300));
+    assert.ok(/rushIntroCount/.test(body), "…and only the digit inside it updated");
   });
 
   t("sparks burst out of a thing, not out of a coerced element", () => {

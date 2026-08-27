@@ -958,6 +958,69 @@
     return out;
   }
 
+  /* ---- the announcer ----
+     The banner across the top of a live round fires constantly — lead
+     changes, pangrams, streaks, milestones, your own place moving — and it
+     was reaching for whatever stock sample was nearest: rare_unlock for a
+     jackpot, bomb_critical for danger, hard_word for tension. Six borrowed
+     samples from three different parts of the game, landing on top of an
+     instrument that is in a specific key.
+
+     One cue per TONE instead, in the board's own key, so the announcement and
+     the board are the same instrument. Each tone is a SHAPE rather than a
+     pitch — a jackpot rises and opens, danger falls onto a floor, tension
+     sits on an unresolved interval and does not answer itself — because a
+     player learns what a banner means from the shape long before they have
+     finished reading it.
+
+     Quiet: the banner is a caption, not an event. The event it is captioning
+     already made its own noise. */
+  const RUSH_CALL_TONES = ["jackpot", "big", "hot", "danger", "tense", "good"];
+  function rushCallCue(tone, opts) {
+    const o = opts || {}, key = rushKey(o), det = rushDrift(o);
+    const at = d => step(RUSH_BASE + d + key);
+    switch (String(tone || "good")) {
+      /* The biggest thing the announcer ever says. Rises through the chord and
+         opens the room behind it. */
+      case "jackpot": return [
+        { v: "pluck", f: at(0), when: 0, dur: 0.26, vol: 0.034, tone: 8, verb: 0.4, det },
+        { v: "pluck", f: at(2), when: 0.06, dur: 0.26, vol: 0.034, tone: 9, verb: 0.45, det },
+        { v: "bell", f: at(7), when: 0.13, dur: 1.5, vol: 0.030, ratio: 2.02, index: 1.7, verb: 0.66 },
+        { v: "air", when: 0.10, dur: 0.6, vol: 0.020, from: 4200, to: 9200, q: 0.6, verb: 0.55 }
+      ];
+      /* A lead change: two notes UP, landed on, with a floor. It is somebody
+         arriving. */
+      case "big": return [
+        { v: "pluck", f: at(0), when: 0, dur: 0.22, vol: 0.032, tone: 7, verb: 0.35, det },
+        { v: "pluck", f: at(4), when: 0.07, dur: 0.34, vol: 0.032, tone: 8, verb: 0.45, det },
+        { v: "sub", f: hz("G2"), when: 0.02, dur: 0.3, vol: 0.038, drop: 0.92 }
+      ];
+      /* A streak being called: the same note twice, quickly, like a drum roll
+         that has not finished. */
+      case "hot": return [
+        { v: "pluck", f: at(5), when: 0, dur: 0.16, vol: 0.028, tone: 10, verb: 0.35, det },
+        { v: "pluck", f: at(5), when: 0.075, dur: 0.24, vol: 0.026, tone: 10, verb: 0.4, det }
+      ];
+      /* Danger falls, and lands on the floor rather than on a note. */
+      case "danger": return [
+        { v: "pluck", f: at(1), when: 0, dur: 0.20, vol: 0.030, tone: 4, verb: 0.3, det },
+        { v: "pluck", f: at(-3), when: 0.08, dur: 0.34, vol: 0.028, tone: 3, verb: 0.35, det },
+        { v: "sub", f: hz("G2"), when: 0.06, dur: 0.42, vol: 0.048, drop: 0.86 }
+      ];
+      /* Tension is the one that does NOT resolve: a second left hanging, with
+         air under it. Nothing answers it, which is the point. */
+      case "tense": return [
+        { v: "pluck", f: at(1), when: 0, dur: 0.42, vol: 0.026, tone: 5, verb: 0.5, det },
+        { v: "pluck", f: at(2), when: 0.03, dur: 0.46, vol: 0.020, tone: 5, verb: 0.5, det },
+        { v: "air", when: 0.05, dur: 0.5, vol: 0.014, from: 900, to: 2600, q: 1.2, verb: 0.45 }
+      ];
+      default: return [
+        { v: "pluck", f: at(2), when: 0, dur: 0.20, vol: 0.026, tone: 7, verb: 0.35, det },
+        { v: "pluck", f: at(4), when: 0.06, dur: 0.28, vol: 0.022, tone: 7, verb: 0.4, det }
+      ];
+    }
+  }
+
   /* ---- the Word Rush combo ----
      Word Rush is not the arena and must not sound like it. The arena's
      streak ladder decorates ONE right answer at a time; a rush combo is a
@@ -1335,6 +1398,7 @@
           out["rushreject:" + k + ":" + voice + ":" + r] = rushRejectCue(r, perf);
       }
     for (const k of RUSH_KEYS) for (const sec of [10, 6, 3, 1]) out["rushclock:" + k + ":" + sec] = rushClockCue(sec, { key: k });
+    for (const k of RUSH_KEYS) for (const t of RUSH_CALL_TONES) out["rushcall:" + k + ":" + t] = rushCallCue(t, { key: k });
     for (const p of [1, 2, 3, 0]) out["victory:" + p] = victoryCue(p);
     for (const r of Object.keys(RARITY_HEAT)) {
       out["reveal:" + r] = chestRevealCue(r, 0);
@@ -1378,7 +1442,7 @@
     rushComboCue, rushComboBreakCue,
     RUSH_VOICES, RUSH_KEYS, RUSH_ARPS, RUSH_SEATS, RUSH_BASE, RUSH_WORD_MAX,
     rushPerformance, rushSeat, rushLetterCue, rushWordCue, rushPangramCue,
-    rushRejectCue, rushClockCue, rushBoardCue,
+    rushRejectCue, rushClockCue, rushBoardCue, rushCallCue, RUSH_CALL_TONES,
     RARITY_TOWER, RARITY_HEAT, chestRevealCue, chestPayoffCue, coinCue, tierCue,
     /* one opening, one performance — see the long note above chestPerformance */
     CHEST_KEYS, PAYOFF_SHAPES, REVEAL_SHAPES, COIN_SHAPES,

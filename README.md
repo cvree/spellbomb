@@ -416,6 +416,12 @@ the same time. No turns, no elimination, nobody watching somebody else's fuse.
   spread in time — seeded by the puzzle id, so every screen in the room is
   playing the same instrument at the same moment. The roll changes how a board
   is played and never how loud it is
+- **the box tells you what you are typing is worth.** The number climbs as the
+  word grows, the border warms with it, and the whole box turns gold the moment
+  you have used all seven letters — PANGRAM, before you have committed to
+  anything. It is arithmetic on *your* letters against the scoring table, never
+  a hint: a real word and a nonsense word of the same shape are told exactly
+  the same thing, so it says nothing about what this board contains
 - **the ladder is the reason to keep typing when you are losing.** It measures
   you against the BOARD, not the other players — Warming Up → Solid → Sharp →
   On Fire → Wicked → GENIUS → LEGENDARY — so it keeps paying out to somebody

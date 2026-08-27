@@ -928,6 +928,34 @@ t("every way of being wrong sounds like its own mistake", () => {
     assert.ok(core.cuePeak(cue(r)) <= 0.1, `${r} peaks at ${core.cuePeak(cue(r)).toFixed(3)} — that teaches people to stop typing`);
 });
 
+t("the announcer is captions, not events — and it is in the board's key", () => {
+  /* The banner fires constantly during a round and used to reach for whatever
+     stock sample was nearest — rare_unlock, bomb_critical, hard_word — six
+     borrowed sounds from three parts of the game landing on top of an
+     instrument that is in a specific key. */
+  const perf = { key: 0, voice: "mallet", drift: 0 };
+  const cues = core.RUSH_CALL_TONES.map(t => [t, core.rushCallCue(t, perf)]);
+  const sig = c => JSON.stringify(c.map(e => [e.v, Math.round(e.f || 0), e.when]));
+  assert.strictEqual(new Set(cues.map(([, c]) => sig(c))).size, cues.length,
+    "two tones sound the same — a player learns what a banner means from the shape");
+  for (const [t, c] of cues) {
+    assert.ok(c.length, t + " says nothing");
+    // A caption over an event that already made its own noise.
+    assert.ok(core.cuePeak(c) <= 0.13, `${t} peaks at ${core.cuePeak(c).toFixed(3)} — that is an event, not a caption`);
+    assert.ok(core.cueLength(c) <= 1.8, t + " outstays the banner");
+  }
+  const peak = t => core.cuePeak(core.rushCallCue(t, perf));
+  assert.ok(peak("jackpot") > peak("good"), "a pangram must land bigger than a milestone");
+  assert.ok(peak("big") > peak("hot"), "a lead change must land bigger than a streak call");
+  // Shape, not just level: danger falls onto a floor, tension never resolves.
+  const notes = t => core.rushCallCue(t, perf).filter(e => e.v === "pluck");
+  assert.ok(notes("danger")[1].f < notes("danger")[0].f, "danger has to fall");
+  assert.ok(core.rushCallCue("danger", perf).some(e => e.v === "sub"), "…and land on something");
+  assert.ok(notes("jackpot")[1].f > notes("jackpot")[0].f, "a jackpot has to rise");
+  assert.ok(!core.rushCallCue("tense", perf).some(e => e.v === "sub"),
+    "tension must not be given a floor — the point is that nothing answers it");
+});
+
 t("the last ten seconds are a count that resolves upward, not a rattle", () => {
   let last = 0;
   for (const s of [10, 8, 6, 4, 2, 1]) {

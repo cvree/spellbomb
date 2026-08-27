@@ -270,6 +270,70 @@
       const used = new Set(raw.split(""));
       comb.querySelectorAll(".rush-hex").forEach(h => h.classList.toggle("used", used.has(h.dataset.letter)));
     }
+    paintWorth(raw, bad, opensOnCenter);
+  }
+
+  /* ---------------------------------------------------------------------
+     WHAT YOU ARE TYPING IS WORTH
+
+     Typing used to be neutral: you assembled letters in silence and found out
+     what happened after you pressed enter. Every keystroke is now
+     forward-looking instead — the number climbs as the word grows, the box
+     escalates with it, and the moment you have used all seven letters the
+     whole thing turns gold and says PANGRAM before you have committed to
+     anything.
+
+     THIS IS NOT A HINT, and the distinction matters enough to be explicit: it
+     is arithmetic on the letters YOU typed against the scoring table the
+     server already sent in `rules`. It knows nothing about the answer list and
+     says nothing about whether the word exists — a player typing TTTTTTT sees
+     the same confident number as one typing PLATINUM. No mechanic moves; the
+     anticipation that was always implicit in the scoring curve is simply
+     visible now.
+     --------------------------------------------------------------------- */
+  function paintWorth(raw, offBoard, opensOnCenter) {
+    const box = el("rushBox"), out = el("rushWorth");
+    if (!box || !out) return;
+    const rules = S.rules || {};
+    const min = rules.minLen || 4;
+    const letters = rules.letters || 7;
+    // Nothing to say about a word that could not score anyway. Staying quiet
+    // here is what keeps the readout meaningful when it does appear.
+    if (raw.length < min || offBoard || !opensOnCenter) {
+      out.textContent = "";
+      box.className = "rush-box";
+      return;
+    }
+    const base = wordBase(raw.length, rules);
+    const pangram = new Set(raw).size >= letters;
+    const bonus = pangram ? (rules.pangramBonus || 150) : 0;
+    /* The multiplier the CURRENT combo would apply. It is live: a word is
+       worth more while you are hot, and seeing that number move as the combo
+       meter drains is the clearest possible argument for typing faster. */
+    const mult = S.chain >= 2 ? S.comboMult : 1;
+    const total = Math.round((base + bonus) * mult);
+    out.innerHTML = pangram
+      ? `<b>PANGRAM</b><i>+${total}</i>`
+      : `<span>${raw.length}</span><i>+${total}</i>`;
+    box.className = "rush-box" + (pangram ? " pangram" : total >= 150 ? " worth-3" : total >= 60 ? " worth-2" : " worth-1");
+    // The pangram is the one state worth a sound before you have committed:
+    // realising you are ON one is the best moment the mode has to offer, and
+    // it should not have to wait for the enter key. Fires once per word.
+    if (pangram && out.dataset.rang !== raw) {
+      out.dataset.rang = raw;
+      if (AFX()) AudioFX.play("ui_success", { vol: .3, rate: 1.35 });
+      haptic([14, 30, 14]);
+    } else if (!pangram) out.dataset.rang = "";
+  }
+  /* The scoring curve, from the rules the server sent. Mirrors baseScore in
+     lib/word-rush.js — including the per-letter tail past nine — so the number
+     the box promises is the number the server pays. */
+  function wordBase(n, rules) {
+    const table = rules.baseByLen || { 4: 10, 5: 20, 6: 35, 7: 55, 8: 80, 9: 110 };
+    if (table[n] != null) return table[n];
+    const keys = Object.keys(table).map(Number).sort((a, b) => a - b);
+    const top = keys[keys.length - 1];
+    return n < keys[0] ? 0 : table[top] + (n - top) * 40;
   }
 
   function submit() {
@@ -695,6 +759,30 @@
     }
   }
 
+  /* THE BOARD LANDS. Seven hexes dropping into their seats on GO, in the same
+     reading order the letters are numbered in — so the first thing a player
+     sees is the board being dealt to them, and the last hex to land is the one
+     the eye finishes on. Costs no new elements. */
+  function combArrive() {
+    const comb = el("rushComb"), g = G();
+    if (!comb || !g || reduced()) return;
+    const hexes = [...comb.querySelectorAll(".rush-hex")];
+    g.killTweensOf(hexes);
+    g.fromTo(hexes, { scale: .2, opacity: 0, y: -26 },
+      { scale: 1, opacity: 1, y: 0, duration: .42, ease: "back.out(2.2)", stagger: .045, clearProps: "transform" });
+  }
+  /* …and the board shutting at 0:00. The mirror of the arrival, which is what
+     makes the minute read as a thing with two ends rather than a screen that
+     stopped accepting input. */
+  function combSlam() {
+    const comb = el("rushComb"), g = G();
+    if (!comb || !g || reduced()) return;
+    const hexes = [...comb.querySelectorAll(".rush-hex")];
+    g.killTweensOf(hexes);
+    g.fromTo(hexes, { scale: 1 }, { scale: .84, opacity: .55, duration: .5,
+      ease: "power3.out", stagger: { each: .03, from: "end" } });
+  }
+
   /* The honeycomb blowing apart and coming back. No new elements — it is the
      seven hexes that are already there, which is why the loudest moment in
      the mode costs nothing in clutter. */
@@ -1018,6 +1106,9 @@
   /* =====================================================================
      ANNOUNCEMENTS
      ===================================================================== */
+  /* The fallback map, for a client whose AudioFX predates rushCall. These are
+     the six borrowed samples the scored cues replaced — see the announcer note
+     in audio-core.js. */
   const CALL_SFX = { jackpot: "rare_unlock", big: "streak_bonus", hot: "streak_bonus", danger: "bomb_critical", tense: "hard_word", good: "leaderboard_row" };
   function showCall(call, { local = false } = {}) {
     const bar = el("rushCall");
@@ -1026,7 +1117,14 @@
     bar.className = "rush-call show tone-" + (call.tone || "good");
     clearTimeout(S.callTimer);
     S.callTimer = setTimeout(() => { bar.className = "rush-call"; }, 2100);
-    if (!local && AFX()) AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
+    /* `local` calls are ones the client raised itself (a rung, a combo break,
+       your own place changing) — those already played their own sound at the
+       moment they happened, and a caption that re-announces them is two
+       sounds for one event. */
+    if (!local && AFX()) {
+      if (AudioFX.rushCall) AudioFX.rushCall(call.tone);
+      else AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
+    }
     const g = G();
     if (g && !reduced()) g.fromTo(bar, { y: -18, scale: .94, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .3, ease: "back.out(2)" });
   }
@@ -1050,19 +1148,54 @@
     o.innerHTML = "";
   }
 
+  /* ---------------------------------------------------------------------
+     THE ROUND ARRIVES
+
+     This used to rebuild the entire overlay's innerHTML every 120ms — eight
+     times a second, on the biggest piece of text on the screen. That is why
+     the intro could not feel like anything: every CSS animation on it was
+     restarted before it had played two frames, so the countdown was a number
+     being retyped rather than a number landing.
+
+     Built ONCE now, and only the digit inside it is touched. Which finally
+     buys the intro the thing it should always have had: each number punches
+     in, and the last one hands over to GO.
+     --------------------------------------------------------------------- */
   function runIntro(startsAt) {
+    overlay(`<div class="rush-intro">
+        <div class="ri-round">${multi() ? `ROUND ${S.round} <small>of ${S.rounds}</small>` : "SIXTY SECONDS"}</div>
+        <div class="ri-count" id="rushIntroCount"></div>
+        <div class="ri-hint">${S.board ? `<b>${S.board.totalWords}</b> words are hiding in here${S.board.totalPangrams ? ` · <b>${S.board.totalPangrams}</b> pangram${S.board.totalPangrams === 1 ? "" : "s"}` : ""}` : ""}</div>
+      </div>`, { cls: "intro" });
+    runIntro._last = null;
     const tickIn = () => {
+      if (S.phase !== "intro") return;
       const left = startsAt - serverNow();
       if (left <= 0) { clearOverlay(); return; }
       const n = Math.ceil(left / 1000);
-      overlay(`<div class="rush-intro">
-          <div class="ri-round">${multi() ? `ROUND ${S.round} <small>of ${S.rounds}</small>` : "SIXTY SECONDS"}</div>
-          <div class="ri-count">${n <= 3 ? n : "GET READY"}</div>
-          <div class="ri-hint">${S.board ? `${S.board.totalWords} words are hiding in here` : ""}</div>
-        </div>`, { cls: "intro" });
-      if (n <= 3 && n !== runIntro._last && AFX()) { AudioFX.play("countdown_" + Math.min(3, n), { vol: .4 }) || AudioFX.pop(); }
-      runIntro._last = n;
-      if (S.phase === "intro") requestAnimationFrame(() => setTimeout(tickIn, 120));
+      if (n !== runIntro._last) {
+        runIntro._last = n;
+        const node = el("rushIntroCount");
+        if (node) {
+          node.textContent = n <= 3 ? String(n) : "GET READY";
+          node.classList.toggle("word", n > 3);
+          // Only the digit is re-animated, and only when it actually changes.
+          const g = G();
+          if (g && !reduced()) {
+            g.killTweensOf(node);
+            g.fromTo(node, { scale: n <= 3 ? 2.1 : 1.3, opacity: 0 },
+              { scale: 1, opacity: 1, duration: n <= 3 ? .34 : .5, ease: "back.out(2.6)" });
+          }
+        }
+        if (n <= 3 && AFX()) {
+          // In the BOARD's key, so the count into a round belongs to the round
+          // it is counting into rather than being a generic three beeps.
+          if (AudioFX.rushClock) AudioFX.rushClock(n <= 1 ? 4 : n * 2);
+          AudioFX.play("countdown_" + Math.min(3, n), { vol: .3 });
+          haptic(n === 1 ? 40 : 18);
+        }
+      }
+      requestAnimationFrame(() => setTimeout(tickIn, 90));
     };
     tickIn();
   }
@@ -1133,6 +1266,7 @@
     if (round) S.round = round; if (rounds) S.rounds = rounds;
     clearOverlay();
     overlay(`<div class="rush-go">GO!</div>`, { cls: "go", ms: 700 });
+    combArrive();
     setInput(true);
     startClock();
     if (AFX()) {
@@ -1170,6 +1304,8 @@
     const clock = el("rushClock"); if (clock) clock.textContent = "0:00";
     const fill = el("rushFuseFill"); if (fill) fill.style.width = "0%";
     overlay(`<div class="rush-boom">💥<span>TIME!</span><small>pencils down</small></div>`, { cls: "boom" });
+    combSlam();
+    haptic([90, 50, 140]);
     if (AFX()) AudioFX.play("bomb_explosion", { vol: .55 });
     if (window.FXE) FXE.explosion && FXE.explosion();
   });

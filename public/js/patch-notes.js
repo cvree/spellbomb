@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.4",
+      title: "Word Rush: the box tells you what a word is worth before you send it",
+      at: "2026-08-28T01:20:00Z",
+      intro: "Typing in Word Rush was neutral \u2014 you assembled letters in silence and found out what happened after you pressed enter. Now every keystroke looks forward: the box shows what the word you are building would pay, warms up as it gets bigger, and turns gold the instant you have used all seven letters. Nothing about the game itself has changed \u2014 the scoring, the board and the rules are exactly what they were. It is the same minute, with the anticipation that was always implied by the scoring curve finally made visible.",
+      notes: [
+        { ico: "\uD83D\uDCB0", head: "The box shows what you are typing is worth.",
+          text: "Four letters says +10. Eight says +80. And while a combo is running it shows the multiplied number, so you can watch the same word become worth more because you are hot. It is pure arithmetic on the letters YOU typed \u2014 it knows the points table, it does not know the answer list, so a real word and a made-up one of the same shape show exactly the same number. It cannot tell you whether a word exists, only what a word of that size would pay." },
+        { ico: "\uD83D\uDC1D", head: "And it tells you when you are ON a pangram.",
+          text: "The moment your word contains all seven letters the whole box goes gold and starts breathing, and the readout says PANGRAM with the full jackpot already included. Realising you are sitting on one is the best moment the mode has, and it no longer has to wait for you to press enter to find out." },
+        { ico: "\uD83C\uDFAC", head: "The round now arrives instead of being retyped.",
+          text: "The countdown before a round was rebuilding itself eight times a second, which meant nothing on it could ever animate \u2014 the number was being retyped rather than landing. It is built once now: each number punches in, the board is dealt into place on GO, and the intro tells you what is actually in the board you are about to play (how many words, how many pangrams)." },
+        { ico: "\uD83D\uDCA5", head: "And the minute has two ends.",
+          text: "At 0:00 the board shuts \u2014 the hexes fall back one after another from the last one to the first, mirroring the way they were dealt in. The round now reads as a thing that started and finished rather than a screen that stopped accepting input." },
+        { ico: "\uD83D\uDCE2", head: "The announcer joined the band.",
+          text: "The banner across the top was borrowing sound effects from three other parts of the game \u2014 a chest unlock for a pangram, a bomb warning for danger. Each kind of announcement now has its own short cue in the same key the board is being played in, and each one is a SHAPE you learn: a jackpot rises and opens, danger falls onto a floor, and the tense one deliberately never resolves." }
+      ]
+    },
+    {
       version: "10.3",
       title: "Word Rush: something to chase when you are losing, and a room you can feel",
       at: "2026-08-27T23:40:00Z",

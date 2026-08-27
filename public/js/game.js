@@ -663,6 +663,10 @@ const AudioFX = (() => {
     rushReject(reason){ renderCue(SBAudioCore.rushRejectCue && SBAudioCore.rushRejectCue(reason, rushPerf)); },
     /* One second of the last ten, climbing as the number falls. */
     rushClock(secs){ renderCue(SBAudioCore.rushClockCue && SBAudioCore.rushClockCue(secs, rushPerf)); },
+    /* The announcer's banner, one cue per TONE, in the board's key — see the
+       announcer note in audio-core.js for why six borrowed samples from three
+       other parts of the game had to go. */
+    rushCall(tone){ renderCue(SBAudioCore.rushCallCue && SBAudioCore.rushCallCue(tone, rushPerf)); },
 
     /* ---- Word Rush: the combo ----
        The arena celebrates a correct word. Word Rush celebrates a RUN, and

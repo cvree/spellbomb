@@ -467,7 +467,16 @@
            with its own colour for that reason. -->
       <div class="rush-comb" id="rushComb"></div>
       <div class="rush-entry">
-        <input id="rushInput" aria-label="Type a word using the honeycomb letters" placeholder="type…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" maxlength="24">
+        <!-- The box knows what you are typing is WORTH. Pure arithmetic on your
+             own letters against the scoring table the server already sent — it
+             says nothing about whether the word exists, so it cannot hint at
+             the answer list. It just means every keystroke is forward-looking
+             instead of neutral: the number climbs as the word grows, and the
+             whole box turns gold the moment you have used all seven letters. -->
+        <div class="rush-box" id="rushBox">
+          <input id="rushInput" aria-label="Type a word using the honeycomb letters" placeholder="type…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" maxlength="24">
+          <span class="rush-worth" id="rushWorth" aria-hidden="true"></span>
+        </div>
         <div class="rush-keys">
           <button class="btn ghosty" id="rushDeleteBtn" type="button">⌫</button>
           <button class="btn good" id="rushEnterBtn" type="button">ENTER</button>

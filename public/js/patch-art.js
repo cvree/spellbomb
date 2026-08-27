@@ -167,6 +167,46 @@
 
        RIGHT is the Ultra: a chest inside a letterbox, with three locks down
        the side of it and the last one already snapped. */
+    "10.4": () => canvas(
+      "A hand-drawn picture in two panels. On the left, labelled WORTH IT, a text box containing the letters T A C and a small tag reading plus 35 at its right-hand end, with a bigger box below it glowing and labelled PANGRAM plus 205. On the right, labelled THE ROUND ARRIVES, a big number 3 with motion lines around it above a honeycomb whose tiles are dropping into place on dashed arrows.",
+
+      '<path d="M152 16 l0 148" ' + INK2 + "/>" +
+
+      // ================= LEFT: THE BOX KNOWS =================
+      label(76, 26, "WORTH IT", 11, PAL.navy) +
+      // an ordinary word: a plain box with a small tag on the end
+      '<rect x="14" y="40" width="124" height="30" ' + fill(PAL.white) + "/>" +
+      label(56, 62, "TACIT", 15, PAL.black) +
+      '<rect x="100" y="47" width="32" height="16" ' + fill(PAL.lime) + "/>" +
+      label(116, 60, "+20", 9, PAL.black) +
+
+      // …and a pangram: the same box, lit up, with the jackpot on it
+      '<rect x="10" y="92" width="132" height="38" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="14" y="96" width="124" height="30" ' + fill(PAL.white) + "/>" +
+      label(52, 118, "TACLIPN", 13, PAL.black) +
+      '<rect x="96" y="102" width="40" height="18" ' + fill(PAL.red) + "/>" +
+      label(116, 116, "+205", 9, PAL.white) +
+      // the glow, drawn the only way Paint can draw a glow: straight lines
+      '<path d="M6 88 l-8 -8 M76 86 l0 -10 M146 88 l8 -8 M6 134 l-8 8 M146 134 l8 8" ' +
+        'stroke="' + PAL.yellow + '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      label(76, 156, "ALL SEVEN = GOLD", 9, PAL.red) +
+
+      // ================= RIGHT: THE ROUND ARRIVES =================
+      label(238, 26, "THE ROUND ARRIVES", 9, PAL.navy) +
+      label(238, 74, "3", 40, PAL.red) +
+      // motion lines around the number: it LANDS now, it is not retyped
+      '<path d="M206 44 l-12 -8 M270 44 l12 -8 M200 66 l-14 0 M276 66 l14 0" ' +
+        'stroke="' + PAL.black + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      // the board being dealt in, tiles arriving on dashed arrows
+      [[206, 116], [238, 116], [270, 116]].map((pt, i) =>
+        hex(pt[0], pt[1], 13, [PAL.cyan, PAL.lime, PAL.magenta][i]) +
+        '<path d="M' + pt[0] + " " + (pt[1] - 26) + " l0 10" + '" stroke="' + PAL.black +
+          '" stroke-width="3" stroke-linecap="square" stroke-dasharray="4 3" fill="none"/>'
+      ).join("") +
+      hex(238, 144, 14, PAL.yellow) +
+      label(238, 172, "DEALT IN", 10, PAL.navy)
+    ),
+
     "10.3": () => canvas(
       "A hand-drawn picture in two panels. On the left, labelled SOMETHING TO CHASE, a progress bar most of the way full with the word WICKED above it and the words GENIUS IN 105 beside it, and a small stick figure climbing a ladder next to it. On the right, labelled FEEL THE ROOM, three stacked scoreboard rows, the middle one flashing with lines coming off it, and an arrow showing a player swapping places with the one above.",
 

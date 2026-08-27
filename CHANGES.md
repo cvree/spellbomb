@@ -1,3 +1,105 @@
+# SpellBomb V12.7 — Word Rush: the box knows what a word is worth, and the round arrives
+
+_Shipped 2026-08-28. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Everything here is around the game rather than in it. No rule, no number and no
+scoring path moved; `lib/word-rush.js` is untouched apart from what shipped last
+release. What changed is what the player can see and hear while the same minute
+plays out.
+
+## 1. TYPING WAS NEUTRAL
+
+You assembled letters in silence and found out what happened after the enter
+key. Every keystroke is now forward-looking: the box says what a word of that
+shape would pay, the border warms as the value climbs, and the moment all seven
+letters are in play the whole thing turns gold and says PANGRAM — with the
+jackpot already in the number — before you have committed to anything.
+
+The live combo multiplier rides along, so the same word is visibly worth more
+while you are hot. Watching that number sit next to a draining combo meter is
+the clearest argument the mode can make for typing faster.
+
+### It is not a hint, and that is enforced
+
+This is the one thing worth being careful about, so it is stated in the code
+and pinned twice:
+
+* `paintWorth` is arithmetic on the letters **you** typed against the scoring
+  table the server already sent in `rules`. It never consults anything about
+  which words exist.
+* A real word and a nonsense word of the same shape are told exactly the same
+  thing. `word-rush-qa.mjs` asserts `TACIT` and `TACIP` produce identical
+  output; `client-ui.test.js` asserts the function's source never mentions the
+  answer list.
+* It stays silent about anything that could not score anyway — too short, off
+  the board, or not opening on the centre — which is also what keeps the
+  readout meaningful when it does appear.
+
+`wordBase` mirrors `baseScore` in the rules engine, per-letter tail included,
+so the number the box promises is the number the server pays.
+
+## 2. THE ROUND INTRO COULD NOT FEEL LIKE ANYTHING
+
+`runIntro` rebuilt the entire overlay's `innerHTML` **every 120ms** — eight
+times a second, on the largest piece of text on the screen. Every CSS animation
+on it was therefore restarted before it had played two frames. The countdown
+was not landing; it was being retyped.
+
+Built once now, with only the digit node touched, and only when the digit
+actually changes. Which finally buys the intro the thing it should always have
+had: each number punches in, the count is played in the BOARD's key rather than
+as three generic beeps, and the hint says what is actually in the board you are
+about to play (`40 words · 1 pangram`).
+
+`.ri-count` also had to learn two jobs, because "GET READY" at digit size does
+not fit a phone.
+
+## 3. THE MINUTE HAS TWO ENDS
+
+`combArrive()` deals the seven hexes into their seats on GO, in the same reading
+order the seats are numbered in. `combSlam()` shuts them at 0:00, stagger
+reversed, so the round reads as a thing that started and finished rather than a
+screen that stopped accepting input. Both reuse the hexes already on screen and
+add no elements.
+
+## 4. THE ANNOUNCER JOINED THE BAND
+
+The banner fires constantly during a round — lead changes, pangrams, streaks,
+milestones, your own place moving — and was reaching for whatever stock sample
+was nearest: `rare_unlock` for a jackpot, `bomb_critical` for danger,
+`hard_word` for tension. Six borrowed samples from three different parts of the
+game, landing on top of an instrument that is in a specific key.
+
+`rushCallCue(tone)` gives each tone its own cue in the board's key, and each is
+a SHAPE rather than a pitch, because a player learns what a banner means from
+the shape long before they finish reading it: a jackpot rises and opens the
+room, a lead change lands on a floor, danger falls onto one, and the tense cue
+deliberately has no floor at all — nothing answers it, which is the point.
+
+All of them are captions, not events (≤ 0.13 peak): the thing being captioned
+already made its own noise. `local` calls — a rung, a combo break, your own
+place changing — stay silent here for exactly that reason; they played their
+sound at the moment they happened.
+
+## 5. TESTS
+
+* `word-rush-qa.mjs` — a new section 3e (15 checks): the intro is one node that
+  survives a second rather than an overlay being rebuilt; the worth readout
+  climbs with length, escalates the box, includes the jackpot, applies the live
+  multiplier, stays silent on anything unscoreable, and reads identically for a
+  real and a fake word of the same shape.
+* `audio.test.js` — the six announcer tones are distinct, are captions rather
+  than events, and hold their shapes (danger falls onto a floor, a jackpot
+  rises, tension is never given one). The whole-game sweeps now cover **856**
+  cue variants.
+* `client-ui.test.js` — `paintWorth` may not consult the answer list; the intro
+  builds its overlay exactly once.
+
+npm test (27 suites, 1136 checks), test:rush (174), test:screens (34),
+test:mobile (172) and test:board (94) all green.
+
 # SpellBomb V12.6 — Word Rush: something to chase when you are losing, and a room you can feel
 
 _Shipped 2026-08-27. Player-facing notes live in the Updates section of the

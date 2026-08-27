@@ -491,6 +491,80 @@ section("3d. The ladder, the room, and your own place");
 }
 
 // ============================================================
+section("3e. Typing is forward-looking, and the round arrives");
+{
+  const { page, errors, ctx } = await newClient();
+  await server(page, "joined", { code: "QABC", you: "me1", host: true });
+  await server(page, "room_update", {
+    code: "QABC", hostId: "me1", running: true, round: 1, tier: "Easy", holder: -1,
+    settings: { mode: "rush", rushRounds: "1", hearts: 3, turnStyle: "passed" },
+    spectatorCount: 0, spectators: [],
+    players: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", hearts: 3, alive: true, connected: true, bot: false }]
+  });
+  await server(page, "rush_match_start", { rounds: 1, roundMs: 60000, rules: RULES });
+  await server(page, "rush_round_intro", { round: 1, rounds: 1, board: BOARD, startsAt: Date.now() + 2600, now: Date.now(), standings: [] });
+  await sleep(250);
+  /* THE INTRO used to rebuild the whole overlay's innerHTML eight times a
+     second, which restarted every animation on it before it had played two
+     frames. Built once now; only the digit is touched. */
+  const intro = await page.evaluate(() => ({
+    hasNode: !!document.getElementById("rushIntroCount"),
+    hint: document.querySelector(".ri-hint") ? document.querySelector(".ri-hint").textContent : ""
+  }));
+  ok("the countdown is one node that is updated, not an overlay rebuilt", intro.hasNode);
+  ok("…and the round is introduced by what is actually in the board", /40 words/.test(intro.hint), intro.hint);
+  const first = await page.evaluate(() => document.getElementById("rushIntroCount"));
+  await sleep(1100);
+  ok("…and that same node survives the next second (nothing is being re-created)",
+    await page.evaluate(() => !!document.getElementById("rushIntroCount")));
+
+  await server(page, "rush_go", { endsAt: Date.now() + 38000, now: Date.now(), roundMs: 60000, board: BOARD, round: 1, rounds: 1 });
+  await sleep(350);
+
+  /* WHAT YOU ARE TYPING IS WORTH. Arithmetic on the player's OWN letters
+     against the scoring table the server already sent — it must never become
+     a hint, so the two things asserted hardest here are that it says the same
+     thing about a real word and a fake one, and that it stays silent about
+     anything that could not score at all. */
+  const worth = async w => {
+    await page.fill("#rushInput", "");
+    await page.type("#rushInput", w, { delay: 10 });
+    await sleep(80);
+    return page.evaluate(() => ({ t: document.getElementById("rushWorth").textContent,
+      box: document.getElementById("rushBox").className }));
+  };
+  ok("a word too short to score says nothing", (await worth("ta")).t === "");
+  const tail = await worth("tail");
+  ok("a four-letter word shows what it would pay", /4/.test(tail.t) && /\+10/.test(tail.t), JSON.stringify(tail));
+  const five = await worth("tacit");
+  ok("…and the number climbs with the length", /\+20/.test(five.t), five.t);
+  ok("…and the box escalates with it", /worth-/.test(five.box), five.box);
+  ok("a word that does not open on the centre says nothing", (await worth("catnip")).t === "");
+  ok("a word using a letter off the board says nothing", (await worth("zzzz")).t === "");
+  const pang = await worth("taclipn");
+  ok("all seven letters says PANGRAM before you commit", /PANGRAM/.test(pang.t), pang.t);
+  ok("…with the jackpot included in the number", /\+205/.test(pang.t), pang.t);
+  ok("…and the whole box goes gold", /pangram/.test(pang.box), pang.box);
+  /* THE LINE THAT MATTERS: a real word and a nonsense word of the same shape
+     are told the same thing. The readout describes the SHAPE of what you
+     typed, never whether this board contains it. */
+  const real = await worth("tacit"), fake = await worth("tacip");
+  ok("a real word and a fake one of the same shape read identically — it is not a hint",
+    real.t === fake.t && real.box === fake.box, real.t + " vs " + fake.t);
+
+  // The live multiplier rides along: a word is worth more while you are hot.
+  await server(page, "rush_word", { ok: true, word: "tail", points: 20, base: 10, bonus: 0, mult: 2, chain: 5,
+    pangram: false, score: 20, roundScore: 20, found: 1, now: Date.now(), chainEndsAt: Date.now() + 90000,
+    tier: { key: "blazing", label: "BLAZING", emoji: "🌋", at: 5, chain: 5, mult: 2 },
+    ladder: { key: "solid", label: "Solid", index: 1, frac: .1, at: 0, next: { key: "sharp", label: "Sharp", at: 195 } } });
+  await sleep(120);
+  const hot = await worth("tacit");
+  ok("…and a combo makes the same word visibly worth more", /\+40/.test(hot.t), hot.t);
+  ok("no fatal JS errors while typing", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
+// ============================================================
 section("4. Every rejection says something different");
 {
   const { page, errors, ctx } = await newClient();

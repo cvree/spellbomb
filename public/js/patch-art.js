@@ -197,8 +197,8 @@
       // The board itself, and the match on it.
       '<rect x="106" y="54" width="110" height="76" ' + fill(PAL.white) + "/>" +
       label(161, 48, "ROUND LIVE", 11, PAL.red) +
-      bomb(136, 100, 15, true) +
-      guy(186, 84, PAL.blue) +
+      bomb(133, 100, 15, true) +
+      guy(181, 84, PAL.blue) +
 
       // The one way out, and what it is called.
       arrow(161, 132, 161, 148, PAL.red) +

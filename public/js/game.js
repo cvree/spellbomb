@@ -131,7 +131,59 @@ let CURRENT_SCREEN=null;
 const IS_MOBILE = (window.matchMedia && matchMedia("(pointer:coarse)").matches)
   || /Mobi|Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent||"");
 window.IS_MOBILE = IS_MOBILE;
-function showScreen(name){
+/* ================= THE MATCH LOCK =========================================
+   A live round is the one place in SpellBomb where wandering off is not a
+   private decision. Seven other people are watching a fuse burn down with your
+   name on it; a seat that has gone shopping is a seat the whole room waits on,
+   and "sorry, I was in the vault" is not a thing anybody wants to read in the
+   room chat.
+
+   So while a match you hold a seat in is RUNNING:
+     · every screen that is not the live board is closed to you — not hidden,
+       closed: showScreen() itself refuses, so it does not matter which of the
+       several dozen call sites asked (a header pill, the emote tray's shop
+       link, the vault's "browse chests", a stale timeout from three screens
+       ago). One chokepoint, one rule, nothing to keep in step by hand;
+     · every room_update PULLS you back onto the board, so a round that starts
+       while you happen to be reading the patch notes lands you in the arena
+       with everybody else rather than leaving you to notice on your own;
+     · the one door out is a forfeit, and it says so before you walk through.
+
+   Spectators are deliberately NOT locked. They hold no seat, nothing waits on
+   them, and locking a watcher into a match they are not playing would be a
+   cage with no game in it. They are still pulled off the lobby when the round
+   starts — that is where watching happens — but they may leave whenever.
+
+   Everything here reads ROOM/IS_SPECTATOR live, so the lock lifts the instant
+   the match ends (running:false), the seat is given up, or the room is handed
+   back. `force` exists for exactly one class of caller: the recovery paths (a
+   failed rejoin, a crash, giving up on reconnecting) that have to be able to
+   put a player somewhere safe no matter what state a broken room is in. */
+const LIVE_MATCH_SCREENS=new Set(["game","rush"]);          // where a running match is actually played
+/* The two results screens are reachable during a lock because a match ENDS on
+   them: game_over paints them ~800ms before the running:false broadcast lands,
+   and refusing that would strand the winner on the board. */
+const MATCH_LOCK_ALLOWED=new Set(["game","rush","over","rush-over"]);
+/* Which board a room is played on. Read from the room's own mode rather than
+   assumed to be the bomb arena — Word Rush is a running match too, and every
+   place that guessed "game" was a rush player sent to an empty arena. */
+function liveScreenName(state){
+  const st=state||ROOM;
+  return (st && st.settings && st.settings.mode==="rush") ? "rush" : "game";
+}
+/* True when this browser holds a seat in a match that is currently running. */
+function matchLockActive(){ return !!(ROOM && ROOM.running && !IS_SPECTATOR); }
+function showScreen(name,opts){
+  /* THE LOCK, enforced at the one chokepoint every navigation goes through. */
+  if(matchLockActive() && !MATCH_LOCK_ALLOWED.has(name) && !(opts&&opts.force)){
+    const live=liveScreenName();
+    /* Already on the board: say why nothing moved and stay put. Re-entering
+       the screen you are already looking at would replay its entrance over a
+       live fuse, which is a worse answer than not moving at all. */
+    if(CURRENT_SCREEN===live){ matchLockRefused(); return; }
+    showScreen(live);   // somehow off the board mid-round — put them back on it
+    return;
+  }
   onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("screen-"+name).classList.add("active");
@@ -173,6 +225,46 @@ function abandonDailyRun(){
   // so pausing costs nothing — the next visit to Daily resumes exactly where they left off today.
   if(done>0) toast(`Daily paused at ${done}/7 — progress saved. Come back anytime today!`);
   else toast("Daily paused — come back anytime today!");
+}
+/* The lock's "no" — one toast, one soft deny, throttled so a player mashing a
+   locked control cannot stack six of them over the arena. */
+function matchLockRefused(msg){
+  const now=Date.now();
+  if(matchLockRefused._at && now-matchLockRefused._at<1200) return;
+  matchLockRefused._at=now;
+  toast(msg||"🔒 You're in a live round — that can wait until the match ends.");
+  AudioFX.deny();
+}
+/* ---- the one door out of a live match ------------------------------------
+   Deliberately NOT window.confirm(). A native confirm blocks the whole main
+   thread: the fuse stops animating, the ticker stops ticking and incoming
+   room_updates queue up behind a modal the browser drew — so the game you are
+   being asked whether to leave is frozen while you decide, and the bomb you
+   are still holding goes off in the backlog the moment you answer. This one is
+   a normal overlay: the round keeps running underneath it, which is the honest
+   version of the question, and the default answer is to keep playing.
+
+   `dest` is where they were trying to go, so answering "leave" finishes the
+   journey they started instead of dumping them on the home screen. */
+let quitMatchDest=null;
+function askQuitMatch(dest){
+  const ov=$("quitMatchOverlay"); if(!ov){ quitLiveMatch(); showScreen(dest||"home"); return; }
+  quitMatchDest=dest||"home";
+  const me=ROOM && Array.isArray(ROOM.players) ? ROOM.players.find(p=>p.id===ME) : null;
+  const out=!!(me && me.alive===false);
+  const msg=$("quitMatchMsg");
+  if(msg) msg.textContent = out
+    // Already eliminated: the room does not need them, but the rewards do.
+    ? "You're out of this round, but the match isn't over. Leaving now gives up your seat for the rematch and forfeits the coins, chest and Leader Points that land when the match ends."
+    : "The round is live and it's still your bomb to hold. Leaving forfeits it: your seat goes to a spectator, the room is told, and you get none of the end-of-match rewards.";
+  ov.classList.add("show");
+  AudioFX.play("ui_error",{vol:.16});
+  // Focus the safe answer, so Enter and a mistaken tap both mean "keep playing".
+  setTimeout(()=>{ try{ $("quitMatchStay").focus(); }catch(e){} },40);
+}
+function closeQuitMatch(){
+  const ov=$("quitMatchOverlay"); if(ov) ov.classList.remove("show");
+  quitMatchDest=null;
 }
 function toast(msg,{error=false}={}){
   const t=$("toast"); const wasShowing=t.classList.contains("show");
@@ -1995,7 +2087,7 @@ socket.on("rejoin_failed", ()=>{
     toast(inDiscord
       ? "That game moved on — putting you back in this channel's lobby."
       : "Couldn't get you back in — the room moved on. Join again with the code.");
-    showScreen("home");
+    showScreen("home",{force:true});   // the room is gone; the lock must not outlive it
   }
   maybeJoinDiscordRoom();
 });
@@ -2015,7 +2107,7 @@ function giveUpReconnect(){
   sessionStorage.removeItem("spellbomb_room");
   clearRoundTimer();
   $("reconnectOverlay").classList.remove("show");
-  showScreen("home");
+  showScreen("home",{force:true});     // giving up on a room is exactly the case `force` is for
   toast("Left the room. Rejoin any time with the code.");
 }
 $("reconnectGiveUp").addEventListener("click", giveUpReconnect);
@@ -2839,13 +2931,31 @@ socket.on("room_update", state=>{
     // Word Rush is its own screen (public/js/word-rush.js paints it) — the
     // arena, the bomb and the turn zone have nothing to say about a mode with
     // no turns in it. Everything else about a running room is identical.
-    const liveScreen = (state.settings && state.settings.mode==="rush") ? "rush" : "game";
-    if(state.running && active && (active.id==="screen-lobby"||active.id==="screen-home")) showScreen(liveScreen);
+    const live = liveScreenName(state);
+    /* THE PULL (see THE MATCH LOCK, top of file).
+
+       A running match belongs on one screen and everybody in it belongs on
+       that screen together. For a SEATED player this is total: wherever they
+       are — the shop, their profile, the leaderboard, the wrong board for the
+       mode — a running room drags them onto it, which is the other half of the
+       lock. There is nowhere else for them to be, so there is no such thing as
+       yanking them away from something.
+
+       A SPECTATOR is not locked, so the pull for them stays what it always
+       was: off the waiting room and onto the board when the round begins, and
+       nothing after that. Pulling a watcher out of the shop on every broadcast
+       would be a tug of war they cannot win. */
+    if(state.running && active){
+      const onLive = active.id==="screen-"+live;
+      const waiting = active.id==="screen-lobby" || active.id==="screen-home";
+      if(!onLive && (!IS_SPECTATOR || waiting)) showScreen(live);
+    }
   }
   soundDiff(prev,state);
   paintLobby(state);
   applyHolderCosmetics(state);
   syncRoundTimer(state.roundElapsedMs, state.roundRunning);
+  syncMatchLockUi();
   updateReturnChip();
   updateMusic();
   lastPlayersForCards=state.players;
@@ -4601,7 +4711,13 @@ socket.on("my_rank",({rank})=>{
   const pill=$("headerRank"); if(pill) pill.style.display = (rank>0) ? "" : "none";
   if(prev!==el.textContent && prev!=="—") bumpPill($("headerRank"));
 });
-$("headerRank")?.addEventListener("click",()=>showScreen("leaderboard"));
+/* The header pills are ambient readouts you brush past on the way to the
+   answer box, which makes them the easiest things on the page to hit by
+   accident. During a live round they REFUSE (a toast and a soft deny) instead
+   of opening the forfeit question: a mis-tap on a coin count must never be one
+   button away from giving up the match. The deliberate route out is the menu,
+   which you have to open on purpose. */
+$("headerRank")?.addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 The ladder isn't going anywhere — finish the round."); showScreen("leaderboard"); });
 function coinFly(anchor, text){
   const r=anchor.getBoundingClientRect(), s=document.createElement("div");
   s.className="coin-fly"; s.textContent=text;
@@ -4635,12 +4751,17 @@ $("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); }
    whatever room you were in". Your seat is NOT given up: the room is still
    yours and the "Return to game" chip stays on screen (see updateReturnChip),
    so this is a look around, not a walkout. */
-$("navHome")?.addEventListener("click",()=>{ AudioFX.ensure(); navOpen(false); showScreen("home"); });
-$("headerCoins").addEventListener("click",()=>goNav("shop"));
-$("headerLp").addEventListener("click",()=>goNav("profile"));
+$("navHome")?.addEventListener("click",()=>{ AudioFX.ensure(); navOpen(false); if(matchLockActive()) return askQuitMatch("home"); showScreen("home"); });
+$("headerCoins").addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 The shop is open after the match — the round is live."); goNav("shop"); });
+$("headerLp").addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 Locked into the round — your profile is right here when it's over."); goNav("profile"); });
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
-function leaveRoomForDaily(){
-  socket.emit("leave_room");
+/* Give the seat up for good. Used by every walk-out there is: opening the
+   Daily, a spectator stopping watching, and forfeiting a live round. The
+   `forfeit` flag is only about what the room is TOLD — the server does the
+   same thing to the seat either way, but "🏳️ Ana forfeited" and "👋 Ana left"
+   are different pieces of news to the six people still playing. */
+function leaveRoomForDaily(opts){
+  socket.emit("leave_room", { forfeit: !!(opts && opts.forfeit) });
   // Local teardown mirrors what a fresh page would look like: no room, no seat.
   ROOM=null; IS_HOST=false; IS_SPECTATOR=false; myTurn=false; isEveryoneTurn=false; typingOpen=false;
   currentHolderId=null; deadline=null; turnTimerActive=false; lastKnownRound=null;
@@ -4651,7 +4772,16 @@ function leaveRoomForDaily(){
   sessionStorage.removeItem("spellbomb_room");
   document.body.classList.remove("spectating");
   clearTurnVisuals();
+  syncMatchLockUi();     // no room, no lock — release the nav in the same breath
   updateReturnChip();
+}
+/* Forfeiting IS leaving: there is no version of this where you keep the seat
+   and skip the round. Kept as its own name because that is what the button
+   says, and because the room deserves to hear it as a forfeit. */
+function quitLiveMatch(){
+  const wasRunning=matchLockActive();
+  leaveRoomForDaily({forfeit:wasRunning});
+  if(wasRunning){ AudioFX.play("lose_sting",{vol:.22}); toast("🏳️ You left the match — the round went on without you."); }
 }
 /* Spectators previously had no direct way to stop watching — the only path
    that actually called leave_room was opening Daily Challenge, a non-obvious
@@ -4664,14 +4794,61 @@ $("stopWatchingBtn")?.addEventListener("click",()=>{
 });
 function goNav(name){
   navOpen(false);
-  if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? "game" : "lobby") : "home"); return; }
+  // "Rooms" is the way BACK to whatever you are in, so it is never blocked —
+  // and it now reads the room's own mode, because a Word Rush player sent to
+  // the bomb arena arrives at an empty board with somebody else's match on it.
+  if(name==="rooms"){ showScreen(ROOM ? (ROOM.running ? liveScreenName() : "lobby") : "home"); return; }
+  /* Every other destination during a live round is a walk-out, and it gets
+     asked as one — once, in the room's own voice, with "keep playing" as the
+     answer under your thumb. Answering "leave" resumes the journey from
+     onQuitMatchConfirmed(), so the trip you started is the trip you finish. */
+  if(matchLockActive()){ askQuitMatch(name); return; }
   // Daily is a solo mode: opening it LEAVES your current room entirely (your seat
-  // is released so the game isn't held up waiting on you). Live games get a confirm.
-  if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM){
-    if(ROOM.running && !window.confirm("Opening Daily Challenge will LEAVE your current game — your seat is given up. Continue?")) return;
-    leaveRoomForDaily();
-  }
+  // is released so the game isn't held up waiting on you). A lobby seat is not a
+  // live round, so this one just goes — the ask above already covered the round.
+  if(name==="daily" && CURRENT_SCREEN!=="daily" && ROOM) leaveRoomForDaily();
   showScreen(name);
+}
+/* ---- the forfeit dialog's two answers ---- */
+function onQuitMatchConfirmed(){
+  const dest=quitMatchDest||"home";
+  closeQuitMatch();
+  quitLiveMatch();
+  // ROOM is null by now, so the lock is already off and this is an ordinary nav.
+  goNav(dest);
+}
+$("quitMatchStay")?.addEventListener("click",()=>{ closeQuitMatch(); AudioFX.play("ui_click",{vol:.2}); });
+$("quitMatchGo")?.addEventListener("click",onQuitMatchConfirmed);
+$("quitMatchOverlay")?.addEventListener("click",e=>{ if(e.target===$("quitMatchOverlay")) closeQuitMatch(); });
+/* Escape is the safe answer, matching every other overlay in the game. */
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && $("quitMatchOverlay")?.classList.contains("show")){ e.preventDefault(); closeQuitMatch(); }
+});
+/* Closing the tab mid-round is the same walk-out by another door. The browser
+   only lets us ask, and only when the player has actually interacted with the
+   page — which by definition they have, because they are typing words into it.
+   A reload does resume the seat, so this exists for the accidental ⌘W, not to
+   nag: it is armed ONLY while a seated match is running. */
+window.addEventListener("beforeunload",e=>{
+  if(!matchLockActive()) return;
+  e.preventDefault();
+  e.returnValue="";       // legacy browsers still want a truthy return value
+  return "";
+});
+/* Paint the lock: the body flag every locked style hangs off, the menu's
+   explanation, and aria-disabled on the doors that are shut. Called from every
+   broadcast and every screen change, so it can never disagree with ROOM. */
+function syncMatchLockUi(){
+  const locked=matchLockActive();
+  document.body.classList.toggle("match-locked",locked);
+  document.querySelectorAll(".nav-item").forEach(b=>{
+    const shut = locked && b.dataset.nav!=="rooms";
+    b.classList.toggle("locked",shut);
+    // Not `disabled`: the button still answers, and its answer is the forfeit
+    // question. A dead control would leave no way out of the room at all.
+    b.setAttribute("aria-disabled",shut?"true":"false");
+  });
+  const note=$("navLockNote"); if(note) note.classList.toggle("show",locked);
 }
 $("returnChip").addEventListener("click",()=>goNav("rooms"));
 function updateReturnChip(){
@@ -4697,7 +4874,8 @@ function onScreenShown(name){
   // The lobby panels skip painting while they're hidden (see paintLobby) —
   // this is the one paint that matters, on the way in.
   if(name==="lobby" && lobbyDirty) paintLobby();
-  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over"].includes(name))));
+  document.querySelectorAll(".nav-item").forEach(b=>b.classList.toggle("on", b.dataset.nav===name || (b.dataset.nav==="rooms" && ["home","lobby","game","over","rush","rush-over"].includes(name))));
+  syncMatchLockUi();
   updateReturnChip();
   renderRoundTimer();
   updateMusic();

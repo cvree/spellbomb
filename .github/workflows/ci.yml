@@ -40,3 +40,10 @@ jobs:
       # and the perf/a11y budgets all live here.
       - name: Run shop & chest QA suite
         run: npm run test:shop
+
+      # THE MATCH LOCK: a seated player cannot wander off a live round, the
+      # room collects everybody onto the board when it starts, and the one way
+      # out is a forfeit that asks first. Every assertion is a real click in a
+      # real browser, because the rule only means anything as behaviour.
+      - name: Run match-lock QA suite
+        run: npm run test:lock

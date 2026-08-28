@@ -27,6 +27,7 @@
     "test:feed": "node test/feed-scroll.mjs",
     "test:lb": "node test/leaderboard-qa.mjs",
     "test:screens": "node test/screens-qa.mjs",
+    "test:lock": "node test/match-lock.mjs",
     "test:gauntlet": "node test/gauntlet-qa.mjs"
   },
   "engines": {

@@ -1256,6 +1256,41 @@ const CATALOG = require("../lib/reward-catalog");
     stayer.fire("leave_room"); // tidy up (tears the room down — no humans left)
   });
 
+  /* The client-side MATCH LOCK (see THE MATCH LOCK in public/js/game.js) makes
+     walking out of a live round a deliberate, asked-about act, and it tells the
+     server so. The room hears about it in the right words: a forfeit and a
+     lobby walk-out are different news to the people still playing. */
+  await t("forfeiting a LIVE round is announced as a forfeit, not as 'left'", async () => {
+    const a = fakeSocket("sock-forfeit-a");
+    a.fire("profile_hello", { pid: "testpid_forfeit_a", name: "Ada", avatar: "🧙" });
+    const b = fakeSocket("sock-forfeit-b");
+    b.fire("profile_hello", { pid: "testpid_forfeit_b", name: "Bea", avatar: "🦊" });
+    const c = fakeSocket("sock-forfeit-c");
+    c.fire("profile_hello", { pid: "testpid_forfeit_c", name: "Cy", avatar: "🐉" });
+    await sleep(200);
+    a.fire("create_room", { name: "Ada", avatar: "🧙", pid: "testpid_forfeit_a" });
+    const code = a.last("joined").code;
+    b.fire("join_room", { code, name: "Bea", avatar: "🦊", pid: "testpid_forfeit_b", src: "typed" });
+    c.fire("join_room", { code, name: "Cy", avatar: "🐉", pid: "testpid_forfeit_c", src: "typed" });
+    a.fire("start_game"); // 3 humans, so one leaving does NOT end the match
+
+    broadcasts.length = 0;
+    c.fire("leave_room", { forfeit: true });
+    const feed = broadcasts.filter(x => x.ev === "feed").map(x => x.payload.text).join(" | ");
+    assert.ok(/forfeit/i.test(feed), "the room was told it was a forfeit — got: " + feed);
+    assert.ok(/Cy/.test(feed), "…and who forfeited");
+    assert.ok(!lastBroadcast("room_update").players.some(p => p.name === "Cy"), "the seat is released either way");
+
+    // The same walk-out WITHOUT the flag is still the plain, quieter message —
+    // a lobby exit and a mid-round bail must not read identically.
+    broadcasts.length = 0;
+    b.fire("leave_room");
+    const plain = broadcasts.filter(x => x.ev === "feed").map(x => x.payload.text).join(" | ");
+    assert.ok(!/forfeit/i.test(plain), "an unflagged leave is not announced as a forfeit — got: " + plain);
+
+    a.fire("leave_room"); // tidy up
+  });
+
   /* ================= practice bots ================= */
   console.log("\n— practice bots —");
   await t("host can add bots up to 8 total; the 9th is refused", async () => {

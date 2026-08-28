@@ -1286,6 +1286,35 @@ body.spectating .stream-banner.show{
 .nav-dot{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:9px;height:9px;border-radius:50%;background:var(--hot);box-shadow:0 0 10px rgba(255,77,109,.9);display:none}
 .nav-dot.show{display:block}
 .nav-foot{margin-top:auto;color:var(--dim);font-size:.68rem;font-weight:700;padding:12px 8px 0}
+/* ---- THE MATCH LOCK, as the menu wears it -------------------------------
+   Half the menu is shut while a round is live. Shut, not gone: the rows stay
+   where muscle memory left them and keep answering — the answer is just the
+   forfeit question now. The padlock and the note underneath are there so the
+   greyed rows read as "later", never as "broken". */
+body.match-locked .nav-item.locked{opacity:.44;filter:saturate(.35)}
+body.match-locked .nav-item.locked:hover{background:rgba(255,77,109,.09)}
+body.match-locked .nav-item.locked .nav-dot{display:none}   /* nothing to chase while you cannot go there */
+body.match-locked .nav-item.locked::after{content:"🔒";position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:.82rem;opacity:.85}
+.nav-lock-note{display:none;margin-top:auto;gap:6px;padding:11px 10px;border-radius:12px;font-size:.72rem;font-weight:800;line-height:1.45;
+  color:#ffd9e0;background:rgba(255,77,109,.12);border:1px solid rgba(255,77,109,.34)}
+.nav-lock-note.show{display:block}
+.nav-lock-note b{color:#fff}
+/* The forfeit dialog. Same overlay furniture as every other blocking sheet,
+   with the two answers side by side so neither can be mistaken for the only
+   one — and stacked on a narrow phone, safe answer on top, because a thumb
+   reaching the bottom of the screen must not find "forfeit" first. */
+.block-overlay.quit-match{z-index:150}
+.block-overlay .qm-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.block-overlay .qm-actions .btn{font-size:1rem;padding:15px 26px}
+@media(max-width:520px){
+  .block-overlay .qm-actions{flex-direction:column;width:min(340px,100%)}
+  .block-overlay .qm-actions .btn{width:100%}
+}
+/* The header pills stop being doors during a round — they are readouts again,
+   and the cursor should stop promising otherwise. */
+body.match-locked .currency-pill.coins,
+body.match-locked .currency-pill.lp,
+body.match-locked .currency-pill.rank{cursor:default;opacity:.86}
 .return-chip{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:95;display:none;align-items:center;gap:8px;padding:11px 18px;border-radius:999px;font-weight:1000;color:#120d1d;background:linear-gradient(135deg,#ffdd61,#ffb703);box-shadow:0 10px 30px rgba(0,0,0,.4),0 0 26px rgba(255,183,3,.5)}
 .return-chip.show{display:flex;animation:chipIn .25s ease-out}
 @keyframes chipIn{from{opacity:0;transform:translateX(-50%) translateY(10px)}to{opacity:1;transform:translateX(-50%)}}

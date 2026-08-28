@@ -54,7 +54,7 @@
   <div class="currency-pill game-pill alive" id="headerAlive" aria-label="Players alive">❤️ <b id="headerAliveVal">0</b></div>
   <div class="currency-pill game-pill watch" id="headerWatch" aria-label="Spectators watching">👀 <b id="headerWatchVal">0</b></div>
   <button class="currency-pill rank" id="headerRank" aria-label="Your leaderboard rank — open leaderboard">🏆 <b id="headerRankVal">—</b></button>
-  <button class="currency-pill coins" id="headerCoins" aria-label="Your coins — open profile">🪙 <b id="headerCoinsVal">0</b></button>
+  <button class="currency-pill coins" id="headerCoins" aria-label="Your coins — open the shop">🪙 <b id="headerCoinsVal">0</b></button>
   <button class="currency-pill lp" id="headerLp" aria-label="Your Leader Points — open profile">⭐ <b id="headerLpVal">0</b></button>
 </header>
 <div class="nav-veil" id="navVeil"></div>
@@ -75,6 +75,10 @@
          are one destination now — one fewer thing in this list. -->
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
+  <!-- Shown (by syncMatchLockUi) only while this browser holds a seat in a
+       running match. The greyed rows above are not broken, and a player who
+       cannot see why they are greyed will assume they are. -->
+  <p class="nav-lock-note" id="navLockNote">🔒 <b>Round in progress.</b> Everything else opens when the match ends — leaving now forfeits your seat.</p>
 </nav>
 <button class="return-chip" id="returnChip">💣 Return to game</button>
 <div class="audio-control" id="audioControl" aria-label="Audio controls">
@@ -99,6 +103,21 @@
        rejoin_failed never arrives, so without this button the player was
        locked out of the whole UI with no way back. -->
   <button class="btn ghosty" id="reconnectGiveUp" type="button">Leave and go home</button>
+</div>
+<!-- THE MATCH LOCK's one door out. Deliberately an overlay and not a native
+     confirm(): confirm() blocks the main thread, so the fuse you are being
+     asked about would freeze mid-burn while you decide, and every queued
+     room_update would land at once the moment you answered. Here the round
+     keeps running underneath the question, which is the honest version of it.
+     "Keep playing" is first, primary, and the focused default. -->
+<div class="block-overlay quit-match" id="quitMatchOverlay" role="alertdialog" aria-modal="true" aria-labelledby="quitMatchTitle" aria-describedby="quitMatchMsg">
+  <div class="bo-ico">🏳️</div>
+  <h2 id="quitMatchTitle">Leave the match?</h2>
+  <p id="quitMatchMsg"></p>
+  <div class="qm-actions">
+    <button class="btn primary" id="quitMatchStay" type="button">💣 Keep playing</button>
+    <button class="btn ghosty" id="quitMatchGo" type="button">🏳️ Leave &amp; forfeit</button>
+  </div>
 </div>
 <div class="block-overlay" id="crashOverlay" role="alertdialog" aria-modal="true" aria-labelledby="crashTitle">
   <div class="bo-ico">💥</div>

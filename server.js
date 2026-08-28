@@ -4100,12 +4100,19 @@ function stopTicker(room) { if (room.tickHandle) clearInterval(room.tickHandle);
 
 /* Final removal after the reconnect grace window expires (or for players
    with no rejoin identity). Mirrors the old immediate-removal behavior. */
-function removePlayerNow(room, p) {
+function removePlayerNow(room, p, opts) {
   clearTimeout(p.dcTimer); p.dcTimer = null;
   const idx = room.players.indexOf(p);
   if (idx === -1) return;
   room.players.splice(idx, 1);
-  sys(room, `👋 ${p.name} left.`);
+  /* Walking out of a LIVE round is not the same news as leaving a lobby, and
+     the people still playing should not have to guess which one just happened
+     to the name that vanished off the board. Announcement only: the seat is
+     released identically either way, and nothing below is allowed to read this
+     flag — a player who forfeits while second-to-last still ends the match for
+     the survivor, exactly as a disconnect would. */
+  if (opts && opts.forfeit && room.running && p.alive) sys(room, `🏳️ ${p.name} forfeited and left the match.`, "bad");
+  else sys(room, `👋 ${p.name} left.`);
   // No humans left (room empty, or only bots) → tear the room down. Bots never
   // play on their own, and an abandoned bot room should not linger in memory.
   if (humanCount(room) === 0) {
@@ -5915,7 +5922,7 @@ io.on("connection", socket => {
 
   // Explicit leave (e.g. opening the Daily Challenge). Unlike a socket drop,
   // this is intentional — no reconnect grace, the seat is released immediately.
-  socket.on("leave_room", () => {
+  socket.on("leave_room", (payload) => {
     const room = rooms.get(roomCodeRef);
     roomCodeRef = null;
     if (!room) return;
@@ -5931,7 +5938,7 @@ io.on("connection", socket => {
       broadcastRoom(room);
     } else {
       const p = room.players.find(pl => pl.id === socket.id);
-      if (p) removePlayerNow(room, p);
+      if (p) removePlayerNow(room, p, { forfeit: !!(payload && payload.forfeit) });
     }
   });
 

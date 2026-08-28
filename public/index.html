@@ -231,6 +231,35 @@
     <div class="lp-track" id="lobbySeatTrack" aria-hidden="true"></div>
     <div class="lp-state" id="lobbyStateLine">Waiting for one more…</div>
   </div>
+  <!-- THE MATCH MARQUEE.
+       "What are we about to play?" is the second question in any lobby (the
+       first is answered by the invite band above), and it used to be answered
+       by the least important-looking control on the page: a small grey ghost
+       button in the corner of the roster card, reading "Match settings", with
+       the actual match invisible behind it.
+
+       It is the widest object in the column now, and it ANSWERS the question
+       on its face rather than promising to: the mode medallion, the live chips
+       for every setting in force, and an intensity bar that visibly moves the
+       instant anybody changes anything. Everything in it is painted by
+       paintMatchTicket(), the same function that paints the sheet's ticket, so
+       the lobby and the sheet can never disagree about the match.
+
+       It is still the SAME sheet behind it, still #openSettingsBtn, and still
+       open to everyone — a non-host taps it to read the match rather than to
+       change it (the CTA says so). Only its weight on the page changed. -->
+  <button type="button" class="match-marquee beckon" id="openSettingsBtn" aria-haspopup="dialog" aria-label="Match settings — open the match sheet">
+    <span class="mm-medal" id="mmMedal" aria-hidden="true">💣</span>
+    <span class="mm-body">
+      <span class="mm-top">
+        <span class="mm-mode" id="mmMode">Spell Bomb</span>
+        <span class="mm-heat" aria-hidden="true"><i></i></span>
+        <span class="mm-tier" id="mmTier"></span>
+      </span>
+      <span class="mm-chips" id="mmChips"></span>
+    </span>
+    <span class="mm-cta"><b id="mmCta">TUNE</b><em aria-hidden="true">›</em></span>
+  </button>
   <!-- THE ROSTER. The one card on the page, and the only thing between the
        pulse and the start bar. It is the flexible row of the column: the seats
        take whatever height is left over and scroll inside themselves rather
@@ -238,10 +267,10 @@
   <div class="card lobby-card">
     <div class="lobby-card-head">
       <h2>Players</h2>
-      <!-- The host controls, in a sheet, behind one button. Everyone can open
-           it; only the host can move anything in it (see renderSettings), so
-           it doubles as the answer to "what are we actually playing?". -->
-      <button type="button" class="btn ghosty lobby-settings-btn" id="openSettingsBtn" aria-haspopup="dialog">⚙️ Match settings</button>
+      <!-- The settings used to hide behind a 12px ghost button parked here, in
+           the corner of somebody else's card. They are the match marquee above
+           the roster now (see #openSettingsBtn) — the widest, loudest object in
+           the column — so this head is just the roster's own label again. -->
     </div>
     <div class="lobby-seats">
       <div class="lobby-list" id="lobbyList"></div>
@@ -286,7 +315,12 @@
     <div class="match-ticket" id="matchTicket" aria-live="polite"></div>
     <div id="settingsPanel"></div>
     <div class="vs-foot">
-      <button type="button" class="btn primary" id="settingsDone">Done</button>
+      <!-- Host only (shown by renderSettings). Rolling the whole match at once
+           is the single most-played control in this sheet: it is one tap, it
+           moves five things, and watching the intensity bar swing is the
+           reason people open the sheet a second time. -->
+      <button type="button" class="btn ghosty settings-roll" id="settingsRoll" hidden>🎲 Roll a match</button>
+      <button type="button" class="btn primary" id="settingsDone">Lock it in</button>
     </div>
   </div>
 </div>

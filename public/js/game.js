@@ -2448,27 +2448,92 @@ function matchVibe(s){
   if(s.growth==="slow") return "A gentle one. Good for a room that is still arriving.";
   return "A good, honest bomb.";
 }
-/* THE TICKET: the configured match, in one readable line, above the controls
-   that build it. Rebuilt on every settings change, which is exactly when
-   somebody wants to know what they just did. */
-function paintMatchTicket(settings){
-  const el=$("matchTicket"); if(!el) return;
-  const s=settings||{}, rush=s.mode==="rush";
+/* ---- INTENSITY: six controls, one number ---------------------------------
+   "Evil growth, one heart, Hard start" is three facts. It is not a feeling,
+   and a room reading three facts still cannot tell whether the last tap made
+   the match harder or softer — which is the one thing anybody wants to know
+   while they are tapping. The heat meter is every control summed into a single
+   0-100 bar that MOVES, in colour, on every change: the fastest possible
+   answer to "did that do something?", painted in the sheet AND in the lobby.
+
+   It is deliberately a feel rather than a formula anyone has to trust — the
+   weights let the controls that genuinely decide how brutal a match is (how
+   many mistakes you get, where the ladder starts, how fast it climbs) dominate
+   the ones that only flavour it. */
+const HEAT_TIERS=[
+  [20,"CHILL","#3ddc97"],[40,"CASUAL","#4cc9f0"],[60,"SPICY","#ffb703"],
+  [80,"BRUTAL","#ff7b3d"],[Infinity,"UNHINGED","#ff4d6d"]
+];
+function matchHeat(s){
+  s=s||{};
+  // Rush has no hearts and no ladder — its only dial is length, so it sits in
+  // a narrow band rather than pretending to span the same scale.
+  if(s.mode==="rush") return s.rushRounds==="3" ? 46 : 34;
+  let h=6;
+  h += ({1:26,2:18,3:10,4:5,5:0})[Number(s.hearts)] ?? 10;
+  h += ({easy:0,medium:12,hard:22,evil:32})[s.startTier] ?? 0;
+  h += ({slow:0,normal:9,fast:20,evil:30})[s.growth] ?? 0;
+  if(s.chaos==="on") h+=10;
+  if(s.turnStyle==="everyone") h+=4;
+  if(s.category==="hardwords") h+=8;
+  return Math.max(0,Math.min(100,h));
+}
+const heatTier = h => HEAT_TIERS.find(t=>h<t[0]);
+/* The chips are the match itself, one fact per pill, and they are built ONCE
+   for both the marquee and the sheet — two chip lists painted by two functions
+   are two chip lists that drift. Each carries the setting key it came from, so
+   the chip that just moved can be lit without re-deriving which one that is. */
+function matchChips(s){
+  const rush=s.mode==="rush";
   const catOpt=(SETTING_DEFS.find(d=>d.key==="category")?.opts||[]).find(o=>String(o[0])===String(s.category));
-  const chips = rush
-    ? [["🐝","Word Rush"],
-       ["⏱️", s.rushRounds==="3" ? "Best of 3" : "Single round"],
-       ["🔤","7 letters, centre required"],
-       ["👑","Pangram jackpot"]]
-    : [["💣", s.turnStyle==="everyone" ? "Everyone Spells" : "Passed Bomb"],
-       ["❤️", `${s.hearts} heart${Number(s.hearts)===1?"":"s"}`],
-       ["🎯", `starts ${(SETTING_LABELS.startTier||{})[s.startTier]||s.startTier}`],
-       ["📈", `${(SETTING_LABELS.growth||{})[s.growth]||s.growth} growth`],
-       ...(s.chaos==="on" ? [["🌪️","Chaos on"]] : []),
-       ["📚", catOpt ? `${catOpt[1]} words` : "Normal words"]];
-  el.innerHTML = `<div class="mt-chips">${chips.map(([ico,txt])=>
-      `<span class="mt-chip"><i>${ico}</i>${escapeHtml(txt)}</span>`).join("")}</div>`
-    + `<div class="mt-vibe">${escapeHtml(matchVibe(s))}</div>`;
+  return rush
+    ? [["\u{1F41D}","Word Rush","mode"],
+       ["⏱️", s.rushRounds==="3" ? "Best of 3" : "Single round","rushRounds"],
+       ["\u{1F524}","7 letters, centre required",""],
+       ["\u{1F451}","Pangram jackpot",""]]
+    : [["\u{1F4A3}", s.turnStyle==="everyone" ? "Everyone Spells" : "Passed Bomb","turnStyle"],
+       ["❤️", `${s.hearts} heart${Number(s.hearts)===1?"":"s"}`,"hearts"],
+       ["\u{1F3AF}", `starts ${(SETTING_LABELS.startTier||{})[s.startTier]||s.startTier}`,"startTier"],
+       ["\u{1F4C8}", `${(SETTING_LABELS.growth||{})[s.growth]||s.growth} growth`,"growth"],
+       ...(s.chaos==="on" ? [["\u{1F32A}️","Chaos on","chaos"]] : []),
+       ["\u{1F4DA}", catOpt ? `${catOpt[1]} words` : "Normal words","category"]];
+}
+const chipsHtml = (chips,lit) => chips.map(([ico,txt,key],i)=>
+  `<span class="mt-chip${key&&lit&&lit.includes(key)?" lit":""}" style="--ci:${i}" data-k="${key||""}"><i>${ico}</i>${escapeHtml(txt)}</span>`).join("");
+
+/* THE TICKET AND THE MARQUEE: the configured match, in the sheet that builds
+   it AND on the lobby page behind it. Rebuilt on every settings change, which
+   is exactly when somebody wants to know what they just did — and the reason
+   the lobby visibly reacts to a control the tapper may not even have open. */
+function paintMatchTicket(settings,lit){
+  const s=settings||{}, chips=matchChips(s), h=matchHeat(s), tier=heatTier(h);
+  const el=$("matchTicket");
+  if(el){
+    el.style.setProperty("--heat", h+"%");
+    el.style.setProperty("--heatc", tier[2]);
+    el.innerHTML =
+        `<div class="mt-heat"><span class="mth-cap">INTENSITY</span>`
+      + `<span class="mth-track"><i></i></span><span class="mth-tier">${tier[1]}</span></div>`
+      + `<div class="mt-chips">${chipsHtml(chips,lit)}</div>`
+      + `<div class="mt-vibe">${escapeHtml(matchVibe(s))}</div>`;
+  }
+  paintMarquee(s,chips,h,tier,lit);
+}
+/* The lobby's own copy. It is a <button>, so everything inside it is a span;
+   the heat bar is set as a custom property rather than redrawn, so the CSS
+   transition on it has an old value to travel from and the bar SLIDES to its
+   new length instead of teleporting. */
+function paintMarquee(s,chips,h,tier,lit){
+  const mm=$("openSettingsBtn");
+  if(!mm || !mm.classList.contains("match-marquee")) return;
+  const rush=s.mode==="rush";
+  mm.style.setProperty("--heat", h+"%");
+  mm.style.setProperty("--heatc", tier[2]);
+  mm.classList.toggle("rush", rush);
+  const medal=$("mmMedal"); if(medal) medal.textContent = rush ? "\u{1F41D}" : "\u{1F4A3}";
+  const mode=$("mmMode");   if(mode)  mode.textContent  = rush ? "Word Rush" : "Spell Bomb";
+  const tierEl=$("mmTier"); if(tierEl) tierEl.textContent = tier[1];
+  const cw=$("mmChips");    if(cw)    cw.innerHTML = chipsHtml(chips,lit);
 }
 
 /* The settings panel is rebuilt with innerHTML on every room_update, so a
@@ -2481,6 +2546,12 @@ function paintMatchTicket(settings){
    `null` means "first paint of this room" — nothing is a change yet, or every
    player would be told six things the moment they walked in. */
 let lastSettingsSeen=null;
+/* Every host control carries a face. Six rows of bold text all weigh the same
+   and read as a form; six rows each led by the thing the setting is ABOUT read
+   as choices, and the eye can find the one it came for without reading any of
+   the others. Same icons as the ticket chips, deliberately — the row you tap
+   and the chip it produces are visibly the same object. */
+const SETTING_ICONS={mode:"🎮",rushRounds:"⏱️",hearts:"❤️",turnStyle:"🔁",startTier:"🎯",growth:"📈",chaos:"🌪️",category:"📚"};
 function announceSettingChange(def,settings){
   const val=settings[def.key];
   const label = def.type==="stepper" ? String(val)
@@ -2494,6 +2565,18 @@ function announceSettingChange(def,settings){
   }
   AudioFX.play("ui_toggle_on",{vol:.22});
 }
+/* The lobby reacts to a control the tapper may not even have open. Whoever
+   moved it, the marquee behind the sheet flashes, re-deals its chips, and
+   swings its bar — so the room sees the match change on the page it is
+   already looking at rather than only inside a dialog one person has up. */
+function bumpMarquee(intensified){
+  const mm=$("openSettingsBtn");
+  if(!mm || !mm.classList.contains("match-marquee")) return;
+  mm.classList.remove("hit","beckon"); void mm.offsetWidth; mm.classList.add("hit");
+  mm.classList.toggle("hotter", intensified===true);
+  mm.classList.toggle("cooler", intensified===false);
+  setTimeout(()=>mm.classList.remove("hit","hotter","cooler"),900);
+}
 function renderSettings(settings){
   const mode = (settings && settings.mode) || "bomb";
   const defs = SETTING_DEFS.filter(def=>!def.modes || def.modes.includes(mode));
@@ -2505,32 +2588,62 @@ function renderSettings(settings){
     : [];
   $("settingsPanel").innerHTML = defs.map(def=>{
     let ctrl="";
-    if(def.type==="stepper") ctrl=`<div class="stepper"><button data-k="${def.key}" data-d="-1" aria-label="Fewer ${def.label.toLowerCase()}">−</button><b>${settings[def.key]}</b><button data-k="${def.key}" data-d="1" aria-label="More ${def.label.toLowerCase()}">＋</button></div>`;
+    if(def.type==="stepper"){
+      const n=Number(settings[def.key])||0;
+      /* Hearts are the one setting with a natural picture of itself, and "3"
+         in a stepper is a number you have to convert into a feeling. The pips
+         ARE the feeling: five slots, the lit ones are what you get, and taking
+         one away visibly empties a heart rather than decrementing a digit. */
+      const pips=`<span class="pips" aria-hidden="true">${
+        Array.from({length:def.max},(_,k)=>`<i class="${k<n?"on":""}" style="--pi:${k}">♥</i>`).join("")}</span>`;
+      ctrl=`<div class="s-ctrl"><div class="stepper"><button data-k="${def.key}" data-d="-1" aria-label="Fewer ${def.label.toLowerCase()}">−</button><b>${n}</b><button data-k="${def.key}" data-d="1" aria-label="More ${def.label.toLowerCase()}">＋</button></div>${def.key==="hearts"?pips:""}</div>`;
+    }
     else ctrl=`<div class="seg" data-k="${def.key}">`+def.opts.map(([v,l])=>`<button data-v="${v}" class="${String(settings[def.key])===String(v)?"on":""}" ${IS_HOST?"":"disabled"}>${l}</button>`).join("")+`</div>`;
     const blurb=settingBlurb(def,settings);
-    return `<div class="setting" data-k="${def.key}"><div class="s-text"><label>${def.label}</label>${
+    return `<div class="setting" data-k="${def.key}"><div class="s-text"><label><i class="s-ico" aria-hidden="true">${
+      SETTING_ICONS[def.key]||"•"}</i>${def.label}</label>${
       blurb?`<span class="setting-blurb">${escapeHtml(blurb)}</span>`:""}</div>${ctrl}</div>`;
   }).join("") + (mode==="rush"
-    ? `<div class="setting static-rule"><label>How it works</label><span>60s · 7 letters · every word starts with the centre · longer = more · all 7 = PANGRAM</span></div>`
-    : `<div class="setting static-rule"><label>Wrong answer</label><span>Explosion = -1 heart</span></div>`);
-  paintMatchTicket(settings);
+    ? `<div class="setting static-rule"><label><i class="s-ico" aria-hidden="true">📖</i>How it works</label><span>60s · 7 letters · every word starts with the centre · longer = more · all 7 = PANGRAM</span></div>`
+    : `<div class="setting static-rule"><label><i class="s-ico" aria-hidden="true">💥</i>Wrong answer</label><span>Explosion = -1 heart</span></div>`);
+  paintMatchTicket(settings, changed);
   // Flash every row that moved, and say what moved. Both are driven off the
   // same diff, so a silent change and an unflashed row are the same bug.
   changed.forEach(key=>{
     const row=$("settingsPanel").querySelector(`.setting[data-k="${key}"]`);
-    if(row){ row.classList.remove("just-changed"); void row.offsetWidth; row.classList.add("just-changed"); }
+    if(row){
+      row.classList.remove("just-changed"); void row.offsetWidth; row.classList.add("just-changed");
+      // The chosen option, popped. The row telling you it moved is not the
+      // same as the ANSWER telling you it is the one now in force.
+      const on=row.querySelector(".seg button.on");
+      if(on){ on.classList.remove("pop"); void on.offsetWidth; on.classList.add("pop"); }
+    }
+  });
+  /* A roll of the dice moves five things at once. Announced one by one that is
+     five toasts and five overlapping sounds for every non-host in the room —
+     so a sweep gets ONE line and one cue, and only a deliberate single change
+     gets the per-setting announcement it is actually informative for. */
+  if(changed.length>=3){
+    if(!IS_HOST) toast("🎲 The host rolled a whole new match");
+    AudioFX.play("ui_success",{vol:.26});
+  } else changed.forEach(key=>{
     const def=SETTING_DEFS.find(d=>d.key===key);
     if(def) announceSettingChange(def,settings);
   });
   if(changed.length){
     const t=$("matchTicket");
     if(t){ t.classList.remove("bumped"); void t.offsetWidth; t.classList.add("bumped"); }
+    // Which way did it move? The marquee flashes hot or cold accordingly, so
+    // "harder" and "easier" are different events rather than the same flash.
+    const was=lastSettingsSeen?matchHeat(lastSettingsSeen):null, now=matchHeat(settings);
+    bumpMarquee(was==null||was===now ? null : now>was);
   }
   lastSettingsSeen={...settings};
   { const note=$("notHostNote");
     if(note) note.textContent = IS_HOST
       ? "Change anything — the whole room sees it the moment you do."
       : "The host sets these. This is what you are about to play."; }
+  const roll=$("settingsRoll"); if(roll) roll.hidden=!IS_HOST;
   if(!IS_HOST) return;
   $("settingsPanel").querySelectorAll(".stepper button").forEach(b=>b.addEventListener("click",()=>{
     const def=SETTING_DEFS.find(d=>d.key===b.dataset.k);
@@ -2538,14 +2651,52 @@ function renderSettings(settings){
     // At the end of the ladder the control has nothing left to give — say so
     // with a nudge rather than swallowing the tap and looking broken.
     if(v===settings[def.key]){ AudioFX.play("ui_error",{vol:.16}); pulseClass(b.closest(".stepper"),"at-limit",420); return; }
+    settingSpark(b);
     socket.emit("update_settings",{[def.key]:v});
   }));
   $("settingsPanel").querySelectorAll(".seg button").forEach(b=>b.addEventListener("click",()=>{
     const key=b.closest(".seg").dataset.k; let v=b.dataset.v; if(v==="true")v=true; if(v==="false")v=false;
-    if(String(v)===String(settings[key])){ AudioFX.play("ui_click",{vol:.14}); return; }  // already on it
+    if(String(v)===String(settings[key])){ AudioFX.play("ui_click",{vol:.14}); pulseClass(b,"pop",300); return; }  // already on it
+    settingSpark(b);
     socket.emit("update_settings",{[key]:v});
   }));
 }
+/* The tap, made physical. The room_update that actually changes the setting is
+   a round trip away; this fires on the press itself, so the control answers the
+   finger rather than the server. */
+function settingSpark(el){
+  try{
+    const r=el.getBoundingClientRect();
+    if(window.FXE && FXE.sparkBurst && !FXE.reduced())
+      FXE.sparkBurst(r.left+r.width/2, r.top+r.height/2, 7, "#c9a2ff");
+  }catch(e){}
+}
+/* ---- ROLL A MATCH -------------------------------------------------------
+   One tap, a whole match. It is the most-pressed control in the sheet for the
+   same reason a slot machine is: it is instant, it is loud, and the intensity
+   bar swings somewhere you did not choose — which is exactly the nudge a room
+   that always plays 3 hearts / Normal / Normal needs to discover the rest of
+   the panel. It only ever emits values from the shared schema, so the server's
+   validator has nothing to reject. */
+function rollMatch(){
+  if(!IS_HOST) return;
+  const pick=a=>a[Math.floor(Math.random()*a.length)];
+  const E=SBSettings.ENUM_VALUES;
+  // The mode is NOT rolled: which game you are playing is a decision the room
+  // made out loud, and having the dice change it is a prank, not a feature.
+  const rush = (lastSettingsSeen&&lastSettingsSeen.mode)==="rush";
+  const patch = rush
+    ? {rushRounds:pick(E.rushRounds)}
+    : {hearts: SBSettings.HEARTS_MIN + Math.floor(Math.random()*(SBSettings.HEARTS_MAX-SBSettings.HEARTS_MIN+1)),
+       turnStyle:pick(E.turnStyle), startTier:pick(E.startTier),
+       growth:pick(E.growth), chaos:pick(E.chaos)};
+  AudioFX.play("ui_dropdown_open",{vol:.3})||AudioFX.play("ui_click",{vol:.3});
+  const btn=$("settingsRoll");
+  if(btn){ btn.classList.remove("rolling"); void btn.offsetWidth; btn.classList.add("rolling");
+    setTimeout(()=>btn.classList.remove("rolling"),620); }
+  socket.emit("update_settings",patch);
+}
+
 /* ---- THE MATCH SETTINGS SHEET ----
    The host controls are no longer a permanent second column in the lobby;
    they are a sheet, summoned by one button, over a lobby that fits the window
@@ -2566,10 +2717,19 @@ const SettingsSheet=(()=>{
     s.hidden=false;
     document.body.classList.add("settings-open");
     AudioFX.play("ui_page_open",{vol:.24})||AudioFX.whoosh();
+    // The marquee spends the whole lobby asking to be opened (see .beckon in
+    // style.css). It has been. It can stop now — for this room.
+    $("openSettingsBtn")?.classList.remove("beckon");
     $("settingsCard").focus();
-    if(window.gsap && window.FXE && !FXE.reduced())
+    if(window.gsap && window.FXE && !FXE.reduced()){
       gsap.fromTo($("settingsCard"),{opacity:0,y:24,scale:.97},
         {opacity:1,y:0,scale:1,duration:.3,ease:"back.out(1.5)",clearProps:"transform,opacity"});
+      /* The rows deal themselves in behind the card. It costs 180ms nobody is
+         waiting on — the sheet is already readable — and it is the difference
+         between a dialog appearing and a panel being handed to you. */
+      gsap.fromTo("#settingsPanel .setting",{opacity:0,y:10},
+        {opacity:1,y:0,duration:.26,stagger:.028,delay:.06,ease:"power2.out",clearProps:"transform,opacity"});
+    }
   }
   function close(){
     const s=sheet(); if(!s||s.hidden) return;
@@ -2582,7 +2742,8 @@ const SettingsSheet=(()=>{
   }
   $("openSettingsBtn")?.addEventListener("click",()=>{ AudioFX.ensure(); open(); });
   $("settingsClose")?.addEventListener("click",close);
-  $("settingsDone")?.addEventListener("click",close);
+  $("settingsDone")?.addEventListener("click",()=>{ AudioFX.play("ui_success",{vol:.2}); close(); });
+  $("settingsRoll")?.addEventListener("click",()=>{ AudioFX.ensure(); rollMatch(); });
   $("settingsVeil")?.addEventListener("click",close);
   document.addEventListener("keydown",e=>{
     if(e.key==="Escape" && !sheet()?.hidden){ e.preventDefault(); close(); }
@@ -2810,11 +2971,21 @@ function paintLobby(state=ROOM){
       window._lobbyRush=rush;
       if(window.FXE) FXE.pulse(tag);
     }
-    /* One button, two jobs: the host opens the controls, everybody else opens
+    /* One marquee, two jobs: the host opens the controls, everybody else opens
        the same sheet to read what the host has set. Saying which it is up
-       front stops a non-host tapping it expecting to change something. */
+       front stops a non-host tapping it expecting to change something — and
+       only the CTA changes, because the match it is displaying is the same
+       match either way. */
+    const canEdit = IS_HOST && !IS_SPECTATOR;
+    const cta=$("mmCta");
+    if(cta) cta.textContent = canEdit ? "TUNE" : "VIEW";
     const sb=$("openSettingsBtn");
-    if(sb) sb.textContent = (IS_HOST && !IS_SPECTATOR) ? "⚙️ Match settings" : "👁️ Match setup";
+    if(sb){
+      sb.classList.toggle("readonly", !canEdit);
+      sb.setAttribute("aria-label", canEdit
+        ? "Match settings — open to change the match"
+        : "Match setup — open to see what the host has set");
+    }
   }
   updateSpectatorUI(state);
 }
@@ -2836,6 +3007,9 @@ function resetLobbyEntrances(){
   // walking into a lobby configured differently from the one just left
   // announced every difference as something the host had just done.
   lastSettingsSeen=null;
+  // A new room gets the invitation again: the marquee resumes asking to be
+  // opened until somebody in THIS room opens it.
+  $("openSettingsBtn")?.classList.add("beckon");
   window._lobbyRush=undefined;
   lastPaintedCode=null;      // and its code gets dealt out again, because it is new
 }

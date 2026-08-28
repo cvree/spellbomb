@@ -1,3 +1,145 @@
+# SpellBomb V13.0 — the match stops hiding behind a button
+
+_Shipped 2026-08-28. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Every decision about the game you are about to play — the mode, the hearts, how
+fast the words get evil, whether chaos is on — lived behind a 12px grey ghost
+button in the corner of somebody else's card, labelled "Match settings". A host
+opened it once, if ever. Nobody else in the room knew it existed. "What are we
+playing?" was answered out loud, by a person, every single time, in a lobby
+whose entire job is to answer that question.
+
+The controls themselves were fine. Their WEIGHT on the page was the bug.
+
+## 1. THE MARQUEE — the match, on the page, moving
+
+`.match-marquee` (`#openSettingsBtn`, now a slab rather than a button-shaped
+apology) sits between the room's pulse and the roster and is the widest object
+in the lobby column. It does not describe the settings, it **is** them: the
+mode medallion, a live chip per setting in force, and an intensity bar.
+
+It is painted by `paintMatchTicket()` — the same function that paints the
+sheet's ticket, off the same `matchChips()` list — so the lobby and the sheet
+can never disagree about the match. `renderSettings` already ran on every
+`room_update` whether the sheet was open or shut; the marquee simply gives that
+work somewhere visible to land.
+
+It keeps the id, so every existing wiring (open, focus return, Escape) is
+untouched, and it is still open to EVERYONE: a non-host taps it to read the
+match rather than to change it, and the CTA says which (`TUNE` / `VIEW`).
+
+**BECKON.** Until somebody in this room has opened the sheet once, the marquee
+asks — an expanding ring, removed on the first open, restored by
+`resetLobbyEntrances()` when a new room is entered. An invitation, not a
+permanently flashing thing.
+
+## 2. INTENSITY — six controls, one number
+
+"Evil growth, one heart, Hard start" is three facts. It is not a feeling, and a
+room reading three facts still cannot tell whether the last tap made the match
+harder or softer — which is the one thing anybody wants to know while they are
+tapping.
+
+`matchHeat()` sums every control into 0-100 and `HEAT_TIERS` names the result
+(CHILL → CASUAL → SPICY → BRUTAL → UNHINGED), each with its own colour. It is
+painted twice — in the marquee and at the top of the sheet — and the colour
+propagates: the marquee's border glow, its left-edge tint and its tier word all
+track `--heatc`, so a chill room glows green and an unhinged one glows red
+before you have read a word of either.
+
+The weights let the controls that genuinely decide how brutal a match is
+(hearts, starting tier, growth) dominate the ones that only flavour it. Rush,
+which has no hearts and no ladder, sits in a narrow band rather than pretending
+to span the same scale.
+
+The bar's `width` is a **transition, not a repaint**: the marquee is painted in
+place rather than replaced, so the fill slides to its new length and a tap
+inside a dialog one person has open is visible as motion on the page everybody
+else is looking at.
+
+## 3. THE CHANGE IS AN EVENT
+
+`bumpMarquee()` compares `matchHeat(lastSettingsSeen)` to the new heat before
+`lastSettingsSeen` is overwritten, and flashes the slab **hot or cold**
+accordingly — harder is not the same event as easier and no longer looks like
+it. The medallion spins, the chips re-deal in order, and every chip whose
+setting actually moved is `.lit` for exactly one paint (repainted, not toggled,
+so there is no cleanup and no stuck highlight).
+
+## 4. THE CONTROLS, MADE WORTH TOUCHING
+
+- **Rows are cards** with a face on each (`SETTING_ICONS`, the same icons the
+  ticket chips use — the row you tap and the chip it produces are visibly the
+  same object). Six rows of equal-weight bold text is a form; a stack of
+  hoverable cards is a set of choices.
+- **The answer is lit.** The chosen option was `var(--cool)` flat: a slightly
+  different blue, findable only by comparison. It is now the only thing in its
+  row with a gradient, a glow, a raised inner edge and a slow sheen, and it
+  `.pop`s on selection — including on a re-tap of the option already chosen,
+  which emits nothing and used to look broken.
+- **Hearts are hearts.** `3` in a stepper is a number you have to convert into
+  a feeling. Five pips with three lit is the feeling, and taking one away
+  visibly empties a heart.
+- **The press is answered before the server is.** `settingSpark()` fires a
+  spark burst out of the control on the tap itself; the `room_update` that
+  actually changes the setting is a round trip away.
+- **The rows deal in** on open (a 26ms stagger behind the card animation).
+
+## 5. ROLL A MATCH
+
+`#settingsRoll` (host only) emits `hearts`/`turnStyle`/`startTier`/`growth`/
+`chaos` in one patch — every value drawn from `SBSettings.ENUM_VALUES`, so the
+server's validator has nothing to reject. It is the control that turns the
+sheet from something a host configures once into something a room plays with:
+one tap, five things move, and the intensity bar swings somewhere nobody chose.
+
+**The mode is deliberately NOT rolled.** Which game you are playing is a
+decision the room made out loud; having the dice change it is a prank.
+
+**A sweep gets one announcement.** `announceSettingChange` fires per changed
+key, so a roll was five toasts and five overlapping sounds for every non-host
+in the room. Three or more changes in one update now gets a single line and a
+single cue; only a deliberate single change gets the per-setting announcement
+it is actually informative for.
+
+**The foot sticks.** The panel is eight rows tall on a phone and the dice was
+below all of them — a control nobody scrolls to is a control that does not
+exist. `.settings-sheet .vs-foot` is `position:sticky`, and the card gives up
+its bottom padding to it (a sticky `bottom:0` parks at the scrollport's padding
+edge, so padding left on the card is a strip below the buttons that the panel
+keeps scrolling through).
+
+## 6. THINGS THAT DID NOT CHANGE
+
+The protocol. `SBSettings` is still the one source of truth for legal values,
+`sanitizeSettings` still validates every patch server-side, and nothing above
+sends a key or a value that did not already exist.
+
+## 7. THE PARTS THAT ARE ONLY DECORATION SAY SO
+
+The specular sweep across the marquee is a **pseudo-element**, not the `<span>`
+it started as: a real element translated to 320% of its own width has a bounding
+box past the viewport on a 360px phone, and the lobby's overflow QA
+(`lobby-live.mjs` §8) walks real elements. Clipped by `overflow:hidden` it was
+never *visible* out there — but invisible overflow is exactly what that check
+exists to keep out of the lobby, and a decoration is not worth an exception.
+
+Everything animated here is a transform or an opacity, everything decorative is
+`pointer-events:none`, and the whole block folds down under
+`prefers-reduced-motion` — the bar keeps its width, the answer keeps its
+gradient, the lit chip keeps its border, and the motion simply stops.
+
+## VERIFIED
+
+`npm test` (every unit suite + the 128-check server integration),
+`npm run test:lobby` (75), `npm run test:mobile` (172),
+`npm run test:screens` (34), `tsc -p tsconfig.json`. The roll was driven
+end-to-end through the mock socket: the emitted patch is schema-legal, and
+applying it back flips the marquee to BRUTAL at 62%, lights four chips and
+raises no console error.
+
 # SpellBomb V12.9 — the film does not end, it becomes the board
 
 _Shipped 2026-08-28. Player-facing notes live in the Updates section of the

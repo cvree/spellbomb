@@ -139,7 +139,9 @@ exclusive cosmetics meaningful.
 
 **Guarantees, in writing:** Golden Chests always contain Uncommon-or-better.
 Ultra Chests always contain Rare-or-better *and* something you don't already
-own. Duplicates always convert to gold (300–24,000 depending on rarity and
+own — and their table is weighted at the top of the ladder, so an
+Epic-or-better lands on roughly 44% of Ultra pulls and a Legendary on better
+than one in nine. Duplicates always convert to gold (300–24,000 depending on rarity and
 chest tier). An Epic-or-better is guaranteed within 12 Silver/Golden/Daily/Ultra
 chests, and a brand-new cosmetic within 5 chests of any type. All of it is shown
 to the player in plain language in the Chests and Collection tabs.

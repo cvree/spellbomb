@@ -735,12 +735,17 @@ const CATALOG = require("../lib/reward-catalog");
     a.fire("leave_room"); b2.fire("leave_room");
   });
 
-  await t("the results screen stands for 21 seconds, and says so with the server's own number", async () => {
+  await t("the results screen stands for 40 seconds, and says so with the server's own number", async () => {
     // The countdown on the client used to be its own hardcoded 15 kept in step
     // with the server's by hand. Now the server sends the number it will
     // actually fire on, so the two cannot disagree.
+    //
+    // Forty, not twenty-one: the standings, the rewards card, the match stats
+    // and a chest cinematic all have to fit inside this window, and the old
+    // one pulled the room away in the middle of them. Both modes read the same
+    // constant, so Word Rush gets the same room to breathe.
     const { LOBBY_RETURN_MS } = global.__spellbombTest;
-    assert.strictEqual(LOBBY_RETURN_MS, 21000, "the results screen gets 21 seconds");
+    assert.strictEqual(LOBBY_RETURN_MS, 40000, "the results screen gets 40 seconds");
     const js = require("fs").readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
     assert.ok(/game_over".*lobbyReturnMs/s.test(js.slice(js.indexOf('socket.on("game_over"'), js.indexOf('socket.on("game_over"') + 400)),
       "the client reads the duration off game_over rather than hardcoding one");

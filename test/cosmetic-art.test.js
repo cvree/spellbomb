@@ -452,6 +452,34 @@ t("every ceremony layer exists on the stage and is inert until it is driven", ()
   assert.ok(/\.cs-bars i\{[^}]*height:var\(--bars,0\)/.test(CSS), "the letterbox is not driven by --bars");
   assert.ok(/id="chestSeals"[^>]*hidden/.test(INDEX_HTML), "the seal count ships visible");
 });
+/* THE ARRIVAL IS NOT A CUTSCENE ANY MORE.
+   It used to blank the stage: .cs-inner faded out, the close button gone, the
+   chest not yet drawn, and three seconds of black with one word on it that
+   every returning player learned to tap past. The same performance is scenery
+   now — it plays BEHIND the chest, which is on the floor and taking taps from
+   the first frame. These pin the four properties that make it scenery rather
+   than a card, because losing any one of them puts the cutscene back. */
+t("the arrival plays behind the chest instead of blanking the stage", () => {
+  assert.ok(!/is-summoning/.test(CSS) && !/is-summoning/.test(GAME_JS),
+    "the stage still has a mode that blanks itself for a title card");
+  assert.ok(/h\.classList\.add\("on","behind"\)/.test(GAME_JS),
+    "the herald is no longer raised as a background layer");
+  const behind = (CSS.match(/\.cs-herald\.behind\{[^}]*\}/) || [])[0] || "";
+  assert.ok(behind, ".cs-herald.behind is gone — there is no background variant left");
+  assert.ok(/background:none/.test(behind), "the arrival still blacks the room out");
+  assert.ok(/pointer-events:none/.test(behind), "the arrival still swallows the pointer");
+  assert.ok(/z-index:1\b/.test(behind), "the arrival is not underneath the content column");
+});
+t("the chest is live from the first frame of the arrival", () => {
+  const summon = (GAME_JS.match(/function enterSummoning\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(summon, "enterSummoning is gone");
+  assert.ok(/startCharging\(\);/.test(summon),
+    "the charge no longer starts inside the arrival — the player is waiting again");
+  assert.ok(!/setState\("SUMMONING"\)/.test(summon),
+    "the arrival is a blocking state again");
+  assert.ok(!/art\(\)\.style\.opacity="0"/.test(summon),
+    "the chest is hidden for the arrival again");
+});
 t("nothing but the top tier can reach the ceremony", () => {
   assert.ok(/function isUltra\(\)\{ return tierPower\(\)>=1; \}/.test(GAME_JS),
     "the gate is gone, or is no longer the top of the power scale");
@@ -462,13 +490,40 @@ t("nothing but the top tier can reach the ceremony", () => {
     "staging a chest no longer routes the Ultra through its arrival");
   assert.ok(/row\.hidden=!isUltra\(\)/.test(GAME_JS), "the seal count is no longer Ultra-only");
 });
-t("the arrival happens once, however many times it is skipped", () => {
+t("the arrival is retired exactly once, whatever ends it", () => {
   const end = (GAME_JS.match(/function endSummoning\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
-  assert.ok(/if\(state!=="SUMMONING"\|\|summonEnded\) return;/.test(end),
-    "endSummoning is re-entrant again — every tap would start another landing, "
-    + "and every landing calls startCharging, so the chest would reach full once per tap");
+  assert.ok(/if\(summonEnded\) return;/.test(end),
+    "endSummoning is re-entrant again — the herald's own timeline and the chest "
+    + "cracking open both call it, and a second fade over the first leaves inline "
+    + "opacity behind on a layer the next chest inherits");
+  assert.ok(!/startCharging/.test(end),
+    "retiring the herald starts a charge — it is scenery, and the charge began without it");
+  const seal = (GAME_JS.match(/function enterBreakingSeal\(\)\{[\s\S]*?\n  \}/) || [])[0] || "";
+  assert.ok(/endSummoning\(\);/.test(seal),
+    "the words are still on the screen when the room stops for the hush");
   assert.ok(/function startCharging\(\)\{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*stopCharging\(\);/.test(GAME_JS),
     "startCharging no longer stops any charge already running");
+});
+/* THE ULTRA IS OPENED, NOT WATCHED. It used to auto-fill in 4.6 seconds with
+   tapping as an optional shortcut, which made the best moment in the game four
+   and a half seconds of watching a bar. Twelve taps now, and the drift behind
+   them is a safety net rather than the main event. */
+t("an Ultra is opened by hand — the drift is only a safety net", () => {
+  const ms = (GAME_JS.match(/const CHARGE_MS=\{[^}]*\}/) || [])[0] || "";
+  const ultraMs = Number((ms.match(/ultra:(\d+)/) || [])[1]);
+  assert.ok(ultraMs >= 15000, "the Ultra still fills itself in a few seconds: " + ultraMs);
+  assert.ok(/const ULTRA_TAPS=\d+/.test(GAME_JS), "the tap budget is gone");
+  const taps = Number((GAME_JS.match(/const ULTRA_TAPS=(\d+)/) || [])[1]);
+  assert.ok(taps >= 10, "an Ultra opens in fewer than ten taps again: " + taps);
+  assert.ok(/const TAP_STEP=\{ultra:1\/ULTRA_TAPS\}/.test(GAME_JS),
+    "the tap step no longer comes from the tap budget — the two can now disagree");
+  // …and a tap is worth LESS on an Ultra than anywhere else, which is the
+  // whole mechanical difference between the tiers.
+  const dflt = Number((GAME_JS.match(/const TAP_STEP_DEFAULT=([\d.]+)/) || [])[1]);
+  assert.ok(1 / taps < dflt, "an Ultra tap is worth as much as a Bronze one");
+  assert.ok(/HOLD_RATE=\{ultra:/.test(GAME_JS),
+    "holding Space fills an Ultra at the same rate as everything else again");
+  assert.ok(/KEEP TAPPING/.test(GAME_JS), "the Ultra hint no longer asks for the taps it needs");
 });
 t("the seals are counted, one beat each, and the lid waits for them", () => {
   assert.ok(/const ULTRA_SEAL_AT=\[[\d.,]+\]/.test(GAME_JS), "the seal thresholds are gone");

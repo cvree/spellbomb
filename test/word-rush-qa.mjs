@@ -1086,7 +1086,7 @@ section("8. The show");
       missed: ["platinum", "captain"], foundTotal: 30
     },
     roundBoards: [{ ...BOARD, pangrams: ["catnip"] }],
-    matchDurationMs: 200000, lobbyReturnMs: 21000
+    matchDurationMs: 200000, lobbyReturnMs: 40000
   });
   await sleep(200);
   const early = await page.evaluate(() => ({
@@ -1157,7 +1157,7 @@ section("8b. The show holds still while it plays");
       missed: ["platinum", "captain"], foundTotal: 30
     },
     roundBoards: [{ ...BOARD, pangrams: ["catnip"] }],
-    matchDurationMs: 200000, lobbyReturnMs: 21000
+    matchDurationMs: 200000, lobbyReturnMs: 40000
   };
   const geometry = () => page.evaluate(() => {
     const box = n => { if (!n) return null; const b = n.getBoundingClientRect(); return { top: Math.round(b.top + scrollY), h: Math.round(b.height) }; };
@@ -1234,7 +1234,7 @@ section("8c. The room walks itself back to the lobby");
     rounds: 1,
     standings: [{ id: "me1", name: "Me", avatar: "av_bomb_bob", color: "#ffb703", bot: false, score: 300, words: 5, pangrams: 0, longestWord: "plant", place: 1 }],
     awards: [], wall: { everyone: [], uniques: [], longest: [], pangrams: [], missed: [], foundTotal: 5 },
-    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }], matchDurationMs: 60000, lobbyReturnMs: 21000
+    roundBoards: [{ ...BOARD, pangrams: ["catnip"] }], matchDurationMs: 60000, lobbyReturnMs: 40000
   });
   await sleep(300);
   await server(page, "back_to_lobby", {});

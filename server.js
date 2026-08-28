@@ -2568,8 +2568,16 @@ function roomCode() { return Array.from({ length: 4 }, () => rand("ABCDEFGHJKMNP
 /* How long the results screen is allowed to stand before the room walks
    everybody back to the lobby together. This is the ONLY place the number is
    written down — it is sent to the client on game_over (see gameOver) so the
-   visible countdown and the timer that actually fires are the same clock. */
-const LOBBY_RETURN_MS = 21000;
+   visible countdown and the timer that actually fires are the same clock.
+
+   Forty seconds, not twenty-one. The results screen is where the match is
+   actually READ — the standings, the rewards card, the match stats, and on a
+   good run a chest cinematic on top of all of it — and twenty-one seconds was
+   not enough to finish any of that before the room pulled you away from it.
+   Both modes share the number: a Word Rush results show has exactly the same
+   problem. Nobody is trapped by it — "Play again" and "Back to lobby" are
+   right there — it is only the ceiling on how long the room WAITS. */
+const LOBBY_RETURN_MS = 40000;
 const rooms = new Map(); // code -> room
 /* Discord Activity instance -> room code. One launch of the Activity in one
    voice channel is one instance, and everybody who opens it lands on the same
@@ -4734,8 +4742,9 @@ io.on("connection", socket => {
     // The system feed is plain text, so it names the bot rather than trying to
     // print its avatar — bot.avatar is a catalog id now, not a glyph.
     sys(room, `🤖 ${bot.name} (${level.toUpperCase()} bot) joined the lobby.`);
-    // V5: hard bots are genuinely strong now (97% accuracy). Stacking three or
-    // more is a legit challenge run — just make sure it's a choice, not a surprise.
+    // Hard bots are still a wall (96.5% accuracy after the V5.4 tune-down).
+    // Stacking three or more is a legit challenge run — just make sure it's a
+    // choice, not a surprise.
     const hardN = room.players.filter(p => p.bot && p.botLevel === "hard").length;
     if (level === "hard" && hardN === 3) sys(room, "⚠️ Three HARD bots — that's a gauntlet. Mix in an easy one if you want mercy.", "boom");
     broadcastRoom(room);

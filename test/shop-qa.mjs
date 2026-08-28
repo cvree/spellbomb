@@ -116,6 +116,21 @@ async function newPage(opts = {}) {
   });
   return { ctx, page };
 }
+/* WAIT FOR A BOX TO STOP MOVING, rather than guessing at a duration.
+   Five identical frames of the same width and top = it has arrived. Used at
+   both ends of the skeleton/real comparison, because a measurement taken
+   mid-entrance is a measurement of the test's own timing. */
+async function settled(page, selector, frames = 5, timeout = 15000) {
+  await page.waitForFunction(({ sel, need }) => {
+    const e = document.querySelector(sel);
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    const key = Math.round(r.width) + ":" + Math.round(r.top);
+    window.__settle = (window.__settleKey === key) ? (window.__settle || 0) + 1 : 0;
+    window.__settleKey = key;
+    return window.__settle >= need;
+  }, { sel: selector, need: frames }, { timeout, polling: "raf" });
+}
 /* The shelf SCROLLS (see "the shelf scrolls" in style.css), so every card in
    the tab is in the DOM and laid out — but one below the fold is outside the
    scroller's viewport, and clicking it would scroll the shelf underneath the
@@ -381,6 +396,13 @@ section("0e. Skeletons, empty and error states");
 {
   // Deliberately NOT booted: this is the pre-data state real players see.
   const { ctx, page } = await newPage();
+  /* Fully loaded before the shop is opened, not merely DOM-ready. newPage()
+     returns on `domcontentloaded`, and the shop's entrance is driven by GSAP
+     out of /vendor — so opening the shop before that lands paints a screen
+     with no entrance on it, ~8px shorter above the grid than the one a player
+     ever sees. Comparing THAT against the post-boot layout reports an 8px
+     "layout shift" the grid never had. */
+  await page.waitForLoadState("load");
   await page.evaluate(() => document.querySelector('[data-nav="shop"]').click());
   await page.waitForSelector("#shopGrid .feat-offer.sk", { timeout: 5000 });
   const sk = await page.$$eval("#shopGrid .feat-offer.sk", els => ({
@@ -399,7 +421,24 @@ section("0e. Skeletons, empty and error states");
     status.length === 1 && /loading/i.test(status[0].text), JSON.stringify(status));
   ok("…which is announced but not drawn", status[0] && status[0].clipped);
 
-  // The whole point of a skeleton: real content must land WITHOUT reflow.
+  /* The whole point of a skeleton: real content must land WITHOUT reflow.
+     BOTH ends of that comparison have to be measured once they have stopped
+     moving, or the test reports its own timing as a layout shift. The real
+     cards already settle below; the skeleton needs it just as much, and for
+     two reasons: the page is opened on `domcontentloaded`, so the display
+     face may still swap in under the heading block, and the featured banner
+     above the grid runs an entrance of its own. Sampled the instant the
+     skeleton appears, both of those are still in flight — which is where the
+     phantom 8px came from. */
+  await page.evaluate(() => document.fonts.ready);
+  /* Thirty frames, not five, for THIS end of the comparison. Five frames only
+     proves nothing is moving right now, and at the instant the skeleton is
+     painted nothing is: the entrance above the grid has not started yet, so a
+     short settle returns immediately on the pre-entrance geometry and the
+     comparison is against a layout that never existed for a human. Half a
+     second of held-still is long enough for that entrance to both start and
+     finish. */
+  await settled(page, "#shopGrid", 30);
   const skRect = await page.$eval("#shopGrid .fo-hero.sk", e => {
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
@@ -409,17 +448,7 @@ section("0e. Skeletons, empty and error states");
   // to have reached, so on a contended runner this sampled the card in flight
   // and reported a "layout shift" that was really an unfinished entrance —
   // the y and scale residuals both worked out to the same 75% progress.
-  // Wait for the geometry to actually stop moving instead of guessing at a
-  // duration; this asserts the same thing without assuming a frame rate.
-  await page.waitForFunction(() => {
-    const e = document.querySelector("#shopGrid .fo-hero");
-    if (!e) return false;
-    const r = e.getBoundingClientRect();
-    const key = Math.round(r.width) + ":" + Math.round(r.top);
-    window.__settle = (window.__settleKey === key) ? (window.__settle || 0) + 1 : 0;
-    window.__settleKey = key;
-    return window.__settle >= 5;      // five identical frames = arrived
-  }, null, { timeout: 15000, polling: "raf" });
+  await settled(page, "#shopGrid .fo-hero");
   const realRect = await page.$eval("#shopGrid .fo-hero", e => {
     const r = e.getBoundingClientRect(); return { w: Math.round(r.width), top: Math.round(r.top) };
   });
@@ -903,6 +932,26 @@ section("1. Shop boots, tabs render, nothing throws");
      back. The failure that matters is the second one: a shop stuck in ultra
      violet for the rest of the session because a release never fired. */
   const veil = () => page.evaluate(() => document.body.dataset.rarityVeil || "");
+  /* THE RIG'S OPACITIES, ONCE THEY HAVE STOPPED MOVING.
+     All three layers fade on a 0.5s transition, and a fixed sleep before
+     reading them samples whatever fraction of that fade happened to have
+     elapsed — the shelf settling under the cursor is enough to restart the
+     fade after the sleep has already begun. Both directions were caught by
+     this: mid-fade-in read as "the rig never lit" (rim .53, halo .48) and
+     mid-fade-out as "the rig animates forever" (rim .08). Waiting for the
+     numbers to stop changing asserts the same thing without assuming when
+     the transition started. */
+  const rigSettled = async (page) => {
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.chest-card[data-chest="ultra"]');
+      if (!c) return true;
+      const key = [".cc-rim", ".cc-halo", ".cc-pull"]
+        .map(s => getComputedStyle(c.querySelector(s)).opacity).join("|");
+      window.__rigSettle = (window.__rigKey === key) ? (window.__rigSettle || 0) + 1 : 0;
+      window.__rigKey = key;
+      return window.__rigSettle >= 5;
+    }, null, { timeout: 5000, polling: "raf" }).catch(() => {});
+  };
   const rigLit = () => page.$eval('.chest-card[data-chest="ultra"]', c => {
     const o = (sel) => Number(getComputedStyle(c.querySelector(sel)).opacity);
     return { rim: o(".cc-rim"), halo: o(".cc-halo"), pull: o(".cc-pull") };
@@ -924,11 +973,13 @@ section("1. Shop boots, tabs render, nothing throws");
   await page.mouse.move(box.x, box.y); await sleep(620);
   ok("hovering the Ultra Chest turns the whole page ultra", (await veil()) === "ultra", await veil());
   // The hover rig itself has to actually light up, not just the room.
+  await rigSettled(page);
   const lit = await rigLit();
   ok("the rim, halo and inhale rings are all lit while hovered",
     lit.rim > .5 && lit.halo > .5 && lit.pull > .5, JSON.stringify(lit));
   await page.mouse.move(4, 4); await sleep(620);
   ok("moving off the Ultra Chest gives the page back", (await veil()) === "", await veil());
+  await rigSettled(page);
   const dark = await rigLit();
   ok("and the rig goes inert again rather than animating forever",
     dark.rim < .05 && dark.halo < .05 && dark.pull < .05, JSON.stringify(dark));
@@ -1020,7 +1071,15 @@ section("10. The chest-opening cinematic: canonical state machine, no skip path"
   await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
   ok("the chest stage opened", await page.isVisible("#chestArt"));
   ok("the stage names the chest", (await page.textContent("#chestTitle")).includes("Golden"));
-  ok("it promises the rewards are already safe", /saved the instant/i.test(await page.textContent(".cs-safe")));
+  /* The "✓ Saved the instant the chest opens" footnote is deliberately gone —
+     see the comment where it used to live in index.html. The promise still
+     exists where somebody who is actually worried would look for it: on the
+     one control that leaves the cinematic early. */
+  ok("the way out still promises the rewards are already safe",
+    /saved/i.test(await page.getAttribute("#chestClose", "aria-label") || ""),
+    await page.getAttribute("#chestClose", "aria-label"));
+  ok("…and the footnote that used to say it under the loot is gone",
+    (await page.locator(".cs-safe").count()) === 0);
   await page.waitForSelector('#chestStage[data-state="CHARGING"]', { timeout: 3000 });
   ok("entrance settles into CHARGING (READY→CHARGING), not straight to a reward", true);
 

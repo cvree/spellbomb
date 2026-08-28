@@ -190,9 +190,9 @@ t("accuracy is ordered easy < medium < hard, and hard is never perfect", () => {
   const accOf = lvl => { let a = 0, c = 0; for (let i = 0; i < 40000; i++) { const p = R.botPlan(lvl); if (p.answer) { a++; if (p.correct) c++; } } return c / a; };
   const e = accOf("easy"), m = accOf("medium"), h = accOf("hard");
   assert.ok(e < m && m < h, `acc order e=${e.toFixed(2)} m=${m.toFixed(2)} h=${h.toFixed(2)}`);
-  // V5.3 buff: easy climbed again (0.62→0.72 accuracy) but is still the
-  // clearly weakest tier — pinned below medium's floor, not below a fixed cap.
-  assert.ok(e < 0.8, "easy still misses meaningfully");
+  // V5.4 tune-down: easy came back to 0.65 — it is the tier a new player is
+  // meant to beat, and pinned below medium's floor, not below a fixed cap.
+  assert.ok(e < 0.72, "easy still misses meaningfully");
   assert.ok(m - e > 0.12, "easy is clearly weaker than medium");
   assert.ok(h > 0.85 && h < 1, "hard is strong but not perfect");
 });
@@ -245,7 +245,7 @@ t("derp tier stumbles more than chad tier (backspace frames)", () => {
   assert.ok(stumbles("easy") > stumbles("hard") * 2, "easy visibly struggles more");
 });
 
-console.log("\n— bot buffs (V5 / V5.3) —");
+console.log("\n— bot difficulty envelope (V5 → V5.4) —");
 t("no tier freezes often — every bot usually makes a visible attempt", () => {
   for (const lvl of R.BOT_LEVEL_KEYS) assert.ok(R.BOT_LEVELS[lvl].timeoutChance <= 0.06, lvl + " freeze rate capped");
 });
@@ -255,11 +255,26 @@ t("difficulty spread preserved: easy < medium < hard on effective accuracy", () 
   assert.ok(eff("easy") > 0.6, "buffed easy wins clearly more turns than it loses");
   assert.ok(eff("hard") > 0.95, "hard is a near-lock");
 });
-t("V5.3: bots think (and therefore type) noticeably faster than the V5 baseline", () => {
+t("bots still commit faster than the V5 baseline, but not instantly", () => {
   const V5_BASELINE_MAX = { easy: 0.88, medium: 0.55, hard: 0.35 }; // old thinkMax fractions
   for (const lvl of R.BOT_LEVEL_KEYS) {
     assert.ok(R.BOT_LEVELS[lvl].thinkMax < V5_BASELINE_MAX[lvl] * 0.6, lvl + " thinkMax cut by more than 40%");
   }
+  /* V5.4 widened every window back out from the V5.3 floor. Pinned so a
+     future "make the bots snappier" pass cannot quietly undo the tune-down
+     that made them beatable again. */
+  const V53 = { easy: 0.42, medium: 0.28, hard: 0.18 };
+  for (const lvl of R.BOT_LEVEL_KEYS) {
+    assert.ok(R.BOT_LEVELS[lvl].thinkMax > V53[lvl], lvl + " thinks at least as long as it did at V5.3");
+  }
+});
+t("V5.4: every tier is measurably easier than it was at V5.3", () => {
+  const V53_ACC = { easy: 0.72, medium: 0.90, hard: 0.99 };
+  for (const lvl of R.BOT_LEVEL_KEYS)
+    assert.ok(R.BOT_LEVELS[lvl].acc < V53_ACC[lvl], lvl + " is no easier than it was");
+  // …and still recognisably itself: hard is a wall, easy is the tier you beat.
+  assert.ok(R.BOT_LEVELS.hard.acc > 0.9, "hard is still a wall");
+  assert.ok(R.BOT_LEVELS.easy.acc < 0.7, "easy is still the tier a new player beats");
 });
 t("faster tiers still think proportionally longer than sharper ones (easy slowest, hard fastest)", () => {
   assert.ok(R.BOT_LEVELS.easy.thinkMin > R.BOT_LEVELS.medium.thinkMin);

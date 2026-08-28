@@ -170,6 +170,56 @@
   }
 
   const ART = {
+    /* ---- 10.9 : the Ultra Chest is something you open ----
+       The update is about WHO IS DOING THE WORK, and the honest way to draw
+       that is before-and-after with the same chest in both panels.
+
+       LEFT is what it was: a black rectangle with the word ULTRA on it, the
+       chest nowhere to be seen, a bar filling itself in and a little clock,
+       and a player standing next to all of it with nothing to do. WAIT is
+       printed under it, because that was the whole interaction.
+
+       RIGHT is what it is: the chest, open, light coming out of it, the same
+       player's fist on the way down, three broken locks over it and a row of
+       hit-marks. TAP is printed under it in red at twice the size of WAIT,
+       which is the argument the picture is making. */
+    "10.9": () => canvas(
+      "A hand-drawn picture in two panels. The left panel, labelled BEFORE, shows a black rectangle with the word ULTRA on it, a half-filled grey bar, a clock, and a player standing beside it doing nothing, with the word WAIT below. The right panel, labelled NOW, shows an open treasure chest with yellow light coming out of it, three broken padlocks above it, a player reaching toward it and four small impact marks, with the word TAP printed large in red below.",
+
+      // The split, and which side is which.
+      '<path d="M158 22 l0 132" stroke="' + PAL.black + '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(78, 18, "BEFORE", 10, PAL.grey) +
+      label(240, 18, "NOW", 10, PAL.black) +
+
+      // ---- LEFT: a black screen with a word on it, and a bar doing the work.
+      '<rect x="14" y="26" width="128" height="60" fill="' + PAL.black + '"/>' +
+      label(78, 62, "ULTRA", 20, PAL.white) +
+      // the bar that filled itself in
+      '<rect x="26" y="96" width="104" height="14" ' + fill(PAL.white) + "/>" +
+      '<rect x="26" y="96" width="52" height="14" ' + fill(PAL.silver) + "/>" +
+      // a clock, because that is what you were spending
+      '<circle cx="34" cy="130" r="11" ' + fill(PAL.white) + "/>" +
+      '<path d="M34 130 l0 -7 M34 130 l5 4" ' + INK2 + "/>" +
+      // and the player, standing there. Clear of the bar's underside (110) by
+      // three pixels — Paint cannot know two things overlap, but a reader can.
+      guy(112, 126, PAL.blue) +
+      label(78, 174, "WAIT", 11, PAL.grey) +
+
+      // ---- RIGHT: three locks off, and a fist coming down on the box.
+      // The broken seals, struck through one at a time.
+      padlock(200, 40) + padlock(240, 40) + padlock(280, 40) +
+      '<path d="M192 32 l16 16 M232 32 l16 16 M272 32 l16 16" stroke="' + PAL.red +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+
+      chest(240, 128) +
+      // the hits landing on it
+      '<path d="M206 96 l-10 -8 M274 96 l10 -8 M212 118 l-12 0 M268 118 l12 0" stroke="' + PAL.red +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      // the hand doing it
+      arrow(300, 78, 268, 104, PAL.black) +
+      label(240, 174, "TAP", 18, PAL.red)
+    ),
+
     /* ---- 10.8 : the round is the only room there is ----
        The update is a RULE about where a player is allowed to be, and a rule
        about place is the easiest thing in this whole set to draw: draw the

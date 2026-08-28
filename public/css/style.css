@@ -1102,10 +1102,26 @@ body.spectating .stream-banner.show{
    jump sideways the moment the twentieth moment makes the bar appear. The bar
    itself is .sb-scroll, the house one (see its block above) — the log is the
    second place in the app where a scrollbar is doing real work, and it should
-   not be the one place that looks like the operating system. */
+   not be the one place that looks like the operating system.
+
+   34dvh was still a peephole. Twenty remembered moments is around 800px of
+   rows; a 300px window showed seven of them and asked you to drag a 100px
+   thumb through the rest, which is why reading back through a match was
+   miserable. 62dvh (to a 620px ceiling) shows most of the log at once and
+   leaves the scroll for the tail of it — the box is now sized to the thing it
+   is holding rather than to the space nobody was using. */
+/* Deliberately no scroll-behavior:smooth here. The log pins itself to the
+   newest line by assigning scrollTop, and a smoothed assignment lands frames
+   later — so "follow the newest moment" would visibly lag behind the moment
+   that caused it. */
 .feed-shell.open .feed{
-  max-height:min(300px,34dvh);
+  max-height:min(620px,62dvh);
   scrollbar-gutter:stable;
+  /* An open log is the thing you are reading, not the ambient strip under the
+     bomb — so it gets a surface of its own to be read against. */
+  background:rgba(12,7,24,.42);
+  border-radius:12px;
+  padding:6px 4px 6px 6px;
 }
 .feed .msg{
   background:rgba(24,16,40,.78);
@@ -1287,14 +1303,19 @@ body.spectating .stream-banner.show{
 .nav-dot.show{display:block}
 .nav-foot{margin-top:auto;color:var(--dim);font-size:.68rem;font-weight:700;padding:12px 8px 0}
 /* ---- THE MATCH LOCK, as the menu wears it -------------------------------
-   Half the menu is shut while a round is live. Shut, not gone: the rows stay
-   where muscle memory left them and keep answering — the answer is just the
-   forfeit question now. The padlock and the note underneath are there so the
-   greyed rows read as "later", never as "broken". */
-body.match-locked .nav-item.locked{opacity:.44;filter:saturate(.35)}
-body.match-locked .nav-item.locked:hover{background:rgba(255,77,109,.09)}
-body.match-locked .nav-item.locked .nav-dot{display:none}   /* nothing to chase while you cannot go there */
-body.match-locked .nav-item.locked::after{content:"🔒";position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:.82rem;opacity:.85}
+   It doesn't wear it any more, and that is the point.
+
+   The menu used to grey seven of its eight rows to 44% opacity, desaturate
+   them, drop a padlock on each and then explain the padlocks in a paragraph.
+   Three pieces of furniture for one fact — and the cost was that a player who
+   opened the menu mid-round found an app that looked half-broken, when in
+   truth every one of those rows still worked: tapping one asks the forfeit
+   question and then takes you there.
+
+   So the rows are ordinary rows now, at full strength, and the ONE thing left
+   is the note at the foot of the sheet: a round is running, and leaving costs
+   you it. margin-top:auto is what keeps it at the bottom, under the list,
+   rather than in the middle of it. */
 .nav-lock-note{display:none;margin-top:auto;gap:6px;padding:11px 10px;border-radius:12px;font-size:.72rem;font-weight:800;line-height:1.45;
   color:#ffd9e0;background:rgba(255,77,109,.12);border:1px solid rgba(255,77,109,.34)}
 .nav-lock-note.show{display:block}
@@ -1310,8 +1331,10 @@ body.match-locked .nav-item.locked::after{content:"🔒";position:absolute;right
   .block-overlay .qm-actions{flex-direction:column;width:min(340px,100%)}
   .block-overlay .qm-actions .btn{width:100%}
 }
-/* The header pills stop being doors during a round — they are readouts again,
-   and the cursor should stop promising otherwise. */
+/* The header pills DO stop being doors during a round — unlike the menu rows,
+   they refuse outright rather than asking, because they sit over the arena
+   where a thumb catches them by accident and a mis-tap must never be one press
+   from a forfeit. So here, and only here, the cursor stops promising. */
 body.match-locked .currency-pill.coins,
 body.match-locked .currency-pill.lp,
 body.match-locked .currency-pill.rank{cursor:default;opacity:.86}
@@ -2854,10 +2877,20 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 
 /* ---- Featured tab: today's rotating sale ---- */
 /* The plain (pre-countdown) state of the banner, on the shop's context-row
-   metrics so the chrome never changes height between it and the real one. */
+   metrics so the chrome never changes height between it and the real one.
+
+   --feat-head-h is that promise, written down once. Both states used to
+   declare min-height:42px independently, and the REAL banner's content (a
+   title line beside a two-line countdown) measures 49 — so the floor was
+   seven pixels short of the thing it was reserving space for, and the shop
+   grid dropped 8px the moment today's deals arrived. The skeleton exists to
+   stop exactly that, so the number it reserves has to be the number the
+   banner actually is, and it has to be ONE number or the two drift apart
+   again the next time either side is touched. */
 .featured-head{
+  --feat-head-h:49px;
   display:flex;align-items:center;gap:10px;
-  min-height:42px;margin:0;padding:7px 16px;border-radius:16px;
+  min-height:var(--feat-head-h);margin:0;padding:7px 16px;border-radius:16px;
   background:linear-gradient(90deg,rgba(255,77,109,.16),rgba(255,183,3,.1));
   border:1px solid rgba(255,183,3,.3);
 }
@@ -3864,26 +3897,64 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .cs-bars i:first-child{top:0}
 .cs-bars i:last-child{bottom:0}
 
-/* While the arrival is playing there is nothing on stage but the words. The
-   content column, the close button and the chest all step out for it — a
-   title card with a progress bar and a Done button visible behind it is not
-   a title card, it is a loading screen. */
-.chest-stage.is-summoning .cs-inner{opacity:0;transition:opacity .28s ease}
-.chest-stage.is-summoning .cs-close{opacity:0;pointer-events:none}
-.cs-herald.on{pointer-events:auto;cursor:pointer}
+/* THE ARRIVAL CARD. Three lines, centred: the word is the tier, the kicker and
+   the sub-line are the variance — a different epithet every open, off the same
+   seed the audio performance uses, so two Ultras never announce themselves
+   identically.
 
-/* THE ARRIVAL CARD. Three lines, centred, over a black screen with the chest
-   not yet on it. The word is the tier; the kicker and the sub-line are the
-   variance — a different epithet every open, off the same seed the audio
-   performance uses, so two Ultras never announce themselves identically. */
+   It used to be a CUTSCENE and it is now WEATHER. The base rules below are
+   what a fullscreen title card needs; .behind is what turns the same three
+   lines into the backdrop the chest is standing in front of. */
 .cs-herald{position:absolute;inset:0;z-index:7;display:none;pointer-events:none;
   flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:0 20px;
-  /* The arrival takes the room with it. The stage's own veil is deliberately
-     see-through — it is a modal backdrop, and you are meant to know where you
-     are — but for these three seconds there is nowhere else to be, so the
-     herald carries its own near-black and dissolves it as the chest lands. */
   background:radial-gradient(circle at 50% 44%,rgba(10,3,24,.93),#000 76%)}
 .cs-herald.on{display:flex}
+
+/* ---- THE ARRIVAL, PLAYED BEHIND THE CHEST ----
+   Four changes, and between them they are the difference between a title card
+   you sit through and a room you are already playing in:
+
+     z-index    under .cs-inner (which is 8), not over it — so the chest, the
+                charge bar and the seals are all in front of the words
+     background gone. The near-black existed to make sure there was nothing
+                else to look at; there is now deliberately something else to
+                look at, and it is the chest
+     opacity    scenery brightness, not headline brightness
+     pointer    none, always — a tap during the arrival is a tap on the CHEST
+                now, which is the whole reason the arrival stopped needing a
+                skip gesture of its own
+
+   The word is scaled and pushed up so it frames the chest rather than sitting
+   behind it: the rig occupies the middle of the arena, and a 5rem word
+   centred on the same point is a word with a chest parked in it. */
+.cs-herald.behind{
+  z-index:1;
+  background:none;
+  opacity:.72;
+  pointer-events:none !important;
+  justify-content:flex-start;
+  padding-top:clamp(8px,5dvh,54px);
+}
+.cs-herald.behind .cs-herald-word{
+  font-size:clamp(3.4rem,17vw,9rem);
+  opacity:.34;
+  letter-spacing:-.03em;
+  text-shadow:0 0 60px color-mix(in srgb,var(--ct,#00e5ff) 85%,transparent),
+              0 0 180px color-mix(in srgb,var(--ct,#00e5ff) 55%,transparent);
+}
+.cs-herald.behind .cs-herald-kicker{font-size:.62rem;opacity:.85}
+.cs-herald.behind .cs-herald-sub{color:rgba(255,255,255,.5)}
+/* The room still darkens for it — it just does so as atmosphere behind the
+   chest rather than as a black card over the top of everything. Its own
+   layer, so it cannot fight the --vig the charge is driving frame by frame
+   (a rule redefining --vig in terms of itself is a circular reference, and
+   the inline value the JS writes would win anyway). */
+.chest-stage.is-heralding::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(circle at 50% 46%,transparent 34%,rgba(6,2,16,.55) 100%);
+  animation:csHeraldDim .5s ease-out both;
+}
+@keyframes csHeraldDim{from{opacity:0}to{opacity:1}}
 .cs-herald-kicker{font-size:.66rem;font-weight:1000;letter-spacing:.42em;text-transform:uppercase;
   color:color-mix(in srgb,var(--ct,#00e5ff) 70%,#fff);opacity:0;transform:translateY(8px)}
 .cs-herald-word{font-family:var(--font-display);font-weight:1000;line-height:.92;
@@ -3932,6 +4003,60 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .chest-stage.is-held .cs-atmo{animation-play-state:paused}
 .chest-stage.is-held .cs-chest{filter:saturate(.5) brightness(.62)}
 
+/* =====================================================================
+   THE AFTERGLOW. Held on the stage for SECONDS after a legendary lands —
+   long after the flash that announced it has decayed.
+
+   The argument is simply that loudness is not significance. A legendary
+   used to be the single loudest frame in the cinematic and then the run
+   carried on at the pace a common gets, which meant the rarest thing in
+   the game was over before the player's own reaction to it was. What tells
+   somebody that something rare happened is how long the room refuses to go
+   back to normal — so this is deliberately not another hit. It is a slow
+   corona breathing behind the reward row, in the rarity's own colour, that
+   outlasts everything else on the stage.
+
+   Two layers, both pure paint, both pointer-transparent, both keyed off one
+   class the JS sets and clears in exactly one place (glory/releaseGlory).
+   ===================================================================== */
+.chest-stage.is-legendary::after{
+  /* inset:0, not a negative bleed: .chest-stage is position:fixed with no
+     overflow of its own, so a corona hanging outside it would paint over the
+     page behind the stage rather than inside the room. */
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(circle at 50% 46%,
+      color-mix(in srgb,var(--glory-rar,#ffb703) 30%,transparent) 0%,
+      color-mix(in srgb,var(--glory-rar,#ffb703) 12%,transparent) 26%,
+      transparent 62%);
+  animation:csGloryBreathe 2.6s ease-in-out infinite, csGloryIn .45s ease-out both;
+  mix-blend-mode:screen;
+}
+/* The second layer is the one that reads as GOD RAYS rather than as a glow:
+   a slow conic sweep, very low contrast, turning behind everything. On its
+   own it would be a spinning wheel; under the corona above it is light
+   moving in a room. */
+.chest-stage.is-legendary .cs-atmo{
+  opacity:1 !important;
+  animation:csGloryTurn 9s linear infinite;
+}
+/* :not(.impact) is load-bearing. This selector is more specific than
+   .rw-card.impact, so without it the card being HELD alone at 116% would lose
+   its own halo to this one — the afterglow would be quietly cancelling the
+   beat it exists to extend. */
+.chest-stage.is-legendary .cs-rewards .rw-card[data-rarity="legendary"]:not(.impact),
+.chest-stage.is-legendary .cs-rewards .rw-card[data-rarity="epic"]:not(.impact){
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--rar) 70%,transparent),
+             0 0 34px color-mix(in srgb,var(--rar) 45%,transparent),
+             0 0 90px color-mix(in srgb,var(--rar) 22%,transparent);
+}
+@keyframes csGloryIn{from{opacity:0}to{opacity:1}}
+@keyframes csGloryBreathe{
+  0%,100%{transform:scale(1);filter:brightness(1)}
+  50%{transform:scale(1.07);filter:brightness(1.35)}
+}
+@keyframes csGloryTurn{from{rotate:0deg}to{rotate:360deg}}
+
 @media(prefers-reduced-motion:reduce){
   /* The ceremony keeps its WORDS and loses its motion: the herald and the
      slam still say what happened, they just arrive without being thrown, and
@@ -3948,6 +4073,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   .cs-flash,.cs-shock{display:none}
   .chest-stage[data-chest="ultra"] .cs-atmo{animation:none}
   .cs-atmo{transition:none}
+  /* The afterglow keeps its COLOUR and loses its motion: the room still stays
+     lit for as long after a legendary, it just stops breathing and turning
+     while it does. The reward cards keep their halo either way — that is the
+     part that says which card was the legendary. */
+  .chest-stage.is-legendary::after{animation:none}
+  .chest-stage.is-legendary .cs-atmo{animation:none}
+  .chest-stage.is-heralding::before{animation:none}
 }
 .cs-close{position:absolute;top:14px;right:14px;z-index:3;width:38px;height:38px;border-radius:50%;
   border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.5);color:#fff;font-size:1rem;font-weight:1000;cursor:pointer}
@@ -4015,7 +4147,13 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    ChestStage.Particles) — never intercepts input */
 .cs-particles{position:absolute;inset:0;pointer-events:none;z-index:1}
 .cs-chest{position:relative;z-index:2;width:220px;height:220px;border:none;background:none;cursor:pointer;padding:0;
-  transform:translateY(var(--drop,0px)) scale(var(--sc,1)) rotate(var(--rot,0deg));
+  /* --land is a SECOND scale, multiplied into the same transform. The chest's
+     arrival tween and the charge both want to scale the rig at the same time
+     now that the two overlap (the charge starts on the frame the chest drops,
+     not after a title card), and two writers on one custom property is a
+     tug-of-war decided by whichever ran last that frame. One variable each:
+     --sc belongs to the charge, --land belongs to the arrival. */
+  transform:translateY(var(--drop,0px)) scale(calc(var(--sc,1) * var(--land,1))) rotate(var(--rot,0deg));
   touch-action:manipulation;-webkit-user-select:none;user-select:none}
 .cs-chest:focus-visible{outline:2px solid var(--sky);outline-offset:10px;border-radius:18px}
 .cs-chest::before{content:"";position:absolute;inset:-30%;border-radius:50%;pointer-events:none;z-index:-1;
@@ -4139,8 +4277,11 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   box-shadow:0 12px 34px rgba(0,0,0,.55),inset 0 0 0 1px rgba(255,255,255,.09)}
 .cs-actions .btn{padding:10px 16px;font-size:.85rem}
 @media(prefers-reduced-motion:reduce){.cs-actions{transition:none}}
-.cs-foot{display:flex;flex-direction:column;gap:5px;align-items:center;font-size:.68rem;color:var(--dim);font-weight:800}
-.cs-safe{opacity:.8}
+/* .cs-foot / .cs-safe are gone with the footnote they carried — the "already
+   saved" promise lives on #chestClose's own label now, which is where a player
+   who wants it actually looks. Kept out of the file entirely rather than left
+   as dead rules: an empty flex column under the reward row is still a row of
+   layout the summary has to reason about. */
 @media(prefers-reduced-motion:reduce){
   .cs-chest,.cs-chest .cs-chest-lidcap{transition:none}
   .chest-art .chest-seam-glow,.chest-art .chest-sparks circle,.chest-art .chest-core-glow,
@@ -5733,14 +5874,28 @@ body:not(.kb-open) #screen-game.active .arena{
   overscroll-behavior:contain;
 }
 /* Opening it is a request for the scrollback, so it stops giving room back and
-   the board yields instead — for as long as it is open. */
-#screen-game.active .feed-shell.open{min-height:min(150px, 22dvh)}
+   the board yields instead — for as long as it is open.
+
+   THIS RESERVATION IS THE REAL HEIGHT OF THE LOG. The .feed inside it is
+   flex:0 400 auto's child and never grows past what the shell was given, so
+   raising .feed's own max-height alone does nothing at all — the number below
+   is the one that decides how much scrollback a player actually gets. It was
+   150px (about three moments, on a short window) and 260px (about five, on a
+   tall one), which is why reading back through a match meant dragging a small
+   thumb down a long list one line at a time.
+
+   Both tiers roughly doubled. Twenty remembered moments is around 900px of
+   rows; a window with the room now shows more than half of them at once and
+   the scroll is for the tail. The board pays for it, and that is the correct
+   trade for as long as the log is open, because opening it is a choice the
+   player just made and closing it hands every pixel straight back. */
+#screen-game.active .feed-shell.open{min-height:min(300px, 34dvh)}
 /* Opened deliberately on a window with room, the log is worth a real slice of
-   it: enough travel that the thumb is grabbable and a scroll shows several
-   moments at once instead of nudging one line at a time. Short windows keep
-   the tighter reservation above — there is nothing there to give. */
+   it: enough travel that the thumb is grabbable and a scroll shows most of the
+   log at once instead of nudging one line at a time. Short windows keep the
+   tighter reservation above — there is nothing there to give. */
 @media(min-height:721px){
-  #screen-game.active .feed-shell.open{min-height:min(260px, 30dvh)}
+  #screen-game.active .feed-shell.open{min-height:min(560px, 58dvh)}
 }
 /* On a window with the room for it, the log keeps enough height to show its
    newest moment rather than a 4px sliver of one. It is a fixed reservation, not
@@ -5902,7 +6057,7 @@ body:not(.kb-open) #screen-game.active .arena{
 .featured-head.feat-banner{
   position:relative;overflow:hidden;
   display:flex;align-items:center;gap:clamp(10px,1.6vw,22px);
-  min-height:42px;
+  min-height:var(--feat-head-h);
   padding:7px clamp(12px,1.6vw,20px);
   border-radius:16px;
   background:
@@ -8079,10 +8234,8 @@ body.scr-rush{--rush-accent:var(--fuse)}
      INSIDE the card: a full room of eight plus three watchers is a scrollbar
      in the roster, never a scrollbar on the page. */
   #screen-lobby .lobby-seats{
-    flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+    flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   }
-  #screen-lobby .lobby-seats::-webkit-scrollbar{width:6px}
-  #screen-lobby .lobby-seats::-webkit-scrollbar-thumb{background:rgba(180,130,255,.3);border-radius:999px}
   #screen-lobby .bot-bar,
   #screen-lobby .spectator-note{flex:none}
   #screen-lobby .lobby-item{min-height:52px}
@@ -9301,4 +9454,59 @@ body.settings-open .match-marquee::after{animation-play-state:paused}
      this". */
   margin:10px -18px 0;padding:14px 18px 16px;
   background:linear-gradient(180deg,rgba(20,12,38,0),rgba(20,12,38,.93) 34%,rgba(20,12,38,.99));
+}
+
+
+/* =====================================================================
+   THE ROSTER'S SCROLLBAR — the one that used to appear for a third of a
+   second every time somebody joined.
+
+   Two separate faults, and both of them were visible in the same frame:
+
+     1. The bar appeared AT ALL. The seats animate in from 8px below where
+        they land (FXE.gridReveal), so while a new arrival is in flight the
+        list is taller than the box holding it. An overflow-y:auto box answers
+        that honestly — it throws up a scrollbar — and then takes it away
+        again when the tween settles. Nothing was ever scrollable; the
+        animation was. paintLobby clips the box for the length of the arrival
+        (.is-settling below), so the transient overflow has nowhere to show.
+
+     2. The bar was the OPERATING SYSTEM'S. The thin/house styling lived
+        inside the min-width:720px + min-height:560px fitted-layout query, so
+        every window outside it — a short laptop, a resized browser — got
+        Chromium's own 15px chrome-grey bar with arrow buttons on it, in the
+        middle of a neon card. The styling is unconditional now.
+
+   scrollbar-gutter:stable is the third piece: it reserves the lane up front,
+   so the frame where a scrollbar does legitimately arrive (a genuinely full
+   room of eight plus watchers) no longer reflows every row sideways to make
+   space for it. That reshaping was the other half of what looked wrong —
+   "the box reshapes and sizes" is a gutter appearing, not the seats moving.
+   ===================================================================== */
+#screen-lobby .lobby-seats{
+  scrollbar-width:thin;
+  scrollbar-color:rgba(180,130,255,.32) transparent;
+}
+#screen-lobby .lobby-seats::-webkit-scrollbar{width:8px}
+#screen-lobby .lobby-seats::-webkit-scrollbar-track{background:transparent}
+#screen-lobby .lobby-seats::-webkit-scrollbar-thumb{
+  background:rgba(180,130,255,.3);border-radius:999px;
+  border:2px solid transparent;background-clip:padding-box;
+}
+#screen-lobby .lobby-seats::-webkit-scrollbar-thumb:hover{background:rgba(180,130,255,.5);background-clip:padding-box}
+/* The gutter and the settling clip belong to the SAME window sizes as the
+   overflow they exist to manage — the fitted lobby is the only layout where
+   the roster scrolls at all (see the block above). Applying them everywhere
+   would be worse than the bug: below those sizes the seats are not a scroll
+   container, so `overflow-y:hidden` would MAKE them one for the length of
+   every arrival, reserve a gutter that was not there a frame earlier, and
+   shuffle every row 8px sideways and back — the exact reshaping this whole
+   section exists to stop, just wearing a different coat.
+
+   And `hidden` rather than `clip` inside the query, for the mirror-image
+   reason: hidden keeps the box a scroll container, so the reserved gutter
+   survives the toggle instead of vanishing for 700ms. */
+@media(min-width:720px) and (min-height:560px){
+  #screen-lobby .lobby-seats{scrollbar-gutter:stable}
+  #screen-lobby .lobby-seats.is-settling{overflow-y:hidden}
 }

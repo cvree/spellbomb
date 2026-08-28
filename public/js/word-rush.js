@@ -1631,7 +1631,7 @@
        back_to_lobby packet (a locked phone, a backgrounded tab, three seconds
        of dead wifi) can no longer strand the room on this screen. The server's
        own broadcast still wins whenever it arrives — this only runs second. */
-    const returnMs = Math.max(4000, Number(data && data.lobbyReturnMs) || 21000);
+    const returnMs = Math.max(4000, Number(data && data.lobbyReturnMs) || 40000);
     if (typeof startLobbyCountdown === "function") startLobbyCountdown(returnMs, "rushCountdownNote");
     else {
       const note = el("rushCountdownNote");

@@ -27,6 +27,30 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.9",
+      title: "The Ultra Chest is something you open, not something you watch",
+      at: "2026-08-29T00:45:00Z",
+      intro: "The best chest in the game cost 60,000 gold and then made you sit through three seconds of black screen before it would even show you the box. After that a bar filled itself in, on its own, and the loot arrived. You paid for the rarest moment in SpellBomb and got a cutscene with a progress bar. Every part of that has changed \u2014 and the room now waits long enough for you to actually read what you won.",
+      notes: [
+        { ico: "\uD83C\uDFAC", head: "The title card is gone. The chest is there from the first frame.",
+          text: "\"ULTRA\" still lands across the screen, still with a different line under it every time \u2014 it just plays BEHIND the chest now instead of instead of it. Nothing to sit through, nothing to tap past, no black screen. The box is on the floor and taking your thumb before the words have finished arriving." },
+        { ico: "\uD83D\uDD28", head: "And the seals come off because YOU take them off.",
+          text: "It used to fill itself in four and a half seconds whether you touched it or not. Now it is twelve real hits: the chest kicks back on every one, the frame narrows as each of the three locks gives, and the last one goes with the whole room holding still. Walk away mid-open and it still finishes on its own \u2014 nothing is ever lost by not tapping \u2014 but it is a safety net now, not the show." },
+        { ico: "\uD83D\uDC8E", head: "It pays like the endgame chest it is charging you for.",
+          text: "An Ultra used to hand you a rare and a couple of uncommons more often than not, which is a Golden Chest with a longer cutscene. Epic-or-better is now a coin flip on every pull, and a legendary is better than one in nine \u2014 nothing else in the game is close, which is the whole argument for the price." },
+        { ico: "\u2728", head: "A legendary does not end. It burns down.",
+          text: "The rarest thing in the game used to be the loudest single frame in the cinematic and then the run carried on at exactly the pace a common gets. Now the room stays LIT: the word hangs, the card is held alone, and a slow train of light decays behind the whole summary for the next few seconds. Loud is not the same as rare. Rare is the part that outlasts your reaction to it." },
+        { ico: "\u23F1\uFE0F", head: "Forty seconds on the results screen, in both modes.",
+          text: "Twenty-one seconds had to cover the standings, the rewards card, the match stats and \u2014 on a good run \u2014 a whole chest opening on top of them. It didn't. Passed Bomb and Word Rush now both hold the room for forty. Play again is still right there the moment anybody wants it." },
+        { ico: "\uD83E\uDD16", head: "The bots were beating you a bit too honestly.",
+          text: "Every tier got faster AND sharper at the same time last patch and the two compounded. All three have come back down a step \u2014 lower accuracy, a wider think window before they commit \u2014 so the Durpee Bot is a tier a new player beats again and the Chad Bot is a wall rather than a formality." },
+        { ico: "\uD83D\uDCDC", head: "The menu stops looking broken mid-round.",
+          text: "It used to grey out seven of its eight rows, drop a padlock on each and then explain the padlocks underneath. Every one of those rows worked \u2014 tapping one asks whether you mean to forfeit. So the padlocks are gone, the rows are ordinary rows, and one line at the foot of the sheet says a round is running and what leaving costs." },
+        { ico: "\uD83E\uDE91", head: "Two small things that were quietly awful.",
+          text: "Someone joining the lobby made a scrollbar flash into the players panel and shove every row sideways for a third of a second \u2014 that was the arrival animation, not the list, and it no longer shows. And Latest Moments, opened, is now more than twice as tall: the log remembers twenty moments and you can finally read them without dragging a thumb through a peephole." }
+      ]
+    },
+    {
       version: "10.8",
       title: "The round is the only room there is",
       at: "2026-08-28T23:59:00Z",

@@ -76,9 +76,11 @@
     <button class="nav-item" data-nav="about"><span class="ni-ico">ℹ️</span>About</button>
   </div>
   <!-- Shown (by syncMatchLockUi) only while this browser holds a seat in a
-       running match. The greyed rows above are not broken, and a player who
-       cannot see why they are greyed will assume they are. -->
-  <p class="nav-lock-note" id="navLockNote">🔒 <b>Round in progress.</b> Everything else opens when the match ends — leaving now forfeits your seat.</p>
+       running match, and pinned to the foot of the menu. Nothing above it is
+       greyed out or padlocked any more — every row still goes where it says it
+       goes, it just asks first. This is the whole of what the lock says now:
+       there is a round running, and walking out of it costs you the round. -->
+  <p class="nav-lock-note" id="navLockNote">💣 <b>Round in progress.</b> Anywhere you go from here leaves the match — we'll ask you to confirm first, and leaving forfeits your seat and the end-of-match rewards.</p>
 </nav>
 <button class="return-chip" id="returnChip">💣 Return to game</button>
 <div class="audio-control" id="audioControl" aria-label="Audio controls">
@@ -1122,9 +1124,12 @@
       <button type="button" class="btn good" id="chestNext" hidden>Open next 🎁</button>
       <button type="button" class="btn primary" id="chestDone" hidden>Done</button>
     </div>
-    <div class="cs-foot">
-      <span class="cs-safe">✓ Saved the instant the chest opens. Leave whenever you like.</span>
-    </div>
+    <!-- The reassurance line that used to live here ("✓ Saved the instant the
+         chest opens") is gone. It was true and it was pointless: nobody
+         opening the best chest in the game is worrying about persistence, and
+         a receipt printed under a legendary is a receipt standing on top of
+         one. The ✕ in the corner already promises it — its label says the
+         rewards are saved — and that is where somebody who IS worried looks. -->
   </div>
 </div>
 

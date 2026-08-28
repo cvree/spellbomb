@@ -163,13 +163,24 @@ async function openChest(page, chestId, rewards, gold = 4200) {
   }, { chestId, rewards, gold, profile: makeProfile({}) });
   await page.waitForSelector("#chestStage:not([hidden])", { timeout: 8000 });
 }
-/* Charge to the end by hand rather than waiting out the auto-drift. */
+/* Charge to the end by hand rather than waiting out the auto-drift.
+   pointerdown AND pointerup, deliberately: the stage treats a held pointer as
+   a second, continuous source of charge, so a test that only ever pressed
+   would leave `holding` stuck true forever and fill any chest in a frame or
+   two — measuring the hold, not the tap, and racing past every beat in
+   between. This is what a finger actually does. */
+async function tap(page) {
+  await page.$eval("#chestArt", el => {
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  });
+}
 async function forceThrough(page, until, timeout = 25000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const st = await page.evaluate(() => document.getElementById("chestStage").dataset.state);
     if (st === until) return true;
-    await page.$eval("#chestArt", el => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    await tap(page);
     await sleep(45);
   }
   return false;
@@ -178,43 +189,108 @@ const LEGENDARY = [{ kind: "cosmetic", id: "bs_core", name: "Chad Core", type: "
 const COMMON    = [{ kind: "cosmetic", id: "bs_bubble", name: "Bubble Bomb", type: "bomb", rarity: "common" }];
 
 /* ===================================================================== */
-section("1. The Ultra arrives before it opens — and nothing else does");
+/* The arrival used to be a CUTSCENE: three seconds of black, the content
+   column faded out, the chest not yet drawn, and one word thrown at the middle
+   of the screen. Everything a player did during it was a way of getting past
+   it — which is a fair description of a beat that should not exist. The same
+   performance is scenery now: it plays BEHIND a chest that is on the floor and
+   taking taps from the first frame. So what this section pins flipped from
+   "nothing else is on the screen" to "everything else is, and the words are
+   behind it". */
+section("1. The Ultra announces itself BEHIND the chest, not instead of it");
 {
   const { ctx, page, errors } = await newPage();
   await boot(page, { ultra: 1, golden: 1 });
   await openChest(page, "ultra", LEGENDARY);
   await page.waitForFunction(() => document.getElementById("chestHerald").classList.contains("on"),
     null, { timeout: 6000 }).catch(() => {});
-  const arrival = await page.evaluate(() => ({
-    state: document.getElementById("chestStage").dataset.state,
-    heraldOn: document.getElementById("chestHerald").classList.contains("on"),
-    kicker: document.getElementById("chestHeraldKicker").textContent,
-    word: document.getElementById("chestHeraldWord").textContent,
-    sub: document.getElementById("chestHeraldSub").textContent,
-    innerHidden: document.getElementById("chestStage").classList.contains("is-summoning"),
-  }));
-  ok("the machine has a beat before the charge", arrival.state === "SUMMONING", arrival.state);
-  ok("…and it names the chest", arrival.heraldOn && arrival.word === "ULTRA", JSON.stringify(arrival));
+  const arrival = await page.evaluate(() => {
+    const st = document.getElementById("chestStage");
+    const h = document.getElementById("chestHerald");
+    const inner = st.querySelector(".cs-inner");
+    const hs = getComputedStyle(h);
+    return {
+      state: st.dataset.state,
+      heraldOn: h.classList.contains("on"),
+      behind: h.classList.contains("behind"),
+      kicker: document.getElementById("chestHeraldKicker").textContent,
+      word: document.getElementById("chestHeraldWord").textContent,
+      sub: document.getElementById("chestHeraldSub").textContent,
+      // The content column is on stage and readable, not faded to nothing.
+      innerOpacity: Number(getComputedStyle(inner).opacity),
+      chestVisible: document.getElementById("chestArt").style.opacity !== "0",
+      closeUsable: getComputedStyle(document.getElementById("chestClose")).pointerEvents !== "none",
+      // Behind, in both senses: under the content column, and taking no taps.
+      heraldZ: Number(hs.zIndex), innerZ: Number(getComputedStyle(inner).zIndex),
+      heraldPointer: hs.pointerEvents,
+      barsAtStart: parseFloat(getComputedStyle(document.querySelector("#chestBars i")).height),
+    };
+  });
+  ok("the chest is live from the very first frame — no beat to sit through",
+    arrival.state === "CHARGING" || arrival.state === "READY", arrival.state);
+  ok("…and it is still named", arrival.heraldOn && arrival.word === "ULTRA", JSON.stringify(arrival));
   ok("…with a line that is not the same one every time",
     arrival.kicker.length > 0 && arrival.sub.length > 0, arrival.kicker + " / " + arrival.sub);
-  ok("…on a screen with nothing else on it", arrival.innerHidden === true);
-  await page.waitForFunction(() => {
-    const i = document.querySelector("#chestBars i");
-    return i && parseFloat(getComputedStyle(i).height) > 20;
-  }, null, { timeout: 4000 }).catch(() => {});
-  ok("…inside a letterbox",
-    await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#chestBars i")).height) > 20),
-    await page.evaluate(() => getComputedStyle(document.querySelector("#chestBars i")).height));
+  ok("…played as scenery behind the chest, not over the top of it",
+    arrival.behind && arrival.heraldZ < arrival.innerZ, JSON.stringify(arrival));
+  ok("…taking no taps of its own, so every tap reaches the chest",
+    arrival.heraldPointer === "none", arrival.heraldPointer);
+  ok("the stage is NOT blanked out for it", arrival.innerOpacity > 0.9 && arrival.chestVisible,
+    JSON.stringify(arrival));
+  ok("…and the way out stays usable throughout", arrival.closeUsable);
+  ok("the letterbox does not arrive with the words", arrival.barsAtStart === 0, String(arrival.barsAtStart));
 
-  // A tap ends it rather than being ignored — the beat is a gift, not a tax.
-  await page.$eval("#chestHerald", el => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
-  await page.waitForFunction(() => document.getElementById("chestStage").dataset.state === "CHARGING",
-    null, { timeout: 6000 }).catch(() => {});
-  ok("a tap skips the arrival instead of being swallowed",
-    await page.evaluate(() => document.getElementById("chestStage").dataset.state === "CHARGING"),
-    await page.evaluate(() => document.getElementById("chestStage").dataset.state));
+  /* THE FRAME IS EARNED. The letterbox is hung off the SEALS now, so it
+     narrows because of something the player did rather than because a title
+     card wanted the screen to change shape. Recorded as a running maximum
+     rather than sampled: the bars are released again on the lid, and the
+     window in which they are up is shorter than a Playwright round trip. */
+  await page.evaluate(() => {
+    window.__maxBars = 0;
+    const i = document.querySelector("#chestBars i");
+    const tick = () => {
+      window.__maxBars = Math.max(window.__maxBars, parseFloat(getComputedStyle(i).height) || 0);
+      if (!document.getElementById("chestStage").hidden) requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  await forceThrough(page, "OPENING", 20000);
+  ok("…it closes in as the seals break instead",
+    await page.evaluate(() => window.__maxBars > 20),
+    String(await page.evaluate(() => window.__maxBars)));
   ok("…and it does NOT close the stage out from under the player",
     await page.evaluate(() => !document.getElementById("chestStage").hidden));
+  ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+/* THE TAPS ARE THE OPENING. An Ultra used to auto-fill in 4.6 seconds with
+   tapping as an optional shortcut — the best moment in the game was a bar
+   moving on its own. Twelve taps now, with the drift pulled back to a safety
+   net so putting the phone down still costs nobody their loot. */
+section("1b. An Ultra is opened by hand");
+{
+  const { ctx, page, errors } = await newPage();
+  await boot(page, { ultra: 1 });
+  await openChest(page, "ultra", LEGENDARY);
+  await page.waitForFunction(() => document.getElementById("chestStage").dataset.state === "CHARGING",
+    null, { timeout: 8000 });
+  const width = () => page.$eval("#chestChargeFill", e => parseFloat(e.style.width) || 0);
+  const w0 = await width();
+  await sleep(900);
+  const drift = (await width()) - w0;
+  ok("the drift alone is a safety net, not the opening", drift < 12, "drift=" + drift.toFixed(1) + "%/0.9s");
+  ok("…so it would still get there on its own if the player walked away", drift > 0, String(drift));
+
+  const before = await width();
+  for (let i = 0; i < 3; i++) { await tap(page); await sleep(60); }
+  const perTap = ((await width()) - before) / 3;
+  ok("a tap is worth a real, visible bite of the bar", perTap > 4, "perTap=" + perTap.toFixed(1) + "%");
+  ok("…but not so much that three flicks dismiss the chest", perTap < 12, "perTap=" + perTap.toFixed(1) + "%");
+  ok("the hint asks for the taps it needs",
+    /TAP/i.test(await page.textContent("#chestHint")), await page.textContent("#chestHint"));
+  await forceThrough(page, "SUMMARY", 30000);
+  ok("tapping it through still reaches the summary",
+    await page.evaluate(() => document.getElementById("chestStage").dataset.state === "SUMMARY"));
   ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }
@@ -276,6 +352,14 @@ section("3. The silence, and the release out of it");
   ok("…with the vignette all the way shut", hush && hush.vig === "1.000", hush && hush.vig);
   const released = held.find(h => hush && h.t > hush.t && !h.held);
   ok("…and it lets go again", !!released);
+  /* The bars are released by the lid, and .cs-bars i transitions its height
+     over half a second — so "snaps back" is a thing that finishes shortly
+     after OPENING, not on the frame of it. Waited out rather than sampled:
+     a strict === 0 read a frame early was catching the tail of the transition
+     (0.9px) and calling a released letterbox a stuck one. */
+  await page.waitForFunction(
+    () => parseFloat(getComputedStyle(document.querySelector("#chestBars i")).height) === 0,
+    null, { timeout: 4000 }).catch(() => {});
   ok("the letterbox snaps back once the lid is gone",
     await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#chestBars i")).height) === 0),
     await page.evaluate(() => getComputedStyle(document.querySelector("#chestBars i")).height));

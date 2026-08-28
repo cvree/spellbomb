@@ -1,3 +1,241 @@
+# SpellBomb V13.2 — the Ultra Chest is something you open
+
+_Shipped 2026-08-29. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Ten sections, and most of them are the same change wearing different clothes:
+something the game was doing FOR the player, that the player wanted to be
+doing themselves.
+
+## 1. THE ULTRA CEREMONY — the cutscene moves behind the chest
+
+`enterSummoning()` used to open a title card. `setState("SUMMONING")` blanked
+`.cs-inner` and `.cs-close` through `.chest-stage.is-summoning`, set the chest
+to `opacity:0`, dropped a 12vh letterbox, and ran a ~3s GSAP timeline that
+threw the word ULTRA at a near-black `.cs-herald` before `endSummoning()` was
+allowed to call `startCharging()`. It was the most expensive beat in
+`ChestStage` and the first one anybody learned to dismiss — a returning player
+is not watching a title card, they are waiting for it to stop.
+
+The performance is unchanged. Where it plays is not:
+
+* `SUMMONING` is gone as a state. `enterSummoning()` now calls
+  `startCharging()` on its own first frame, so the machine is
+  `READY → CHARGING → …` for an Ultra exactly as it is for a Bronze.
+* `.cs-herald` gains a `.behind` variant: `z-index:1` (under `.cs-inner`'s 2),
+  `background:none`, `opacity:.72`, and `pointer-events:none !important`. The
+  word is scaled up and pushed to the top of the frame so it surrounds the
+  chest rather than sitting behind it.
+* The room still darkens, as `.chest-stage.is-heralding::before` — its own
+  layer, deliberately not a `--vig` override, because `applyCharge()` writes
+  `--vig` inline every frame and a rule redefining a custom property in terms
+  of itself is a circular reference anyway.
+* `endSummoning()` is no longer re-entrant on state (`if (summonEnded) return`)
+  and no longer starts a charge. It has one job: retire the scenery. It is
+  called by the herald's own timeline, and by `enterBreakingSeal()` so the
+  words are off the screen before the hush takes the room away.
+* The herald's `pointerdown` handler is deleted. It existed only because the
+  card covered the screen and swallowed taps that would otherwise have hit the
+  veil and closed the stage. Nothing is in the way now.
+* `heraldTimer` is a new timer, separate from `revealTimer`. Sharing one meant
+  a fast charge cancelled the herald's exit with the timer it was using to
+  stage the next reward card.
+* The letterbox moved from the arrival to the SEALS: `breakSeal(i)` calls
+  `bars(4 + i*4)`, so the frame narrows because of something the player did.
+  `enterOpening()` still snaps it back to 0 on the lid.
+
+## 2. …AND IT IS OPENED BY HAND
+
+`CHARGE_MS.ultra` was 4600: the chest filled itself in four and a half seconds
+whether or not you touched it, and a tap was an optional shortcut. Three
+numbers per tier now, so "how a chest fills" is one table rather than a
+constant plus two magic numbers buried in `bump()` and the charge ticker:
+
+    CHARGE_MS   drift with no input at all      ultra: 26000 (was 4600)
+    TAP_STEP    what one tap is worth           ultra: 1/12 (was a flat 0.15)
+    HOLD_RATE   what a held finger adds per ms  ultra: 0.00055 (was 0.0021)
+
+Twelve taps. The drift is a safety net — a player who puts the phone down still
+gets their loot, because every reward was banked server-side before the first
+frame — but it is no longer the show. `bump()` gives an Ultra a real recoil
+(`--land`-independent `--sc` kick plus haptics), and the hint says
+`THREE SEALS HOLD — KEEP TAPPING TO BREAK THEM` rather than
+"it charges on its own too", which was true and is now a lie.
+
+Reduced motion holds `enterBreakingSeal()` for 1400ms on an Ultra instead of
+160: the arrival is not thrown there, it simply appears, and at 160ms the chest
+cracked open on top of its own announcement.
+
+### `--land`: why the chest has two scale variables
+
+The arrival tween and the charge now overlap, and both wanted `--sc`. Two
+writers on one custom property is a tug-of-war decided by whichever ran last
+that frame. `.cs-chest`'s transform multiplies `--sc` (the charge's) by
+`--land` (the arrival's). `next()` resets both.
+
+## 3. THE ULTRA'S ODDS
+
+`lib/economy.js`. The endgame chest was paying out like a Golden Chest with a
+longer cutscene:
+
+    before  uncommon .300  rare .480  epic .185  legendary .035
+    after   uncommon .145  rare .420  epic .320  legendary .115
+
+Epic-or-better goes from 22% to 43.5%; legendary better than 1 in 9. `slots`,
+`guaranteedMinRarity`, `guaranteeNew` and `dupeMult` are untouched, and the
+table still sums to exactly 1 (`test/economy.test.js` pins that for every
+chest, and `chestInfo()` publishes the same object the roll reads).
+
+## 4. THE LEGENDARY AFTERGLOW
+
+A legendary was the loudest single frame in the cinematic and then the run
+carried on at the pace a common gets. Loudness is not significance; what says
+"rare" is how long the room refuses to go back to normal.
+
+`glory(rar, tier)` / `releaseGlory()` hold `.chest-stage.is-legendary` for
+~3.4–4.8s after a legendary (~1.5–2.1s for an epic), carrying a breathing
+corona in the rarity's colour, the atmosphere layer turned into a slow sweep,
+and a halo on every legendary/epic reward card — `:not(.impact)`, so the card
+being held alone by `impactFrame()` keeps its own. Underneath it, a decay train
+of four (legendary) or two (epic) softening blooms.
+
+Called from `playRarityStinger()`, from `revealAllAtOnce()` (a legendary buried
+in a sixty-card salvo still earns it) and again from `enterSummary()`, so the
+summary is read inside the glow. Timings that were cut off by it moved with it:
+`impactFrame` 420→760ms base, `REVEAL_AFTER.legendary` 760→1400,
+`slamWord`'s hold now scales hard with `power`, and the salvo's tail 1180→1900.
+
+One class, one place that sets it and one that clears it (`clearCeremony`), so
+abandoning a run mid-glow cannot leave the stage lit.
+
+## 5. THE RESULTS SCREEN GETS FORTY SECONDS
+
+`LOBBY_RETURN_MS` 21000 → 40000. Twenty-one seconds had to cover the standings,
+the rewards card, the match stats and, on a good run, an entire chest opening.
+It is still the one place the number is written down: it rides `game_over` as
+`lobbyReturnMs` and both clients count against the server's own value (the
+hardcoded fallbacks in `game.js` and `word-rush.js` moved with it). Both modes
+read the same constant, so Word Rush gets the same room to breathe.
+
+## 6. THE BOTS COME BACK DOWN A STEP
+
+V5.3 made every tier faster AND sharper at once and the two compounded.
+`BOT_LEVELS` in `lib/rules.js`:
+
+    easy    acc .72→.65  timeout .05 →.055  think .22–.42 → .28–.52
+    medium  acc .90→.82  timeout .025→.035  think .14–.28 → .18–.32
+    hard    acc .99→.965 timeout .005→.012  think .08–.18 → .10–.20
+
+The spread and the colour ladder are unchanged; every tier is simply less of
+the hard version of itself. `test/rules.test.js` gains a pin that every tier's
+accuracy is strictly below its V5.3 value and every think window strictly
+above, so a future "make the bots snappier" pass cannot quietly undo this.
+
+## 7. THE MENU STOPS LOOKING BROKEN MID-ROUND
+
+`syncMatchLockUi()` used to add `.locked` to seven of the eight nav rows, which
+bought them `opacity:.44`, `saturate(.35)`, a `::after` padlock and
+`aria-disabled="true"` — and then a paragraph underneath explaining the
+padlocks. Three pieces of furniture for one fact, and every one of those rows
+still worked: tapping one calls `askQuitMatch()`.
+
+All of it is gone. The rows are ordinary rows, `aria-disabled` is removed
+rather than set to `"false"` (they are not disabled and never were), and
+`.nav-lock-note` at the foot of the sheet is the whole of what the lock says.
+
+The header pills are the deliberate exception and keep refusing outright: they
+sit over the arena where a thumb catches them by accident, and a mis-tap must
+never be one press from a forfeit. `test/match-lock.mjs` pins both halves.
+
+## 8. TWO LAYOUT BUGS
+
+**The lobby roster's phantom scrollbar.** `FXE.gridReveal` starts every seat
+8px below where it lands, so while an arrival is in flight the list is taller
+than the `overflow-y:auto` box holding it — which threw up a scrollbar,
+reflowed every row sideways to make a lane, and took it away again when the
+tween settled. Nothing was ever scrollable; the animation was. `paintLobby()`
+holds `.is-settling` on `.lobby-seats` for the length of the arrival, and the
+lane is reserved permanently with `scrollbar-gutter:stable` so the frame where
+a scrollbar legitimately arrives no longer reshapes the box. Both are scoped to
+the same media query as the `overflow-y:auto` they manage — applying them
+everywhere would MAKE a scroll container out of a box that had none and
+reintroduce the bug from the other side. The house scrollbar styling, which
+lived inside that query and so left every other window size with Chromium's
+own 15px chrome-grey bar in the middle of a neon card, is now unconditional.
+
+**Latest Moments was a peephole.** The open log's height is not set by
+`.feed`'s `max-height` at all — `#screen-game.active .feed-shell.open`'s
+`min-height` reservation is, because `.feed` is a `flex:0 400 auto` child that
+never grows past what the shell was given. That reservation was 150px / 260px;
+twenty remembered moments is ~900px of rows. Now 300px / 560px, with `.feed`'s
+own ceiling raised to `min(620px, 62dvh)` to match. Measured: 201px → 463px of
+visible log on a 1280×860 window. `test/board-fit.test.mjs` and
+`test/feed-scroll.mjs` both still pass — the board yields only while the log is
+open, which is a choice the player just made.
+
+## 9. THE "ALREADY SAVED" FOOTNOTE
+
+`.cs-foot` / `.cs-safe` are deleted. "✓ Saved the instant the chest opens" was
+true and pointless: nobody opening the best chest in the game is worrying about
+persistence, and a receipt printed under a legendary stands on top of one. The
+promise survives on `#chestClose`'s `aria-label`, which is where somebody who
+IS worried looks.
+
+## 10. AND ONE THE TESTS FOUND ON THE WAY PAST
+
+Hardening the shop's skeleton-footprint assertion (below) stopped it measuring
+mid-entrance — and the moment it measured honestly it caught a real 8px reflow
+that had been there all along. `.featured-head` and `.featured-head.feat-banner`
+each declared `min-height:42px` independently, and the real banner's content (a
+title beside a two-line countdown) measures 49. So the skeleton reserved seven
+pixels less than the thing it was standing in for, and the whole shop grid
+dropped 8px the instant today's deals arrived — which is the exact failure a
+skeleton exists to prevent. Both states now read one `--feat-head-h`, so they
+cannot drift apart again.
+
+## Tests
+
+`npm test` is green. Browser QA: `test:ultra` (55 pass — sections 1 and 1b
+rewritten for the new arrival and the tap budget), `test:lock` (60, section 3
+rewritten for the un-greyed menu), `test:feed`, `test:lobby`, `test:board`,
+`test:shop`, `test:salvo`, `test:screens`, `test:fit`, `test:featured`,
+`test:timer`, `test:lb`, `test:gauntlet`, `test:rush`, `test:mobile`,
+`test:arena`, `test:discord`, `test:cosmetics` all green.
+
+Three measurement bugs in `test/shop-qa.mjs` were fixed rather than re-run.
+All three were the same mistake — sampling something mid-flight and reporting
+the test's own timing as a defect:
+
+* the Ultra hover rig was read at a fixed delay, catching all three layers at
+  the same fraction of a 0.5s fade — mid-fade-in read as "the rig never lit"
+  (rim .53, halo .48), mid-fade-out as "it animates forever" (rim .08). Both
+  directions now wait for the opacities to stop changing.
+* the skeleton half of the footprint comparison was read the instant the
+  skeleton painted: before the webfonts had landed (the page opens on
+  `domcontentloaded`) and before the entrance above the grid had started. It
+  now awaits `document.fonts.ready`, waits for the full page load before
+  opening the shop, and holds for thirty identical frames — long enough for a
+  late-starting entrance to both begin and finish.
+* the `settled()` helper the real half already used is now shared by both ends
+  and takes its frame count as an argument, so the two are measured the same
+  way by construction.
+
+Made honest, the assertion immediately failed — correctly, on the real 8px
+reflow in §10. It passes on the fix, not on the timing.
+
+`test/ultra-chest.mjs` had one of the same shape: the letterbox is released by
+the lid but `.cs-bars i` transitions its height over half a second, so a strict
+`=== 0` read on the frame after OPENING was catching the tail of the transition
+(0.9px) and calling a released letterbox a stuck one. It waits for the
+transition to finish now. Its `forceThrough()` helper also sends `pointerup`
+as well as `pointerdown` — pressing without releasing left `holding` true
+forever, which filled any chest in a frame or two and measured the hold rather
+than the tap.
+
+
+---
+
 # SpellBomb V13.1 — the round is the only room there is
 
 _Shipped 2026-08-28. Player-facing notes live in the Updates section of the

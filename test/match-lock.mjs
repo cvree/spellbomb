@@ -199,32 +199,46 @@ section("2. THE LOCK — every other screen refuses, by every route");
 }
 
 // ============================================================
-section("3. THE MENU says why half of it is shut");
+/* The menu used to grey seven rows, padlock each of them and then explain the
+   padlocks. Every one of those rows still worked — tapping one asks the
+   forfeit question — so the greying was decoration that made the app look
+   broken mid-round. All of it is gone; the note at the foot of the sheet is
+   the whole of what the lock says now. */
+section("3. THE MENU stays a menu — one note at the bottom, nothing greyed");
 {
   const { page, errors } = await open();
   await seatAndStart(page);
   const ui = await page.evaluate(() => {
     const rows = [...document.querySelectorAll(".nav-item")];
     const note = document.getElementById("navLockNote");
+    const shop = document.querySelector('.nav-item[data-nav="shop"]');
+    const cs = getComputedStyle(shop);
     return {
       body: document.body.classList.contains("match-locked"),
       shut: rows.filter((r) => r.classList.contains("locked")).map((r) => r.dataset.nav),
-      rooms: document.querySelector('.nav-item[data-nav="rooms"]').classList.contains("locked"),
-      aria: document.querySelector('.nav-item[data-nav="shop"]').getAttribute("aria-disabled"),
+      aria: rows.filter((r) => r.hasAttribute("aria-disabled")).map((r) => r.dataset.nav),
       disabled: rows.some((r) => r.disabled),
+      opacity: Number(cs.opacity),
+      padlock: getComputedStyle(shop, "::after").content,
       noteShown: note.classList.contains("show"),
       noteVisible: note.getBoundingClientRect().height > 0,
+      /* The note is pinned to the FOOT of the sheet: it sits below the last
+         row, which is the whole reason it reads as a footnote about the room
+         rather than as another thing in the list. */
+      atFoot: note.getBoundingClientRect().top
+        >= rows[rows.length - 1].getBoundingClientRect().bottom - 1,
     };
   });
-  ok("the body carries the lock, so styling has one flag to hang off", ui.body === true);
-  ok("every destination row is marked shut", ui.shut.length >= 6, JSON.stringify(ui.shut));
-  ok("…except Rooms, which is the way BACK and is never shut", ui.rooms === false);
-  ok("a shut row is aria-disabled for a screen reader", ui.aria === "true");
-  /* Deliberately not `disabled`: a dead control would leave a player with no
-     route out of the room at all. The rows still answer — the answer is the
-     forfeit question. */
-  ok("…but not actually disabled, or there would be no way out at all", ui.disabled === false);
-  ok("the menu explains the padlocks instead of looking broken", ui.noteShown && ui.noteVisible, JSON.stringify(ui));
+  ok("the body still carries the lock, so styling has one flag to hang off", ui.body === true);
+  ok("no row is marked shut any more", ui.shut.length === 0, JSON.stringify(ui.shut));
+  ok("…and none of them lies to a screen reader about being disabled",
+    ui.aria.length === 0, JSON.stringify(ui.aria));
+  ok("…nor is any of them actually disabled", ui.disabled === false);
+  ok("a destination row is at full strength, not greyed out", ui.opacity > 0.95, String(ui.opacity));
+  ok("…and wears no padlock", !/🔒/.test(ui.padlock), ui.padlock);
+  ok("the round-in-progress note is the one thing the lock says", ui.noteShown && ui.noteVisible,
+    JSON.stringify(ui));
+  ok("…and it sits at the bottom of the sidebar, under the rows", ui.atFoot, JSON.stringify(ui));
   ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   await page.context().close();
 }

@@ -3074,7 +3074,26 @@ function paintLobby(state=ROOM){
         i===0 ? "open seat — send the code" : "open seat"}</span></div>`).join(""));
   }
   // pop the list only when someone actually joined/left — not on every state tick
-  if(window.FXE && window._lobbyN!==state.players.length) FXE.gridReveal("#lobbyList .lobby-item", 8);
+  if(window.FXE && window._lobbyN!==state.players.length){
+    /* THE ENTRANCE MUST NOT SUMMON A SCROLLBAR.
+       gridReveal starts every seat 8px lower than it lands, so for the third
+       of a second the arrival is in flight the roster is 8px taller than the
+       box holding it — and an `overflow-y:auto` box answers that by throwing a
+       scrollbar up, reflowing every row sideways to make a lane for it, and
+       then taking it away again the moment the tween settles. The seats never
+       actually needed to scroll; the animation of them arriving did. So the
+       box is clipped for exactly as long as the arrival is in the air. (The
+       lane itself is reserved permanently in CSS — see .lobby-seats — so the
+       rows do not jump sideways on the open when the box genuinely does
+       overflow.) */
+    const seats=document.querySelector("#screen-lobby .lobby-seats");
+    if(seats){
+      seats.classList.add("is-settling");
+      clearTimeout(paintLobby._settleT);
+      paintLobby._settleT=setTimeout(()=>seats.classList.remove("is-settling"), 700);
+    }
+    FXE.gridReveal("#lobbyList .lobby-item", 8);
+  }
   window._lobbyN=state.players.length;
   renderSettings(state.settings);
   /* The mode tag is the only place the lobby still names the game — the rules
@@ -4327,8 +4346,8 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
   /* The number counted down here is the server's own (LOBBY_RETURN_MS, sent on
      game_over), not a copy kept in step by hand — the countdown can't promise
      a different amount of time than the room is actually going to give you.
-     The 21 is only a fallback for a server too old to send it. */
-  startLobbyCountdown(Number(lobbyReturnMs)||21000);
+     The 40 is only a fallback for a server too old to send it. */
+  startLobbyCountdown(Number(lobbyReturnMs)||40000);
 });
 let lobbyCountdownIv=null;
 /* The moment the room is due to take everyone back, as a wall-clock time. */
@@ -4765,6 +4784,12 @@ $("headerLogo").addEventListener("click",()=>{ navOpen(false); goNav("rooms"); }
    yours and the "Return to game" chip stays on screen (see updateReturnChip),
    so this is a look around, not a walkout. */
 $("navHome")?.addEventListener("click",()=>{ AudioFX.ensure(); navOpen(false); if(matchLockActive()) return askQuitMatch("home"); showScreen("home"); });
+/* The header pills are the one place that still says a flat no during a round,
+   and deliberately so: they sit in the top bar over the arena, they are the
+   easiest thing on the screen to catch with a thumb by accident, and a
+   mis-tap that puts "leave & forfeit" one press away from a live match is a
+   worse outcome than any amount of tidiness. The MENU is where somebody who
+   means to leave goes, and the menu asks. */
 $("headerCoins").addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 The shop is open after the match — the round is live."); goNav("shop"); });
 $("headerLp").addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 Locked into the round — your profile is right here when it's over."); goNav("profile"); });
 document.querySelectorAll(".nav-item").forEach(b=>b.addEventListener("click",()=>{ AudioFX.ensure(); goNav(b.dataset.nav); }));
@@ -4858,18 +4883,27 @@ window.addEventListener("beforeunload",e=>{
   e.returnValue="";       // legacy browsers still want a truthy return value
   return "";
 });
-/* Paint the lock: the body flag every locked style hangs off, the menu's
-   explanation, and aria-disabled on the doors that are shut. Called from every
-   broadcast and every screen change, so it can never disagree with ROOM. */
+/* Paint the lock. Deliberately almost nothing: the body flag the few remaining
+   locked styles hang off, and the note at the foot of the menu.
+
+   The menu used to grey out seven of its eight rows, drop a padlock on each of
+   them and then explain the padlocks in a paragraph underneath. That is three
+   pieces of furniture for one fact, and it made the whole menu look broken
+   while a match was running — a player mid-round would open it and find the
+   app apparently half-dead. The rows are ordinary rows now. Tapping one asks
+   the forfeit question (see goNav → askQuitMatch) and answering "leave"
+   finishes the trip you started; the note at the bottom is the only thing that
+   says a round is in progress, which is all that ever needed saying.
+
+   aria-disabled is gone with the padlocks for the same reason: the rows are
+   NOT disabled — every one of them leads somewhere — and telling a screen
+   reader otherwise was a lie about a control that answers. */
 function syncMatchLockUi(){
   const locked=matchLockActive();
   document.body.classList.toggle("match-locked",locked);
   document.querySelectorAll(".nav-item").forEach(b=>{
-    const shut = locked && b.dataset.nav!=="rooms";
-    b.classList.toggle("locked",shut);
-    // Not `disabled`: the button still answers, and its answer is the forfeit
-    // question. A dead control would leave no way out of the room at all.
-    b.setAttribute("aria-disabled",shut?"true":"false");
+    b.classList.remove("locked");
+    b.removeAttribute("aria-disabled");
   });
   const note=$("navLockNote"); if(note) note.classList.toggle("show",locked);
 }
@@ -7908,11 +7942,14 @@ function announceEconWelcome(w){
      cannot cost or duplicate anything. A refresh mid-opening resumes
      straight into SUMMARY via `pendingOpening` on the profile (see
      socket.on("profile_data") below) instead of replaying the animation.
-   · CHARGING auto-advances even with zero input (~2.3–3.1s baseline
-     depending on tier) so the cinematic always resolves on its own —
-     holding Space or tapping/clicking just gets there faster (floor
-     ~1.3–2s total). REVEALING accelerates the same way: a tap reveals the
-     next card immediately instead of waiting out its stagger.
+   · CHARGING always resolves on its own, with zero input, so the cinematic
+     can never strand a player: ~2.3–3.1s baseline for Bronze/Silver/Daily/
+     Golden, where tapping or holding Space just gets there faster. The ULTRA
+     is deliberately the other way round — its drift is a 26s safety net and
+     the chest is opened by TAPPING it (twelve taps; see CHARGE_MS/TAP_STEP
+     below) — but it still gets there on its own, because nothing here may
+     require input to finish. REVEALING accelerates the same way: a tap
+     reveals the next card immediately instead of waiting out its stagger.
    · Reduced motion gets a short, deliberate reveal (not a blank instant
      state) — rarity is always spelled out in words on the card too, never
      color alone. */
@@ -7920,11 +7957,42 @@ const ChestStage=(()=>{
   const el=id=>$(id);
   const art=()=>el("chestArt");
   const reduceMotion=()=>window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  /* An Ultra charge is longer than everything else by half again — three
-     seals have to break inside it and each one needs room to land. The
-     others are unchanged: a Bronze must still be over before you have
-     finished deciding whether to tap. */
-  const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:4600};
+  /* ---- HOW A CHEST FILLS ----
+     Three numbers per tier, and between them they decide whether the chest is
+     something you WATCH or something you DO.
+
+       CHARGE_MS   how long the chest takes with no input at all
+       TAP_STEP    how much of the whole charge one tap is worth
+       HOLD_RATE   how much a held finger/Space adds per millisecond
+
+     Everything below the Ultra is unchanged: a Bronze is over before you have
+     finished deciding whether to tap, which is right — it is a Bronze.
+
+     THE ULTRA IS THE OPPOSITE, ON PURPOSE. It used to auto-fill in 4.6
+     seconds, which meant the best moment in the game was four and a half
+     seconds of watching a bar move on its own, with tapping as an optional
+     way to make the wait shorter. That is a cutscene wearing a chest's
+     clothes. Now the seals come off because YOU take them off: twelve taps,
+     three of which break a lock, and the auto-drift is pulled right back to a
+     safety net (26 seconds) so a player who puts the phone down still gets
+     their loot and a player who is actually here is done in about three
+     seconds of real, physical, one-tap-one-thump work.
+
+     The floor under all of it: nothing is ever LOST by not tapping. Every
+     reward was banked server-side before the first frame — see the header of
+     this file. The taps buy the feeling, never the loot. */
+  const CHARGE_MS={bronze:2300,silver:2300,daily:2300,golden:2700,ultra:26000};
+  /* Twelve taps to open an Ultra. Deliberately not a round-feeling number of
+     big steps: at 1/12 each tap is a visible but small bite, so the bar is
+     something you have to keep working at rather than something three flicks
+     dismiss. */
+  const ULTRA_TAPS=12;
+  const TAP_STEP={ultra:1/ULTRA_TAPS};
+  const TAP_STEP_DEFAULT=0.15;
+  const HOLD_RATE={ultra:0.00055};      // ~1.8s of holding, vs ~0.5s elsewhere
+  const HOLD_RATE_DEFAULT=0.0021;
+  function tapStep(){ return TAP_STEP[current&&current.chestId] ?? TAP_STEP_DEFAULT; }
+  function holdRate(){ return HOLD_RATE[current&&current.chestId] ?? HOLD_RATE_DEFAULT; }
   let queue=[];            // openings still to be shown
   let batchSize=0;         // how many chests this run started with (the ×N multiplier)
   /* ---- THE SALVO ----
@@ -8156,87 +8224,67 @@ const ChestStage=(()=>{
   const ULTRA_SEAL_AT=[.34,.63,.88];
   const SEAL_MIN_GAP=150;              // ms between locks, however hard you tap
   let sealsBroken=0, lastSealAt=0, summonTl=null, summonEnded=false;
+  /* The background herald's own timer. Deliberately NOT revealTimer: that one
+     belongs to the reveal, and sharing it meant a fast charge cancelled the
+     herald's exit with the timer it was using to stage the next card. */
+  let heraldTimer=0;
 
-  /* ---- SUMMONING: the arrival ----
-     Three seconds in which the game refuses to get on with it. The room goes
-     black, the frame changes shape, and the chest is NAMED before it is
-     shown. Skippable with any tap or key — the whole beat is a gift, and a
-     gift you cannot put down is a tax. */
+  /* ---- THE ARRIVAL, PLAYED BEHIND THE CHEST ----
+     This used to be a CUTSCENE. Three seconds of black: the content column
+     faded out, the close button gone, the chest not yet on stage, the word
+     ULTRA thrown at the middle of the screen, and nothing for the player to do
+     but wait it out or find the tap that skipped it. It was the most expensive
+     beat in the file and the first one anybody learned to dismiss — because
+     the second time you see a title card you are not watching it, you are
+     waiting for it to be over, and the thing you are waiting for is the chest
+     that was deliberately being kept off the screen.
+
+     Same performance, moved BEHIND the chest. The words still arrive, still
+     out of a blur, still off the same seed so no two Ultras announce
+     themselves alike, and the room still answers on the frame the word lands.
+     What changed is that all of it is now weather: it plays at the back of the
+     stage, it never takes the pointer, and the chest is on the floor and
+     taking taps from the very first frame. Nothing to skip, because nothing is
+     in the way. */
   function enterSummoning(){
     summonEnded=false;
-    setState("SUMMONING");
     const st=stageEl(), h=el("chestHerald");
     const sd=seedOf(perfSeed(current));
     el("chestHeraldKicker").textContent = salvoN>1 ? "OPENING EVERYTHING" : pickBy(ULTRA_KICKERS,sd,0);
     el("chestHeraldWord").textContent   = salvoN>1 ? String(salvoN) : "ULTRA";
     el("chestHeraldSub").textContent    = salvoN>1 ? "every lid · one frame" : pickBy(ULTRA_SUBS,sd,7);
-    h.classList.add("on");
-    st.classList.add("is-summoning");
-    hold(true);
-    art().style.opacity="0";
+    /* .behind is the whole difference: no black-out, no pointer, sat under the
+       content column instead of over it (see .cs-herald.behind in style.css). */
+    h.classList.add("on","behind");
+    st.classList.add("is-heralding");
+    art().style.opacity="1";
     AudioFX.chestSummon(current.chestId);
     haptic([0,30,90,30,90,60]);
+    /* THE CHEST IS ALREADY YOURS. The charge starts on this frame, not when
+       the words are finished with the screen — that is the entire point of
+       moving them behind it. */
+    startCharging();
     if(reduceMotion()||!window.gsap){
-      // The words still arrive; they just are not thrown. revealTimer is the
-      // stage's one timer and every teardown already clears it.
       [el("chestHeraldKicker"),el("chestHeraldWord"),el("chestHeraldSub")].forEach(n=>n&&(n.style.opacity="1"));
       summonTl=null;
-      revealTimer=setTimeout(endSummoning, 1100);
+      // Its own timer, NOT revealTimer: revealTimer belongs to the reveal, and
+      // a charge that finishes early would otherwise be cancelling the herald's
+      // fade with the timer it uses to stage the next card.
+      clearTimeout(heraldTimer);
+      heraldTimer=setTimeout(endSummoning, 2200);
       return;
     }
-    bars(12);
-    const k=el("chestHeraldKicker"), w=el("chestHeraldWord"), sub=el("chestHeraldSub");
-    summonTl=gsap.timeline({onComplete:endSummoning})
-      .fromTo(k,{opacity:0,y:10,letterSpacing:"0.9em"},{opacity:1,y:0,letterSpacing:"0.42em",duration:.7,ease:"power2.out"},.15)
-      /* THE WORD lands out of a blur at three times its own size, and the
-         room answers on the frame it arrives. This is the beat the whole
-         arrival exists to pay for. No camera punch in it: the content column
-         is faded out, so there is nothing on stage for it to lurch — the word
-         does its own. */
-      .call(()=>{ flash(.30,420); shock(.35); haptic(40); },null,.85)
-      .fromTo(w,{opacity:0,scale:3.1,filter:"blur(22px)"},
-                {opacity:1,scale:1,filter:"blur(0px)",duration:.5,ease:"expo.out"},.85)
-      .to(w,{scale:1.03,duration:1.4,ease:"sine.inOut"},1.35)
-      .fromTo(sub,{opacity:0,y:8},{opacity:1,y:0,duration:.5,ease:"power2.out"},1.25)
-      // The words HOLD to the end; it is the whole card — black and all — that
-      // dissolves, in endSummoning, as the chest drops through it.
-      .to({},{duration:.6},2.4);
-  }
-  /* ONCE. Every input during the arrival lands here — a tap on the herald, a
-     tap on the chest, Space, Enter — and the arrival's own timeline finishes
-     into it as well. Without this guard a player tapping to hurry it along
-     started a fresh landing for every tap, each of which called startCharging
-     on the way out, and four charge tickers on one chest reach full four
-     times: four seals, four hushes, four lids, one of them still running
-     after the stage had been closed. */
-  function endSummoning(){
-    if(state!=="SUMMONING"||summonEnded) return;
-    summonEnded=true;
-    if(summonTl){ summonTl.kill(); summonTl=null; }
-    clearTimeout(revealTimer);
-    const st=stageEl(), h=el("chestHerald");
-    st.classList.remove("is-summoning");
-    hold(false);
-    if(window.gsap && !reduceMotion()){
-      gsap.killTweensOf(h);
-      gsap.to(h,{opacity:0,duration:.26,ease:"power2.in",
-        onComplete:()=>{ h.classList.remove("on"); h.style.opacity=""; }});
-    } else { h.classList.remove("on"); h.style.opacity=""; }
-    // The frame stays on through the charge. It is released by the lid — see
-    // enterOpening — which is what makes the release feel like the screen
-    // itself opening rather than a box on it.
-    const a=art();
-    a.style.opacity="1";
-    if(reduceMotion()||!window.gsap){ startCharging(); return; }
-    /* THE LANDING. The chest does not fade in; it arrives, from above, and
-       hits. The thud is the last thing before the charge starts, so the
-       player's first tap answers an object that is already on the floor. */
-    /* --drop, not GSAP's `y`: the chest's transform is assembled in CSS out of
+    /* THE LANDING, on the same frame as the first word. The chest arrives out
+       of the top of the frame and HITS, so the first thing the player's thumb
+       answers is an object that is already on the floor rather than a title
+       card that has not finished talking.
+       --drop, not GSAP's `y`: the chest's transform is assembled in CSS out of
        --drop/--sc/--rot, and a tween that writes `transform` directly would
        take the scale and the shake with it the moment it landed. */
-    gsap.timeline({onComplete:startCharging})
-      .fromTo(a,{opacity:0,"--drop":"-160px","--sc":1.5},
-                {opacity:1,"--drop":"0px","--sc":1,duration:.46,ease:"power3.in"})
+    const a=art();
+    gsap.timeline()
+      .fromTo(a,{opacity:0,"--drop":"-160px","--land":1.62},
+                {opacity:1,"--drop":"0px","--land":1,duration:.42,ease:"power3.in"})
       .call(()=>{
         AudioFX.chestSeal(current.chestId);
         flash(.14,240); shock(.28); punch(.045,.5); haptic(26);
@@ -8246,7 +8294,37 @@ const ChestStage=(()=>{
           setTimeout(()=>{ document.body.classList.remove("shaking"); document.body.style.setProperty("--shake","0px"); },190);
         }
       })
-      .to(a,{"--sc":1,duration:.22,ease:"back.out(2)"});
+      // The squash on landing rides --land too, so the charge's own --sc is
+      // never fought over: the two multiply instead of overwriting.
+      .fromTo(a,{"--land":.86},{"--land":1,duration:.34,ease:"back.out(2.4)"});
+    const k=el("chestHeraldKicker"), w=el("chestHeraldWord"), sub=el("chestHeraldSub");
+    summonTl=gsap.timeline({onComplete:endSummoning})
+      .fromTo(k,{opacity:0,y:10,letterSpacing:"0.9em"},{opacity:1,y:0,letterSpacing:"0.42em",duration:.7,ease:"power2.out"},.15)
+      .call(()=>{ flash(.22,380); shock(.30); haptic(40); },null,.55)
+      .fromTo(w,{opacity:0,scale:3.1,filter:"blur(22px)"},
+                {opacity:1,scale:1,filter:"blur(0px)",duration:.5,ease:"expo.out"},.55)
+      .to(w,{scale:1.04,duration:2.2,ease:"sine.inOut"},1.05)
+      .fromTo(sub,{opacity:0,y:8},{opacity:1,y:0,duration:.5,ease:"power2.out"},.95)
+      // It holds a good while at the back of the stage — it is scenery now, and
+      // scenery that leaves in two seconds is a flicker.
+      .to({},{duration:1.4},2.6);
+  }
+  /* ONCE. The herald's own timeline finishes into this, and so does the chest
+     cracking open before the words were done — whichever comes first. Without
+     the guard a second call would start a second fade on an element the first
+     one is already fading, and leave inline opacity behind on the way out. */
+  function endSummoning(){
+    if(summonEnded) return;
+    summonEnded=true;
+    if(summonTl){ summonTl.kill(); summonTl=null; }
+    clearTimeout(heraldTimer);
+    const st=stageEl(), h=el("chestHerald");
+    st.classList.remove("is-heralding");
+    if(window.gsap && !reduceMotion()){
+      gsap.killTweensOf(h);
+      gsap.to(h,{opacity:0,duration:.42,ease:"power2.in",
+        onComplete:()=>{ h.classList.remove("on","behind"); h.style.opacity=""; }});
+    } else { h.classList.remove("on","behind"); h.style.opacity=""; }
   }
 
   /* ---- THE SEALS ----
@@ -8271,9 +8349,17 @@ const ChestStage=(()=>{
     haptic([0,18+i*10,40,12+i*8]);
     const left=ULTRA_SEAL_AT.length-(i+1);
     el("chestHint").textContent = left>0
-      ? (left===1?"ONE SEAL HOLDS":`${left} SEALS HOLD`)
+      ? (left===1?"ONE SEAL HOLDS — KEEP GOING":`${left} SEALS HOLD — KEEP GOING`)
       : "NOTHING IS HOLDING IT NOW";
     if(reduceMotion()) return;
+    /* THE FRAME CLOSES AS YOU WORK. The letterbox used to arrive with the old
+       title card, which meant the screen changed shape for a beat the player
+       had no part in. Hung off the seals instead it is the same tonal trick
+       doing an honest job: every lock you break narrows the frame a little
+       further, so by the last one you are looking at a scene — and the snap
+       back to full width on the lid (see enterOpening) is the room opening
+       because of something you did. */
+    bars(4+i*4);
     flash(.07+i*.05, 200+i*40);
     punch(.018+i*.014, .34);
     shock(.14+i*.10);
@@ -8307,20 +8393,78 @@ const ChestStage=(()=>{
       return;
     }
     gsap.killTweensOf(b);
+    /* The word HANGS. It used to be up for about a second at full power and
+       gone; the hold is now scaled hard by `power`, so a legendary out of an
+       Ultra keeps its name on the screen for the better part of two and a
+       half seconds while the afterglow burns behind it, and a rare prize out
+       of a Bronze still says its piece and gets out of the way. */
     gsap.timeline({onComplete:()=>s.classList.remove("on")})
       .fromTo(b,{opacity:0,scale:2.4+power*.9,filter:"blur(18px)"},
                 {opacity:1,scale:1,filter:"blur(0px)",duration:.24,ease:"expo.out"})
-      .to(b,{scale:1.05,duration:.42+power*.5,ease:"sine.out"})
-      .to(b,{opacity:0,scale:1.28,filter:"blur(6px)",duration:.30,ease:"power2.in"});
+      .to(b,{scale:1.06,duration:.5+power*1.3,ease:"sine.out"})
+      .to(b,{opacity:0,scale:1.28,filter:"blur(6px)",duration:.34+power*.2,ease:"power2.in"});
   }
+  /* ================= THE LEGENDARY AFTERGLOW =================
+     A legendary used to be the loudest FRAME in the cinematic and then it was
+     over: a flash, a word, a fifth of a second of impact hold, and the run
+     carried on at exactly the pace a common gets. Loudness is not the same as
+     significance — the thing that tells a player something rare happened is
+     how long the room refuses to go back to normal afterwards.
+
+     So the moment the best pull in the game lands, the stage is LIT and stays
+     lit: a rarity aurora held on the whole page (FXE.rarityHold), the chest
+     atmosphere pinned at full, and a slow train of secondary blooms — each
+     softer than the last, each with its own particles — decaying over the
+     next few seconds instead of a single hit that is gone in 400ms.
+
+     Everything about it is time, not volume. The flashes get quieter as it
+     goes; what makes it feel enormous is that it is still happening.
+
+     Held on the STAGE (a class + one held FX) rather than on a timeline, so
+     closing the run kills it in one place — see releaseGlory in clearCeremony. */
+  let gloryTimers=[];
+  function glory(rar,tier){
+    releaseGlory();
+    const st=stageEl(); if(!st) return;
+    const legendary=rar==="legendary";
+    st.classList.add("is-legendary");
+    st.style.setProperty("--glory-rar", rarityColor(rar));
+    // The page's own weather goes with it, for as long as the stage is lit.
+    const MS = legendary ? Math.round(3400+tier*1400) : Math.round(1500+tier*600);
+    if(window.FXE && FXE.rarityFlash) FXE.rarityFlash(legendary?"legendary":"epic", MS);
+    if(reduceMotion()) { gloryTimers.push(setTimeout(releaseGlory, MS)); return; }
+    /* THE DECAY TRAIN. Four waves for a legendary, two for an epic, each
+       weaker and wider apart than the one before — a room settling, rather
+       than four more hits. */
+    const waves = legendary ? [420,1000,1800,2800] : [380,1100];
+    waves.forEach((at,i)=>{
+      const k=(1-i/(waves.length+.6));
+      gloryTimers.push(setTimeout(()=>{
+        if(!current) return;
+        flash((legendary?.15:.09)*k+.03, 700+i*220);
+        Particles.burst(Math.round((legendary?46:26)*k)+8,
+          {colors:particleColorsFor(rar), y:.5+i*.04, speed:1.0+k*.5, size:1.2+k*.5});
+        if(i===0) shock2(.5*k,.0);
+        if(legendary && i===1) haptic([0,20,70,14,60,10]);
+      }, at));
+    });
+    gloryTimers.push(setTimeout(releaseGlory, MS));
+  }
+  function releaseGlory(){
+    gloryTimers.forEach(clearTimeout); gloryTimers=[];
+    const st=stageEl(); if(st){ st.classList.remove("is-legendary"); st.style.removeProperty("--glory-rar"); }
+  }
+
   function clearCeremony(){
+    releaseGlory();
     if(summonTl){ summonTl.kill(); summonTl=null; }
+    clearTimeout(heraldTimer); heraldTimer=0; summonEnded=true;
     bars(0);
     hold(false);
     const st=stageEl();
-    if(st) st.classList.remove("is-summoning");
+    if(st) st.classList.remove("is-heralding","is-legendary");
     const h=el("chestHerald");
-    if(h){ if(window.gsap) gsap.killTweensOf(h); h.classList.remove("on"); h.style.opacity=""; }
+    if(h){ if(window.gsap) gsap.killTweensOf(h); h.classList.remove("on","behind"); h.style.opacity=""; }
     const sl=el("chestSlam");
     if(sl){ sl.classList.remove("on"); const b=el("chestSlamWord"); if(b){ if(window.gsap) gsap.killTweensOf(b); b.style.opacity="0"; } }
     const row=el("chestSeals"); if(row) row.hidden=true;
@@ -8557,6 +8701,7 @@ const ChestStage=(()=>{
     a.style.setProperty("--glow","0"); a.style.setProperty("--sc",".92"); a.style.setProperty("--rot","0deg");
     a.style.setProperty("--open","0"); a.style.setProperty("--heat","0");
     a.style.setProperty("--drop","0px");   // the Ultra arrival tweens this; nothing else may inherit it
+    a.style.setProperty("--land","1");     // …and this: an arrival left mid-tween must not scale the next chest
     // --rays MUST reset here too: a legendary pull leaves it at 1, and an
     // "open everything" run stages the next chest into this same element —
     // without this a common chest would inherit the previous legendary's sky.
@@ -8564,13 +8709,19 @@ const ChestStage=(()=>{
     a.innerHTML = isSalvo ? salvoRigHtml() : chestRigHtml(current.chestId);
     a.setAttribute("aria-label", isSalvo
       ? `Tap, click, or hold Space to open all ${salvoN} chests at once`
+      : isUltra() ? "Tap, click, or hold Space repeatedly to break the three seals and open the Ultra Chest"
       : "Tap, click, or hold Space to open the chest");
     progress=0; heat=0; revealed=0; setState("READY");
     el("chestChargeFill").style.width="0%";
     resetSeals();
+    /* The Ultra's hint is a different SENTENCE, not a softer one, because it
+       is a different job: everything else charges itself and a tap only makes
+       that faster, so the honest instruction is "you don't have to". On an
+       Ultra you do — the seals come off because you take them off — and the
+       line has to say so before the first tap rather than after the fourth. */
     el("chestHint").textContent = reduceMotion()
       ? "Settling…"
-      : isUltra() ? "THREE SEALS HOLD — tap, click, or hold Space."
+      : isUltra() ? "THREE SEALS HOLD — KEEP TAPPING TO BREAK THEM."
       : isSalvo ? "Tap, click, or hold Space — every lid goes together."
       : "Tap, click, or hold Space — it charges on its own too.";
     /* THE ARRIVAL, or the ordinary walk-on. Everything below the endgame
@@ -8599,7 +8750,13 @@ const ChestStage=(()=>{
     art().focus();
     if(reduceMotion()){ // short, deliberate — not a blank instant skip
       progress=1; applyCharge();
-      setTimeout(enterBreakingSeal, 160);
+      /* An Ultra gets longer, because under reduced motion the arrival is not
+         thrown — it simply appears — and the beat that follows it is the only
+         time the words have to be READ. At 160ms the chest cracked open on top
+         of its own announcement (enterBreakingSeal retires the herald), so the
+         one part of the ceremony reduced motion is meant to keep was the part
+         it lost. */
+      setTimeout(enterBreakingSeal, isUltra() ? 1400 : 160);
       return;
     }
     const baseMs=CHARGE_MS[current.chestId]||2400;
@@ -8613,7 +8770,7 @@ const ChestStage=(()=>{
       // time and stall well past baseMs — the auto-charge promise broken
       // exactly when it matters most.
       const t=performance.now(); const dt=Math.min(1000,t-last); last=t;
-      progress=Math.min(1, progress + dt/baseMs + (holding?dt*0.0021:0));
+      progress=Math.min(1, progress + dt/baseMs + (holding?dt*holdRate():0));
       applyCharge();
       if(progress>=1) enterBreakingSeal();
     };
@@ -8658,14 +8815,28 @@ const ChestStage=(()=>{
      Same handler drives REVEALING too: there, a tap just advances the next
      card instead of waiting out its stagger. */
   function bump(){
-    /* A tap during the arrival ends the arrival. The beat is a gift; a gift
-       you cannot put down is a tax, and the second time a player sees it they
-       are reading rather than waiting. */
-    if(state==="SUMMONING"){ endSummoning(); return; }
     if(state==="CHARGING"){
-      progress=Math.min(1, progress+0.15);
+      progress=Math.min(1, progress+tapStep());
       chargeSfx(); applyCharge();
-      art().style.setProperty("--rot",((Math.random()-0.5)*heat*4).toFixed(2)+"deg");
+      /* The chest answers every tap physically, and on an Ultra it answers
+         harder — twelve taps that each do nothing visible is twelve taps
+         nobody makes a thirteenth of. The kick is a real recoil on the rig,
+         not just a wobble, and it grows as the seals give. */
+      const ultra=isUltra();
+      art().style.setProperty("--rot",((Math.random()-0.5)*heat*(ultra?7:4)).toFixed(2)+"deg");
+      if(ultra && !reduceMotion() && window.gsap){
+        /* The recoil rides --land, NOT --sc. --sc is written every single
+           frame by applyCharge() out of `heat`, so a tween on it is overwritten
+           before it can be seen — the kick would exist only in the one frame
+           between the tap and the next tick. --land is the arrival's variable
+           and nothing else touches it during a charge, and CSS multiplies the
+           two (see .cs-chest), so the recoil lands on top of the charge's own
+           swell instead of fighting it. */
+        const a=art();
+        gsap.killTweensOf(a,"--land");
+        gsap.fromTo(a,{"--land":1.05+heat*.03},{"--land":1,duration:.20,ease:"power2.out"});
+        haptic(Math.round(8+heat*14));
+      }
       if(progress>=1) enterBreakingSeal();
     } else if(state==="REVEALING"){
       clearTimeout(revealTimer);
@@ -8688,6 +8859,11 @@ const ChestStage=(()=>{
        somebody who was trying to skip the part that is worth watching. */
     if(isUltra() && sealsBroken<ULTRA_SEAL_AT.length) return;
     stopCharging();
+    /* The words go before the silence does. The herald is scenery behind the
+       chest, and scenery is exactly what the hush is about to take away — a
+       title card still glowing through a room that has stopped moving is the
+       one thing that would give the pause away as a pause. */
+    endSummoning();
     setState("BREAKING_SEAL");
     AudioFX.chestSeal(current.chestId);
     haptic(16);                     // the latch, in the hand
@@ -9013,12 +9189,16 @@ const ChestStage=(()=>{
       slamWord(top==="legendary"?(isNew?"LEGENDARY":"LEGENDARY DUPE"):(isNew?"EPIC":"EPIC DUPE"),
                rarityColor(top), top==="legendary"?.8:.45);
       flash(.14+.18*tierPower(),380); punch(.026,.55);
+      // A legendary buried in a grid of sixty cards gets the same afterglow a
+      // legendary on its own does — the pile is what is loud, the glow is what
+      // says it mattered.
+      glory(top, tierPower());
     }
     // Long enough for the cards to land, short enough that the summary is the
     // same gesture as the reveal rather than a second screen after it — plus
     // whatever room the word above needs to finish saying itself.
     clearTimeout(revealTimer);
-    revealTimer=setTimeout(enterSummary, reduceMotion()?140:(top==="legendary"?1180:top==="epic"?900:560));
+    revealTimer=setTimeout(enterSummary, reduceMotion()?140:(top==="legendary"?1900:top==="epic"?1150:560));
   }
   /* One cue for the best thing in the haul, plus a count of how much of it
      there was — the loudness comes from the pile, not from forty stingers. */
@@ -9075,8 +9255,11 @@ const ChestStage=(()=>{
      event than out of a Bronze, and the screen should agree. The run is
      still exactly as long as the rewards it is showing — it just spends its
      time where the value is. */
-  const REVEAL_BEFORE={common:0,uncommon:26,rare:120,epic:270,legendary:430};
-  const REVEAL_AFTER ={common:0,uncommon:0, rare:60, epic:430,legendary:760};
+  const REVEAL_BEFORE={common:0,uncommon:26,rare:120,epic:270,legendary:520};
+  /* AFTER a legendary the stage is still ON FIRE — the word is up, the card is
+     held at 116%, and the afterglow train is three waves from finished. The
+     old 760ms ran the next common straight through all of it. */
+  const REVEAL_AFTER ={common:0,uncommon:0, rare:60, epic:640,legendary:1400};
   function revealGap(rar,table){
     return Math.round((table[rar||"common"]||0)*(1+tierPower()*.55));
   }
@@ -9149,20 +9332,27 @@ const ChestStage=(()=>{
       AudioFX.play("rare_unlock",{vol:.45});
       AudioFX.chestSlam("legendary",current.chestId);
       Particles.burst(Math.round(44+t*36),{colors:[rarityColor("legendary"),tierColor(),"#fff"],speed:1.6+t*.6,size:1.2+t*.5});
-      flash(.20+.24*t, 420); punch(.034+.030*t, .62); shock(.30+.30*t);
+      flash(.20+.24*t, 620); punch(.034+.030*t, .62); shock(.30+.30*t);
+      shock2(.45+.30*t,.18);
       haptic([0,34,50,26,60,40]);
       slamWord(isPrize?"PRIZE":(isNew?"LEGENDARY":"LEGENDARY DUPE"), rarityColor("legendary"), .6+t*.4);
-      impactFrame(card, Math.round(420+t*260));
-      if(window.FXE && FXE.confetti && isNew) FXE.confetti(Math.round(18+t*26));
+      /* The card is held nearly twice as long as it used to be, and the room
+         stays lit long after that (see glory). The hold is what makes the
+         card the only thing on screen; the afterglow is what makes it the
+         only thing that HAPPENED. */
+      impactFrame(card, Math.round(760+t*420));
+      glory("legendary", t);
+      if(window.FXE && FXE.confetti && isNew) FXE.confetti(Math.round(26+t*34));
     }
     else if(rar==="epic"){
       AudioFX.play("personal_best",{vol:.34});
       AudioFX.chestSlam("epic",current.chestId);
       Particles.burst(Math.round(26+t*20),{colors:[rarityColor("epic"),tierColor(),"#fff"],speed:1.3+t*.4,size:1+t*.3});
-      flash(.11+.14*t, 300); punch(.020+.018*t, .48); shock(.16+.18*t);
+      flash(.11+.14*t, 420); punch(.020+.018*t, .48); shock(.16+.18*t);
       haptic([0,22,40,18]);
       slamWord(isPrize?"PRIZE":(isNew?"EPIC":"EPIC DUPE"), rarityColor("epic"), .3+t*.3);
-      impactFrame(card, Math.round(280+t*180));
+      impactFrame(card, Math.round(420+t*260));
+      glory("epic", t);
     }
     else if(rar==="rare"){
       AudioFX.play("ui_success",{vol:.3});
@@ -9288,6 +9478,21 @@ const ChestStage=(()=>{
           if(window.FXE && FXE.confetti && rar!=="common") FXE.confetti(Math.round(22+kick*26));
         },340);
       }
+      /* AND A LEGENDARY DOES NOT END EITHER. Whatever chest it came out of,
+         the summary of a legendary pull is read inside the glow rather than
+         after it: the stage is lit again for another few seconds, confetti
+         comes in a second wave rather than one burst, and the room goes back
+         to normal in its own time. This is the last thing that happens in the
+         best moment the game has, and it should be the part that outlasts the
+         player's reaction rather than the part they miss blinking. */
+      if(rar==="legendary"){
+        glory("legendary", t);
+        setTimeout(()=>{
+          if(!current) return;
+          if(window.FXE && FXE.confetti) FXE.confetti(Math.round(26+kick*30));
+          AudioFX.play("rare_unlock",{vol:.20,rate:.86});
+        }, 760);
+      }
     }
     syncDock();
     ackPending();
@@ -9334,15 +9539,12 @@ const ChestStage=(()=>{
     el("chestNext").addEventListener("click",()=>{ AudioFX.ensure(); next(); });
     el("chestDone").addEventListener("click",finishAll);
     el("chestClose").addEventListener("click",close);
-    /* The arrival covers the whole screen and takes the pointer while it is
-       up, so a tap during it SKIPS it rather than reaching the veil and
-       closing the stage — leaving a player who tapped to hurry it along
-       staring at a shop and wondering where their chest went. */
-    el("chestHerald")?.addEventListener("pointerdown",e=>{
-      e.preventDefault(); e.stopPropagation(); AudioFX.ensure();
-      if(state==="SUMMONING") endSummoning();
-    });
-    el("chestVeil").addEventListener("click",()=>{ if(state!=="SUMMONING") close(); });
+    /* The herald is scenery at the back of the stage now — pointer-events:none
+       in CSS — so there is nothing here to catch. It used to cover the whole
+       screen and swallow the pointer, which is exactly why it needed a
+       handler of its own to stop a tap falling through to the veil and
+       closing the stage. Nothing is in the way any more, so nothing is. */
+    el("chestVeil").addEventListener("click",close);
     document.addEventListener("keydown",e=>{
       if(el("chestStage").hidden) return;
       if(e.key==="Escape"){ e.preventDefault(); close(); return; }

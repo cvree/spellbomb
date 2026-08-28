@@ -8083,7 +8083,7 @@ body.scr-rush{--rush-accent:var(--fuse)}
    kind of object: a thing you summon, read, and dismiss. Only the contents
    differ, and they are the untouched #settingsPanel. */
 body.settings-open{overflow:hidden}
-.settings-sheet .vs-card{width:min(560px,96vw);text-align:left}
+.settings-sheet .vs-card{width:min(560px,96vw);text-align:left;padding-bottom:0}
 .settings-sheet .vs-head{text-align:left}
 .settings-sheet .vs-sub{margin-top:2px}
 .settings-sheet .vs-foot{margin-top:14px}
@@ -8939,4 +8939,333 @@ body.ga-choosing{overflow:hidden}
   .rfx{display:none !important}
   .rush-curtain,.rush-curtain i,#screen-rush::before,
   .rush-comb.rfx-taking{animation:none !important;transition:none !important}
+}
+
+
+/* =====================================================================
+   THE MATCH, MADE THE POINT OF THE LOBBY  (v9.5)
+
+   Before this block the match settings were the quietest thing in the room:
+   a 12px grey ghost button in the corner of the roster card, labelled
+   "Match settings", hiding every decision about the game behind it. A host
+   opened it once, if ever. Nobody else knew it existed, and "what are we
+   playing?" got answered out loud, by a person, every single time.
+
+   Three moves fix that, and they are all the same move — put the match on the
+   page and make it MOVE:
+
+     1. THE MARQUEE (.match-marquee) — the widest object in the lobby column,
+        sitting between the room's pulse and the roster. It does not describe
+        the settings, it IS them: the mode medallion, a live chip per setting
+        in force, and an intensity bar. It breathes, it sweeps, and until
+        somebody opens it once in this room it beckons.
+     2. THE INTENSITY BAR (.mt-heat / .mm-heat) — every control summed into one
+        coloured bar, in the marquee and again at the top of the sheet. It is
+        the payoff for tapping anything: the bar slides, the tier word changes,
+        the whole marquee flashes hot or cold.
+     3. THE CONTROLS THEMSELVES — rows became cards with faces, the chosen
+        option became a lit, glowing, poppable answer instead of a slightly
+        bluer button, and hearts became hearts.
+
+   Everything expensive here is a transform or an opacity, everything
+   decorative is pointer-events:none, and the whole block folds down under
+   prefers-reduced-motion at the bottom.
+   ===================================================================== */
+
+/* ---- 1. THE MARQUEE ------------------------------------------------------
+   A button that has to read as a display. The border is a real 1px line plus a
+   heat-tinted glow that tracks the configured match, so the object's colour is
+   itself a readout: a chill room glows green, an unhinged one glows red. */
+.match-marquee{
+  --heat:0%; --heatc:#7c5cff;
+  position:relative;overflow:hidden;isolation:isolate;
+  display:flex;align-items:center;gap:clamp(10px,1.6vw,16px);
+  width:100%;padding:clamp(11px,1.6dvh,15px) clamp(13px,1.6vw,18px);
+  border-radius:18px;text-align:left;cursor:pointer;
+  background:
+    linear-gradient(135deg,rgba(124,92,255,.20),rgba(76,201,240,.09) 55%,rgba(255,183,3,.08)),
+    linear-gradient(180deg,#221739,#1a1030);
+  border:1px solid rgba(180,130,255,.42);
+  box-shadow:0 8px 26px rgba(0,0,0,.34),0 0 0 1px rgba(255,255,255,.03) inset,
+             0 0 24px -6px color-mix(in srgb,var(--heatc) 55%,transparent);
+  transition:transform .18s cubic-bezier(.2,1.2,.4,1),box-shadow .28s,border-color .28s;
+}
+/* The heat colour bleeds up the left edge, so the slab is tinted by the match
+   even before you read a word of it. */
+.match-marquee::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--heatc) 26%,transparent),transparent 42%);
+  opacity:.9;transition:background .5s;
+}
+.match-marquee:hover{
+  transform:translateY(-2px);
+  border-color:color-mix(in srgb,var(--heatc) 60%,rgba(180,130,255,.42));
+  box-shadow:0 14px 34px rgba(0,0,0,.42),0 0 0 1px rgba(255,255,255,.05) inset,
+             0 0 40px -6px color-mix(in srgb,var(--heatc) 75%,transparent);
+}
+.match-marquee:active{transform:translateY(0) scale(.994)}
+.match-marquee:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
+
+/* THE SWEEP. A slow specular pass across the slab every few seconds — the
+   thing that makes a static panel read as a lit object rather than a box.
+
+   It is a PSEUDO-ELEMENT, deliberately, and not the <span> it started as: a
+   real element translated to 320% of its own width has a bounding box that
+   sticks out past the viewport on a 360px phone, and the lobby's overflow QA
+   walks real elements (see lobby-live.mjs §8). Clipped by the parent's
+   overflow:hidden it was never VISIBLE out there — but "invisible overflow" is
+   exactly the thing that check exists to keep out of the lobby, and a
+   decoration is not worth an exception in it. */
+.match-marquee::after{
+  content:"";position:absolute;top:0;bottom:0;left:0;width:45%;pointer-events:none;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.13) 45%,rgba(255,255,255,.2) 55%,transparent);
+  transform:translateX(-160%) skewX(-14deg);
+  animation:mmSheen 6.5s ease-in-out 1.2s infinite;
+}
+@keyframes mmSheen{0%{transform:translateX(-160%) skewX(-14deg)}
+  38%,100%{transform:translateX(320%) skewX(-14deg)}}
+body.settings-open .match-marquee::after{animation-play-state:paused}
+
+/* THE MEDALLION. The mode, as an object you could pick up. It bobs, and it
+   spins a quarter turn and back when the mode actually changes. */
+.mm-medal{
+  flex:none;display:grid;place-items:center;
+  width:clamp(46px,5.4vw,58px);height:clamp(46px,5.4vw,58px);border-radius:16px;
+  font-size:clamp(1.5rem,2.6vw,1.9rem);line-height:1;
+  background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.16),rgba(18,10,34,.85));
+  border:1px solid rgba(180,130,255,.4);
+  box-shadow:0 6px 18px rgba(0,0,0,.4),0 0 18px -6px color-mix(in srgb,var(--heatc) 80%,transparent);
+  animation:mmBob 3.4s ease-in-out infinite;
+}
+@keyframes mmBob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-3px) rotate(2deg)}}
+.match-marquee.rush .mm-medal{border-color:rgba(255,183,3,.5)}
+
+.mm-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
+.mm-top{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.mm-mode{
+  font-family:var(--font-display);font-size:clamp(1rem,1.9vw,1.22rem);font-weight:1000;
+  letter-spacing:.01em;color:#fff;line-height:1;
+}
+/* THE BAR. One rounded track, one fill, one transition — and that transition
+   is the whole trick: the fill SLIDES to its new width, so a tap two rooms
+   away is visible as motion on this page. */
+.mm-heat{
+  position:relative;flex:1 1 90px;max-width:190px;height:7px;border-radius:999px;
+  background:rgba(10,5,22,.72);border:1px solid rgba(255,255,255,.08);overflow:hidden;
+}
+.mm-heat i{
+  position:absolute;inset:0 auto 0 0;width:var(--heat);border-radius:999px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--heatc) 45%,#7c5cff),var(--heatc));
+  box-shadow:0 0 12px -1px var(--heatc);
+  transition:width .55s cubic-bezier(.2,1,.3,1),background .45s,box-shadow .45s;
+}
+.mm-tier{
+  font-size:.66rem;font-weight:1000;letter-spacing:.13em;color:var(--heatc);
+  text-shadow:0 0 14px color-mix(in srgb,var(--heatc) 60%,transparent);white-space:nowrap;
+  transition:color .4s;
+}
+.mm-chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+/* Above the fold on a phone the marquee shows what it can and stops — five
+   chips wrapping to three lines is a wall, not a glance. */
+@media(max-width:520px){ .mm-chips .mt-chip:nth-child(n+4){display:none} }
+
+.mm-cta{
+  flex:none;display:flex;align-items:center;gap:5px;padding:8px 13px;border-radius:999px;
+  background:linear-gradient(135deg,var(--cool),#a06bff);
+  border:1px solid rgba(255,255,255,.2);
+  box-shadow:0 4px 14px rgba(124,92,255,.45);
+  font-size:.72rem;font-weight:1000;letter-spacing:.11em;color:#fff;
+  transition:transform .18s,box-shadow .22s;
+}
+.mm-cta em{font-style:normal;font-size:1rem;line-height:1;transform:translateY(-1px)}
+.match-marquee:hover .mm-cta{transform:translateX(2px);box-shadow:0 6px 20px rgba(124,92,255,.62)}
+.match-marquee.readonly .mm-cta{
+  background:linear-gradient(135deg,#3a2c5e,#4a3a72);box-shadow:0 4px 12px rgba(0,0,0,.34);
+}
+
+/* BECKON. Until somebody in this room has opened the sheet once, the marquee
+   asks — a slow expanding ring, the one animation on the page whose whole job
+   is to be noticed. It is removed on the first open (SettingsSheet.open) and
+   restored when a new room is entered (resetLobbyEntrances), so it is an
+   invitation rather than a permanent flashing thing. */
+.match-marquee.beckon{animation:mmBeckon 2.6s ease-in-out infinite}
+@keyframes mmBeckon{
+  0%,100%{box-shadow:0 8px 26px rgba(0,0,0,.34),0 0 0 0 rgba(124,92,255,.42)}
+  55%{box-shadow:0 10px 30px rgba(0,0,0,.4),0 0 0 7px rgba(124,92,255,0)}
+}
+/* HIT. Somebody moved something. The slab kicks, and it kicks a different
+   colour depending on which way the match went — harder is not the same
+   event as easier and should not look like it. */
+.match-marquee.hit{animation:mmHit .62s cubic-bezier(.2,1.3,.35,1)}
+@keyframes mmHit{0%{transform:scale(1)}22%{transform:scale(1.016)}100%{transform:scale(1)}}
+.match-marquee.hotter{border-color:rgba(255,77,109,.75)}
+.match-marquee.cooler{border-color:rgba(61,220,151,.7)}
+.match-marquee.hit .mm-medal{animation:mmMedalSpin .6s cubic-bezier(.2,1.3,.35,1)}
+@keyframes mmMedalSpin{0%{transform:rotate(0) scale(1)}45%{transform:rotate(-14deg) scale(1.14)}100%{transform:rotate(0) scale(1)}}
+/* The chips deal themselves back in, in order, every time they are repainted.
+   It is 30ms per chip and it is why a settings change reads as the room
+   re-dealing the match rather than as text quietly swapping. */
+.mm-chips .mt-chip{animation:chipDeal .34s cubic-bezier(.2,1.2,.4,1) backwards;animation-delay:calc(var(--ci,0)*.032s)}
+@keyframes chipDeal{from{opacity:0;transform:translateY(6px) scale(.92)}to{opacity:1;transform:none}}
+
+/* ---- 2. THE INTENSITY BAR, IN THE SHEET ---------------------------------- */
+.match-ticket{--heat:0%;--heatc:#7c5cff;position:relative;overflow:hidden}
+.mt-heat{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.mth-cap{font-size:.6rem;font-weight:1000;letter-spacing:.14em;color:var(--dim);white-space:nowrap}
+.mth-track{
+  position:relative;flex:1 1 auto;height:9px;border-radius:999px;
+  background:rgba(10,5,22,.7);border:1px solid rgba(255,255,255,.08);overflow:hidden;
+}
+.mth-track i{
+  position:absolute;inset:0 auto 0 0;width:var(--heat);border-radius:999px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--heatc) 40%,#7c5cff),var(--heatc));
+  box-shadow:0 0 14px -1px var(--heatc);
+  transition:width .55s cubic-bezier(.2,1,.3,1),background .45s;
+}
+/* A travelling highlight inside the fill, so the bar is alive while you are
+   deciding rather than only while it is moving. */
+.mth-track i::after{
+  content:"";position:absolute;inset:0;border-radius:999px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.4),transparent);
+  transform:translateX(-100%);animation:heatShine 2.6s ease-in-out infinite;
+}
+@keyframes heatShine{0%{transform:translateX(-100%)}55%,100%{transform:translateX(240%)}}
+.mth-tier{
+  font-size:.68rem;font-weight:1000;letter-spacing:.12em;color:var(--heatc);white-space:nowrap;
+  text-shadow:0 0 14px color-mix(in srgb,var(--heatc) 55%,transparent);transition:color .4s;
+}
+
+/* Chips: the ones that just CHANGED light up, so a five-setting roll shows you
+   which five. .lit is repainted (not toggled) on every render, so it lasts
+   exactly one paint — no cleanup, no stuck highlights. */
+.mt-chip{transition:border-color .3s,background .3s,color .3s}
+.mt-chip.lit{
+  border-color:var(--fuse);color:#fff;
+  background:linear-gradient(135deg,rgba(255,183,3,.28),rgba(255,77,109,.14));
+  box-shadow:0 0 16px -4px rgba(255,183,3,.8);
+}
+.match-ticket .mt-chip{animation:chipDeal .3s cubic-bezier(.2,1.2,.4,1) backwards;animation-delay:calc(var(--ci,0)*.026s)}
+
+/* ---- 3. THE CONTROLS ----------------------------------------------------- */
+/* Rows are cards now. A settings panel of hairline-separated rows is a form;
+   a stack of individually-hoverable cards with a face on each is a set of
+   things you are invited to touch. */
+.settings-sheet .setting{
+  border-bottom:none;margin-bottom:7px;padding:10px 12px;border-radius:14px;
+  background:linear-gradient(180deg,rgba(44,30,74,.55),rgba(28,18,50,.5));
+  border:1px solid rgba(180,130,255,.16);
+  transition:border-color .2s,background .2s,transform .16s;
+}
+.settings-sheet .setting:hover{
+  border-color:rgba(180,130,255,.4);
+  background:linear-gradient(180deg,rgba(56,38,94,.62),rgba(32,21,58,.55));
+}
+.settings-sheet .setting label{display:flex;align-items:center;gap:7px;font-size:.95rem}
+.s-ico{font-style:normal;font-size:1rem;line-height:1;filter:drop-shadow(0 2px 4px rgba(0,0,0,.5))}
+.settings-sheet .setting.static-rule{
+  background:rgba(255,183,3,.07);border-color:rgba(255,183,3,.24);
+}
+
+/* THE ANSWER, LIT. The chosen option used to be var(--cool) flat — a slightly
+   different blue, findable only by comparison. It is now the only thing in its
+   row with a gradient, a glow and a raised edge, so the row reads at a glance
+   from across a phone. */
+.seg{gap:0}
+.seg button{position:relative;overflow:hidden;border-radius:8px}
+.seg button.on{
+  background:linear-gradient(135deg,var(--cool),#a06bff);color:#fff;
+  box-shadow:0 3px 12px rgba(124,92,255,.5),0 0 0 1px rgba(255,255,255,.16) inset;
+  text-shadow:0 1px 6px rgba(0,0,0,.4);
+}
+/* The tap, answered on the press. .pop is added by renderSettings to whichever
+   option is now in force, and to a re-tap of the option already chosen (which
+   otherwise emits nothing and looks broken). */
+.seg button.pop{animation:segPop .34s cubic-bezier(.2,1.5,.35,1)}
+@keyframes segPop{0%{transform:scale(1)}40%{transform:scale(1.12)}100%{transform:scale(1)}}
+.seg button.on::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.3) 50%,transparent 70%);
+  transform:translateX(-120%);animation:segSheen 2.4s ease-in-out .2s infinite;
+}
+@keyframes segSheen{0%{transform:translateX(-120%)}45%,100%{transform:translateX(220%)}}
+
+/* HEARTS, AS HEARTS. "3" in a stepper is a number you have to convert into a
+   feeling; five pips with three lit is the feeling itself, and taking one away
+   visibly empties a heart. */
+.s-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.pips{display:flex;gap:4px}
+.pips i{
+  font-style:normal;font-size:.92rem;line-height:1;color:rgba(255,255,255,.16);
+  transition:color .22s,transform .22s,text-shadow .22s;
+}
+.pips i.on{
+  color:var(--hot);text-shadow:0 0 10px rgba(255,77,109,.75);
+  animation:pipIn .34s cubic-bezier(.2,1.5,.35,1) backwards;animation-delay:calc(var(--pi,0)*.045s);
+}
+@keyframes pipIn{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+
+/* The row that moved. The old flash was a background wash that a wrapped,
+   card-shaped row swallowed; this one lights the border and the rail. */
+.settings-sheet .setting.just-changed{animation:settingHitCard 1s ease}
+@keyframes settingHitCard{
+  0%{border-color:var(--fuse);box-shadow:0 0 0 3px rgba(255,183,3,.2),0 0 24px -6px rgba(255,183,3,.9)}
+  100%{border-color:rgba(180,130,255,.16);box-shadow:none}
+}
+
+/* ---- 4. THE SHEET ITSELF ------------------------------------------------- */
+.settings-sheet .vs-head h2{
+  display:flex;align-items:center;gap:8px;
+  background:linear-gradient(100deg,#fff,var(--fuse) 55%,#ffd166);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.settings-sheet .vs-card{
+  border-color:rgba(180,130,255,.45);
+  box-shadow:0 26px 70px rgba(0,0,0,.6),0 0 44px -14px rgba(124,92,255,.55);
+}
+/* THE DICE. One tap, a whole match — the control that turns the sheet from
+   something a host configures once into something a room plays with. */
+.settings-roll{flex:0 1 190px}
+.settings-roll.rolling{animation:diceRoll .6s cubic-bezier(.3,1.2,.4,1)}
+@keyframes diceRoll{
+  0%{transform:rotate(0) scale(1)}
+  30%{transform:rotate(-16deg) scale(1.08)}
+  62%{transform:rotate(13deg) scale(1.05)}
+  100%{transform:rotate(0) scale(1)}
+}
+
+/* ---- 5. WHEN THE ROOM DOES NOT WANT MOTION ------------------------------- */
+/* Every animation above is decoration on top of something already readable —
+   the bar still has its width, the answer still has its gradient, the lit chip
+   still has its border. So they all simply stop. */
+@media(prefers-reduced-motion:reduce){
+  .match-marquee::after,.mm-medal,.match-marquee.beckon,.match-marquee.hit,
+  .match-marquee.hit .mm-medal,.mm-chips .mt-chip,.match-ticket .mt-chip,
+  .mth-track i::after,.seg button.on::after,.seg button.pop,
+  .pips i.on,.settings-sheet .setting.just-changed,.settings-roll.rolling{
+    animation:none !important;
+  }
+  .mm-heat i,.mth-track i{transition:none}
+  .match-marquee:hover{transform:none}
+}
+
+/* The chosen option is a pill INSIDE the group now rather than a flush-filled
+   cell, so it needs a hairline of track around it to sit in. */
+.settings-sheet .seg{padding:3px;gap:2px;border-radius:12px}
+
+/* THE FOOT STAYS. The panel is eight rows tall on a phone and the dice was
+   below all of them — a control nobody scrolls to is a control that does not
+   exist. The foot sticks to the bottom of the scrolling card instead, so the
+   two things you can do here (roll it, lock it in) are on screen the whole
+   time you are reading the eight things you can set. */
+.settings-sheet .vs-foot{
+  position:sticky;bottom:0;z-index:3;
+  /* The bar is pulled out to the card's own edges and CARRIES the card's
+     bottom padding itself (the card gives its up, just below) — a sticky
+     bottom:0 element parks at the scrollport's padding edge, so any padding
+     left on the card is a strip below the buttons that the panel keeps
+     scrolling through, which reads as a rendering fault rather than as a
+     floating bar. The gradient top edge is what says "there is more above
+     this". */
+  margin:10px -18px 0;padding:14px 18px 16px;
+  background:linear-gradient(180deg,rgba(20,12,38,0),rgba(20,12,38,.93) 34%,rgba(20,12,38,.99));
 }

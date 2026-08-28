@@ -145,6 +145,59 @@
   }
 
   const ART = {
+    /* ---- 10.7 : the match settings stop hiding ----
+       The update is about SIZE — the same controls, at a hundred times the
+       weight on the page — and size is the one thing a picture is actually
+       good at. So: before and after, at the same scale, in the same lobby.
+
+       LEFT is what it was. The Players card, correct and complete, with the
+       whole match compressed into a 34px grey tab in the corner of it, under
+       a magnifying glass. The glass is the joke and the argument: a control
+       you need one of is a control nobody found.
+
+       RIGHT is what it is. The slab, wider than the card that used to hide
+       it, with the bomb on it, the tags for the settings in force, and the
+       intensity bar filled most of the way in red. UNHINGED is printed under
+       it in the same red, because the colour IS the readout — that is the
+       whole point of the bar and a picture can say it in one glance. */
+    "10.7": () => canvas(
+      "A hand-drawn picture in two panels. The left panel, labelled BEFORE, shows a lobby card headed PLAYERS with two grey player rows and a tiny grey tab in its corner reading SET, under a large magnifying glass, with the word HIDDEN below it. The right panel, labelled NOW, shows a wide bright panel carrying a bomb, the words SPELL BOMB, three setting tags and a long bar filled most of the way in red, with the word UNHINGED printed under it in red.",
+
+      // The split, and which side is which.
+      '<path d="M152 24 l0 128" stroke="' + PAL.black + '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(76, 20, "BEFORE", 10, PAL.grey) +
+      label(236, 20, "NOW", 10, PAL.black) +
+
+      // ---- LEFT: the whole match, in a tab, in a corner.
+      '<rect x="14" y="30" width="124" height="104" ' + fill(PAL.white) + "/>" +
+      label(76, 45, "PLAYERS", 10, PAL.black) +
+      '<rect x="24" y="52" width="104" height="15" ' + fill(PAL.silver) + "/>" +
+      '<rect x="24" y="72" width="104" height="15" ' + fill(PAL.silver) + "/>" +
+      // the tab. Deliberately drawn at the size it actually was.
+      '<rect x="94" y="110" width="34" height="13" ' + fill(PAL.silver) + "/>" +
+      label(111, 120, "SET", 7, PAL.grey) +
+      // the magnifying glass over it, drawn the way anybody draws one:
+      // a circle and a fat diagonal stick.
+      '<circle cx="111" cy="116" r="20" fill="none" stroke="' + PAL.black + '" stroke-width="3"/>' +
+      '<path d="M97 130 l-16 16" stroke="' + PAL.black + '" stroke-width="6" stroke-linecap="square" fill="none"/>' +
+      // Clear of the glass's handle, which comes down to (81,146) — Paint has
+      // no way to know two things overlap, but a reader does.
+      label(48, 166, "HIDDEN", 11, PAL.grey) +
+
+      // ---- RIGHT: the slab. Wider than the card that used to hide it.
+      '<rect x="162" y="36" width="148" height="74" ' + fill(PAL.cyan) + "/>" +
+      bomb(184, 60, 13, true) +
+      label(252, 52, "SPELL BOMB", 11, PAL.black) +
+      // the tags for the settings in force
+      '<rect x="206" y="60" width="30" height="12" ' + fill(PAL.white) + "/>" +
+      '<rect x="240" y="60" width="30" height="12" ' + fill(PAL.white) + "/>" +
+      '<rect x="274" y="60" width="30" height="12" ' + fill(PAL.white) + "/>" +
+      // the intensity bar: the track, and the part of it that is filled
+      '<rect x="206" y="82" width="98" height="14" ' + fill(PAL.white) + "/>" +
+      '<rect x="206" y="82" width="80" height="14" ' + fill(PAL.red) + "/>" +
+      label(236, 128, "UNHINGED", 14, PAL.red) +
+      label(236, 152, "THE MATCH, ON THE PAGE", 9, PAL.navy)
+    ),
     /* ---- 9.9 : the chest opening, cleaned up and played live ----
        Two panels, because the update is two halves of one moment.
 

@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.7",
+      title: "The match settings stop hiding \u2014 the lobby says what you are about to play",
+      at: "2026-08-28T23:40:00Z",
+      intro: "Everything about the game you are about to play \u2014 the mode, the hearts, how fast the words turn evil, whether chaos is on \u2014 was behind one small grey button in the corner of the Players card. Most hosts opened it once. Most rooms never knew it was there, and \"what are we playing?\" got shouted across the table every single time. The controls have not changed. Where they live has.",
+      notes: [
+        { ico: "\uD83C\uDFAB", head: "The match is on the lobby now, not behind a button.",
+          text: "There is a wide panel above the players list showing the match itself: the mode, and one tag for every setting in force \u2014 how many hearts, what it starts on, how fast it climbs, chaos, the word category. You can read the whole game from the lobby without opening anything. Tapping it still opens the full controls, and everybody can open it \u2014 if you are not the host it says VIEW instead of TUNE, and it is how you find out what you have been signed up for." },
+        { ico: "\uD83C\uDF21\uFE0F", head: "And it tells you how brutal it is, in one bar.",
+          text: "\"Evil growth, one heart, starts Hard\" is three facts and no feeling. Every setting now adds up to a single intensity bar that runs from CHILL through CASUAL, SPICY and BRUTAL to UNHINGED \u2014 and the whole panel glows the colour of wherever you have landed. Green room, easy night. Red room, you did that to yourselves." },
+        { ico: "\u26A1", head: "Change one thing and the whole room sees it move.",
+          text: "The bar slides to its new place, the panel flashes \u2014 hot if the match just got harder, cold if it got kinder \u2014 and every tag that actually changed lights up so you can see which ones moved. That happens on everybody's screen, not just the host's, whether or not their settings sheet is even open." },
+        { ico: "\uD83C\uDFB2", head: "Roll a match.",
+          text: "One button in the settings, for the host: hearts, turn style, starting level, growth and chaos, all rolled at once. It will not touch the mode \u2014 which game you are playing is a decision the room made out loud \u2014 but everything else is fair game, and watching the intensity bar swing somewhere nobody chose is the fastest way to stop playing 3 hearts / Normal / Normal for the rest of your life." },
+        { ico: "\u2764\uFE0F", head: "And the controls are worth touching.",
+          text: "Hearts are drawn as hearts \u2014 five of them, lit for what you have got \u2014 so taking one away empties a heart instead of counting down a number. Every setting has its own face, the option you have picked is the only lit thing in its row instead of a slightly different blue, and every tap sparks under your finger the instant you make it." }
+      ]
+    },
+    {
       version: "10.6",
       title: "Word Rush: the film does not end \u2014 it becomes your board",
       at: "2026-08-28T21:00:00Z",

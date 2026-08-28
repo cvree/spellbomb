@@ -1361,9 +1361,16 @@ section("10. The lobby knows about the mode");
   await server(page, "room_update", lobbyState("bomb"));
   await sleep(80);
   const bombPanel = await page.evaluate(() => [...document.querySelectorAll("#settingsPanel .setting label")].map(l => l.textContent));
-  ok("the host can pick a game mode", bombPanel.includes("Game mode"), JSON.stringify(bombPanel));
-  ok("bomb mode shows the bomb settings", bombPanel.includes("Hearts") && bombPanel.includes("Turn style"), JSON.stringify(bombPanel));
-  ok("…and not the rush ones", !bombPanel.includes("Match length"), JSON.stringify(bombPanel));
+  /* Matched as a substring, because these labels carry an icon ("🎮Game mode")
+     and an exact compare quietly stopped finding any of them. The positive
+     assertions went red, which was at least honest — but the NEGATIVE ones
+     ("…and not the rush ones") went permanently, invisibly green, which is
+     worse: a settings sheet that leaked every rush control into bomb mode
+     would have passed this section. */
+  const has = (labels, s) => labels.some(l => l.includes(s));
+  ok("the host can pick a game mode", has(bombPanel, "Game mode"), JSON.stringify(bombPanel));
+  ok("bomb mode shows the bomb settings", has(bombPanel, "Hearts") && has(bombPanel, "Turn style"), JSON.stringify(bombPanel));
+  ok("…and not the rush ones", !has(bombPanel, "Match length"), JSON.stringify(bombPanel));
 
   await server(page, "room_update", lobbyState("rush"));
   await sleep(80);
@@ -1371,8 +1378,8 @@ section("10. The lobby knows about the mode");
     labels: [...document.querySelectorAll("#settingsPanel .setting label")].map(l => l.textContent),
     rule: document.querySelector("#settingsPanel .static-rule span")?.textContent
   }));
-  ok("rush mode offers a match length", rushPanel.labels.includes("Match length"), JSON.stringify(rushPanel.labels));
-  ok("…and hides settings that mean nothing in it", !rushPanel.labels.includes("Hearts") && !rushPanel.labels.includes("Chaos events"), JSON.stringify(rushPanel.labels));
+  ok("rush mode offers a match length", has(rushPanel.labels, "Match length"), JSON.stringify(rushPanel.labels));
+  ok("…and hides settings that mean nothing in it", !has(rushPanel.labels, "Hearts") && !has(rushPanel.labels, "Chaos events"), JSON.stringify(rushPanel.labels));
   ok("…and explains the mode instead of the bomb's rule", /PANGRAM/.test(rushPanel.rule || ""), rushPanel.rule);
 
   /* The lobby's house-rules chips are gone — a room nobody has to read a manual

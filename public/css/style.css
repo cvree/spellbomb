@@ -1321,7 +1321,11 @@ body.match-locked .currency-pill.rank{cursor:default;opacity:.86}
 .screen{padding-top:68px}
 @media(max-width:720px){#screen-game{padding-top:62px}}
 .audio-control{top:62px}
-body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home) .audio-control{display:none}
+/* Word Rush is on this list because of THE MATCH LOCK: a rush player is held
+   on their board for the whole match, and a screen you cannot leave is a
+   screen that has to carry its own mute. Being unable to turn the sound down
+   without quitting the game is not a preference, it is a trap. */
+body:not(.scr-game):not(.scr-lobby):not(.scr-daily):not(.scr-home):not(.scr-rush) .audio-control{display:none}
 .page{max-width:720px}
 .page-head{margin-bottom:14px}
 .page-head h1{font-size:1.45rem;font-weight:1000}

@@ -159,7 +159,6 @@ window.IS_MOBILE = IS_MOBILE;
    back. `force` exists for exactly one class of caller: the recovery paths (a
    failed rejoin, a crash, giving up on reconnecting) that have to be able to
    put a player somewhere safe no matter what state a broken room is in. */
-const LIVE_MATCH_SCREENS=new Set(["game","rush"]);          // where a running match is actually played
 /* The two results screens are reachable during a lock because a match ENDS on
    them: game_over paints them ~800ms before the running:false broadcast lands,
    and refusing that would strand the winner on the board. */
@@ -2948,7 +2947,14 @@ socket.on("room_update", state=>{
     if(state.running && active){
       const onLive = active.id==="screen-"+live;
       const waiting = active.id==="screen-lobby" || active.id==="screen-home";
-      if(!onLive && (!IS_SPECTATOR || waiting)) showScreen(live);
+      if(!onLive && (!IS_SPECTATOR || waiting)){
+        /* Being teleported out of the shop with no explanation reads as a bug,
+           so the pull says what it was. Not from the lobby or the home screen:
+           that is where every round has always started from, and narrating it
+           would be narrating the game beginning. */
+        if(!waiting) toast(prev && prev.running ? "💣 Back to the match — the round is still live." : "💣 The round started — you're in.");
+        showScreen(live);
+      }
     }
   }
   soundDiff(prev,state);
@@ -4376,7 +4382,14 @@ function returnToLobby(){
   LOBBY_RETURN_AT=0;
   if(!ROOM) return;
   const active=document.querySelector(".screen.active");
-  if(active && MATCH_SCREENS.includes(active.id)) showScreen("lobby");
+  /* Forced past THE MATCH LOCK on purpose. This is not a player wandering off
+     — it is the ROOM saying the match is over and taking everybody back
+     together, which is the one thing the lock exists to protect. In practice
+     running:false has already arrived by now, but this file's whole design
+     (see the comment above) is that returning to the lobby must not depend on
+     a packet landing: a broadcast lost to a locked phone must not be able to
+     leave somebody trapped on a board with no match on it. */
+  if(active && MATCH_SCREENS.includes(active.id)) showScreen("lobby",{force:true});
 }
 /* A tab that comes back from the background has usually missed both the packet
    and every tick that would have caught it, so the deadline is re-checked the
@@ -4385,7 +4398,7 @@ document.addEventListener("visibilitychange",()=>{
   if(document.hidden || !LOBBY_RETURN_AT) return;
   if(Date.now()>=LOBBY_RETURN_AT){ stopLobbyCountdown(); returnToLobby(); }
 });
-$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+$("againBtn").addEventListener("click",()=>{ socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby",{force:true}); });
 /* One-tap outbound share: the room stays open after game over, so the winner's
    gloat message doubles as the invite to the next lobby. */
 $("challengeBtn").addEventListener("click",()=>{
@@ -4456,7 +4469,7 @@ $("shareCardBtn")?.addEventListener("click",async()=>{
     toast("🖼️ Result card downloaded — share it anywhere!");
   }, "image/png");
 });
-$("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby"); });
+$("lobbyBtn").addEventListener("click",()=>{ if(IS_HOST) socket.emit("play_again"); stopLobbyCountdown(); showScreen("lobby",{force:true}); });
 socket.on("back_to_lobby",()=>{
   stopLobbyCountdown();
   returnToLobby();
@@ -4717,7 +4730,7 @@ socket.on("my_rank",({rank})=>{
    of opening the forfeit question: a mis-tap on a coin count must never be one
    button away from giving up the match. The deliberate route out is the menu,
    which you have to open on purpose. */
-$("headerRank")?.addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 The ladder isn't going anywhere — finish the round."); showScreen("leaderboard"); });
+$("headerRank")?.addEventListener("click",()=>{ if(matchLockActive()) return matchLockRefused("🔒 The ladder isn't going anywhere — finish the round."); goNav("leaderboard"); });
 function coinFly(anchor, text){
   const r=anchor.getBoundingClientRect(), s=document.createElement("div");
   s.className="coin-fly"; s.textContent=text;
@@ -4817,12 +4830,22 @@ function onQuitMatchConfirmed(){
   // ROOM is null by now, so the lock is already off and this is an ordinary nav.
   goNav(dest);
 }
-$("quitMatchStay")?.addEventListener("click",()=>{ closeQuitMatch(); AudioFX.play("ui_click",{vol:.2}); });
+/* Saying no puts you straight back to work: the answer box takes the keyboard
+   again without a second tap, which on a phone is the difference between
+   answering the question and losing the word you were in the middle of. */
+function stayInMatch(){
+  const wasOpen=$("quitMatchOverlay")?.classList.contains("show");
+  closeQuitMatch();
+  if(!wasOpen) return;
+  AudioFX.play("ui_click",{vol:.2});
+  if(matchLockActive() && CURRENT_SCREEN==="game" && typeof focusAnswer==="function") focusAnswer();
+}
+$("quitMatchStay")?.addEventListener("click",stayInMatch);
 $("quitMatchGo")?.addEventListener("click",onQuitMatchConfirmed);
-$("quitMatchOverlay")?.addEventListener("click",e=>{ if(e.target===$("quitMatchOverlay")) closeQuitMatch(); });
+$("quitMatchOverlay")?.addEventListener("click",e=>{ if(e.target===$("quitMatchOverlay")) stayInMatch(); });
 /* Escape is the safe answer, matching every other overlay in the game. */
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape" && $("quitMatchOverlay")?.classList.contains("show")){ e.preventDefault(); closeQuitMatch(); }
+  if(e.key==="Escape" && $("quitMatchOverlay")?.classList.contains("show")){ e.preventDefault(); stayInMatch(); }
 });
 /* Closing the tab mid-round is the same walk-out by another door. The browser
    only lets us ask, and only when the player has actually interacted with the
@@ -12320,8 +12343,13 @@ function releaseWake(){ try{ if(wakeLock){ wakeLock.release(); wakeLock=null; } 
 
 /* --- hook screen changes: gate + wake lock --- */
 const _showScreenMobile=showScreen;
+/* Every argument is forwarded, not just the name. This wrapper used to take
+   `name` alone and drop everything after it, which silently swallowed the
+   `{force:true}` that THE MATCH LOCK's recovery paths depend on — the room
+   walking itself back to the lobby would arrive at the lock, be refused, and
+   put the player back on a board with no match left on it. */
 showScreen=function(name){
-  _showScreenMobile(name);
+  _showScreenMobile.apply(null,arguments);
   if(name==="game"){ maybeShowSoundGate(); keepAwake(); }
   else { releaseWake(); document.body.classList.remove("kb-open"); document.documentElement.classList.remove("kb-open");
     TickEngine.stop(); }   // leaving the arena (lobby, over, daily, nav pages) always kills the fuse clock

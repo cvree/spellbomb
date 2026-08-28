@@ -650,8 +650,15 @@ if (section("15. Lobby polish: waiting-for-host note, stop-watching, ES reveal, 
     await page.context().close();
   }
 
-  // Non-host: a "waiting for host" note appears if the room is
-  // still (technically) running once they're looking at the lobby screen.
+  /* Non-host: a "waiting for host" note appears if the room is still
+     (technically) running once they're looking at the lobby screen.
+
+     THE MATCH LOCK means a seated player cannot walk to the lobby mid-round
+     any more, so this state is reached the one way it still can be: the room
+     taking everybody back itself (returnToLobby / back_to_lobby), which is
+     forced past the lock precisely so a lost running:false broadcast cannot
+     strand anyone. That desync IS what this note is for — hence the force
+     here, rather than a nav a player no longer has. */
   {
     const { page } = await newGame();
     await server(page, "joined", { code: "ABCD", you: "p2", host: false });
@@ -665,7 +672,7 @@ if (section("15. Lobby polish: waiting-for-host note, stop-watching, ES reveal, 
       ],
     });
     await sleep(60);
-    await page.evaluate(() => { if (typeof showScreen === "function") showScreen("lobby"); });
+    await page.evaluate(() => { if (typeof showScreen === "function") showScreen("lobby", { force: true }); });
     await sleep(30);
     const nonHostUI = await page.evaluate(() => ({
       waitingShown: document.getElementById("waitingHostNote").classList.contains("show"),

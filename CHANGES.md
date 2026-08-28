@@ -1,3 +1,137 @@
+# SpellBomb V13.1 — the round is the only room there is
+
+_Shipped 2026-08-28. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+A live match was the one thing in the game you could walk out of by accident.
+`goNav()` let a seated player open the shop mid-round; the header's coin pill
+did it in one tap, with no confirmation, from directly beside the answer box.
+The room they left behind had no idea — the seat stayed, the fuse kept burning
+on it, and the turn timed out. The only screen that had ever asked a question
+first was the Daily, and it asked with `window.confirm()`, which blocks the
+main thread: the fuse froze mid-burn while the player decided, and every
+`room_update` queued behind the dialog landed at once when they answered.
+
+The controls were not the problem. The absence of a rule about WHERE A PLAYER
+IS ALLOWED TO BE was.
+
+## 1. THE LOCK — one chokepoint, one rule
+
+`matchLockActive()` is the whole rule: `ROOM && ROOM.running && !IS_SPECTATOR`.
+It is enforced inside `showScreen()` itself, which is deliberate and is the
+only reason this is tractable: there are several dozen `showScreen()` call
+sites in `game.js` alone — the emote tray's shop link, the vault's "browse
+chests", three header pills, a handful of timeouts — and enumerating them
+would have been a list to keep in step by hand forever. A refused navigation
+either lands on `matchLockRefused()` (one throttled toast and a soft deny) or,
+if the player is somehow off the board mid-round, puts them back on it.
+
+`MATCH_LOCK_ALLOWED` is `game`, `rush`, `over`, `rush-over`. The two results
+screens are on that list because a match ENDS on them: `game_over` paints them
+~800 ms before the `running:false` broadcast lands.
+
+`showScreen(name, {force:true})` is the escape hatch, and it exists for exactly
+two classes of caller: the recovery paths (failed rejoin, crash, giving up on
+reconnecting), which must be able to put a player somewhere safe whatever state
+a broken room is in; and `returnToLobby()` / the results screen's own buttons,
+which are the ROOM taking everybody back together rather than one player
+wandering off.
+
+**A latent bug this surfaced.** `game.js` hooks `showScreen` a second time near
+the bottom, for the wake lock and the sound gate, and that hook was
+`function(name){ _showScreenMobile(name); … }` — it dropped every argument after
+the first. Nothing had ever passed a second one, so nothing had ever noticed;
+`{force:true}` was silently discarded, and `back_to_lobby` arrived at a lock
+that refused it and put the player back on an empty board. It forwards
+`arguments` now.
+
+## 2. THE PULL — a running room collects everybody
+
+`room_update` used to move a player onto the live screen only from
+`screen-lobby` or `screen-home`. It now moves a seated player from ANYWHERE,
+which is the other half of the lock: there is nowhere else for them to be, so
+there is no such thing as yanking them away from something. A spectator keeps
+the old narrow rule — off the waiting room when the round begins, and nothing
+after that, because pulling a watcher out of the shop on every broadcast is a
+tug of war they cannot win.
+
+The live screen is chosen by `liveScreenName(state)`, from the room's own mode.
+It replaces three hand-written `mode === "rush" ? … : "game"` conditionals,
+one of which (`goNav("rooms")`) was sending Word Rush players to the bomb arena.
+
+A pull from anywhere that is not the lobby or the home screen announces itself.
+Being teleported out of the vault with no explanation reads as a bug; being
+teleported out of the lobby is the game starting, and narrating that would be
+narrating the game starting.
+
+## 3. THE DOOR — a forfeit, asked properly
+
+`#quitMatchOverlay` replaces `window.confirm()` on this path. It is an ordinary
+overlay, so the round keeps running underneath the question — which is the
+honest version of it — and "keep playing" is first in the DOM, `.primary`,
+focused on open, and what both Escape and a backdrop click mean. `stayInMatch()`
+hands the keyboard back to `#answerInput` via `focusAnswer()`, so saying no
+does not cost the word you were in the middle of.
+
+The copy differs for an eliminated player (still seated, still owed the
+end-of-match payout) from a live one, because the price is different.
+
+`askQuitMatch(dest)` remembers where the player was trying to go, so confirming
+finishes that journey instead of dumping them on the home screen.
+
+Deliberate asymmetry: the header pills (`headerCoins`, `headerLp`, `headerRank`)
+and the menu's wordmark **refuse outright** rather than offering the dialog.
+They are ambient chrome sitting a few pixels from the answer box and are the
+easiest things on the page to hit by accident; a mis-tap on a coin count must
+never be one button away from forfeiting. The menu rows do offer it — you had
+to open the menu on purpose.
+
+## 4. THE MENU wears it
+
+`syncMatchLockUi()` runs from every broadcast and every screen change, so the
+chrome can never disagree with `ROOM`. It sets `body.match-locked`, marks every
+non-`rooms` nav row `.locked` + `aria-disabled="true"`, and shows `#navLockNote`.
+
+The rows are **not** `disabled`. A dead control would leave a player with no
+route out of the room at all; they still answer, and the answer is the forfeit
+question.
+
+## 5. WHAT THE SERVER IS TOLD
+
+`leave_room` takes an optional `{ forfeit: true }`. It is announcement only —
+`removePlayerNow(room, p, opts)` picks between "🏳️ … forfeited and left the
+match." and "👋 … left." and nothing below it reads the flag, so a forfeit while
+second-to-last still ends the match for the survivor exactly as a disconnect
+does. The seat is released identically either way.
+
+## 6. WORD RUSH HAD NO MUTE
+
+`.audio-control` is hidden on every screen except the arena, the lobby, the
+Daily and home. That was survivable while a player could walk to Settings, and
+is not once a rush player is held on their board for the whole match. `scr-rush`
+is on the list now: a screen you cannot leave has to carry its own volume.
+
+## 7. TESTS
+
+`test/match-lock.mjs` (`npm run test:lock`, wired into CI): 58 assertions in a
+real browser against the real client — the pull in both modes, the lock from
+every route into it, the menu's affordances, the dialog's safe default and its
+exit, the release when the match ends, and the spectator's freedom. Plus one
+server-side assertion for the forfeit wording.
+
+Two existing tests were found to be asserting nothing. The Word Rush lobby
+section compared settings labels for exact equality against labels that carry
+an icon (`"🎮Game mode"`): the positive assertions were honestly red, but the
+NEGATIVE ones ("bomb mode does not show the rush settings") were permanently,
+invisibly green — a sheet leaking every rush control into bomb mode would have
+passed. They match on substance now. The mobile suite's waiting-for-host note
+walked to the lobby mid-round, which is a nav that no longer exists; it forces,
+which is the one path a player still has to that state and exactly the desync
+the note is for.
+
+---
+
 # SpellBomb V13.0 — the match stops hiding behind a button
 
 _Shipped 2026-08-28. Player-facing notes live in the Updates section of the

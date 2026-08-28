@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "10.8",
+      title: "The round is the only room there is",
+      at: "2026-08-28T23:59:00Z",
+      intro: "A live game was the one thing in SpellBomb you could walk out of by accident. The shop, the vault, your profile and the ladder were all one tap away from the arena, and the room you left behind had no idea \u2014 it just watched a fuse burn down on somebody who had gone shopping. A match is seven other people waiting on you. It now behaves like one.",
+      notes: [
+        { ico: "\uD83D\uDCA3", head: "The round starts, and it comes and gets you.",
+          text: "Wherever you are when the host hits start \u2014 halfway through the vault, reading the leaderboard, three screens deep in the shop \u2014 the match puts you on the board with everybody else and tells you that is what just happened. Word Rush players land on the honeycomb rather than in an empty bomb arena, which is where they used to be sent." },
+        { ico: "\uD83D\uDD12", head: "And while it is running, that is where you stay.",
+          text: "Every other screen is shut for the length of the match \u2014 shut, not hidden: the menu rows stay exactly where your thumb expects them, wearing a padlock, with a line saying why. Tapping your coins or your rank mid\u2011word does nothing but say \"later\", because a mis\u2011tap on a number in the corner should never be one button away from leaving a game." },
+        { ico: "\uD83C\uDFF3\uFE0F", head: "There is one way out, and it asks first.",
+          text: "Leaving a live round is a forfeit. You are asked \u2014 in a window that does not freeze the game underneath it, unlike the browser box that used to ask \u2014 and you are told the price: your seat goes to whoever is watching, the room is told you forfeited, and the coins, chest and Leader Points that land at the end of a match land without you. Keep playing is the button under your thumb, and it is what Escape means. Say no and the answer box takes the keyboard straight back, mid\u2011word." },
+        { ico: "\uD83D\uDC40", head: "Watching is still watching.",
+          text: "A spectator holds no seat, so nothing is waiting on them: they get dropped onto the board when a round begins, and they are free to wander off to the shop and back whenever they like." },
+        { ico: "\uD83D\uDD0A", head: "Word Rush has a volume knob now.",
+          text: "It never had one \u2014 the floating mute lives on the arena, the lobby, the Daily and the home screen, and turning the sound down meant walking to Settings. That was survivable until a rush match started holding you on your board for the whole minute. A screen you cannot leave has to carry its own volume." }
+      ]
+    },
+    {
       version: "10.7",
       title: "The match settings stop hiding \u2014 the lobby says what you are about to play",
       at: "2026-08-28T23:40:00Z",

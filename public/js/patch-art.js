@@ -144,7 +144,68 @@
       '<path d="M' + (x - 12) + " " + (y + 22) + "l-11 9 M" + (x + 12) + " " + (y + 22) + "l11 9" + '" ' + INK + "/>";
   }
 
+  /* A padlock: a body and a shackle. Two shapes, because a padlock drawn
+     with more than two shapes stops being a padlock. */
+  function padlock(cx, cy) {
+    return '<path d="M' + (cx - 5) + " " + (cy - 4) + "l0 -5 q5 -7 10 0 l0 5" + '" ' + INK2 + "/>" +
+      '<rect x="' + (cx - 8) + '" y="' + (cy - 4) + '" width="16" height="13" ' + fill(PAL.yellow) + "/>" +
+      '<rect x="' + (cx - 1) + '" y="' + (cy + 1) + '" width="2" height="5" fill="' + PAL.black + '"/>';
+  }
+  /* An arrow, head included. The head is worked out from the angle so the
+     four of them point at the same box from four different directions. */
+  function arrow(x1, y1, x2, y2, color) {
+    const a = Math.atan2(y2 - y1, x2 - x1), h = 9;
+    const p = (ang, len) => Math.round(x2 - len * Math.cos(a + ang)) + "," + Math.round(y2 - len * Math.sin(a + ang));
+    return '<path d="M' + x1 + " " + y1 + "L" + x2 + " " + y2 + '" stroke="' + (color || PAL.black) +
+      '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      '<polygon points="' + x2 + "," + y2 + " " + p(0.5, h) + " " + p(-0.5, h) +
+      '" fill="' + (color || PAL.black) + '"/>';
+  }
+  /* A door with a padlock on it and its name over the top — one of the four
+     places you are not going until the match is over. */
+  function shutRoom(x, y, text) {
+    return '<rect x="' + x + '" y="' + y + '" width="58" height="40" ' + fill(PAL.silver) + "/>" +
+      label(x + 29, y + 14, text, 10, PAL.grey) +
+      padlock(x + 29, y + 27);
+  }
+
   const ART = {
+    /* ---- 10.8 : the round is the only room there is ----
+       The update is a RULE about where a player is allowed to be, and a rule
+       about place is the easiest thing in this whole set to draw: draw the
+       places, and draw which way everybody is going.
+
+       The board is in the middle, lit, with the match happening on it. The
+       four rooms you could wander into are around the edges, greyed out, with
+       a padlock on each door. Every arrow points inward, because that is the
+       entire change — a round starting is now the room collecting everybody
+       onto one screen rather than hoping they noticed. The one arrow pointing
+       OUT is white-flagged, and it is the only one, which is the other half
+       of the rule: there is a way out, it is a forfeit, and you can see what
+       it costs from here. */
+    "10.8": () => canvas(
+      "A hand-drawn picture. In the middle, a bright panel labelled ROUND LIVE holding a lit bomb and a player. Around the edges, four grey doors labelled SHOP, RANK, VAULT and DAILY, each with a yellow padlock on it. Four black arrows point inward from the doors to the panel. One red arrow points away from the panel to a small white flag labelled FORFEIT.",
+
+      // The four shut doors, one in each corner.
+      shutRoom(8, 20, "SHOP") + shutRoom(254, 20, "RANK") +
+      shutRoom(8, 122, "VAULT") + shutRoom(254, 122, "DAILY") +
+
+      // Everything points in. This is the pull.
+      arrow(70, 44, 104, 62) + arrow(252, 44, 218, 62) +
+      arrow(70, 138, 104, 120) + arrow(252, 138, 218, 120) +
+
+      // The board itself, and the match on it.
+      '<rect x="106" y="54" width="110" height="76" ' + fill(PAL.white) + "/>" +
+      label(161, 48, "ROUND LIVE", 11, PAL.red) +
+      bomb(136, 100, 15, true) +
+      guy(186, 84, PAL.blue) +
+
+      // The one way out, and what it is called.
+      arrow(161, 132, 161, 148, PAL.red) +
+      '<path d="M152 166 l0 -14 l16 5 l-16 5" ' + fill(PAL.white) + "/>" +
+      label(161, 178, "FORFEIT", 10, PAL.red)
+    ),
+
     /* ---- 10.7 : the match settings stop hiding ----
        The update is about SIZE — the same controls, at a hundred times the
        weight on the page — and size is the one thing a picture is actually

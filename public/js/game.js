@@ -8036,16 +8036,41 @@ const ChestStage=(()=>{
       resize();
       window.addEventListener("resize",resize);
     }
+    /* The canvas is the whole STAGE now, not the arena. It used to be sized to
+       .cs-arena — a box a few hundred pixels wide, inside a column with
+       `overflow-y:auto` on it — so every spark died on a rectangle you could
+       see, twice per open. Sparks are the loudest thing on the screen that is
+       allowed to leave it. */
     function resize(){
       if(!canvas) return;
       dpr=Math.min(2,window.devicePixelRatio||1);
-      const r=canvas.parentElement.getBoundingClientRect();
-      canvas.width=Math.max(1,Math.round(r.width*dpr)); canvas.height=Math.max(1,Math.round(r.height*dpr));
-      canvas.style.width=r.width+"px"; canvas.style.height=r.height+"px";
+      const host=el("chestStage")||canvas.parentElement;
+      const r=host.getBoundingClientRect();
+      const w=Math.max(1,r.width), h=Math.max(1,r.height);
+      const cw=Math.round(w*dpr), ch=Math.round(h*dpr);
+      // Writing canvas.width CLEARS it and every live particle's coordinates
+      // are in canvas pixels, so this must be a no-op unless the shape really
+      // changed — otherwise a burst mid-flight wipes the one before it.
+      if(canvas.width===cw && canvas.height===ch) return;
+      canvas.width=cw; canvas.height=ch;
+      canvas.style.width=w+"px"; canvas.style.height=h+"px";
+    }
+    /* Every call site below still speaks in the ARENA's 0..1 space, because
+       that is the frame a chest lives in ("y:.58" means "out of the mouth").
+       One translation, here, keeps all of them honest now that the canvas is
+       bigger than the arena. */
+    function toStage(x,y){
+      const arena=el("chestArena"), host=el("chestStage");
+      if(!arena||!host) return { x, y };
+      const a=arena.getBoundingClientRect(), h=host.getBoundingClientRect();
+      if(!a.width||!a.height||!h.width||!h.height) return { x, y };
+      return { x:((a.left-h.left)+x*a.width)/h.width, y:((a.top-h.top)+y*a.height)/h.height };
     }
     function burst(n,{colors=["#fff"],x=.5,y=.42,speed=1,size=1}={}){
       ensure(); if(!ctx||!pool) return;
-      const ox=x*canvas.width, oy=y*canvas.height;
+      resize();                       // the stage may have changed shape since the last open
+      const at=toStage(x,y);
+      const ox=at.x*canvas.width, oy=at.y*canvas.height;
       let spawned=0;
       for(const p of pool){
         if(p.active || spawned>=n) continue;
@@ -8118,6 +8143,26 @@ const ChestStage=(()=>{
      of the machine below decides for itself how much of the screen it is
      entitled to, and reads at the call site as exactly that. */
   function stageEl(){ return el("chestStage"); }
+  /* ---- WHERE THE LIGHT COMES FROM ----
+     The vignette, the flash, the shockwave rings and the legendary corona are
+     all radial, and all four used to be centred on a hardcoded "50% 46% of
+     the viewport" while the chest itself sat wherever the layout put it —
+     higher on a tall phone, lower once a reward row was under it, different
+     again per tier and different again the moment a long summary scrolled.
+     Light thrown from a point the object is not at does not read as light; it
+     reads as a lit panel. One measurement, written as two custom properties,
+     and every layer on the stage agrees with the lid. */
+  function syncLight(){
+    const st=stageEl(), a=art(); if(!st||!a) return;
+    const s=st.getBoundingClientRect(), r=a.getBoundingClientRect();
+    if(!s.width||!s.height||!r.width) return;
+    const cx=((r.left+r.width/2)-s.left)/s.width*100;
+    // Not the middle of the art: a chest's mouth is where the lid leaves from,
+    // a little above centre, and that is the point everything is thrown out of.
+    const cy=((r.top+r.height*0.42)-s.top)/s.height*100;
+    st.style.setProperty("--cx",Math.max(0,Math.min(100,cx)).toFixed(2)+"%");
+    st.style.setProperty("--cy",Math.max(0,Math.min(100,cy)).toFixed(2)+"%");
+  }
   function setVig(k){
     const s=stageEl(); if(s) s.style.setProperty("--vig",Math.max(0,Math.min(1,k)).toFixed(3));
   }
@@ -8423,8 +8468,15 @@ const ChestStage=(()=>{
      Held on the STAGE (a class + one held FX) rather than on a timeline, so
      closing the run kills it in one place — see releaseGlory in clearCeremony. */
   let gloryTimers=[];
+  function clearGloryTimers(){ gloryTimers.forEach(clearTimeout); gloryTimers=[]; }
   function glory(rar,tier){
-    releaseGlory();
+    /* Timers only, NOT the class. This used to call releaseGlory(), which
+       takes .is-legendary off and puts it straight back on — and every layer
+       keyed on that class has a fade on it, so a second big pull in the same
+       chest made the room blink out and light up again instead of simply
+       staying lit. The whole argument for the afterglow is that it does not
+       go back to normal; restarting it is the one thing it must not do. */
+    clearGloryTimers();
     const st=stageEl(); if(!st) return;
     const legendary=rar==="legendary";
     st.classList.add("is-legendary");
@@ -8451,7 +8503,7 @@ const ChestStage=(()=>{
     gloryTimers.push(setTimeout(releaseGlory, MS));
   }
   function releaseGlory(){
-    gloryTimers.forEach(clearTimeout); gloryTimers=[];
+    clearGloryTimers();
     const st=stageEl(); if(st){ st.classList.remove("is-legendary"); st.style.removeProperty("--glory-rar"); }
   }
 
@@ -8525,8 +8577,10 @@ const ChestStage=(()=>{
     const inner=stageEl() && stageEl().querySelector(".cs-inner");
     if(!inner) return;
     inner.classList.toggle("is-scrollable", inner.scrollHeight > inner.clientHeight + 2);
+    // The layout that just settled is the layout the light has to come out of.
+    syncLight();
   }
-  window.addEventListener("resize",()=>{ if(!el("chestStage").hidden) syncDock(); });
+  window.addEventListener("resize",()=>{ if(!el("chestStage").hidden){ syncDock(); syncLight(); } });
 
   function show(openings, chestId){
     salvoIds=[]; salvoN=0;
@@ -8545,8 +8599,15 @@ const ChestStage=(()=>{
      charge/lid/glow variables all live on the container and every rig inherits
      them, which is what lets one tap heat forty chests and one timeline throw
      forty lids. */
+  /* The rigs grow with the screen as well as shrinking with the count: a
+     six-chest salvo on a desktop used to draw six 108px chests inside a 560px
+     box in the middle of a 1440px stage. Same ladder, scaled by how much room
+     the stage actually has, with the old sizes as the floor so a phone is
+     unchanged. */
   function salvoWidth(n){
-    return n<=3?132 : n<=6?108 : n<=12?86 : n<=20?70 : 58;
+    const base = n<=3?132 : n<=6?108 : n<=12?86 : n<=20?70 : 58;
+    const room = Math.min(920, innerWidth*0.88);
+    return Math.round(Math.min(base*1.7, Math.max(base, room/Math.min(n,4) - 18)));
   }
   function salvoRigHtml(){
     const ids=salvoIds.slice(0,SALVO_MAX_RIGS), extra=salvoIds.length-ids.length;
@@ -8950,6 +9011,9 @@ const ChestStage=(()=>{
     haptic(big || salvoN>1 ? [0,Math.round(24+kick*30),48,Math.round(16+kick*26),40,Math.round(10+kick*18)]
                            : Math.round(14+kick*34));
     duckFor(big?700:460);
+    // The lid is about to go. Everything the room throws in the next fifth of
+    // a second is thrown from wherever the chest actually IS right now.
+    syncLight();
     const a=art(), lids=a.querySelectorAll(".cs-chest-lidcap");
     if(window.SHAKE_ON && !reduceMotion() && (good || t>=.9 || salvoN>1)){
       // was a flat 4px/8px; now the whole scale, so an Ultra legendary hits
@@ -10017,6 +10081,17 @@ const LB_VIEW={
 };
 function lbView(){ return LB_VIEW[lbTab]||LB_VIEW.alltime; }
 function lbIsYou(r){ return !!(r && (r.you || (LB_BOARD.you && LB_BOARD.you.rank===r.rank))); }
+/* Is this row the person you pinned? Matched on `rid` — the opaque handle the
+   server mints per profile — and never on rank, because a rival's all-time
+   rank and their rank on today's daily are two different numbers about the
+   same person. This is what lets the SAME pin light up a row on either tab. */
+function lbIsRival(r){ return !!(r && r.rid && RIVAL && RIVAL.rid===r.rid && !lbIsYou(r)); }
+/* The pin that rides on the rival's own row. Says who it is out loud as well
+   as in colour — a board that marks somebody with a tint alone has not told a
+   screen reader anything. */
+function lbRivalMark(r){
+  return lbIsRival(r) ? '<span class="lb-pin" title="Your rival">📌</span>' : "";
+}
 
 /* A board is a network round trip away, and an empty card for that half
    second reads as "broken", not as "loading". Skeleton rows hold the shape
@@ -10056,6 +10131,26 @@ function paintLbMeta(){
     ? `<b>${lbNum(n)}</b> ${v.metaWord}${you?` · you're <b>#${lbNum(you.rank)}</b>`:""}`
     : (LB_BOARD.missing ? escapeHtml(LB_BOARD.missing.text) : "Nobody here yet.");
   $("lbJumpBtn").hidden=!you;
+  paintLbRivalBtn();
+}
+
+/* "Find rival" sits next to "Find me" because that is the question a board
+   with a rivalry on it exists to answer second. Present only when a rival is
+   pinned AND they are actually printed on the board in front of you — an
+   offer to jump to a row that is not there is a broken button. */
+function paintLbRivalBtn(){
+  const b=$("lbRivalBtn"); if(!b) return;
+  const on = !!(RIVAL && RIVAL.rid && !RIVAL.missing && lbRivalRow());
+  b.hidden=!on;
+  if(on) b.textContent = `📌 Find ${RIVAL.name||"rival"}`;
+}
+/* The rival's row on the board CURRENTLY being shown, whichever tab that is.
+   Falls back to nothing rather than to their all-time rank: the daily board
+   ranks the same person by a different number. */
+function lbRivalRow(){
+  if(!RIVAL || !RIVAL.rid) return null;
+  const rows=LB_BOARD.rows||[];
+  return rows.find(r=>r.rid===RIVAL.rid) || null;
 }
 
 /* One renderer for both tabs, reading the live LB_VIEW: `stat` formats the
@@ -10082,9 +10177,10 @@ function renderLeaderboardBoard(){
   // Podium order is visual (2nd–1st–3rd), not DOM/rank order.
   const podiumOrder=[2,1,3].map(n=>podiumRows.find(r=>r.rank===n)).filter(Boolean);
   const podiumHtml = podiumOrder.length ? `<div class="lb-podium">${podiumOrder.map(r=>`
-    <button type="button" class="lb-podium-slot place-${r.rank} ${lbIsYou(r)?"you":""}" data-rank="${r.rank}"
-      ${lbIsYou(r)?'data-you="1"':""} style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s"
+    <button type="button" class="lb-podium-slot place-${r.rank} ${lbIsYou(r)?"you":""} ${lbIsRival(r)?"rival":""}" data-rank="${r.rank}"
+      ${lbIsYou(r)?'data-you="1"':""} ${lbIsRival(r)?'data-rival-row="1"':""} style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s"
       aria-label="${escapeHtml(lbRowLabel(r))}">
+      ${lbRivalMark(r)}
       ${r.rank===1?'<span class="lb-crown" aria-hidden="true">👑</span>':""}
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-podium-avatar", frameClass:frameClass(r.frame), decorative:true})}
       <span class="lb-podium-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}</span>
@@ -10094,11 +10190,11 @@ function renderLeaderboardBoard(){
       <span class="lb-podium-base">${LB_MEDAL[r.rank-1]}</span>
     </button>`).join("")}</div>` : "";
   const listHtml = rest.map(r=>`
-    <button type="button" class="lb-row ${lbIsYou(r)?"you":""}" data-rank="${r.rank}" ${lbIsYou(r)?'data-you="1"':""}
+    <button type="button" class="lb-row ${lbIsYou(r)?"you":""} ${lbIsRival(r)?"rival":""}" data-rank="${r.rank}" ${lbIsYou(r)?'data-you="1"':""} ${lbIsRival(r)?'data-rival-row="1"':""}
       aria-label="${escapeHtml(lbRowLabel(r))}">
       <span class="lb-rank">#${r.rank}</span>
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <span class="lb-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}${prizeTitleHtml(r)}</span>
+      <span class="lb-name">${lbRivalMark(r)}${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}${prizeTitleHtml(r)}</span>
       <span class="lb-flair">${v.flair(r)}</span>
       <span class="lb-stat">${v.stat(r)}</span>
       <span class="lb-chev" aria-hidden="true">›</span>
@@ -10130,7 +10226,7 @@ function renderLeaderboardBoard(){
    sentence, in the order a person would say it. */
 function lbRowLabel(r){
   const v=lbView();
-  return `Rank ${r.rank}, ${r.name||"player"}${lbIsYou(r)?", you":""}, `+
+  return `Rank ${r.rank}, ${r.name||"player"}${lbIsYou(r)?", you":""}${lbIsRival(r)?", your rival":""}, `+
     `${v.stat(r).replace(/[⭐]/g,"")} ${lbTab==="daily"?"words":"leader points"}. Open their card.`;
 }
 
@@ -10181,6 +10277,21 @@ $("lbJumpBtn").addEventListener("click",()=>{
     toast((LB_BOARD.missing&&LB_BOARD.missing.text)||"You're not on this board yet.");
     AudioFX.deny(); return;
   }
+  AudioFX.leaderboardLocate();
+  const reduced=!!(window.FXE&&FXE.reduced&&FXE.reduced());
+  el.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"});
+  el.classList.remove("lb-found"); void el.offsetWidth; el.classList.add("lb-found");
+  el.focus({preventScroll:true});
+});
+
+/* Find rival: the same gesture as Find me, pointed at the one other person on
+   this board you have said you care about. Scrolls their row into the middle
+   of the screen and flashes it — it does NOT open their card, because the
+   question being asked is "where are they", not "who are they". */
+$("lbRivalBtn").addEventListener("click",()=>{
+  AudioFX.ensure();
+  const el=/** @type {HTMLElement|null} */(document.querySelector('#lbList [data-rival-row="1"]'));
+  if(!el){ toast(`${(RIVAL&&RIVAL.name)||"Your rival"} isn't on this board.`); AudioFX.deny(); return; }
   AudioFX.leaderboardLocate();
   const reduced=!!(window.FXE&&FXE.reduced&&FXE.reduced());
   el.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"});
@@ -10607,22 +10718,33 @@ function setRival(r){
 
 function paintRivalStrip(){
   const strip=$("rivalStrip"); if(!strip) return;
-  if(!RIVAL){ strip.hidden=true; return; }
+  if(!RIVAL){ strip.hidden=true; paintLbRivalBtn(); return; }
   strip.hidden=false;
   if(RIVAL.missing){
+    $("rivalWho").textContent = RIVAL.name || "Your rival";
     $("rivalLine").textContent = `${RIVAL.name} is no longer on the board.`;
     $("rivalGap").textContent = "";
     strip.className="rival-strip gone";
+    $("rivalGoto").hidden=true;
+    paintLbRivalBtn();
     return;
   }
   const rep=RIVAL.report||{};
+  /* The name and their standing, said once, at the top — the strip is a row
+     ABOUT a row on this board, so it has to name the same two things every
+     other row on this board names. */
+  $("rivalWho").innerHTML = `<b>${escapeHtml(RIVAL.name||"Your rival")}</b>` +
+    (RIVAL.rank ? ` <span class="rv-rank">#${lbNum(RIVAL.rank)}</span>` : ' <span class="rv-rank">unranked</span>') +
+    (Number.isFinite(RIVAL.lp) ? ` <span class="rv-lp">⭐ ${lbNum(RIVAL.lp)}</span>` : "");
   $("rivalLine").textContent = rep.line || RIVAL.gap || "";
   // The gap is the second line only when it is not already the first one —
   // saying the same sentence twice is how a strip stops being read.
   $("rivalGap").textContent = (rep.line && rep.line!==RIVAL.gap) ? (RIVAL.gap||"") : "";
+  $("rivalGoto").hidden=false;
   strip.className = "rival-strip" +
     (rep.kind==="passed_you" ? " bad" : "") +
     (rep.kind==="you_passed" ? " good" : "");
+  paintLbRivalBtn();
 }
 
 socket.on("rival_set", r=>{
@@ -10640,10 +10762,28 @@ socket.on("rival_set", r=>{
   if(CURRENT_SCREEN==="leaderboard") renderLeaderboardBoard();
 });
 
+/* "See them" opens their card on whichever board is in front of you when they
+   are on it, and only falls back to their ALL-TIME rank — the one number the
+   rival payload actually carries — when they are not. Opening #4 of the daily
+   because the rival is #4 all-time is how two surfaces start disagreeing. */
 $("rivalGoto").addEventListener("click",()=>{
-  if(!RIVAL || !RIVAL.rank) return;
+  if(!RIVAL || RIVAL.missing) return;
   showScreen("leaderboard");
+  const here=lbRivalRow();
+  if(here){ openSpellerCard(here.rank); return; }
+  if(!RIVAL.rank){ toast(`${RIVAL.name||"Your rival"} isn't on this board.`); return; }
+  if(lbTab!=="alltime"){
+    const btn=$("lbTabs").querySelector('[data-lb="alltime"]');
+    if(btn) btn.click();
+  }
   setTimeout(()=>openSpellerCard(RIVAL.rank),260);
+});
+/* Unpin, from the strip. The pin has always lived inside a speller card, which
+   meant dropping a rivalry required finding the person you were trying to stop
+   thinking about. */
+$("rivalDrop").addEventListener("click",()=>{
+  AudioFX.ensure();
+  socket.emit("rival_unpin");
 });
 
 /* ================== THE COMEBACK — a gift, never a bill ==================

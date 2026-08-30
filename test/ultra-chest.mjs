@@ -490,6 +490,87 @@ section("7. It all still fits on a phone");
   await ctx.close();
 }
 
+// ============================================================
+section("8. The room is the stage, not a box in the middle of it");
+{
+  /* The cinematic used to happen inside a 620px column with `overflow-y:auto`
+     on it — which clips on BOTH axes. The chest's halo, its god-ray fan and
+     every spark it threw were cut off square at that column's edge, and on a
+     wide screen the whole ceremony was a small lit rectangle in a big dark
+     one. These are the four things that stop that from coming back. */
+  const { ctx, page, errors } = await newPage({ viewport: { width: 1600, height: 950 } });
+  await boot(page, { ultra: 1 });
+  await openChest(page, "ultra", LEGENDARY);
+  await sleep(500);
+
+  ok("the chest's light is never cut off by the edge of a column",
+    await page.evaluate(() => {
+      /* Two ways this can be true, and either is enough: the column is not a
+         clipping box at all, or its clip edge is the edge of the glass — so
+         the god-ray fan and the halo have nowhere visible to be sliced. */
+      const inner = document.querySelector(".cs-inner");
+      if (getComputedStyle(inner).overflow === "visible") return true;
+      const box = inner.getBoundingClientRect();
+      const fan = document.querySelector(".cs-chest .cs-rays");
+      const wide = fan ? fan.getBoundingClientRect().width : 0;
+      return box.width >= window.innerWidth - 1 || box.width >= wide;
+    }));
+  ok("the sparks have the whole screen to fly across",
+    await page.evaluate(() => {
+      const c = document.getElementById("chestParticles").getBoundingClientRect();
+      return c.width >= window.innerWidth - 1 && c.height >= window.innerHeight - 1;
+    }));
+  ok("…and the canvas is a sibling of the veil, not a child of the arena",
+    await page.evaluate(() => document.getElementById("chestParticles").parentElement.id === "chestStage"));
+  ok("a big screen gets a big chest, not a 220px stamp in an empty room",
+    await page.evaluate(() => document.getElementById("chestArt").getBoundingClientRect().width > 260),
+    String(await page.evaluate(() => Math.round(document.getElementById("chestArt").getBoundingClientRect().width))));
+
+  ok("every light on the stage is thrown from the chest, not from a hardcoded point",
+    await page.evaluate(() => {
+      const st = document.getElementById("chestStage");
+      const cx = parseFloat(st.style.getPropertyValue("--cx"));
+      const cy = parseFloat(st.style.getPropertyValue("--cy"));
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
+      const r = document.getElementById("chestArt").getBoundingClientRect();
+      const s = st.getBoundingClientRect();
+      const wantX = ((r.left + r.width / 2) - s.left) / s.width * 100;
+      return Math.abs(cx - wantX) < 2 && cy > 0 && cy < 100;
+    }), await page.evaluate(() => {
+      const st = document.getElementById("chestStage");
+      return st.style.getPropertyValue("--cx") + " / " + st.style.getPropertyValue("--cy");
+    }));
+
+  await forceThrough(page, "SUMMARY", 30000);
+  await sleep(400);
+  /* The rays fade in over half a second and hold, so this waits for the layer
+     to actually be lit rather than sampling whichever frame the round trip
+     happened to land on. */
+  const raysLit = await page.waitForFunction(() => {
+    const st = document.getElementById("chestStage");
+    if (!st.classList.contains("is-legendary")) return true;   // the hold has already expired
+    return parseFloat(getComputedStyle(document.getElementById("chestRays")).opacity) > 0.05;
+  }, null, { timeout: 4000 }).then(() => true, () => false);
+  ok("a legendary lights the room with the ray layer", raysLit,
+    await page.evaluate(() => {
+      const st = document.getElementById("chestStage"), r = document.getElementById("chestRays");
+      return JSON.stringify({ leg: st.classList.contains("is-legendary"), op: getComputedStyle(r).opacity });
+    }));
+  ok("…and never by spinning the atmosphere rectangle, whose own edges would sweep the frame",
+    await page.evaluate(() => {
+      const rays = getComputedStyle(document.getElementById("chestRays")).animationName;
+      const atmo = getComputedStyle(document.getElementById("chestAtmo")).animationName;
+      return rays.includes("csGloryTurn") && !atmo.includes("csGloryTurn");
+    }));
+  ok("…and the ray square is far bigger than the screen, so no edge of it is ever in frame",
+    await page.evaluate(() => document.getElementById("chestRays").getBoundingClientRect().width
+      > Math.hypot(window.innerWidth, window.innerHeight)));
+  ok("nothing overflows the stage sideways on a wide screen",
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
 console.log("\n================================================");
 console.log(`RESULT: ${pass} passed, ${fail} failed`);
 if (fails.length) { console.log("\nFailures:"); fails.forEach(f => console.log("  ✗ " + f)); }

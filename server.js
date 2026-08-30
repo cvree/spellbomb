@@ -5433,6 +5433,11 @@ io.on("connection", socket => {
         // one look, on every list that prints their name.
         title: p.equipped.title || "none",
         badge: p.equipped.badge || "none",
+        // The opaque rival handle, exactly as the all-time board ships it (see
+        // rivalIdOf). Without it a rivalry could only ever be started from the
+        // all-time tab, and the daily board — the one most people actually read
+        // every morning — could not mark the rival it is already showing.
+        rid: rivalIdOf(p),
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
     const myRank = leaderboardRank(board, myPid);
     const me = myRank > 0 ? board[myRank - 1] : null;
@@ -5440,6 +5445,7 @@ io.on("connection", socket => {
       rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
       title: me.equipped.title || "none",
       badge: me.equipped.badge || "none",
+      rid: rivalIdOf(me),
       correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
     } : null;
     socket.emit("daily_leaderboard_data", {

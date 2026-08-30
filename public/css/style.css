@@ -3799,7 +3799,12 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .id-set .id-set-item.owned{border-color:rgba(61,220,151,.6)}
 
 /* ---- CHEST OPENING CINEMATIC ---- */
-.chest-stage{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:14px}
+/* No padding here. The stage's padding used to shrink the box the content
+   column clips against, so the clip edge sat 14px INSIDE the screen — a hard
+   rectangle you can see, right where a phone's chest throws its widest light.
+   The gutter moved onto .cs-inner as padding instead: same breathing room,
+   and the clip edge (when there is one at all) is now the edge of the glass. */
+.chest-stage{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:0}
 .chest-stage[hidden]{display:none}
 /* The room the ceremony happens in. Deliberately deeper than an ordinary
    modal veil: at .86 the home screen's logo and buttons were still legible
@@ -3829,7 +3834,18 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    Cheap by construction: no element here paints while its property is 0,
    and none of them is ever in the way of a pointer.
    ===================================================================== */
-.cs-atmo,.cs-vig,.cs-shock,.cs-flash{position:absolute;pointer-events:none}
+.cs-atmo,.cs-vig,.cs-shock,.cs-flash,.cs-godrays,.cs-particles{position:absolute;pointer-events:none}
+
+/* WHERE THE LIGHT COMES FROM.
+   Every layer below used to be centred on a hardcoded "50% 46% of the
+   viewport" while the chest itself was centred inside a 620px column that
+   moves — different size per tier, different offset once a reward row is
+   under it, different again the moment the summary scrolls. A flash whose
+   hot spot is forty pixels off the object it is supposed to be coming out of
+   does not read as light; it reads as a panel being lit from somewhere else.
+   ChestStage measures the chest and writes these two, so every layer on this
+   stage is thrown from the same point the lid is. */
+.chest-stage{--cx:50%;--cy:46%}
 
 /* 1 — the atmosphere. The only layer that is per-TIER rather than per-beat:
    an Ultra open happens inside a slow chromatic weather system, every other
@@ -3851,14 +3867,20 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 /* 2 — the vignette. Closes in while the chest charges, which is what turns a
    progress bar into pressure, and is blown straight back out on the frame
    the lid lets go. --vig is the only thing that moves it. */
+/* `closest-side circle` measured its radius against the SHORT axis, so on any
+   landscape window the lit area was a circle a third of the way across and
+   everything either side of it was flat, solid near-black — a dark rectangle
+   with a hole in it rather than a room closing in. An ellipse sized in
+   PERCENTAGES takes the shape of whatever viewport it is on, so the falloff
+   reaches the corners on a phone and on an ultrawide alike. */
 .cs-vig{inset:0;z-index:4;opacity:var(--vig,0);
-  background:radial-gradient(closest-side circle at 50% 46%,
-    transparent 34%,rgba(3,1,8,.55) 74%,rgba(3,1,8,.92) 100%)}
+  background:radial-gradient(ellipse 78% 78% at var(--cx) var(--cy),
+    transparent 26%,rgba(3,1,8,.45) 62%,rgba(3,1,8,.92) 100%)}
 
 /* 3 — the shockwave. One ring, thrown outward past the edges of the screen.
    Scaled from a fixed 220px so the tween is a pure transform on any
    viewport and the ring always leaves the frame. */
-.cs-shock{left:50%;top:46%;width:220px;height:220px;margin:-110px 0 0 -110px;z-index:4;
+.cs-shock{left:var(--cx);top:var(--cy);width:220px;height:220px;margin:-110px 0 0 -110px;z-index:4;
   border-radius:50%;opacity:0;
   border:3px solid color-mix(in srgb,var(--ct,#fff) 85%,#fff);
   box-shadow:0 0 40px color-mix(in srgb,var(--ct,#fff) 55%,transparent),
@@ -3868,9 +3890,37 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    the edges rather than flat white, so an Ultra flash is recognisably an
    ULTRA flash and not a browser repaint. */
 .cs-flash{inset:0;z-index:5;opacity:var(--f,0);mix-blend-mode:screen;
-  background:radial-gradient(circle at 50% 46%,
-    #fff 0%,color-mix(in srgb,var(--ct,#fff) 70%,#fff) 34%,
-    color-mix(in srgb,var(--ct,#fff) 88%,transparent) 68%,transparent 100%)}
+  background:radial-gradient(circle farthest-corner at var(--cx) var(--cy),
+    #fff 0%,color-mix(in srgb,var(--ct,#fff) 70%,#fff) 26%,
+    color-mix(in srgb,var(--ct,#fff) 88%,transparent) 58%,transparent 100%)}
+
+/* The sparks. Full-bleed, but still BEHIND the content column (z-index 2) —
+   the chest throws them and stands in front of them, exactly as it did when
+   this canvas lived inside the arena. The only thing that changed is that
+   they no longer die on that column's edge. */
+.cs-particles{inset:0;z-index:1;width:100%;height:100%}
+
+/* ---- THE GOD RAYS ----
+   Only a legendary turns this on (.chest-stage.is-legendary). Two things stop
+   it from being the rotating rectangle it replaces: it is a SQUARE far wider
+   than the viewport diagonal, so no edge of it is ever on screen, and it is
+   masked by a radial fade that has reached zero long before the square's own
+   corners could matter. It turns; nothing about it has a straight edge. */
+.cs-godrays{left:var(--cx);top:var(--cy);width:260vmax;height:260vmax;
+  transform:translate(-50%,-50%);transform-origin:50% 50%;
+  z-index:0;opacity:0;mix-blend-mode:screen;
+  background:repeating-conic-gradient(from 0deg at 50% 50%,
+    color-mix(in srgb,var(--glory-rar,#ffb703) 55%,transparent) 0deg 2.2deg,
+    transparent 2.2deg 13deg);
+  -webkit-mask-image:radial-gradient(closest-side,rgba(0,0,0,.9) 4%,rgba(0,0,0,.45) 13%,transparent 26%);
+  mask-image:radial-gradient(closest-side,rgba(0,0,0,.9) 4%,rgba(0,0,0,.45) 13%,transparent 26%)}
+/* A keyframed fade rather than a transition. A transition on this layer is
+   restarted by every class toggle and can be left mid-flight by one, which is
+   how a light that is supposed to be steady ends up flickering; `both` fills
+   forwards, so the rays are simply lit for as long as the class is on. */
+.chest-stage.is-legendary .cs-godrays{
+  animation:csGloryTurn 22s linear infinite, csRaysIn .6s ease-out both}
+@keyframes csRaysIn{from{opacity:0}to{opacity:.5}}
 
 /* 5 — the second ring. Only an Ultra release ever throws it, a beat behind
    the first and wider, so the detonation reads as two shells rather than one
@@ -4025,20 +4075,21 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
      page behind the stage rather than inside the room. */
   content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
   background:
-    radial-gradient(circle at 50% 46%,
+    radial-gradient(circle farthest-side at var(--cx) var(--cy),
       color-mix(in srgb,var(--glory-rar,#ffb703) 30%,transparent) 0%,
       color-mix(in srgb,var(--glory-rar,#ffb703) 12%,transparent) 26%,
       transparent 62%);
   animation:csGloryBreathe 2.6s ease-in-out infinite, csGloryIn .45s ease-out both;
   mix-blend-mode:screen;
 }
-/* The second layer is the one that reads as GOD RAYS rather than as a glow:
-   a slow conic sweep, very low contrast, turning behind everything. On its
-   own it would be a spinning wheel; under the corona above it is light
-   moving in a room. */
+/* The god rays used to be THIS layer, spun 360°: a viewport-sized rectangle
+   whose three gradients are cut off by its own edges, rotating. Every quarter
+   turn dragged those straight edges diagonally across the screen, which is
+   exactly the "jarring box" a light effect must never have. The rays are now
+   .cs-godrays — an oversized, masked square — and the atmosphere goes back to
+   being what it is good at: a still tint that simply gets brighter. */
 .chest-stage.is-legendary .cs-atmo{
   opacity:1 !important;
-  animation:csGloryTurn 9s linear infinite;
 }
 /* :not(.impact) is load-bearing. This selector is more specific than
    .rw-card.impact, so without it the card being HELD alone at 116% would lose
@@ -4079,14 +4130,45 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
      part that says which card was the legendary. */
   .chest-stage.is-legendary::after{animation:none}
   .chest-stage.is-legendary .cs-atmo{animation:none}
+  /* the rays keep their light and lose their turn, like every other
+     motion-sensitive surface in this file */
+  .chest-stage.is-legendary .cs-godrays{animation:none;opacity:.34}
   .chest-stage.is-heralding::before{animation:none}
 }
 .cs-close{position:absolute;top:14px;right:14px;z-index:3;width:38px;height:38px;border-radius:50%;
   border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.5);color:#fff;font-size:1rem;font-weight:1000;cursor:pointer}
 .cs-close:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
-.cs-inner{position:relative;z-index:2;width:min(620px,96vw);max-height:94dvh;overflow-y:auto;overscroll-behavior:contain;
+/* ---- THE CONTENT COLUMN ----
+   This used to be `width:min(620px,96vw); max-height:94dvh; overflow-y:auto`,
+   unconditionally — and `overflow-y:auto` clips on BOTH axes. Which meant the
+   best-lit object in the game was standing inside a scroll box, and every
+   light it threw was cut off square at that box's edge: the god-ray fan
+   (230% of the chest, wider than the column on any phone), the chest's own
+   halo (inset:-30%), the beam out of the mouth. A rounded-off rectangle of
+   light with a hard edge is not a chest opening, it is a chest opening in a
+   window.
+
+   Now it clips only when it has to. `overflow:visible` is the resting state,
+   the width tracks the viewport instead of a fixed 620, and the auto margins
+   do the centring — they absorb the free space when the haul is short and
+   collapse to zero when it is tall, which is what keeps the top of a
+   fifty-card summary reachable once .is-scrollable turns the scroller on.
+
+   Wide screens are given to the REWARDS rather than to the chest: a haul is
+   one picture if it fits on one line of sight, and a 620px column turned a
+   twelve-card haul into three rows of four on a 27" monitor. */
+.cs-inner{position:relative;z-index:2;width:min(1080px,100vw);max-height:100%;padding:14px;
+  overflow:visible;overscroll-behavior:contain;
   display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;scrollbar-width:none}
+/* The scroller only exists when there is something to scroll, so the clip it
+   brings with it only exists then either — and by then the lid is off and the
+   lights have already been thrown. */
+.cs-inner.is-scrollable{overflow-y:auto}
 .cs-inner::-webkit-scrollbar{display:none}
+/* The reading widths. Only the ROW of loot is allowed the whole column; the
+   title, the charge bar and the buttons stay a comfortable measure wide, so
+   a wide window spreads the haul out instead of stretching the sentence. */
+.cs-head,.cs-hint,.cs-gold{max-width:min(620px,94vw)}
 .cs-head{display:flex;flex-direction:column;gap:3px}
 .cs-title{font-family:var(--font-display);font-size:1.5rem;font-weight:1000;color:var(--ct,var(--fuse));
   text-shadow:0 0 22px color-mix(in srgb,var(--ct,var(--fuse)) 45%,transparent)}
@@ -4142,11 +4224,17 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    page's ultra atmosphere run on, so hovering the card and opening the chest
    are visibly one continuous event rather than two red-ish screens. */
 .chest-stage[data-chest="ultra"]{--ct:#ff2e88}
-.cs-arena{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0;width:100%}
+.cs-arena{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0;width:100%;
+  --csz:clamp(176px,min(26vmax,34dvh),300px)}
 /* the particle canvas sits over the whole arena, sized to it in JS (see
    ChestStage.Particles) — never intercepts input */
 .cs-particles{position:absolute;inset:0;pointer-events:none;z-index:1}
-.cs-chest{position:relative;z-index:2;width:220px;height:220px;border:none;background:none;cursor:pointer;padding:0;
+/* THE CHEST'S SIZE. Fixed at 220px for every screen there has ever been,
+   which on a 27" monitor is a postage stamp in the middle of an empty room
+   and on a tall phone is smaller than it needs to be. Sized against the
+   viewport now, and against its HEIGHT as well as its width — a chest that
+   fills a short laptop screen leaves nowhere for the loot to land. */
+.cs-chest{position:relative;z-index:2;width:var(--csz,220px);height:var(--csz,220px);border:none;background:none;cursor:pointer;padding:0;
   /* --land is a SECOND scale, multiplied into the same transform. The chest's
      arrival tween and the charge both want to scale the rig at the same time
      now that the two overlap (the charge starts on the frame the chest drops,
@@ -4167,7 +4255,7 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   background:linear-gradient(90deg,var(--ct,var(--fuse)),#fff);transition:width .09s linear}
 .cs-hint{font-size:.76rem;font-weight:800;color:var(--dim);line-height:1.4}
 .cs-hint kbd{background:#180f2c;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:.7rem;font-family:var(--font-mono)}
-.cs-rewards{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;width:100%}
+.cs-rewards{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;width:100%;max-width:min(1040px,94vw)}
 /* A whole vault's worth of loot is a lot of 132px cards. Past a dozen they
    tighten so the entire haul is one picture rather than a scroll. */
 .cs-rewards.dense{gap:8px}
@@ -4187,7 +4275,7 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    Addressed by id because the solo sizes are set by rules carrying a tier
    attribute (.chest-stage[data-chest="ultra"] .cs-chest) and a phone
    breakpoint, both of which outrank a plain two-class selector. */
-#chestArt.cs-salvo{width:min(560px,88vw);height:auto;cursor:pointer}
+#chestArt.cs-salvo{width:min(920px,88vw);height:auto;cursor:pointer}
 .cs-salvo .sv-grid{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;
   gap:clamp(4px,1.4vw,12px);width:100%}
 .cs-salvo .sv-chest{position:relative;flex:none;width:var(--svw,96px);aspect-ratio:1;
@@ -4311,10 +4399,10 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 @media(max-width:520px){
   .shop-toolbar{gap:6px}
   .shop-sort span{display:none}
-  .cs-chest{width:168px;height:168px}
-  /* the Ultra keeps its edge over the other four on a phone too, at a size
-     that still leaves room for the reward row underneath it */
-  .chest-stage[data-chest="ultra"] .cs-chest{width:194px;height:194px}
+  /* --csz is already viewport-relative, so a phone needs a floor rather than
+     a fixed size; the Ultra keeps its edge over the other four here too. */
+  .cs-arena{--csz:clamp(160px,min(42vw,30dvh),220px)}
+  .chest-stage[data-chest="ultra"] .cs-arena{--csz:clamp(184px,min(50vw,34dvh),248px)}
   .chest-stage[data-chest="ultra"] .cs-title{font-size:1.45rem}
   .rw-card{width:108px}
   .coll-ring{width:78px;height:78px}
@@ -4516,7 +4604,7 @@ body[data-rarity-veil="ultra"]::after{
    "the endgame chest opens like the others but harder" is a description of
    a bigger Golden, not of the best object in the game. */
 /* the chest stands bigger on stage, so the rays have something to be rays OF */
-.chest-stage[data-chest="ultra"] .cs-chest{width:252px;height:252px}
+.chest-stage[data-chest="ultra"] .cs-arena{--csz:clamp(200px,min(31vmax,40dvh),364px)}
 /* and the sky it opens is chromatic — magenta and cyan spokes interleaved,
    the ultra signature, instead of one flat tier colour fanned out */
 .chest-stage[data-chest="ultra"] .cs-rays{
@@ -8801,7 +8889,13 @@ body.ga-choosing{overflow:hidden}
   .gal-rung{transition:none}
 }
 
-/* ---------------- the rival strip ---------------- */
+/* ---------------- the rivalry, ON THE BOARD ----------------
+   A rivalry is not a system with a screen of its own — it is one extra thing
+   the leaderboard says. So everything below is leaderboard furniture: a strip
+   that sits under the meta bar and reads like a row, a pin on the rival's own
+   row, and a jump button next to Find me. Pinning still happens exactly where
+   it always did (inside a speller card), because the moment you want a rival
+   is the moment you are looking at somebody who is beating you. */
 .rival-strip{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:10px;
   border-radius:14px;background:var(--panel);border:1px solid var(--line);
   border-left:3px solid var(--cool)}
@@ -8810,12 +8904,39 @@ body.ga-choosing{overflow:hidden}
 .rival-strip.gone{opacity:.7}
 .rv-pin{font-size:1.05rem;flex:0 0 auto}
 .rv-body{flex:1;min-width:0}
+/* The name and where they stand, in the same order and the same colours the
+   rows below print them in — the strip is a row about a row. */
+.rv-who{font-size:.82rem;font-weight:900;line-height:1.3;margin-bottom:1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-who .rv-rank{color:var(--dim);font-weight:1000}
+.rv-who .rv-lp{color:var(--lp);font-weight:1000}
 .rv-line{font-weight:900;font-size:.94rem;line-height:1.35}
 .rival-strip.bad .rv-line{color:#ffb3c1}
 .rival-strip.good .rv-line{color:#80ffbd}
 .rv-gap{font-size:.78rem;color:var(--dim);margin-top:2px}
-.rv-goto{flex:0 0 auto;padding:8px 14px;font-size:.82rem}
+.rv-acts{flex:0 0 auto;display:flex;flex-direction:column;gap:6px}
+.rv-goto{padding:8px 14px;font-size:.82rem}
+.rv-drop{padding:5px 12px;font-size:.68rem;opacity:.72}
+.rv-drop:hover{opacity:1}
 .lbc-rival{width:100%;margin-top:12px}
+
+/* THE PIN ON THE ROW. The whole point of moving the rivalry onto the board:
+   the person you pinned is marked where you actually read about them, on both
+   tabs, and the mark is a pin plus a border — never colour alone. */
+.lb-pin{margin-right:5px;font-size:.86rem;filter:drop-shadow(0 0 6px rgba(255,138,178,.8))}
+.lb-row.rival{border-color:rgba(255,110,160,.7);background:rgba(255,110,160,.09)}
+.lb-row.rival .lb-rank{color:#ff8ab2}
+.lb-row.rival:hover{border-color:rgba(255,110,160,.95);background:rgba(255,110,160,.15)}
+.lb-podium-slot.rival .lb-podium-avatar{outline:2px solid rgba(255,110,160,.85);outline-offset:2px}
+.lb-podium-slot.rival .lb-pin{position:absolute;transform:translate(-26px,-4px)}
+.lb-podium-slot{position:relative}
+/* The rival jump reads as the rival's control, not as a second Find me. */
+.lb-jump-rival{border-color:rgba(255,110,160,.5);color:#ff9cc0;max-width:46vw;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:520px){
+  .rival-strip{padding:10px 12px;gap:9px}
+  .rv-goto{padding:7px 11px;font-size:.76rem}
+}
 
 /* ---------------- the comeback ---------------- */
 .cb-veil{position:fixed;inset:0;background:rgba(8,4,16,.84);backdrop-filter:blur(8px);z-index:92}
@@ -8851,8 +8972,6 @@ body.ga-choosing{overflow:hidden}
   .gas-title b{font-size:2.1rem}
   .gas-choices{gap:9px}
   .gasc-sub{font-size:.68rem}
-  .rival-strip{padding:10px 12px;gap:9px}
-  .rv-goto{padding:7px 11px;font-size:.76rem}
 }
 
 /* ---------------- reduced motion ----------------

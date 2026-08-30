@@ -827,6 +827,10 @@
   <div class="lb-bar" id="lbBar">
     <span class="lb-meta" id="lbMeta" aria-live="polite">Reading the ledger…</span>
     <button type="button" class="btn ghosty lb-jump" id="lbJumpBtn" hidden>📍 Find me</button>
+    <!-- The rivalry is a LEADERBOARD feature, so its controls live on the
+         leaderboard's own bar next to "Find me". Hidden until something is
+         pinned — an always-visible "no rival" button is a nag. -->
+    <button type="button" class="btn ghosty lb-jump lb-jump-rival" id="lbRivalBtn" hidden>📌 Find rival</button>
   </div>
   <!-- THE RIVAL STRIP. One pinned name, and the gap. Hidden entirely until
        something is pinned — an empty "no rival yet" box on every visit is a
@@ -834,10 +838,14 @@
   <div class="rival-strip" id="rivalStrip" hidden>
     <span class="rv-pin" aria-hidden="true">📌</span>
     <div class="rv-body">
+      <div class="rv-who" id="rivalWho"></div>
       <div class="rv-line" id="rivalLine">—</div>
       <div class="rv-gap" id="rivalGap"></div>
     </div>
-    <button type="button" class="btn ghosty rv-goto" id="rivalGoto">See them</button>
+    <div class="rv-acts">
+      <button type="button" class="btn ghosty rv-goto" id="rivalGoto">See them</button>
+      <button type="button" class="btn ghosty rv-drop" id="rivalDrop" aria-label="Unpin your rival">Unpin</button>
+    </div>
   </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>
@@ -1076,10 +1084,23 @@
        Every one of them is scaled by the tier and the roll, so a Bronze
        common still opens exactly as quietly as it always did. -->
   <div class="cs-atmo" id="chestAtmo" aria-hidden="true"></div>
+  <!-- The god rays a legendary opens the room with. Its own element, and
+       deliberately a huge SQUARE centred on the chest rather than the
+       viewport-sized rectangle this used to borrow: a rectangle that spins
+       drags its own straight edges across the screen, which is how a light
+       effect turns into a rotating box. Nothing here has an edge inside the
+       frame, and the mask fades it out long before one could. -->
+  <i class="cs-godrays" id="chestRays" aria-hidden="true"></i>
   <div class="cs-vig" id="chestVig" aria-hidden="true"></div>
   <i class="cs-shock" id="chestShock" aria-hidden="true"></i>
   <i class="cs-shock cs-shock2" id="chestShock2" aria-hidden="true"></i>
   <i class="cs-flash" id="chestFlash" aria-hidden="true"></i>
+  <!-- THE SPARKS. Stage-level and full-bleed, NOT a child of the arena: a
+       canvas sized to a 620px column inside an overflow:auto box clips every
+       spark at a rectangle a few hundred pixels from the chest, which is a
+       box you can see. It still sits BEHIND the chest, exactly as it did when
+       it was the arena's child — all that changed is where it can reach. -->
+  <canvas class="cs-particles" id="chestParticles" aria-hidden="true"></canvas>
   <!-- THE CEREMONY LAYERS. Three more surfaces, and unlike the four above
        they are not scaled down for lesser chests — they simply never appear.
        The Ultra Chest is the only thing in the game that gets an ARRIVAL, and
@@ -1108,7 +1129,6 @@
     </div>
     <div class="cs-batch" id="chestBatch" hidden><i id="chestBatchFill"></i></div>
     <div class="cs-arena" id="chestArena">
-      <canvas class="cs-particles" id="chestParticles" aria-hidden="true"></canvas>
       <button type="button" class="cs-chest" id="chestArt" aria-label="Tap, click, or hold Space to open the chest"></button>
       <div class="cs-charge" aria-hidden="true"><i id="chestChargeFill"></i></div>
       <!-- THE SEALS. The Ultra charge is not a bar filling, it is three locks

@@ -342,16 +342,43 @@ t("the shelf heartbeat composes with the hover instead of fighting it", () => {
 section("the chest cinematic's screen layers");
 
 const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
-const SCREEN_LAYERS = ["cs-atmo", "cs-vig", "cs-shock", "cs-flash"];
+/* The four the stage started with, plus the two that were pulled OUT of the
+   620px content column so they stop being clipped into a rectangle: the spark
+   canvas and the legendary god rays. Every one of them is full-bleed, so
+   every one of them has to be pointer-transparent. */
+const SCREEN_LAYERS = ["cs-atmo", "cs-vig", "cs-shock", "cs-flash", "cs-godrays", "cs-particles"];
 
-t("all four layers are on the stage", () => {
+t("every screen layer is on the stage", () => {
   for (const cls of SCREEN_LAYERS)
     assert.ok(new RegExp(`class="${cls}"`).test(INDEX_HTML), `#chestStage no longer carries .${cls}`);
 });
+t("the sparks and the god rays are stage layers, not children of the arena", () => {
+  /* A canvas sized to .cs-arena inside an overflow:auto column kills every
+     spark at a rectangle a few hundred pixels from the chest — a visible box
+     around the best moment in the game. Both must be siblings of .cs-veil. */
+  const stage = (INDEX_HTML.match(/<div class="chest-stage"[\s\S]*?<div class="cs-inner"/) || [])[0] || "";
+  assert.ok(/id="chestParticles"/.test(stage), "the spark canvas is back inside the content column");
+  assert.ok(/id="chestRays"/.test(stage), "the god-ray layer is not on the stage");
+  const arena = (INDEX_HTML.match(/<div class="cs-arena"[\s\S]*?<\/div>\s*<div class="cs-rewards"/) || [])[0] || "";
+  assert.ok(!/chestParticles/.test(arena), "the spark canvas must not live in .cs-arena");
+});
 t("no screen layer can ever take a pointer", () => {
-  const rule = (CSS.match(/\.cs-atmo,\.cs-vig,\.cs-shock,\.cs-flash\{[^}]*\}/) || [])[0] || "";
+  const rule = (CSS.match(/\.cs-atmo,\.cs-vig,\.cs-shock,\.cs-flash[^{]*\{[^}]*\}/) || [])[0] || "";
   assert.ok(/pointer-events:none/.test(rule),
     "the layers cover the whole stage — one that takes a click blocks Done: " + rule);
+  for (const cls of SCREEN_LAYERS)
+    assert.ok(rule.includes("." + cls), `.${cls} is full-bleed but not in the pointer-events:none rule`);
+});
+t("the god rays never drag a straight edge across the screen", () => {
+  /* This is the bug the layer exists to fix: the rays used to be .cs-atmo —
+     a viewport-sized rectangle with edge-cut gradients — spun 360°, so its
+     own corners swept the frame. The replacement must be far larger than the
+     viewport and masked to nothing well inside its own edges. */
+  const rule = (CSS.match(/\.cs-godrays\{[^}]*\}/) || [])[0] || "";
+  assert.ok(/vmax/.test(rule), "the ray square must be sized in vmax so no edge is ever on screen: " + rule);
+  assert.ok(/mask-image:radial-gradient/.test(rule), "the rays must fade out radially, not stop at an edge");
+  const atmo = (CSS.match(/\.chest-stage\.is-legendary \.cs-atmo\{[^}]*\}/) || [])[0] || "";
+  assert.ok(!/animation:/.test(atmo), "the atmosphere rectangle must never be rotated again: " + atmo);
 });
 t("the flash and the shockwave are gone entirely under reduced motion", () => {
   // Not dimmed, not slowed: removed. A strobe is the single worst thing this

@@ -37,7 +37,7 @@ lib/ranking.js         THE ranking service — one comparator, three scopes
 lib/reward-catalog.js  every tier and prize cosmetic, as data
 lib/reward-ledger.js   grant rows: minted once, claimed once, kept as history
 lib/settlement.js      frozen snapshots -> grants; achievement bars -> grants
-lib/achievements.js    99 achievement definitions
+lib/achievements.js    201 achievement definitions
 scripts/rewards-cli.js dev diagnostics ("why am I not getting a reward?")
 ```
 
@@ -185,8 +185,19 @@ re-ranked against a large board on every page load.
 
 ### `lib/achievements.js`
 
-99 achievements over 16 categories and all five rarity bands (19 common, 27
-rare, 21 epic, 25 legendary, 7 secret; 10 hidden until completed).
+201 achievements over 18 categories and all five rarity bands (28 common, 44
+rare, 41 epic, 78 legendary, 10 secret; 16 hidden until completed).
+
+Every mode has a ladder rather than a token entry or two — `rush` and
+`gauntlet` are categories in their own right, fed by `foldRushFeats()` and
+`foldGauntletFeats()` in `server.js` (both inside the same `fresh` guard that
+protects gold and LP). The legendary band is large on purpose: it is where the
+long tail lives, above the ceilings a committed player has already passed.
+
+Seven entries are a **minimum across modes** rather than a counter —
+`all_three_50` is `Math.min(dailyTotal, rushGames, gauntletRuns)` — so the bar
+only moves when the weakest mode does and no amount of one mode can finish
+them.
 
 Each is a **pure function of a stats snapshot**, so progress can be recomputed
 from scratch at any time and always lands on the same answer. There is no

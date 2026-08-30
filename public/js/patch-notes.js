@@ -27,6 +27,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "11.0",
+      title: "Your rival, on the board \u2014 and eighty-seven new things to chase",
+      at: "2026-08-30T20:30:00Z",
+      intro: "Three things you can see. The person you pinned is now marked on the leaderboard itself instead of only in a line above it. The chest cinematic has stopped happening inside an invisible box in the middle of your screen. And Word Rush and the Gauntlet \u2014 two whole modes \u2014 finally have achievements of their own, which they have never had.",
+      notes: [
+        { ico: "\uD83D\uDCCC", head: "Your rival is marked on the board, on both tabs.",
+          text: "Pinning somebody used to change one sentence at the top of the leaderboard and nothing else \u2014 the person you actually cared about was just another row. Now their row is theirs: a pin on it, a border round it, and \"your rival\" read out to a screen reader rather than a colour nobody can hear. It follows them, not their rank, so the same pin lights up the right person on the all-time board and on today's daily even though those two boards number them completely differently." },
+        { ico: "\uD83D\uDD0D", head: "Find rival sits next to Find me.",
+          text: "One press and the board scrolls to them and flashes their row, by name, and the button is only there when they are actually on the board in front of you. The daily board can start a rivalry now too, which it never could \u2014 and the strip can end one, so you no longer have to go and find the person you are trying to stop thinking about in order to unpin them." },
+        { ico: "\uD83D\uDCA1", head: "The chest opens in the whole room, not in a box in the middle of it.",
+          text: "The cinematic was happening inside a fixed 620-pixel column that clipped everything, so every light the chest threw was cut off square at that column's edge: the god-ray fan, the halo, the beam, and every single spark \u2014 which is why they always seemed to die a few hundred pixels out. The sparks are full-screen now, the column does not clip unless there is something to scroll, and the chest itself grows with your screen instead of being a 220-pixel stamp in the middle of a monitor." },
+        { ico: "\u2728", head: "And the light comes out of the chest.",
+          text: "The flash, the vignette, the shockwave rings and the legendary afterglow were all thrown from a fixed point near the top of the screen while the chest sat wherever the layout had put it. They come out of the lid now, wherever it is. The vignette was also a circle measured against the short side of the window, which on any laptop meant a dark rectangle with a round hole in it; it takes the shape of your screen now. And the legendary god rays are no longer a screen-sized rectangle being spun round \u2014 which is exactly why you could see its corners sweep past." },
+        { ico: "\uD83D\uDD32", head: "And the blue rectangle around the chest is gone.",
+          text: "There was a thin blue outline in a rounded rectangle about four hundred pixels across, sitting over the whole ceremony, every single open. It was the keyboard focus ring \u2014 the game moves focus into the chest window when it opens, and the browser could not tell that you had got there with a mouse. Focus now lands on the window rather than on the chest, so it is only drawn for somebody who actually tabbed to it. Space and Enter still work exactly as before, wherever you are." },
+        { ico: "\uD83C\uDFC5", head: "Word Rush and the Gauntlet have achievements. Forty-eight of them.",
+          text: "Neither mode wrote a single number any achievement read, so four hundred Word Rush matches and a hundred Gauntlet runs completed precisely nothing. Both now have a full ladder: pangrams, clean rounds, chains, the biggest word you have ever pulled out of a honeycomb; depth, banked pots, the nerve to keep pushing, and the deepest run you have ever made without one wrong answer. Two prize cosmetics that existed but could never be won are what the top of those two ladders pays." },
+        { ico: "\uD83E\uDE9C", head: "And nothing on the list tops out where you are standing.",
+          text: "Eighty-seven new achievements in all, and the ones on top of the old ceilings go a long way past them \u2014 a thousand wins, a year-long daily streak, a hundred thousand words spelled correctly. Seven of them are a different shape entirely: they measure your WEAKEST mode, so the bar only moves when the thing you have been avoiding does." }
+      ]
+    },
+    {
       version: "10.9",
       title: "The Ultra Chest is something you open, not something you watch",
       at: "2026-08-29T00:45:00Z",

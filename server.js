@@ -1750,6 +1750,78 @@ function foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner, wasElimi
 }
 function isLateNight() { const h = PERIOD.zonedParts(Date.now()).hour; return h >= 2 && h < 5; }
 
+/* ---------------- Word Rush feats ----------------
+   The bomb match and the honeycomb are two different games wearing the same
+   profile, and until now only one of them left a mark on it: every achievement
+   in the list read counters that only foldMatchFeats ever wrote. So a player
+   could win two hundred Word Rush matches and have nothing to show for it
+   beyond gold.
+
+   Everything below is read off the slate the SERVER kept during the match —
+   the same object the scoreboard and the awards were computed from — so none
+   of it is a number the browser could assert. Called from grantRushRewards,
+   inside the same `fresh` guard that protects gold and LP, so a duplicated
+   game over cannot inflate a single one of them. */
+const RUSH_LONG_WORD = 7;      // "a big find" in a five-letter-minimum honeycomb
+const RUSH_CLEAN_MIN = 5;      // a clean round has to be a ROUND, not one lucky word
+function foldRushFeats(prof, slate, { isWin, wonRoom }) {
+  const f = prof.feats || (prof.feats = {});
+  const rec = prof.records || (prof.records = {});
+  const add = (k, v) => { if (v > 0) f[k] = (f[k] || 0) + v; };
+  const rounds = (slate && slate.rounds) || [];
+  add("rushGames", 1);
+  if (isWin) add("rushWins", 1);
+  if (wonRoom) add("rushRoomWins", 1);
+  let words = 0, pangrams = 0, clean = 0, longFinds = 0, bestRound = 0, longest = 0;
+  for (const r of rounds) {
+    const found = r.words || [];
+    words += found.length;
+    pangrams += r.pangrams || 0;
+    if ((r.misses || 0) === 0 && found.length >= RUSH_CLEAN_MIN) clean++;
+    bestRound = Math.max(bestRound, r.score || 0);
+    for (const w of found) {
+      longest = Math.max(longest, w.length);
+      if (w.length >= RUSH_LONG_WORD) longFinds++;
+    }
+  }
+  add("rushWords", words);
+  add("rushPangrams", pangrams);
+  add("rushCleanRounds", clean);
+  add("rushLongWords", longFinds);
+  add("rushRounds", rounds.length);
+  rec.rushBestRound = Math.max(rec.rushBestRound || 0, bestRound);
+  rec.rushBestMatch = Math.max(rec.rushBestMatch || 0, slate ? (slate.cumulative || 0) : 0);
+  rec.rushBestChain = Math.max(rec.rushBestChain || 0, slate ? (slate.matchBestChain || 0) : 0);
+  rec.rushLongestWord = Math.max(rec.rushLongestWord || 0, longest);
+}
+
+/* ---------------- Gauntlet feats ----------------
+   The Gauntlet already kept records (bestDepth, bestScore, runs, totalDepth)
+   because the MODE is played against them. What it never kept is the shape of
+   a run — whether the pot was banked or lost, how far it was pushed, how long
+   the chain got, how deep it went without a mistake — which is precisely the
+   part worth chasing. Folded from the summary lib/gauntlet.js produces, once
+   per finished run. */
+function foldGauntletFeats(prof, sum) {
+  if (!sum) return;
+  const f = prof.feats || (prof.feats = {});
+  const rec = prof.records || (prof.records = {});
+  const add = (k, v) => { if (v > 0) f[k] = (f[k] || 0) + v; };
+  add("gauntletRuns", 1);
+  add("gauntletDepth", sum.depth || 0);
+  add("gauntletCorrect", sum.correct || 0);
+  add("gauntletPushed", sum.pushes || 0);
+  if ((sum.banked || 0) > 0) add("gauntletBanks", 1);
+  if (sum.wiped) add("gauntletWipes", 1);
+  if (sum.retired) add("gauntletRetires", 1);
+  rec.gauntletBestPot = Math.max(rec.gauntletBestPot || 0, sum.banked || 0);
+  rec.gauntletBestChain = Math.max(rec.gauntletBestChain || 0, sum.bestChain || 0);
+  rec.gauntletBestPush = Math.max(rec.gauntletBestPush || 0, sum.bestPushed || 0);
+  // The deepest run with NOTHING wrong in it. Not "deepest" and not "cleanest"
+  // — the two together, which is the only version of this that is hard.
+  if (!(sum.wrong > 0)) rec.gauntletCleanDepth = Math.max(rec.gauntletCleanDepth || 0, sum.depth || 0);
+}
+
 /* ---------------- live synchronisation ----------------
 
    A rank, a score or a reward can change while a player is looking at a page.
@@ -4021,6 +4093,9 @@ function grantRushRewards(room, finalStandings) {
       prof.goldEarned = (prof.goldEarned || 0) + coins;
       RANK.accrue(prof, { lp: lpAwarded, win: isWin, correct: wordsFound, games: 1 }, periodIds(), Date.now());
       foldMatchFeats(prof, room, p, { isWin, multi, humansN, winner: isLastAlive ? p : null, wasEliminated: !isLastAlive });
+      // …and the half of the achievement list that is about the HONEYCOMB
+      // rather than about the bomb. Same guard, same match, same clock.
+      foldRushFeats(prof, slate, { isWin, wonRoom: isLastAlive });
       const mintedNow = settleRewards(prof);
       invalidateBoards();
       if (mintedNow.length) io.to(p.id).emit("rewards_minted", { grants: mintedNow.map(LEDGER.publicGrant) });
@@ -5756,6 +5831,9 @@ io.on("connection", socket => {
     g.totalDepth = (g.totalDepth || 0) + sum.depth;
     prof.totalCorrect = (prof.totalCorrect || 0) + sum.correct;
     prof.lastPlayed = Date.now();
+    // The shape of the run — banked or wiped, how far it was pushed, how deep
+    // it got with nothing wrong — is what the Gauntlet achievements read.
+    foldGauntletFeats(prof, sum);
 
     const payload = {
       ...sum,

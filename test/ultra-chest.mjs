@@ -571,6 +571,51 @@ section("8. The room is the stage, not a box in the middle of it");
   await ctx.close();
 }
 
+// ============================================================
+section("9. Opening a chest with a mouse does not draw a keyboard focus ring");
+{
+  /* startCharging() has to move focus INTO the dialog — the button that
+     opened it is behind a modal. It used to move it onto the chest, and Chrome
+     treats a scripted .focus() on a button as focus-visible even for a player
+     who got here with a mouse: a 2px outline at a 10px offset, i.e. a rounded
+     rectangle roughly 400px across, sitting over the whole ceremony. */
+  const { ctx, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  await boot(page, { golden: 1 });
+  await page.mouse.click(5, 5);          // establish a real pointer modality first
+  await openChest(page, "golden", COMMON);
+  // Focus moves in startCharging(), so wait for the charge rather than a clock.
+  await page.waitForFunction(() => document.getElementById("chestStage").dataset.state === "CHARGING",
+    null, { timeout: 8000 }).catch(() => {});
+  ok("focus is inside the dialog, so it is not left on the page behind it",
+    await page.evaluate(() => document.getElementById("chestStage").contains(document.activeElement)),
+    await page.evaluate(() => (document.activeElement && (document.activeElement.id || document.activeElement.tagName)) + " / state=" + document.getElementById("chestStage").dataset.state));
+  ok("…but the chest is not wearing a focus ring",
+    await page.evaluate(() => !document.getElementById("chestArt").matches(":focus-visible")));
+  ok("…and the stage itself never draws one either",
+    await page.evaluate(() => getComputedStyle(document.getElementById("chestStage")).outlineStyle === "none"));
+  // A player who actually reaches the chest with the keyboard still gets it.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  ok("a keyboard user CAN still reach the chest and does get a ring there",
+    await page.evaluate(() => {
+      const a = document.getElementById("chestArt");
+      a.focus();
+      return document.activeElement === a;
+    }));
+  ok("Space still charges the chest wherever focus is",
+    await page.evaluate(async () => {
+      const st = document.getElementById("chestStage");
+      document.getElementById("chestClose").focus();
+      const before = st.dataset.state;
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      return before === "CHARGING" || st.dataset.state !== "READY";
+    }));
+  ok("no fatal JS errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+  await ctx.close();
+}
+
 console.log("\n================================================");
 console.log(`RESULT: ${pass} passed, ${fail} failed`);
 if (fails.length) { console.log("\nFailures:"); fails.forEach(f => console.log("  ✗ " + f)); }

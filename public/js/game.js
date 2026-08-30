@@ -8808,7 +8808,14 @@ const ChestStage=(()=>{
     // two of them race to full and fire the seal twice.
     stopCharging();
     setState("CHARGING");
-    art().focus();
+    /* Focus moves INTO the dialog, not onto the chest. Focus has to leave the
+       shop button behind the modal, but a scripted .focus() on the chest is
+       treated as keyboard focus by the browser even when the player clicked
+       with a mouse — which painted a rounded rectangle around the chest for
+       the whole ceremony. The stage takes it instead (tabindex="-1", no ring),
+       Space and Enter are bound on `document` so they work regardless, and a
+       player who actually Tabs to the chest still gets its ring. */
+    const st=stageEl(); if(st && !st.contains(document.activeElement)) st.focus({preventScroll:true});
     if(reduceMotion()){ // short, deliberate — not a blank instant skip
       progress=1; applyCharge();
       /* An Ultra gets longer, because under reduced motion the arrival is not

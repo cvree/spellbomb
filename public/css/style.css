@@ -3805,6 +3805,9 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
    The gutter moved onto .cs-inner as padding instead: same breathing room,
    and the clip edge (when there is one at all) is now the edge of the glass. */
 .chest-stage{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:0}
+/* The stage is only focusable so that focus can leave the page behind the
+   modal. It is not a control and must never draw a ring of its own. */
+.chest-stage:focus,.chest-stage:focus-visible{outline:none}
 .chest-stage[hidden]{display:none}
 /* The room the ceremony happens in. Deliberately deeper than an ordinary
    modal veil: at .86 the home screen's logo and buttons were still legible

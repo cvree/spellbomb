@@ -1,3 +1,189 @@
+# SpellBomb V13.3 — the rivalry on the board, the chest in the room, and two modes that finally count
+
+_Shipped 2026-08-30. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Three unrelated changes, and each one is the same kind of bug: a feature that
+existed, worked, and was invisible where it mattered.
+
+## 1. RIVALS — the pin was in the data and not on the board
+
+`lib/rivals.js` and the whole server side of the rivalry were already right,
+and already private: a pin is a pointer, a rival is addressed by an opaque
+`rid` minted per profile (`rivalIdOf`), and `rivalRow()` can only ever return
+fields the leaderboard already prints. None of that changed.
+
+What was missing is that the LEADERBOARD never said anything. `#rivalStrip`
+printed one sentence above the list and the person it was about was rendered
+as an ordinary row, indistinguishable from the forty-nine others.
+
+* `lbIsRival(r)` matches on `r.rid === RIVAL.rid`, never on rank. This is
+  load-bearing: `rivalPayload()` carries the rival's ALL-TIME rank, and the
+  daily board ranks the same person by a completely different number. Matching
+  on rank would have marked whoever happened to be #4 today.
+* `.lb-row` and `.lb-podium-slot` gain `.rival` + `data-rival-row="1"` and a
+  `.lb-pin` glyph inside `.lb-name`. `lbRowLabel()` appends ", your rival", so
+  the mark is never colour alone.
+* `daily_leaderboard_get` now dresses its rows (and `you`) with
+  `rid: rivalIdOf(p)`. Without it the daily board could neither mark a rival
+  nor start a rivalry — `rivalBtnHtml()` returns "" for a row with no handle —
+  which meant the board most people read every morning was the one board the
+  feature did not exist on.
+* `#lbRivalBtn` ("Find rival") sits in `.lb-bar` beside Find me, painted by
+  `paintLbRivalBtn()` from `lbRivalRow()`: present only when a rival is pinned
+  AND is on the board currently rendered. It scrolls and flashes their row
+  rather than opening their card — "where are they" is a different question
+  from "who are they".
+* `#rivalGoto` now prefers `lbRivalRow()` and only falls back to the all-time
+  rank (switching tabs first) when they are not on the board in front of you.
+  It used to call `openSpellerCard(RIVAL.rank)` unconditionally, which on the
+  daily tab opened whoever was standing at that rank.
+* `#rivalDrop` unpins from the strip. Unpinning was previously only reachable
+  from inside the target's own speller card.
+* `#rivalWho` prints the name, rank and LP in the same order and the same
+  colours the rows below use.
+
+`test/leaderboard-qa.mjs` gains section 8 (14 assertions), including the two
+that matter: exactly one row is marked, and the same pin marks the same person
+at a different rank on the daily board.
+
+## 2. THE CHEST — `overflow-y:auto` clips on both axes
+
+`.cs-inner` was `width:min(620px,96vw); max-height:94dvh; overflow-y:auto`,
+unconditionally. `overflow-y:auto` computes `overflow-x` to `auto` as well, so
+that column was a clipping box in both directions — and the chest, with every
+light it throws, lived inside it:
+
+* `.cs-rays` is `width:230%` of the chest, i.e. up to ~500px, inside a column
+  that is 96vw (≈374px) on a phone;
+* `.cs-chest::before` is `inset:-30%`;
+* `.cs-beam` is `height:130%`, upward;
+* and `#chestParticles` was a child of `.cs-arena`, sized by
+  `canvas.parentElement.getBoundingClientRect()`.
+
+Every one of those was sliced square at the column's edge, which is a
+rectangle you can see, twice per open. Fixes:
+
+* `#chestParticles` moved to the stage root. `Particles.resize()` measures
+  `#chestStage`; a new `toStage(x, y)` maps the arena-relative 0..1 coordinates
+  every call site already speaks (`y:.58` = "out of the mouth") into canvas
+  space, so no call site changed. `resize()` is a no-op unless the pixel
+  dimensions really changed — writing `canvas.width` clears it, and live
+  particle positions are in canvas pixels. `z-index:1` keeps the canvas behind
+  `.cs-inner`, exactly where it was when it was the arena's child.
+* `.cs-inner` is `overflow:visible` and only `overflow-y:auto` under
+  `.is-scrollable` (which `syncDock()` already toggled, for the dock). Its
+  gutter moved off `.chest-stage` (`padding:14px` → `0`) and onto itself, so
+  the clip edge, when there is one, is the edge of the glass rather than 14px
+  inside it. Width is `min(1080px,100vw)`, so a wide screen spreads the haul
+  instead of stacking it four to a row.
+* `--csz` on `.cs-arena` sizes the chest as
+  `clamp(176px, min(26vmax,34dvh), 300px)` (Ultra: `clamp(200px,
+  min(31vmax,40dvh), 364px)`), against height as well as width — a chest that
+  fills a short laptop leaves nowhere for the loot. `salvoWidth()` scales the
+  same way, with the old fixed sizes as the floor.
+
+## 3. …AND THE LIGHT NOW COMES OUT OF THE CHEST
+
+`.cs-vig`, `.cs-flash`, `.cs-shock`/`.cs-shock2` and
+`.chest-stage.is-legendary::after` were all centred on a literal `50% 46%` of
+the viewport while the chest was wherever the flex layout put it — different
+per tier, different once a reward row was under it, different again when a long
+summary scrolled.
+
+* `syncLight()` measures `#chestArt` against `#chestStage` and writes `--cx` /
+  `--cy` (the mouth, at 42% of the art's height, not its centre). Called from
+  `syncDock()`, on resize, and on the frame the lid is released.
+* `.cs-vig` was `radial-gradient(closest-side circle …)`: `closest-side`
+  measures the SHORT axis, so on any landscape window the lit area was a circle
+  a third of the way across and everything either side of it was flat
+  near-black. It is `ellipse 78% 78%` now, so it takes the shape of the
+  viewport it is on.
+* The legendary god rays were `.chest-stage.is-legendary .cs-atmo` with
+  `animation: csGloryTurn` — a viewport-sized rectangle, whose three background
+  gradients are cut off by its own edges, rotated 360°. Every quarter turn
+  dragged those straight edges diagonally across the screen. They are now
+  `.cs-godrays`: a `260vmax` square centred on `--cx/--cy`, masked with a
+  `radial-gradient` that has reached zero long before the square's own corners
+  could matter. `.cs-atmo` goes back to being a still tint that brightens.
+* The rays fade in with a keyframe (`csRaysIn`, `both`) rather than a
+  `transition`, which a class toggle can leave mid-flight.
+* `glory()` no longer calls `releaseGlory()` on entry — it cleared
+  `.is-legendary` and put it straight back on, so a second big pull in the same
+  chest made every layer keyed on that class fade out and back in. It clears
+  its timers only; `releaseGlory()` still owns the class.
+
+### The focus ring nobody asked for
+
+`startCharging()` called `art().focus()`. Focus does have to move into the
+dialog — the button that opened it is behind a modal — but Chrome treats a
+scripted `.focus()` on a `<button>` as focus-visible even when the player's
+last real interaction was a mouse click, so
+`.cs-chest:focus-visible{outline:2px solid var(--sky); outline-offset:10px;
+border-radius:18px}` painted a ~400px rounded rectangle over the entire
+ceremony, on every open, for everybody. Verified against a real
+`page.mouse.click()` first, so the modality was genuinely "pointer".
+
+`#chestStage` gains `tabindex="-1"` (and `aria-describedby="chestHint"`, so a
+screen reader still hears what to do) and takes the focus instead;
+`.chest-stage:focus{outline:none}`. `Space`/`Enter`/`Escape` are bound on
+`document` for the life of the stage, so nothing ever depended on where focus
+sat, and a player who genuinely Tabs to the chest still gets its ring — which
+is the only time it means anything.
+
+`test/ultra-chest.mjs` gains section 8 (8 assertions), section 9 (6 more, for
+the focus ring) and
+`test/cosmetic-art.test.js` covers the two new full-bleed layers and asserts
+that `.cs-atmo` is never given an animation under `.is-legendary` again.
+
+## 4. ACHIEVEMENTS — two modes wrote nothing anything read
+
+`lib/achievements.js` had 114 entries and not one of them read a number that
+Word Rush or the Gauntlet produced. `foldMatchFeats()` was the only writer of
+`profile.feats`, and it is called from the bomb match and from
+`grantRushRewards` — where it folds the BOMB counters, all of which are zero
+for a honeycomb match. So a player could win four hundred Word Rush matches
+and complete nothing.
+
+Two new writers, both inside the existing `fresh` idempotency guard, both
+reading state the server kept itself:
+
+* `foldRushFeats(prof, slate, …)` — `rushGames`, `rushWins`, `rushRoomWins`,
+  `rushWords`, `rushPangrams`, `rushCleanRounds` (0 misses, ≥5 finds),
+  `rushLongWords` (≥7 letters), `rushRounds`; records `rushBestRound`,
+  `rushBestMatch`, `rushBestChain`, `rushLongestWord`.
+* `foldGauntletFeats(prof, sum)` — `gauntletRuns`, `gauntletDepth`,
+  `gauntletCorrect`, `gauntletPushed`, `gauntletBanks`, `gauntletWipes`,
+  `gauntletRetires`; records `gauntletBestPot`, `gauntletBestChain`,
+  `gauntletBestPush`, and `gauntletCleanDepth` (deepest run with `wrong === 0`).
+* `lib/gauntlet.js` gains `run.pushes`, incremented in `push()` and reported by
+  `summarize()`. `bestPushed` is a high-water mark whose live counter `bank()`
+  resets, so it cannot answer "how many times did this player take the risk".
+* `SETTLE.statsOf()` exposes all of it. `gauntletRuns`/`gauntletTotalDepth` are
+  `Math.max` of the mode's own long-standing counters and the new feats, so
+  existing profiles do not start from zero.
+
+87 new achievements (114 → 201), two new categories (`rush`, `gauntlet`), and
+`fu_void` + `bo_eclipse` — two `feat` prizes that rendered, equipped, and could
+never be won — are now what the top of those two ladders pays. The
+`unreachable` assertion in `test/prizes.test.js` is `[]`.
+
+Seven of the new entries are a shape this list did not have before: a `min()`
+across modes (`all_three_50` is
+`Math.min(dailyTotal, rushGames, gauntletRuns)`), so the bar only moves when
+the weakest mode does and an enormous number anywhere else is worth nothing.
+
+`test/rewards.test.js` gains five assertions: no declared category is empty and
+none is undeclared, every mode has at least five rungs spanning common through
+legendary, the cross-mode entries really are gated by the minimum, a Word Rush
+match and a Gauntlet run can each actually complete something, and no category
+of any size lacks a top rung. The "completes exactly once" test now derives its
+above-every-rung number instead of hardcoding 500, which the new `win_1000`
+would have quietly broken.
+
+---
+
 # SpellBomb V13.2 — the Ultra Chest is something you open
 
 _Shipped 2026-08-29. Player-facing notes live in the Updates section of the

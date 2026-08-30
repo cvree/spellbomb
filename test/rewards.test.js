@@ -581,12 +581,83 @@ section("achievements");
 t("there are at least 60 achievements across every required category", () => {
   assert.ok(ACH.COUNT >= 60, "only " + ACH.COUNT);
   const cats = new Set(ACH.ACHIEVEMENTS.map(a => a.cat));
-  for (const c of ["wins", "daily", "streaks", "spelling", "words", "speed", "bomb", "clutch",
-                   "multi", "bots", "chests", "collection", "gold", "ladder", "prestige", "secret"]) {
+  for (const c of ["wins", "daily", "rush", "gauntlet", "streaks", "spelling", "words", "speed",
+                   "bomb", "clutch", "multi", "bots", "chests", "collection", "gold", "ladder",
+                   "prestige", "secret"]) {
     assert.ok(cats.has(c), "missing category: " + c);
   }
   const rar = new Set(ACH.ACHIEVEMENTS.map(a => a.rarity));
   for (const r of ["common", "rare", "epic", "legendary", "secret"]) assert.ok(rar.has(r), "missing rarity: " + r);
+});
+
+t("the filter chips and the list agree — no declared category is empty, and none is undeclared", () => {
+  const cats = new Set(ACH.ACHIEVEMENTS.map(a => a.cat));
+  for (const c of ACH.CATEGORIES) assert.ok(cats.has(c.id), "category chip with nothing behind it: " + c.id);
+  for (const c of cats) assert.ok(ACH.CATEGORIES.some(x => x.id === c), "achievement in an unlisted category: " + c);
+});
+
+t("EVERY mode has a real ladder, not a token achievement or two", () => {
+  /* The bomb match used to be the only thing on this list that a profile could
+     make progress in: Word Rush and the Gauntlet wrote nothing a single
+     achievement read. A mode with three rows in it is a mode you finish. */
+  const count = c => ACH.ACHIEVEMENTS.filter(a => a.cat === c).length;
+  for (const c of ["rush", "gauntlet", "daily", "multi", "bots", "bomb"]) {
+    assert.ok(count(c) >= 5, c + " has only " + count(c) + " achievements");
+  }
+  for (const c of ["rush", "gauntlet"]) {
+    const goals = ACH.ACHIEVEMENTS.filter(a => a.cat === c).map(a => a.goal).sort((x, y) => x - y);
+    // A ladder, not a cluster: the top of it has to be far past the bottom.
+    assert.ok(goals[goals.length - 1] >= goals[0] * 50, c + " does not climb: " + JSON.stringify(goals));
+    const rar = new Set(ACH.ACHIEVEMENTS.filter(a => a.cat === c).map(a => a.rarity));
+    for (const r of ["common", "rare", "epic", "legendary"]) assert.ok(rar.has(r), c + " has no " + r + " rung");
+  }
+});
+
+t("the cross-mode achievements really are gated by the WEAKEST mode", () => {
+  /* A min() across modes is the only shape on this list that cannot be
+     finished without leaving one screen, so it is worth pinning that it
+     behaves that way: enormous numbers everywhere else must not move it. */
+  const a = ACH.BY_ID.get("all_three_50");
+  assert.ok(a, "all_three_50 is gone");
+  assert.strictEqual(ACH.progressOf(a, { dailyTotal: 9999, rushGames: 9999, gauntletRuns: 0 }), 0);
+  assert.strictEqual(ACH.progressOf(a, { dailyTotal: 9999, rushGames: 60, gauntletRuns: 51 }), 50);
+  const b = ACH.BY_ID.get("two_crowns_10");
+  assert.strictEqual(ACH.progressOf(b, { multiWins: 500, rushWins: 3 }), 3);
+});
+
+t("a Word Rush match and a Gauntlet run can actually complete something", () => {
+  /* The failure this guards is silent: an achievement can read a stat key
+     nothing ever writes and simply sit at zero forever. Both halves are
+     checked — the stats snapshot carries the key, and something completes. */
+  const rushed = ACH.completedIds(SETTLE.statsOf({
+    feats: { rushGames: 1, rushWins: 1, rushWords: 600, rushPangrams: 1, rushCleanRounds: 1 },
+    records: { rushBestRound: 300, rushBestChain: 12, rushLongestWord: 9 }
+  }));
+  for (const id of ["rush_first", "rush_win_1", "rush_words_500", "rush_pangram_1",
+                    "rush_round_250", "rush_chain_12", "rush_long_9"]) {
+    assert.ok(rushed.includes(id), "Word Rush cannot complete " + id);
+  }
+  const dived = ACH.completedIds(SETTLE.statsOf({
+    gauntlet: { runs: 1, bestDepth: 20, bestScore: 3000, totalDepth: 20 },
+    feats: { gauntletBanks: 1 },
+    records: { gauntletBestPot: 2000, gauntletCleanDepth: 15 }
+  }));
+  for (const id of ["gaunt_first", "gaunt_depth_10", "gaunt_depth_20", "gaunt_bank_1",
+                    "gaunt_pot_2000", "gaunt_clean_15"]) {
+    assert.ok(dived.includes(id), "the Gauntlet cannot complete " + id);
+  }
+});
+
+t("there is always something further up — no category tops out at a number a regular reaches", () => {
+  /* The point of the long tail: for every category, the deepest rung must be
+     far above the shallowest, so a two-year-old profile still has a target. */
+  const byCat = {};
+  for (const a of ACH.ACHIEVEMENTS) (byCat[a.cat] || (byCat[a.cat] = [])).push(a);
+  for (const [cat, list] of Object.entries(byCat)) {
+    if (list.length < 3) continue;                       // a small category is allowed to be small
+    assert.ok(list.some(a => a.rarity === "legendary" || a.rarity === "secret"),
+      cat + " has no top rung to chase");
+  }
 });
 
 t("every achievement is well-formed and its rewards resolve", () => {
@@ -612,12 +683,15 @@ t("progress is clamped and never exceeds the goal", () => {
 
 t("an achievement completes exactly once, however many times it is settled", () => {
   const me = profile("pid_ach");
-  const stats = { wins: 500, games: 500 };
+  /* Above EVERY wins rung, so the second settle cannot be minting something
+     that simply had a higher goal — the win ladder now runs past 500. */
+  const topWins = Math.max(...ACH.ACHIEVEMENTS.filter(x => x.value({ wins: 1e9 }) === 1e9).map(x => x.goal));
+  const stats = { wins: topWins, games: 500 };
   const a = SETTLE.settleAchievements(me, { stats, ownedIds: [], now: NOW });
   const b = SETTLE.settleAchievements(me, { stats, ownedIds: [], now: NOW });
   // A LARGER number on bars that are already full must also mint nothing.
   // (`games` is deliberately unchanged so no *new* achievement can complete.)
-  const c = SETTLE.settleAchievements(me, { stats: { wins: 9999, games: 500 }, ownedIds: [], now: NOW });
+  const c = SETTLE.settleAchievements(me, { stats: { wins: topWins * 10, games: 500 }, ownedIds: [], now: NOW });
   assert.ok(a.length > 0);
   assert.strictEqual(b.length, 0, "re-settling the same stats mints nothing");
   assert.strictEqual(c.length, 0, "and neither does a bigger number on a finished bar");

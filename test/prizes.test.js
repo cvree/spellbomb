@@ -541,7 +541,12 @@ t("every prize is reachable: a pool that grants it, or an achievement that names
     // dated event — only `feat` prizes depend on an achievement naming them.
     .filter(c => c.pool === "feat" && !named.has(c.id))
     .map(c => c.id);
-  assert.deepStrictEqual(unreachable, ["fu_void", "bo_eclipse"],
+  /* This used to be ["fu_void", "bo_eclipse"] — two feat prizes that existed,
+     rendered, and could be equipped, but that nothing in the game could ever
+     pay out. They are the prizes on the two mode-defining achievements the
+     Word Rush and Gauntlet ladders top out at, so the list is empty now and
+     must stay that way: a prize with no achievement is dead art. */
+  assert.deepStrictEqual(unreachable, [],
     "the set of achievement prizes with no achievement changed: " + JSON.stringify(unreachable));
 });
 

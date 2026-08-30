@@ -1070,7 +1070,16 @@
 </div>
 
 <!-- CHEST OPENING -->
-<div class="chest-stage" id="chestStage" role="dialog" aria-modal="true" aria-label="Opening a chest" hidden>
+<!-- tabindex="-1" so the OPENING can put focus inside the dialog without
+     putting a keyboard focus ring on the chest. Chrome treats a scripted
+     .focus() on a button as focus-visible even when the player got here with
+     a mouse, which drew a 2px outline in a 10px-offset rounded rectangle
+     around the chest — a box, across the best-lit moment in the game, for
+     everybody. The chest keeps its own ring for REAL keyboard focus (Tab),
+     which is the only time it means anything. Space and Enter are handled on
+     `document` while the stage is open, so nothing depends on where focus is. -->
+<div class="chest-stage" id="chestStage" role="dialog" aria-modal="true" tabindex="-1"
+     aria-label="Opening a chest" aria-describedby="chestHint" hidden>
   <div class="cs-veil" id="chestVeil"></div>
   <!-- THE SCREEN LAYERS. Four decorative surfaces that belong to the whole
        stage rather than to the chest, so the payoff can happen to the ROOM

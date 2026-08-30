@@ -170,6 +170,71 @@
   }
 
   const ART = {
+    /* ---- 11.0 : three things, so three panels ----
+       Three unrelated changes shipped together and there is no honest single
+       image for that, so this is the only drawing in the set that admits it:
+       three panels, one idea each, and nothing clever tying them together.
+
+       LEFT is the rivalry: a leaderboard, and a red pin stuck through exactly
+       one row of it. Not a panel, not a screen — a pin, in a list.
+
+       MIDDLE is the chest: the same open box, and the dashed grey rectangle
+       it used to be trapped in, with the light going straight through it and
+       off all four sides of the panel. The rectangle is drawn precisely
+       because it is the thing that is gone.
+
+       RIGHT is the achievements: four steps climbing, with the honeycomb, the
+       bomb and the hole on them — the three modes — and a flag at the top of
+       the stairs that is deliberately drawn ABOVE the last step, because the
+       whole point is that the list does not end where you are standing. */
+    "11.0": () => canvas(
+      "A hand-drawn picture in three panels. The left panel, labelled BOARD, shows a leaderboard of four rows with a red pin stuck through the second one. The middle panel, labelled ROOM, shows an open treasure chest whose light breaks straight out through a dashed grey box drawn around it and off all four sides of the panel. The right panel, labelled TO DO, shows four steps climbing to the right with a honeycomb tile, a bomb and a black hole drawn on them, a red flag planted above the top step, and the number plus eighty-seven below.",
+
+      // The two splits, and what each panel is about.
+      '<path d="M107 22 l0 132 M213 22 l0 132" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(56, 18, "BOARD", 10, PAL.black) +
+      label(160, 18, "ROOM", 10, PAL.black) +
+      label(266, 18, "TO DO", 10, PAL.black) +
+
+      // ---- LEFT: a list, with one name pinned in it.
+      '<rect x="14" y="40" width="84" height="20" ' + fill(PAL.white) + "/>" +
+      '<rect x="14" y="66" width="84" height="20" ' + fill(PAL.magenta) + "/>" +
+      '<rect x="14" y="92" width="84" height="20" ' + fill(PAL.white) + "/>" +
+      '<rect x="14" y="118" width="84" height="20" ' + fill(PAL.white) + "/>" +
+      // the pin: a head and a needle, through the second row and nothing else
+      '<circle cx="26" cy="62" r="7" ' + fill(PAL.red) + "/>" +
+      '<path d="M26 69 l0 14" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      label(62, 80, "RIVAL", 10, PAL.black) +
+      label(56, 160, "ONE NAME", 9, PAL.grey) +
+
+      // ---- MIDDLE: the box the light used to stop at.
+      '<rect x="128" y="44" width="64" height="96" fill="none" stroke="' + PAL.grey +
+        '" stroke-width="3" stroke-dasharray="5 4"/>' +
+      // four rays, out of the chest, through that rectangle, off the panel
+      '<path d="M160 96 L116 40 M160 96 L204 40 M160 96 L116 150 M160 96 L204 150" stroke="' + PAL.yellow +
+        '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      chest(160, 122) +
+      label(160, 168, "NO BOX", 12, PAL.red) +
+
+      // ---- RIGHT: the stairs, and a flag above the top of them.
+      '<rect x="222" y="120" width="20" height="20" ' + fill(PAL.silver) + "/>" +
+      '<rect x="244" y="106" width="20" height="34" ' + fill(PAL.silver) + "/>" +
+      '<rect x="266" y="92" width="20" height="48" ' + fill(PAL.silver) + "/>" +
+      '<rect x="288" y="78" width="20" height="62" ' + fill(PAL.silver) + "/>" +
+      // One mode standing on each step. Above the step rather than inside it:
+      // a black bomb drawn on a grey step is a smudge, and the steps are grey.
+      hex(230, 110, 8, PAL.yellow) +
+      bomb(250, 94, 7, false) +
+      // the Gauntlet: a hole, and the only arrow in the picture pointing down
+      '<rect x="270" y="80" width="16" height="8" ' + fill(PAL.black) + "/>" +
+      arrow(278, 62, 278, 76, PAL.black) +
+      // the flag, above the last step rather than on it
+      '<path d="M298 78 l0 -26" stroke="' + PAL.black + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      '<polygon points="298,52 314,58 298,64" fill="' + PAL.red + '" stroke="' + PAL.black + '" stroke-width="2"/>' +
+      label(266, 168, "+87", 14, PAL.red)
+    ),
+
     /* ---- 10.9 : the Ultra Chest is something you open ----
        The update is about WHO IS DOING THE WORK, and the honest way to draw
        that is before-and-after with the same chest in both panels.

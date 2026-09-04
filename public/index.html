@@ -827,25 +827,6 @@
   <div class="lb-bar" id="lbBar">
     <span class="lb-meta" id="lbMeta" aria-live="polite">Reading the ledger…</span>
     <button type="button" class="btn ghosty lb-jump" id="lbJumpBtn" hidden>📍 Find me</button>
-    <!-- The rivalry is a LEADERBOARD feature, so its controls live on the
-         leaderboard's own bar next to "Find me". Hidden until something is
-         pinned — an always-visible "no rival" button is a nag. -->
-    <button type="button" class="btn ghosty lb-jump lb-jump-rival" id="lbRivalBtn" hidden>📌 Find rival</button>
-  </div>
-  <!-- THE RIVAL STRIP. One pinned name, and the gap. Hidden entirely until
-       something is pinned — an empty "no rival yet" box on every visit is a
-       nag, and the pin lives one tap away inside any speller card anyway. -->
-  <div class="rival-strip" id="rivalStrip" hidden>
-    <span class="rv-pin" aria-hidden="true">📌</span>
-    <div class="rv-body">
-      <div class="rv-who" id="rivalWho"></div>
-      <div class="rv-line" id="rivalLine">—</div>
-      <div class="rv-gap" id="rivalGap"></div>
-    </div>
-    <div class="rv-acts">
-      <button type="button" class="btn ghosty rv-goto" id="rivalGoto">See them</button>
-      <button type="button" class="btn ghosty rv-drop" id="rivalDrop" aria-label="Unpin your rival">Unpin</button>
-    </div>
   </div>
   <div class="card"><div class="lb-list" id="lbList"><div class="empty-note">Loading rankings…</div></div></div>
 </section>

@@ -43,7 +43,7 @@ const PROFILE = {
   owned: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [], emotes: [] },
   equipped: { avatar: "av_ninja", frame: "none", bomb: "classic", arrow: "classic", background: "none", emotes: [] },
   emoteState: { unlocked: [], equipped: [], max: 3 },
-  chests: {}, collection: { pct: 0 }, daily: { streak: 0 }, gauntlet: null, rival: null
+  chests: {}, collection: { pct: 0 }, daily: { streak: 0 }, gauntlet: null
 };
 /* Today's chest ladder, as the server publishes it. The Gauntlet's payout is
    a ladder of chests now rather than one record chest, and every rung is
@@ -406,29 +406,7 @@ ok("…and the screen is MORE developed instead: the last run is recapped",
   await page.$eval("#gaLastRun", el => !el.hidden && /depth 18/.test(el.textContent)),
   await page.$eval("#gaLastRun", el => el.textContent));
 
-section("5. Rivals");
-
-await srvEmit(page, "rival_set", {
-  rid: "abc123def", name: "Bonkerton", lp: 900, rank: 3, avatar: "av_ninja",
-  frame: "none", title: "none", gap: "You're 400 LP behind Bonkerton.",
-  report: { kind: "passed_you", urgent: true, line: "Bonkerton passed you. They're #3 now.", name: "Bonkerton" }
-});
-await sleep(250);
-ok("the rival strip appears once something is pinned",
-  await page.$eval("#rivalStrip", el => !el.hidden));
-ok("it leads with what CHANGED, not with a standing",
-  /passed you/i.test(await page.$eval("#rivalLine", el => el.textContent)));
-ok("an overtake is styled as bad news",
-  await page.$eval("#rivalStrip", el => el.classList.contains("bad")));
-ok("the client confirms it SHOWED the news, so it is never told twice",
-  (await emits(page, "rival_seen")).length === 1);
-
-await srvEmit(page, "rival_set", null);
-await sleep(200);
-ok("unpinning hides the strip entirely — no empty-state nag",
-  await page.$eval("#rivalStrip", el => el.hidden));
-
-section("6. The comeback: a gift, never a bill");
+section("5. The comeback: a gift, never a bill");
 
 await srvEmit(page, "profile_data", {
   profile: PROFILE, catalog: { avatars: [], frames: [], bombs: [], arrows: [], backgrounds: [] },
@@ -457,14 +435,14 @@ ok("dismissing it tells the server, so it is shown exactly once",
   (await emits(page, "comeback_seen")).length === 1);
 ok("…and the card is gone", await page.$eval("#cbCard", el => el.hidden));
 
-section("7. No sideways scroll on a phone");
+section("6. No sideways scroll on a phone");
 ok("the Gauntlet fits a 420px screen",
   await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
   await page.evaluate(() => document.documentElement.scrollWidth + " > " + window.innerWidth));
 
 await ctx.close();
 
-section("8. Reduced motion keeps the game and drops the movement");
+section("7. Reduced motion keeps the game and drops the movement");
 {
   const { ctx: c2, page: p2 } = await boot({ reducedMotion: "reduce" });
   await srvEmit(p2, "profile_data", {

@@ -33,12 +33,10 @@ const DIFF = require("./lib/difficulty");
 /* ---------------- the solo & retention stack ----------------
    GAUNTLET  the press-your-luck solo mode the Daily unlocks — all of its
              tuning, scoring and run state transitions, as pure functions.
-   RIVALS    one pinned rival, and the one sentence about what they did.
    COMEBACK  what a returning player is owed. Never what they lost.
    WDIFF     the spelling-difficulty score, used here to build the Gauntlet's
              escalating word ladder out of the existing bank. */
 const GAUNTLET = require("./lib/gauntlet");
-const RIVALS = require("./lib/rivals");
 const COMEBACK = require("./lib/comeback");
 const WDIFF = require("./lib/word-difficulty");
 /* ---------------- the reward stack ----------------
@@ -1026,10 +1024,6 @@ function newProfile(pid, name, avatar) {
        published anti-farm budget. */
     gauntlet: { bestDepth: 0, bestScore: 0, bestAt: 0, runs: 0, totalDepth: 0,
                 goldDate: null, todayGold: 0, todayRuns: 0, lastRun: null, run: null },
-    /* ---- Rivals (lib/rivals.js) ----
-       ONE pointer to another profile id, plus the snapshot last shown, so the
-       same news is never told twice. Never a list. */
-    rival: null,
     /* ---- Comeback (lib/comeback.js) ----
        A gift waiting for a returning player, and the streak freeze they may
        choose to spend. Nothing here ever expires. */
@@ -1239,7 +1233,7 @@ function getProfile(pid, name, avatar) {
     if (d.todayMs === undefined) d.todayMs = null;
     if (d.progress === undefined) d.progress = null;
   }
-  /* The Gauntlet, rivals and the comeback gift are all purely ADDITIVE on an
+  /* The Gauntlet and the comeback gift are both purely ADDITIVE on an
      existing profile — a player who has been here since V6 gets the fields
      with everything at zero and loses nothing. `run: null` in particular is
      the honest default: a run that was in flight before this deploy has no
@@ -1263,10 +1257,11 @@ function getProfile(pid, name, avatar) {
       if (g.lastRun === undefined) g.lastRun = null;
       if (g.run === undefined) g.run = null;
     }
-    if (p.rival === undefined) p.rival = null;
-    // `rid` is minted lazily by rivalIdOf() the first time this profile is
-    // named on a board — no migration needed, and an untouched profile never
-    // pays for a field it has not used.
+    // A profile from before this deploy may still carry a `rival` pointer and
+    // a `rid` handle from the retired rivalry feature. Both are dropped on the
+    // next save rather than migrated: nothing reads them any more.
+    if (p.rival !== undefined) delete p.rival;
+    if (p.rid !== undefined) delete p.rid;
     if (typeof p.freeze !== "number") p.freeze = 0;
     if (typeof p.frozenStreak !== "number") p.frozenStreak = 0;
     if (p.comeback === undefined) p.comeback = null;
@@ -1926,7 +1921,7 @@ function publicProfile(prof) {
      state; `seasons` is every period score, of which the client only ever needs
      the one it is standing in. */
   const { claims, openLog, grants, settledPeriods, seasons, periods, periodsPrev, pendingDrops, dropLedger,
-          gauntlet: rawGauntlet, rival: rawRival, ...safe } = prof;
+          gauntlet: rawGauntlet, ...safe } = prof;
   return { ...safe, daily: { ...prof.daily }, owned: { ...prof.owned },
     /* THE GAUNTLET RUN IS NOT A PROFILE FIELD THE CLIENT MAY HAVE.
        `gauntlet.run.current.word` is the answer to the word being spoken
@@ -1946,12 +1941,6 @@ function publicProfile(prof) {
       lastRun: rawGauntlet.lastRun || null,
       inRun: !!(rawGauntlet.run && !rawGauntlet.run.over)
     } : null,
-    /* A pin is a pointer plus the snapshot used to decide what is new. The
-       client needs to know WHO is pinned so the leaderboard can draw the
-       badge; it has no use for the comparison baseline. */
-    rival: rawRival ? { rid: (profiles.get(rawRival.pid) || {}).rid || null,
-                        name: (rawRival.seen && rawRival.seen.name) || "",
-                        pinnedAt: rawRival.pinnedAt || 0 } : null,
     equipped: { ...prof.equipped, emotes: equippedEmotes },
     emoteState: { unlocked: unlockedEmoteIds(prof), equipped: equippedEmotes, max: MAX_EQUIPPED_EMOTES },
     // Chest/collection state is DERIVED here too, so the client never has to
@@ -2069,93 +2058,6 @@ function restoreFromBackup(prof, backup) {
   console.log(`[restore] pid=${prof.id} cosmetics=${n} (stats/currency intentionally NOT restored)`);
   invalidateLpBoard();
   return true;
-}
-
-/* ================= RIVALS — one pinned name, one sentence =================
-   Storage and board lookups only; every comparison and every sentence comes
-   from lib/rivals.js.
-
-   THE PRIVACY RULE, ENFORCED HERE
-   rivalRow() is the ONLY way a rival's data reaches a payload, and it reads
-   exactly the fields the leaderboard already prints for everyone. Pinning
-   somebody grants no visibility they had not already published by appearing
-   on a public board, they are never notified, and the pin is never exposed
-   to them or to anyone else. A rivalry is a private opinion about a public
-   number. ================================================================= */
-
-/* ---------------- the rival handle ----------------
-   A pin has to name somebody, and the one identifier this server already has
-   for a profile is its `id` — which is ALSO the credential. `getProfile` is
-   the whole auth model: possession of that string is being that player, and
-   the Profile screen literally prints it as the transfer code. Putting it on
-   a leaderboard row so the client could pin it would publish every player's
-   account key to everyone who opened the Leaderboard.
-
-   The rest of this file already knows that: the daily board computes `you`
-   from the pid and then destructures it back out before the payload is sent.
-   This follows the same rule.
-
-   So a rival is addressed by `rid` — a random value minted per profile, with
-   NO derivation from the id at all (not a hash of it — there is nothing to
-   reverse or brute-force back toward the credential). Knowing a rid lets you
-   do exactly one thing: point your own pin at that player. It grants no
-   read, no write, and no session. */
-function rivalIdOf(prof) {
-  if (!prof) return null;
-  if (!prof.rid) { prof.rid = crypto.randomBytes(9).toString("hex"); saveProfiles(); }
-  return prof.rid;
-}
-/* rid -> profile. Lazily indexed, and rebuilt on a miss so a profile created
-   since the last build is always findable. Pins are rare and rate-limited, so
-   even the rebuild path is cheap. */
-let ridIndex = null;
-function buildRidIndex() {
-  ridIndex = new Map();
-  for (const p of profiles.values()) if (p.rid) ridIndex.set(p.rid, p.id);
-  return ridIndex;
-}
-function profileByRid(rid) {
-  if (!rid || typeof rid !== "string" || !/^[a-f0-9]{8,64}$/.test(rid)) return null;
-  if (!ridIndex) buildRidIndex();
-  let pid = ridIndex.get(rid);
-  if (!pid) { buildRidIndex(); pid = ridIndex.get(rid); }   // minted since last build
-  return pid ? profiles.get(pid) || null : null;
-}
-
-/** A rival's public standing, from the all-time board. Never anything more. */
-function rivalRow(pid) {
-  const p = profiles.get(pid);
-  if (!p) return null;
-  return {
-    // The handle, never the id. See rivalIdOf above.
-    rid: rivalIdOf(p),
-    name: p.name,
-    lp: p.lp || 0,
-    wins: p.wins || 0,
-    rank: RANK.rankOf(lpBoard(), p.id) || 0,
-    avatar: boardAvatar(p),
-    frame: (p.equipped && p.equipped.frame) || "none",
-    title: (p.equipped && p.equipped.title) || "none"
-  };
-}
-/** My own standing, in the same shape, for the comparison. */
-function myRivalRow(prof) {
-  if (!prof) return null;
-  return { name: prof.name, lp: prof.lp || 0, wins: prof.wins || 0,
-           rank: RANK.rankOf(lpBoard(), prof.id) || 0 };
-}
-
-/* The whole rival payload: who they are, where they stand, and the one line
-   about what changed. Marking it seen is the caller's job — the report is
-   generated on every read (so the leaderboard can show the gap live) but the
-   baseline only moves when the player has actually been SHOWN the news. */
-function rivalPayload(prof) {
-  if (!prof || !prof.rival || !prof.rival.pid) return null;
-  const now = rivalRow(prof.rival.pid);
-  if (!now) return { missing: true, name: (prof.rival.seen && prof.rival.seen.name) || "Your rival" };
-  const me = myRivalRow(prof);
-  const rep = RIVALS.report(prof.rival, now, prof.rival.seen, me);
-  return { ...now, report: rep, gap: RIVALS.gapText(now, me), pinnedAt: prof.rival.pinnedAt || 0 };
 }
 
 /* ================= THE COMEBACK — a gift, never a bill =================
@@ -4985,12 +4887,8 @@ io.on("connection", socket => {
        anything in this session, because both are questions about the gap
        between then and now — read them late and the gap is always zero.
 
-       The comeback gift is granted here (idempotent, keyed by day+tier) and
-       the rival report is generated but NOT marked seen: it is marked when
-       the client confirms it actually put it on screen, so a player who
-       closes the tab during the handshake still gets told next time. */
+       The comeback gift is granted here (idempotent, keyed by day+tier). */
     const comeback = grantComeback(prof);
-    const rival = rivalPayload(prof);
     socket.emit("profile_data", {
       profile: publicProfile(prof),
       catalog: SHOP,
@@ -5003,7 +4901,6 @@ io.on("connection", socket => {
       // and cleared the moment it's delivered so it shows exactly once.
       econWelcome: prof.econWelcomeChest ? { chest: "golden", gold: prof.coins, multiplier: ECON.GOLD_MIGRATION_MULTIPLIER } : null,
       gauntlet: gauntletSummary(prof),
-      rival,
       comeback
     });
     if (prof.econWelcomeChest) { delete prof.econWelcomeChest; saveProfiles(); }
@@ -5410,10 +5307,6 @@ io.on("connection", socket => {
       const p = profiles.get(r.profileId);
       return {
         rank: r.rank, name: r.name,
-        // The opaque rival handle — never the profile id, which is the
-        // credential (see rivalIdOf). This is the only thing a client needs
-        // in order to pin somebody, and it grants nothing else.
-        rid: p ? rivalIdOf(p) : null,
         avatar: p ? boardAvatar(p) : DEFAULT_AVATAR,
         frame: r.frame || "none", title: r.title || "none",
         badge: (p && p.equipped && p.equipped.badge) || "none",
@@ -5508,11 +5401,6 @@ io.on("connection", socket => {
         // one look, on every list that prints their name.
         title: p.equipped.title || "none",
         badge: p.equipped.badge || "none",
-        // The opaque rival handle, exactly as the all-time board ships it (see
-        // rivalIdOf). Without it a rivalry could only ever be started from the
-        // all-time tab, and the daily board — the one most people actually read
-        // every morning — could not mark the rival it is already showing.
-        rid: rivalIdOf(p),
         correct: p.daily.todayCorrect, ms: p.daily.todayMs, streak: p.daily.streak || 0 }));
     const myRank = leaderboardRank(board, myPid);
     const me = myRank > 0 ? board[myRank - 1] : null;
@@ -5520,7 +5408,6 @@ io.on("connection", socket => {
       rank: myRank, name: me.name, avatar: boardAvatar(me), frame: me.equipped.frame,
       title: me.equipped.title || "none",
       badge: me.equipped.badge || "none",
-      rid: rivalIdOf(me),
       correct: me.daily.todayCorrect, ms: me.daily.todayMs, streak: me.daily.streak || 0
     } : null;
     socket.emit("daily_leaderboard_data", {
@@ -5855,53 +5742,6 @@ io.on("connection", socket => {
     socket.emit("gauntlet_over", { ...payload, profile: publicProfile(prof), summary: gauntletSummary(prof) });
   }
 
-  /* ---------------- rivals: pin, unpin, read ----------------
-     A pin is a pointer, so these handlers are deliberately tiny. Everything
-     interesting (what changed, what to say about it) is in lib/rivals.js. */
-
-  socket.on("rival_pin", ({ rid } = {}) => {
-    if (tooFast("rival_pin", 400)) return;
-    const prof = myProfile();
-    if (!prof) return socket.emit("error_msg", "No profile loaded.");
-    const target = profileByRid(String(rid || ""));
-    const can = RIVALS.pinnable(target, prof.id);
-    if (!can.ok) return socket.emit("error_msg", can.reason);
-    const now = rivalRow(target.id);
-    prof.rival = RIVALS.newPin(target.id, now, Date.now());
-    // Pinned right now, so there is no news yet by definition — the baseline
-    // IS this moment. The next report is the first real one.
-    saveProfiles();
-    socket.emit("rival_set", { ...rivalPayload(prof), justPinned: true });
-  });
-
-  socket.on("rival_unpin", () => {
-    if (tooFast("rival_unpin", 400)) return;
-    const prof = myProfile();
-    if (!prof) return;
-    prof.rival = null;
-    saveProfiles();
-    socket.emit("rival_set", null);
-  });
-
-  socket.on("rival_get", () => {
-    if (tooFast("rival_get", 400)) return;
-    const prof = myProfile();
-    socket.emit("rival_set", prof ? rivalPayload(prof) : null);
-  });
-
-  /* The client confirming it actually SHOWED the report. Only now does the
-     baseline move — see rivalPayload. This is what makes "Bonkerton passed
-     you" appear exactly once instead of on every reconnect, without ever
-     risking swallowing it for somebody whose tab closed mid-handshake. */
-  socket.on("rival_seen", () => {
-    const prof = myProfile();
-    if (!prof || !prof.rival) return;
-    const now = rivalRow(prof.rival.pid);
-    if (!now) return;
-    RIVALS.markSeen(prof.rival, now, Date.now());
-    saveProfiles();
-  });
-
   /* ---------------- the comeback card ---------------- */
 
   /* Dismissing the welcome-back card. The gift itself was already banked at
@@ -6159,7 +5999,7 @@ if (process.env.SPELLBOMB_TEST === "1") {
        production behaviour, not a double of it. */
     solo: {
       gauntletPool, gauntletUnlocked, gauntletSummary, gauntletState, gauntletDay,
-      rivalRow, myRivalRow, rivalPayload, grantComeback,
+      grantComeback,
       publicProfile, getProfile, todayKey
     }
   };

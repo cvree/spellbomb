@@ -1,3 +1,125 @@
+# SpellBomb V13.4 — the rivalry comes off the board, the frame is the frame, and the paint stops going dark
+
+_Shipped 2026-09-04. Player-facing notes live in the Updates section of the
+About page (`public/js/patch-notes.js` + `public/js/patch-art.js`). This file
+stays the long engineering version._
+
+Three removals-and-corrections, all of them about a surface saying something
+other than what it is.
+
+## 1. RIVALS — the whole system is gone
+
+Shipped in V13.3 and removed here, in full, on both sides of the wire. "Make
+them my rival" was the only way to start one, the leaderboard was the only
+place it appeared, and the leaderboard is the screen it is being taken off, so
+there is nothing left for the rest of it to be attached to. A feature with no
+entry point is not a smaller feature, it is dead code with a socket handler.
+
+Removed, client:
+
+* `#rivalStrip` and its whole subtree (`.rv-pin` / `-who` / `-line` / `-gap` /
+  `-acts`, `#rivalGoto`, `#rivalDrop`) and `#lbRivalBtn` from `index.html`.
+* `RIVAL`, `setRival()`, `paintRivalStrip()`, `lbIsRival()`, `lbRivalMark()`,
+  `lbRivalRow()`, `paintLbRivalBtn()` and `rivalBtnHtml()` from `game.js`,
+  along with the `rival_set` handler and the three listeners. `.lb-row` and
+  `.lb-podium-slot` no longer carry `.rival` / `data-rival-row`, and
+  `lbRowLabel()` no longer appends ", your rival".
+* The `.rival-strip` / `.rv-*` / `.lb-pin` / `.lb-jump-rival` block from
+  `style.css`. `.lb-podium-slot{position:relative}` stayed — it arrived with
+  that block but it is the positioning context a prize's name flair lays
+  itself out against, not rivalry furniture.
+
+Removed, server:
+
+* `lib/rivals.js`, `test/rivals.test.js` and its line in the `npm test` chain.
+* `rivalIdOf`, `profileByRid`/`buildRidIndex`, `rivalRow`, `myRivalRow` and
+  `rivalPayload`, plus `rival_pin` / `rival_unpin` / `rival_get` /
+  `rival_seen`. `rivalRow`/`myRivalRow`/`rivalPayload` also came off the
+  `__test.solo` surface.
+* `rid` off both boards. That handle existed for exactly one purpose — letting
+  a client name somebody without being handed their profile id, which is the
+  credential — so with no pin to point it is one more field on fifty rows that
+  says something about a player for no reason. The privacy argument that
+  minted it is the same argument for dropping it now.
+* `prof.rival` off the profile schema. Migration DELETES `rival` and `rid` on
+  any profile that still carries them rather than defaulting them: nothing
+  reads either field any more, and a stored pointer to another profile that no
+  code path can ever show is worse than no field at all.
+
+`test/leaderboard-qa.mjs` loses section 8 and the `rid` its board fixture
+dressed every row with; `test/gauntlet-qa.mjs` loses its section 5 (the
+remaining sections renumber). Everything else about the board is untouched:
+Find me, the podium, the speller card, both tabs.
+
+## 2. FRAMES — a frame preview was a picture of a face
+
+Every frame in the game is one CSS rule: a `border-color` and a `box-shadow`.
+That is the entire item. But every preview of one — the shop card, the item
+detail hero, the matching-set icons, the featured rail and the Equipped
+picker — was drawn as `AV.avatarMarkup({avatarId: equippedAvatarId(),
+frameClass})`, i.e. the player's own avatar wearing it. Eight frames on the
+shelf were therefore eight copies of the same face, differing by a few pixels
+of colour at the very edge, and the shop's own layout made it worse: `.sb-av`
+paints a dark plate, a lit rim and an inset bottom shade so a disc reads as a
+portrait, and all three of those sit inside the ring competing with it.
+
+`frameSwatchHtml(key, {size, className})` and `.frame-swatch` replace it at all
+five call sites. An empty circle, `box-sizing:border-box`, one base
+`border-color` (which `.frame-rainbow` needs, since it animates border-color
+and declares none of its own) and nothing in the middle.
+
+The ring is also deliberately SMALLER than the box it sits in — 72% of a
+`.si-preview`, 74% of an `.equip-swatch`. Both of those are `overflow:hidden`,
+and a frame's glow is drawn outside its border, so a ring at 100% had its
+entire glow clipped square — which is most of what separates Fire from Ice.
+
+Not changed: the worn case. On a player card, in the lobby, on the board, in
+the speller card and on the profile hero the ring still goes around the actual
+avatar, because there it is around a face by definition.
+
+## 3. BACKGROUNDS — brightness is graded now, not remembered
+
+`cosmetics.js` has always generated the readability scrim rather than asking
+each painting to remember one: it measures the art's own luminance and lays a
+scrim over anything bright enough to swallow a white name. The exact same
+failure was happening in the other direction and nothing was catching it.
+
+Written one at a time, background art drifts DOWN. Each new painting is judged
+next to the one before it, "readable behind a white name" is the only hard
+constraint anybody remembers, and the safe answer to it is always darker.
+Forty-eight rows in, over half the line had a base colour of `#03…`–`#12…`:
+technically forty-eight different paintings, all reading as the same black
+rectangle at the 52px swatch size most of them are ever seen at.
+
+So the grade is generated too. `popColor()` pulls any colour below an HSL
+lightness floor (`POP_FLOOR = 0.26`) toward it, in HSL so the hue and the
+design survive — Deep Plum is still deep plum, it is just no longer
+indistinguishable from Deep Navy — and puts back some of the saturation that
+lifting a colour costs it. `popArt()` runs it over a painting's base colour,
+every layer gradient and its `::before` overlay.
+
+What is deliberately NOT graded:
+
+* `rgba()` — the sheens, floor glows, star fields and scrims. Those are light
+  ON the art, they are already bright, and lifting them only washes it out.
+* Anything already at or above the floor. A sunset, a flag red, a legendary
+  gold and a white star were all picked to be exactly as bright as they are.
+* A neutral's saturation. Charcoal lifts to a lighter charcoal, never to a
+  brown.
+
+`needsScrim()` now measures the GRADED colour, so the two passes cannot
+disagree about what a painting's base colour is. In practice nothing crossed
+the threshold — Warm Cream and Classroom were above the floor and are returned
+untouched — but the ordering is the point.
+
+The twenty-two paintings that predate the table are hand-written rules in
+`style.css` and cannot be graded at runtime, so the same `popColor()` was run
+over their hex colours once, as a source edit. `color:` declarations were
+excluded — the Dev Console background's terminal green is text, not paint.
+
+Tests: the whole `npm test` chain, plus the leaderboard, gauntlet, shop,
+cosmetic-visual, screens, shop-fit, featured and mobile QA suites.
+
 # SpellBomb V13.3 — the rivalry on the board, the chest in the room, and two modes that finally count
 
 _Shipped 2026-08-30. Player-facing notes live in the Updates section of the

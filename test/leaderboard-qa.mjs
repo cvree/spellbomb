@@ -43,9 +43,6 @@ function board(n = 12) {
   return Array.from({ length: n }, (_, i) => ({
     rank: i + 1, name: NAMES[i % NAMES.length] + (i > 9 ? i : ""),
     avatar: "av_wizard", frame: "none", title: "none", badge: "none",
-    // The opaque rival handle the server mints per profile. Every ranked row
-    // carries one; it is the only thing a client needs in order to pin.
-    rid: "rid" + (i + 1),
     lp: 5000 - i * 137, score: 0, wins: 40 - i, gamesPlayed: 60 - i,
     bestStreak: 9 - (i % 7), you: false
   }));
@@ -274,110 +271,6 @@ section("7. It is not silent — and the room is a real room");
   await sleep(140);
   ok("the tabs are not silent (the generic click is suppressed for them)", (await audio(page)).osc > beforeTab);
   ok("no fatal JS errors while the whole score plays", errors.length === 0, errors.slice(0, 2).join(" | "));
-  await ctx.close();
-}
-
-// ============================================================
-section("8. The rivalry lives ON the board");
-{
-  /* A rival is not a system with a screen of its own — it is one more thing
-     the leaderboard says. So all of it has to be true HERE: the strip names
-     them, their own row is marked, Find rival jumps to it, and the pin can be
-     dropped without going looking for the person you are trying to forget. */
-  const { ctx, page, errors } = await openBoard();
-  const RIVAL = { rid: "rid4", name: "Dov", lp: 4589, rank: 4, wins: 37,
-    gap: "You're 4,379 LP behind Dov.",
-    report: { kind: "gained", line: "Dov picked up 300 LP while you were away.", urgent: true } };
-
-  ok("no rival pinned: the strip and the jump are both absent",
-    await page.evaluate(() => document.getElementById("rivalStrip").hidden &&
-                              document.getElementById("lbRivalBtn").hidden));
-
-  await server(page, "rival_set", RIVAL);
-  await sleep(220);
-
-  ok("the strip names them, their rank and their LP",
-    await page.evaluate(() => {
-      const t = document.getElementById("rivalWho").textContent || "";
-      return t.includes("Dov") && t.includes("#4") && t.includes("4,589");
-    }), await page.evaluate(() => document.getElementById("rivalWho").textContent));
-  ok("…and says what they did while you were gone",
-    (await page.textContent("#rivalLine") || "").includes("picked up"));
-
-  ok("their ROW on the board is marked as the rival",
-    await page.evaluate(() => {
-      const r = document.querySelector('#lbList [data-rank="4"]');
-      return !!r && r.classList.contains("rival") && r.dataset.rivalRow === "1" && !!r.querySelector(".lb-pin");
-    }));
-  ok("…and exactly one row is",
-    await page.$$eval('#lbList [data-rival-row="1"]', n => n.length) === 1);
-  ok("…and a screen reader is told which one, not just shown a colour",
-    (await page.getAttribute('#lbList [data-rank="4"]', "aria-label") || "").includes("your rival"));
-
-  ok("Find rival is offered, by name", 
-    await page.evaluate(() => {
-      const b = document.getElementById("lbRivalBtn");
-      return !b.hidden && (b.textContent || "").includes("Dov");
-    }));
-  await page.click("#lbRivalBtn");
-  await sleep(260);
-  ok("…and pressing it lights their row up", 
-    await page.evaluate(() => document.querySelector('#lbList [data-rank="4"]').classList.contains("lb-found")));
-
-  // The pin still lives inside a speller card — the moment you want a rival is
-  // the moment you are looking at somebody beating you — and it reads as taken.
-  await page.click('#lbList .lb-row[data-rank="4"]');
-  await sleep(180);
-  ok("their speller card offers to UNPIN, not to pin again",
-    await page.evaluate(() => {
-      const b = document.querySelector("#lbCardBody [data-rival]");
-      return !!b && b.dataset.pinned === "1" && /unpin/i.test(b.textContent || "");
-    }));
-  await page.keyboard.press("Escape");
-  await sleep(120);
-  ok("a row that is NOT the rival still offers the pin, worded as the game words it",
-    await page.evaluate(async () => {
-      document.querySelector('#lbList .lb-row[data-rank="6"]').click();
-      await new Promise(r => setTimeout(r, 160));
-      const b = document.querySelector("#lbCardBody [data-rival]");
-      return !!b && b.dataset.pinned === "0" && /make them my rival/i.test(b.textContent || "");
-    }));
-  await page.keyboard.press("Escape");
-  await sleep(120);
-
-  ok("unpinning is one press, from the strip itself",
-    await page.evaluate(() => {
-      document.getElementById("rivalDrop").click();
-      return (window.__mock.lastEmit("rival_unpin") ?? null) !== undefined;
-    }));
-  await server(page, "rival_set", null);
-  await sleep(200);
-  ok("…and the board forgets them everywhere at once",
-    await page.evaluate(() => document.getElementById("rivalStrip").hidden &&
-                              document.getElementById("lbRivalBtn").hidden &&
-                              !document.querySelector('#lbList [data-rival-row="1"]')));
-
-  // The daily tab ships `rid` too, so the SAME pin marks the same person on a
-  // board that ranks them by a completely different number.
-  await server(page, "rival_set", RIVAL);
-  await sleep(120);
-  await page.click('#lbTabs button[data-lb="daily"]');
-  await sleep(120);
-  await server(page, "daily_leaderboard_data", {
-    date: "2026-01-01", total: 7,
-    rows: [
-      { rank: 1, name: "Ada", avatar: "av_wizard", frame: "none", title: "none", badge: "none", rid: "rid1", correct: 7, ms: 30000, streak: 4, you: false },
-      { rank: 2, name: "Dov", avatar: "av_wizard", frame: "none", title: "none", badge: "none", rid: "rid4", correct: 6, ms: 41000, streak: 2, you: false }
-    ],
-    you: null
-  });
-  await sleep(220);
-  ok("the same rivalry marks them on the DAILY board, at their daily rank",
-    await page.evaluate(() => {
-      const r = document.querySelector('#lbList [data-rank="2"]');
-      return !!r && r.dataset.rivalRow === "1" && !document.querySelector('#lbList [data-rank="1"][data-rival-row="1"]');
-    }));
-  ok("no fatal JS errors anywhere in the rivalry", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }
 

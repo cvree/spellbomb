@@ -545,13 +545,95 @@
     const [r, g, b] = hx(hex);
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   }
+
+  /* ---- THE POP GRADE ----
+     The same argument as the scrim, pointed the other way. Written one at a
+     time, background art drifts DOWN: every new painting is judged against
+     the one next to it, "readable behind a white name" is the only hard
+     constraint anybody remembers, and the safe answer to both is always
+     darker. Forty-eight rows later half the line was #03…–#12… — technically
+     different paintings, all of them reading as the same black rectangle on a
+     52px swatch, which is the size most of them are ever seen at.
+
+     So brightness is GRADED, not remembered. Every opaque colour a painting
+     names is pulled toward a lightness floor before it is written, in HSL so
+     the hue and the design survive: Deep Plum is still deep plum, it is just
+     no longer indistinguishable from Deep Navy. Saturation comes up slightly
+     with it, because a colour lifted in lightness alone goes chalky and the
+     brief here is poppy, not pale.
+
+     What is deliberately NOT graded:
+       · rgba() — the highlights, sheens, floor glows and scrims. Those are
+         light ON the painting; they are already bright and lifting them
+         would only wash the art out.
+       · anything already above the floor. Warm Cream and Classroom get the
+         saturation nudge and nothing else, so the readability scrim below
+         still fires on exactly the paintings that need it.
+     `needsScrim` measures the GRADED colour for that last reason — the two
+     passes have to agree about what a painting's base colour actually is. */
+  const POP_FLOOR = 0.26;   // HSL lightness no painting's own colours sit under
+  const POP_PULL = 0.62;    // how far toward that floor a darker colour is pulled
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+    if (!d) return [0, 0, l];
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    const h = mx === r ? ((g - b) / d + (g < b ? 6 : 0))
+            : mx === g ? ((b - r) / d + 2)
+            : ((r - g) / d + 4);
+    return [h / 6, s, l];
+  }
+  function hslToRgb(h, s, l) {
+    if (!s) return [l * 255, l * 255, l * 255];
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const c = t => {
+      t = (t + 1) % 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    return [c(h + 1 / 3) * 255, c(h) * 255, c(h - 1 / 3) * 255];
+  }
+  /** One opaque colour, lifted — but only if it is one of the dark ones.
+      A colour already at or above the floor is returned EXACTLY as authored:
+      a sunset, a flag, a legendary gold and a white star were all picked to
+      be the brightness they are, and re-grading them would be repainting
+      somebody's art rather than fixing the thing that is actually wrong. A
+      neutral stays neutral for the same reason — saturation is only put back
+      into a colour that had some to begin with, so a charcoal lifts to a
+      lighter charcoal and never to a brown. */
+  function popColor(hex) {
+    if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(String(hex).trim())) return hex;
+    const [r, g, b] = hx(hex);
+    let [h, s, l] = rgbToHsl(r, g, b);
+    if (l >= POP_FLOOR) return hex;
+    l += (POP_FLOOR - l) * POP_PULL;
+    if (s > 0.05) s = Math.min(1, s * 1.12 + 0.06);
+    const [R, G, B] = hslToRgb(h, s, l);
+    return toHex(R, G, B);
+  }
+  /** Every hex in a gradient string. rgba() stops are left exactly as written. */
+  const popHexes = str => String(str).replace(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b/g, popColor);
+  /** A painting's art, graded. Pure — the registry row itself is never mutated. */
+  function popArt(a) {
+    if (!a) return a;
+    const one = l => (Array.isArray(l) ? l.map(one) : { ...l, image: popHexes(l.image) });
+    return {
+      ...a,
+      color: popColor(a.color || "#161029"),
+      layers: (a.layers || []).map(one),
+      after: a.after ? { ...a.after, decl: popHexes(a.after.decl) } : a.after
+    };
+  }
+
   function needsScrim(g) {
-    const c = (g.render && g.render.color) || "#161029";
+    const c = popColor((g.render && g.render.color) || "#161029");
     return /^#/.test(c) && luminance(c) > SCRIM_THRESHOLD;
   }
 
   function backgroundRules(b) {
-    const a = b.render;
+    const a = popArt(b.render);
     const sel = `.pcbg-${b.key}`;
     const layers = needsScrim(b) ? [READABILITY_SCRIM, ...(a.layers || [])] : (a.layers || []);
     const decls = [layerCss(layers, a.color || "#161029")];
@@ -1123,6 +1205,9 @@
     bombByKey, arrowByKey, backgroundByKey, resolveArrow,
     ARROW_GEOM, geomFor, buildArrowPaths, gradStops,
     buildStylesheet, ensureStyles, needsScrim, luminance, SCRIM_THRESHOLD,
+    /* the pop grade, exported so a test can assert the floor rather than
+       eyeball forty-eight swatches */
+    popColor, popArt, POP_FLOOR,
     ensureArrowDefs, syncArrowGradients,
     arrowPreviewMarkup, bombMarkup, backgroundMarkup,
     /* colour helpers, exported because the reward/chest UIs tint by rarity */

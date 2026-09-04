@@ -4560,6 +4560,25 @@ socket.on("data_deleted",({ok,error})=>{
   window.location.reload();
 });
 function frameClass(f){ return FRAME_KEYS.includes(f) ? "frame-"+f : ""; }
+/* ---- A FRAME PREVIEW IS THE FRAME, AND NOTHING ELSE ----
+   A frame is a ring: a border colour and a glow, and that is the entire item.
+   Every preview of one used to be drawn as the player's own avatar WEARING it,
+   which meant the thing on sale was a 2px rim around a large picture of a face
+   — and since the face is the same in all eight cards, eight different frames
+   read as eight copies of the same avatar. The ring is what changes, so the
+   ring is what the swatch shows: an empty circle carrying only the .frame-*
+   rules, with nothing in the middle to look at instead.
+
+   Deliberately NOT .sb-av: that container paints a dark disc, a lit rim and an
+   inset shade so an avatar reads as a portrait. All three would be furniture
+   competing with the one thing being previewed. The worn case — an avatar on a
+   card, in the lobby, on the board — is untouched and still goes through
+   AV.avatarMarkup with frameClass, because there the ring IS around a face. */
+function frameSwatchHtml(key,{size="",className=""}={}){
+  const cls=["frame-swatch", size?"frame-swatch--"+size:"", className, frameClass(key)]
+    .filter(Boolean).join(" ");
+  return `<span class="${cls}" aria-hidden="true"></span>`;
+}
 function findShopItem(id){
   if(!CATALOG) return null;
   for(const k of ["avatars","frames","bombs","arrows","backgrounds","emotes"]){ const hit=(CATALOG[k]||[]).find(i=>i.id===id); if(hit) return hit; }
@@ -5150,10 +5169,9 @@ $("volumeSlider").addEventListener("input",()=>Music.refresh());
 $("volumeSlider").addEventListener("change",e=>e.target.dispatchEvent(new Event("input")));
 
 /* ---- profile data ---- */
-socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickResponses,milestones,econWelcome,gauntlet,rival,comeback})=>{
+socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickResponses,milestones,econWelcome,gauntlet,comeback})=>{
   PROFILE=profile; CATALOG=catalog; FREE_AVIS=freeAvatars; DAILY=daily; QUICKS=quickResponses||QUICKS;
   if(gauntlet){ GA=gauntlet; updateGauntletDot(); }
-  if(rival!==undefined) setRival(rival);
   if(economy) ECONOMY=economy;
   if(econWelcome) announceEconWelcome(econWelcome);
   if(milestones && milestones.length) queueMilestoneToasts(milestones);
@@ -5530,9 +5548,8 @@ function shopPreview(it){
   // No size class: .si-preview sizes the avatar to the card, so the Featured
   // hero/wide variants scale it automatically instead of needing their own case.
   if(it.type==="avatar") return `<div class="si-preview">${AV.avatarMarkup({avatarId:it.id, decorative:true})}</div>`;
-  // A frame is previewed AROUND the player's own equipped avatar, so the card
-  // shows what they'd actually be wearing rather than a decontextualised ring.
-  if(it.type==="frame") return `<div class="si-preview">${AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch", frameClass:frameClass(it.key), style:"pointer-events:none", decorative:true})}</div>`;
+  // The ring on its own — see frameSwatchHtml.
+  if(it.type==="frame") return `<div class="si-preview">${frameSwatchHtml(it.key)}</div>`;
   if(it.type==="bomb") return `<div class="si-preview"><span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span></div>`;
   if(it.type==="background") return `<div class="si-preview"><span class="bg-swatch ${bgClass(it.key)}"></span></div>`;
   return `<div class="si-preview"><span class="arrow-track">${arrowSwatchHtml(it.key,{w:110,h:36})}</span></div>`;
@@ -6840,7 +6857,9 @@ function railStageHtml(it){
     return AV.avatarMarkup({avatarId:it.id, className:"equip-swatch sr-avatar", frameClass:frameClass(fr), decorative:true});
   }
   if(it.type==="frame"){
-    return AV.avatarMarkup({avatarId:equippedAvatarId(), className:"equip-swatch sr-avatar", frameClass:frameClass(it.key), decorative:true});
+    // The rail is the biggest a frame is ever drawn, and it is the one place
+    // the glow has room to be seen at full size. Ring only — see frameSwatchHtml.
+    return frameSwatchHtml(it.key,{className:"sr-frame"});
   }
   if(it.type==="bomb")
     return `<span class="live-bomb sr-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}"></span></span>`;
@@ -7691,7 +7710,7 @@ function openItemDetail(id){
 function detailPreviewHtml(it){
   if(it.type==="emote") return it.emoji;
   if(it.type==="avatar") return AV.avatarMarkup({avatarId:it.id, size:"xl", decorative:true});
-  if(it.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"lg", frameClass:frameClass(it.key), decorative:true});
+  if(it.type==="frame") return frameSwatchHtml(it.key,{size:"lg"});
   if(it.type==="bomb") return `<span class="live-bomb"><i class="live-fuse"></i><span class="mini-bomb bs-${it.key}" style="width:76px;height:76px"></span></span>`;
   if(it.type==="background") return `<span class="bg-swatch ${bgClass(it.key)}" style="width:180px;height:84px;border-radius:14px"></span>`;
   return `<span class="arrow-track" style="width:180px;height:56px">${arrowSwatchHtml(it.key,{w:180,h:56,fontSize:"2.4rem"})}</span>`;
@@ -7701,7 +7720,7 @@ function setIcon(x){
   if(x.type==="avatar") return AV.avatarMarkup({avatarId:x.id, size:"sm", decorative:true});
   if(x.type==="bomb") return `<span class="mini-bomb bs-${x.key}" style="width:28px;height:28px"></span>`;
   if(x.type==="background") return `<span class="bg-swatch ${bgClass(x.key)}" style="width:28px;height:28px;border-radius:7px"></span>`;
-  if(x.type==="frame") return AV.avatarMarkup({avatarId:equippedAvatarId(), size:"xs", frameClass:frameClass(x.key), decorative:true});
+  if(x.type==="frame") return frameSwatchHtml(x.key,{size:"xs"});
   return arrowSwatchHtml(x.key,{w:42,h:20,pad:4,fontSize:"1rem"});
 }
 function itemFlavor(it,rar){
@@ -9879,7 +9898,7 @@ function renderProfile(){
   const eq=PROFILE.equipped;
   const groups=[
     {label:"😀 Avatar", type:"avatar", items:availableAvatars().map(id=>({v:id, html:AV.avatarMarkup({avatarId:id, decorative:true}), label:AV.labelFor(id, eq.avatar===id?"equipped":null), on:eq.avatar===id}))},
-    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:AV.avatarMarkup({avatarId:equippedAvatarId(), className:"eq-frame-preview", frameClass:frameClass(k), decorative:true}), on:eq.frame===k}))]},
+    {label:"🖼️ Frame", type:"frame", items:[{v:"none",html:"🚫",label:"No frame",on:eq.frame==="none"}, ...FRAME_KEYS.filter(k=>PROFILE.owned.frames.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:frameSwatchHtml(k,{className:"eq-frame-preview"}), on:eq.frame===k}))]},
     {label:"💣 Bomb skin", type:"bomb", items:[{v:"classic",html:'<span class="mini-bomb"></span>',on:eq.bomb==="classic"}, ...BOMB_KEYS.filter(k=>PROFILE.owned.bombs.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="mini-bomb bs-${k}"></span>`, on:eq.bomb===k}))]},
     {label:"➤ Arrow skin", type:"arrow", items:[{v:"classic",html:'<span class="arrow-swatch as-classic">➤</span>',on:eq.arrow==="classic"}, ...ARROW_KEYS.filter(k=>PROFILE.owned.arrows.some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:arrowSwatchHtml(k,{w:48,h:26,pad:4}), label:arrowNameFor(k), on:eq.arrow===k}))]},
     {label:"🎨 Card background", type:"background", items:[{v:"none",html:"🚫",on:(eq.background||"none")==="none"}, ...BG_KEYS.filter(k=>(PROFILE.owned.backgrounds||[]).some(id=>{const i=findShopItem(id);return i&&i.key===k;})).map(k=>({v:k, html:`<span class="bg-swatch ${bgClass(k)}"></span>`, on:eq.background===k}))]},
@@ -10088,17 +10107,6 @@ const LB_VIEW={
 };
 function lbView(){ return LB_VIEW[lbTab]||LB_VIEW.alltime; }
 function lbIsYou(r){ return !!(r && (r.you || (LB_BOARD.you && LB_BOARD.you.rank===r.rank))); }
-/* Is this row the person you pinned? Matched on `rid` — the opaque handle the
-   server mints per profile — and never on rank, because a rival's all-time
-   rank and their rank on today's daily are two different numbers about the
-   same person. This is what lets the SAME pin light up a row on either tab. */
-function lbIsRival(r){ return !!(r && r.rid && RIVAL && RIVAL.rid===r.rid && !lbIsYou(r)); }
-/* The pin that rides on the rival's own row. Says who it is out loud as well
-   as in colour — a board that marks somebody with a tint alone has not told a
-   screen reader anything. */
-function lbRivalMark(r){
-  return lbIsRival(r) ? '<span class="lb-pin" title="Your rival">📌</span>' : "";
-}
 
 /* A board is a network round trip away, and an empty card for that half
    second reads as "broken", not as "loading". Skeleton rows hold the shape
@@ -10138,26 +10146,6 @@ function paintLbMeta(){
     ? `<b>${lbNum(n)}</b> ${v.metaWord}${you?` · you're <b>#${lbNum(you.rank)}</b>`:""}`
     : (LB_BOARD.missing ? escapeHtml(LB_BOARD.missing.text) : "Nobody here yet.");
   $("lbJumpBtn").hidden=!you;
-  paintLbRivalBtn();
-}
-
-/* "Find rival" sits next to "Find me" because that is the question a board
-   with a rivalry on it exists to answer second. Present only when a rival is
-   pinned AND they are actually printed on the board in front of you — an
-   offer to jump to a row that is not there is a broken button. */
-function paintLbRivalBtn(){
-  const b=$("lbRivalBtn"); if(!b) return;
-  const on = !!(RIVAL && RIVAL.rid && !RIVAL.missing && lbRivalRow());
-  b.hidden=!on;
-  if(on) b.textContent = `📌 Find ${RIVAL.name||"rival"}`;
-}
-/* The rival's row on the board CURRENTLY being shown, whichever tab that is.
-   Falls back to nothing rather than to their all-time rank: the daily board
-   ranks the same person by a different number. */
-function lbRivalRow(){
-  if(!RIVAL || !RIVAL.rid) return null;
-  const rows=LB_BOARD.rows||[];
-  return rows.find(r=>r.rid===RIVAL.rid) || null;
 }
 
 /* One renderer for both tabs, reading the live LB_VIEW: `stat` formats the
@@ -10184,10 +10172,9 @@ function renderLeaderboardBoard(){
   // Podium order is visual (2nd–1st–3rd), not DOM/rank order.
   const podiumOrder=[2,1,3].map(n=>podiumRows.find(r=>r.rank===n)).filter(Boolean);
   const podiumHtml = podiumOrder.length ? `<div class="lb-podium">${podiumOrder.map(r=>`
-    <button type="button" class="lb-podium-slot place-${r.rank} ${lbIsYou(r)?"you":""} ${lbIsRival(r)?"rival":""}" data-rank="${r.rank}"
-      ${lbIsYou(r)?'data-you="1"':""} ${lbIsRival(r)?'data-rival-row="1"':""} style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s"
+    <button type="button" class="lb-podium-slot place-${r.rank} ${lbIsYou(r)?"you":""}" data-rank="${r.rank}"
+      ${lbIsYou(r)?'data-you="1"':""} style="--pop-delay:${(r.rank===1?0:r.rank===2?.12:.22)}s"
       aria-label="${escapeHtml(lbRowLabel(r))}">
-      ${lbRivalMark(r)}
       ${r.rank===1?'<span class="lb-crown" aria-hidden="true">👑</span>':""}
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-podium-avatar", frameClass:frameClass(r.frame), decorative:true})}
       <span class="lb-podium-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}</span>
@@ -10197,11 +10184,11 @@ function renderLeaderboardBoard(){
       <span class="lb-podium-base">${LB_MEDAL[r.rank-1]}</span>
     </button>`).join("")}</div>` : "";
   const listHtml = rest.map(r=>`
-    <button type="button" class="lb-row ${lbIsYou(r)?"you":""} ${lbIsRival(r)?"rival":""}" data-rank="${r.rank}" ${lbIsYou(r)?'data-you="1"':""} ${lbIsRival(r)?'data-rival-row="1"':""}
+    <button type="button" class="lb-row ${lbIsYou(r)?"you":""}" data-rank="${r.rank}" ${lbIsYou(r)?'data-you="1"':""}
       aria-label="${escapeHtml(lbRowLabel(r))}">
       <span class="lb-rank">#${r.rank}</span>
       ${AV.avatarMarkup({avatarId:r.avatar, className:"lb-avatar", frameClass:frameClass(r.frame), decorative:true})}
-      <span class="lb-name">${lbRivalMark(r)}${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}${prizeTitleHtml(r)}</span>
+      <span class="lb-name">${prizeNameHtml(r,{name:r.name,suffix:lbIsYou(r)?" (you)":""})}${prizeTitleHtml(r)}</span>
       <span class="lb-flair">${v.flair(r)}</span>
       <span class="lb-stat">${v.stat(r)}</span>
       <span class="lb-chev" aria-hidden="true">›</span>
@@ -10233,7 +10220,7 @@ function renderLeaderboardBoard(){
    sentence, in the order a person would say it. */
 function lbRowLabel(r){
   const v=lbView();
-  return `Rank ${r.rank}, ${r.name||"player"}${lbIsYou(r)?", you":""}${lbIsRival(r)?", your rival":""}, `+
+  return `Rank ${r.rank}, ${r.name||"player"}${lbIsYou(r)?", you":""}, `+
     `${v.stat(r).replace(/[⭐]/g,"")} ${lbTab==="daily"?"words":"leader points"}. Open their card.`;
 }
 
@@ -10291,21 +10278,6 @@ $("lbJumpBtn").addEventListener("click",()=>{
   el.focus({preventScroll:true});
 });
 
-/* Find rival: the same gesture as Find me, pointed at the one other person on
-   this board you have said you care about. Scrolls their row into the middle
-   of the screen and flashes it — it does NOT open their card, because the
-   question being asked is "where are they", not "who are they". */
-$("lbRivalBtn").addEventListener("click",()=>{
-  AudioFX.ensure();
-  const el=/** @type {HTMLElement|null} */(document.querySelector('#lbList [data-rival-row="1"]'));
-  if(!el){ toast(`${(RIVAL&&RIVAL.name)||"Your rival"} isn't on this board.`); AudioFX.deny(); return; }
-  AudioFX.leaderboardLocate();
-  const reduced=!!(window.FXE&&FXE.reduced&&FXE.reduced());
-  el.scrollIntoView({block:"center",behavior:reduced?"auto":"smooth"});
-  el.classList.remove("lb-found"); void el.offsetWidth; el.classList.add("lb-found");
-  el.focus({preventScroll:true});
-});
-
 /* ---- the speller card ----
    Press any rank and the person behind it opens: their look (avatar, frame,
    title, badge — the same cosmetics they wear everywhere else), their real
@@ -10347,7 +10319,6 @@ function openSpellerCard(rank,{quiet=false}={}){
     <div class="lbc-facts">${v.facts(r).map(f=>
       `<div class="lbc-fact"><span>${f[0]} ${escapeHtml(f[1])}</span><b>${escapeHtml(String(f[2]))}</b></div>`).join("")}</div>
     ${lines.length?`<div class="lbc-lines">${lines.map(t=>`<p class="lbc-line">${t}</p>`).join("")}</div>`:""}
-    ${rivalBtnHtml(r)}
     <div class="lbc-nav">
       <button type="button" class="btn ghosty" data-step="${above?above.rank:""}" ${above?"":"disabled"}>↑ ${above?"#"+above.rank:"Top"}</button>
       <button type="button" class="btn ghosty" data-step="${below?below.rank:""}" ${below?"":"disabled"}>${below?"#"+below.rank:"Bottom"} ↓</button>
@@ -10356,15 +10327,6 @@ function openSpellerCard(rank,{quiet=false}={}){
   document.body.classList.add("lbc-open");
   $("lbCardBody").focus();
   $("lbCardClose").addEventListener("click",()=>closeSpellerCard());
-  /* The pin. One tap from any speller card, and the only place in the game a
-     rivalry can be started — which is right, because the moment you want one
-     is the moment you are looking at somebody who is beating you. */
-  const pinBtn=$("lbCardBody").querySelector("[data-rival]");
-  if(pinBtn) pinBtn.addEventListener("click",()=>{
-    const rid=pinBtn.dataset.rival;
-    if(pinBtn.dataset.pinned==="1"){ socket.emit("rival_unpin"); }
-    else { socket.emit("rival_pin",{rid}); }
-  });
   $("lbCardBody").querySelectorAll("[data-step]").forEach(b=>b.addEventListener("click",()=>{
     const to=Number(b.dataset.step); if(!Number.isFinite(to)) return;
     AudioFX.leaderboardHover(to);
@@ -10384,16 +10346,6 @@ function openSpellerCard(rank,{quiet=false}={}){
     const head=$("lbCardBody").querySelector("[data-card-count]");
     if(head) FXE.countTo(head,0,Number(head.dataset.cardCount)||0,750,n=>v.countFmt(n));
   }
-}
-/* The pin control, as it appears inside a speller card. Absent entirely for
-   your own row (you cannot be your own rival) and for a row the server did
-   not hand a handle for. */
-function rivalBtnHtml(r){
-  if(!r || !r.rid || lbIsYou(r)) return "";
-  const pinned = !!(RIVAL && RIVAL.rid===r.rid);
-  return `<button type="button" class="btn ${pinned?"ghosty":"primary"} lbc-rival"
-    data-rival="${escapeHtml(r.rid)}" data-pinned="${pinned?"1":"0"}">
-    ${pinned ? "📌 Your rival — unpin" : "📌 Make them my rival"}</button>`;
 }
 function closeSpellerCard(silent){
   if(LB_CARD_RANK==null) return;
@@ -10702,95 +10654,6 @@ socket.on("daily_result", res=>{
      renderGauntlet), so the player finishes reading "THE GAUNTLET IS OPEN"
      and the thing it names arrives. */
   setTimeout(()=>{ if(CURRENT_SCREEN==="daily") renderGauntlet(); }, 1200);
-});
-
-/* ====================== RIVALS — one pinned name ======================
-   A pointer, a sentence, and a badge on one row. Deliberately not a friends
-   list: the whole effect comes from there being exactly ONE name you care
-   about, and a list of twelve produces no feeling at all.
-
-   The client never sees anybody's profile id. A rival is addressed by `rid`,
-   an opaque handle the server mints per profile — see rivalIdOf() in
-   server.js for why publishing the real id would hand out the credential. */
-let RIVAL = null;
-
-function setRival(r){
-  RIVAL = r || null;
-  paintRivalStrip();
-  // Tell the server the news actually reached a screen. Only then does its
-  // baseline move, so "they passed you" can never be swallowed by a tab that
-  // closed during the handshake.
-  if(RIVAL && RIVAL.report && RIVAL.report.kind!=="quiet") socket.emit("rival_seen");
-}
-
-function paintRivalStrip(){
-  const strip=$("rivalStrip"); if(!strip) return;
-  if(!RIVAL){ strip.hidden=true; paintLbRivalBtn(); return; }
-  strip.hidden=false;
-  if(RIVAL.missing){
-    $("rivalWho").textContent = RIVAL.name || "Your rival";
-    $("rivalLine").textContent = `${RIVAL.name} is no longer on the board.`;
-    $("rivalGap").textContent = "";
-    strip.className="rival-strip gone";
-    $("rivalGoto").hidden=true;
-    paintLbRivalBtn();
-    return;
-  }
-  const rep=RIVAL.report||{};
-  /* The name and their standing, said once, at the top — the strip is a row
-     ABOUT a row on this board, so it has to name the same two things every
-     other row on this board names. */
-  $("rivalWho").innerHTML = `<b>${escapeHtml(RIVAL.name||"Your rival")}</b>` +
-    (RIVAL.rank ? ` <span class="rv-rank">#${lbNum(RIVAL.rank)}</span>` : ' <span class="rv-rank">unranked</span>') +
-    (Number.isFinite(RIVAL.lp) ? ` <span class="rv-lp">⭐ ${lbNum(RIVAL.lp)}</span>` : "");
-  $("rivalLine").textContent = rep.line || RIVAL.gap || "";
-  // The gap is the second line only when it is not already the first one —
-  // saying the same sentence twice is how a strip stops being read.
-  $("rivalGap").textContent = (rep.line && rep.line!==RIVAL.gap) ? (RIVAL.gap||"") : "";
-  $("rivalGoto").hidden=false;
-  strip.className = "rival-strip" +
-    (rep.kind==="passed_you" ? " bad" : "") +
-    (rep.kind==="you_passed" ? " good" : "");
-  paintLbRivalBtn();
-}
-
-socket.on("rival_set", r=>{
-  const wasPinned = !!(RIVAL && RIVAL.rid);
-  setRival(r);
-  if(r && r.justPinned){
-    AudioFX.play("ui_success",{vol:.3});
-    toast(`📌 ${r.name} is your rival. You'll hear about them.`);
-  } else if(!r && wasPinned){
-    toast("Rival unpinned.");
-  }
-  // The speller card shows the pin state, so a pin taken from inside it has
-  // to repaint it rather than leave a stale button.
-  if(LB_CARD_RANK!=null) openSpellerCard(LB_CARD_RANK,{quiet:true});
-  if(CURRENT_SCREEN==="leaderboard") renderLeaderboardBoard();
-});
-
-/* "See them" opens their card on whichever board is in front of you when they
-   are on it, and only falls back to their ALL-TIME rank — the one number the
-   rival payload actually carries — when they are not. Opening #4 of the daily
-   because the rival is #4 all-time is how two surfaces start disagreeing. */
-$("rivalGoto").addEventListener("click",()=>{
-  if(!RIVAL || RIVAL.missing) return;
-  showScreen("leaderboard");
-  const here=lbRivalRow();
-  if(here){ openSpellerCard(here.rank); return; }
-  if(!RIVAL.rank){ toast(`${RIVAL.name||"Your rival"} isn't on this board.`); return; }
-  if(lbTab!=="alltime"){
-    const btn=$("lbTabs").querySelector('[data-lb="alltime"]');
-    if(btn) btn.click();
-  }
-  setTimeout(()=>openSpellerCard(RIVAL.rank),260);
-});
-/* Unpin, from the strip. The pin has always lived inside a speller card, which
-   meant dropping a rivalry required finding the person you were trying to stop
-   thinking about. */
-$("rivalDrop").addEventListener("click",()=>{
-  AudioFX.ensure();
-  socket.emit("rival_unpin");
 });
 
 /* ================== THE COMEBACK — a gift, never a bill ==================

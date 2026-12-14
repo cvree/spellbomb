@@ -67,19 +67,26 @@
 .btn.arcade-play{position:relative;flex-direction:column;gap:6px;padding:20px 18px 18px;border-radius:18px;
   background:linear-gradient(180deg,#ff6b81 0%,var(--hot) 52%,#e0304f 100%);
   border:3px solid #ffd6de;color:#fff;
-  box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),var(--neon-hot);
-  animation:cab-breathe 2.2s ease-in-out infinite;
-  transition:transform .08s ease,box-shadow .08s ease;overflow:hidden;isolation:isolate}
-.btn.arcade-play::after{content:"";position:absolute;inset:0;background:var(--scan);opacity:.35;pointer-events:none;z-index:-1}
+  box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.55);
+  transition:transform .08s ease,box-shadow .08s ease;isolation:isolate}
+.btn.arcade-play::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--scan);opacity:.35;pointer-events:none;z-index:-1}
+/* The breath. It used to animate the button's own box-shadow between a small
+   glow and the full neon, and a box-shadow is paint: the browser re-drew a
+   48px blur around the button sixty times a second for as long as the front
+   door was open — which is the whole time anyone is deciding what to do.
+   The full neon is drawn ONCE now, on a layer of its own, and only that
+   layer's opacity breathes; opacity is the compositor's job, not paint's.
+   (The button no longer clips its overflow, or the glow would be cut off at
+   its edge; the scanlines take the radius instead.) */
+.btn.arcade-play::before{content:"";position:absolute;inset:-3px;border-radius:inherit;pointer-events:none;z-index:-2;
+  box-shadow:var(--neon-hot);opacity:0;animation:cab-breathe 2.2s ease-in-out infinite}
 .btn.arcade-play .ap-label{font-family:var(--font-arcade);font-size:clamp(1rem,4.6vw,1.3rem);letter-spacing:.06em;
   text-shadow:3px 3px 0 #8f1630}
 .btn.arcade-play .ap-sub{font-size:.78rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.92}
 .btn.arcade-play:hover{transform:translateY(-2px)}
 .btn.arcade-play:active,.btn.arcade-play.working{transform:translateY(6px);box-shadow:0 1px 0 #8f1630,0 3px 0 rgba(0,0,0,.35),var(--neon-hot)}
-@keyframes cab-breathe{
-  0%,100%{box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.55)}
-  50%{box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),var(--neon-hot)}
-}
+@keyframes cab-breathe{0%,100%{opacity:0}50%{opacity:1}}
+
 .door-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .door-row .btn{padding:13px 10px;font-size:.98rem !important}
 .btn.stream-door{background:linear-gradient(135deg,var(--twitch),#6b2cf5);border-color:transparent;color:#fff;

@@ -170,6 +170,42 @@
   }
 
   const ART = {
+    /* ---- 14.1 : three fixes, three panels ----
+       LEFT is the way out: a door, an arrow through it, and on the other
+       side the PLAY button — the home screen you land on, whole.
+       MIDDLE is the shine: a bomb with its streak of light on the ball, and
+       beside it the grey box the light used to fill, crossed out in red.
+       RIGHT is the speed: a speedometer with the needle over in the fast end. */
+    "14.1": () => canvas(
+      "A hand-drawn picture in three panels. The left panel, labelled OUT, shows an open brown door with an arrow going through it to a red PLAY button. The middle panel, labelled SHINE, shows a black bomb with a yellow streak of light across it, and beside it a small dashed grey box crossed out with a red X. The right panel, labelled FAST, shows a speedometer with its needle pointing far to the right.",
+      '<path d="M107 22 l0 132 M213 22 l0 132" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(56, 18, "OUT", 10, PAL.black) +
+      label(160, 18, "SHINE", 10, PAL.black) +
+      label(266, 18, "FAST", 10, PAL.black) +
+      // ---- LEFT: a door standing open, and the way home on the other side.
+      '<rect x="14" y="44" width="36" height="78" ' + fill(PAL.brown) + "/>" +
+      '<path d="M50 44 l14 8 l0 78 l-14 -8" ' + fill(PAL.olive) + "/>" +
+      arrow(30, 86, 74, 86, PAL.black) +
+      '<rect x="60" y="100" width="42" height="24" ' + fill(PAL.red) + "/>" +
+      label(81, 117, "PLAY", 10, PAL.white) +
+      label(56, 160, "NO LOOP", 9, PAL.grey) +
+      // ---- MIDDLE: the light is on the ball now, not in a box.
+      '<rect x="116" y="32" width="34" height="30" fill="none" stroke="' + PAL.grey +
+        '" stroke-width="3" stroke-dasharray="5 4"/>' +
+      '<path d="M118 34 l30 26 M148 34 l-30 26" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square" fill="none"/>' +
+      bomb(150, 100, 26, true) +
+      '<path d="M146 116 l18 -22" stroke="' + PAL.yellow + '" stroke-width="5" stroke-linecap="square" fill="none"/>' +
+      label(160, 160, "ON THE BOMB", 9, PAL.grey) +
+      // ---- RIGHT: the needle in the fast end.
+      '<path d="M228 120 A38 38 0 0 1 304 120 Z" ' + fill(PAL.white) + "/>" +
+      '<path d="M234 120 A32 32 0 0 1 248 94" stroke="' + PAL.green + '" stroke-width="6" fill="none"/>' +
+      '<path d="M284 94 A32 32 0 0 1 298 120" stroke="' + PAL.red + '" stroke-width="6" fill="none"/>' +
+      '<path d="M266 118 l26 -22" stroke="' + PAL.black + '" stroke-width="4" stroke-linecap="square" fill="none"/>' +
+      '<circle cx="266" cy="118" r="5" ' + fill(PAL.black) + "/>" +
+      label(266, 142, "60", 16, PAL.navy) +
+      label(266, 160, "FPS", 9, PAL.grey)
+    ),
     /* 14.0 — a TV with a chat window, everybody in it shouting the same word,
        aimed at a bomb; and one big PLAY button. */
     "14.0": () => canvas(

@@ -27,6 +27,22 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "14.1",
+      title: "A way out of the lobby, light on the right things, and a smoother game",
+      at: "2026-12-14T23:30:00Z",
+      intro: "A fix-up update. Leaving a lobby could trap you on a home screen with nothing on it but a Join button for the room you had just left. The shine on the title and on the rarest bombs was lighting up a box instead of the thing in it. And the whole game asks a lot less of your computer now.",
+      notes: [
+        { ico: "\uD83D\uDEAA", head: "Leaving a lobby takes you home. Properly.",
+          text: "Pressing Leave used to reload the page with the room still in the address, so you came back to a screen with only \u201cJoin room ABCD\u201d on it \u2014 which put you straight back in the lobby you left, or said the room was gone. Now Leave tells the room you have gone and lands you on the normal home screen with PLAY NOW and every door back." },
+        { ico: "\uD83D\uDD17", head: "An invite link never locks you in.",
+          text: "Arriving on a friend's link still gives you one big Join button. But if that room has closed or filled up, or you type a different code, the rest of the home screen comes back straight away instead of leaving you stuck." },
+        { ico: "\u2728", head: "The shine is on the letters and the bombs.",
+          text: "The light that sweeps across the SpellBomb title now only lights up the letters, not a pale rectangle behind them. On Epic and Legendary bombs in the shop, the glint runs across the bomb itself instead of across the empty square around it." },
+        { ico: "\uD83D\uDE80", head: "Much smoother on ordinary computers.",
+          text: "The moving fog behind every screen was drawn in full detail at your screen's full refresh rate, which is a lot of work for a blur. It now draws at a sensible size and speed and looks the same. The shop stopped re-blurring that fog behind every single card, and the bomb's heat no longer makes the browser recheck the whole page every tick. Same game, far fewer dropped frames." }
+      ]
+    },
+    {
       version: "14.0",
       title: "Your chat gets a seat, and the front door is one button",
       at: "2026-12-13T23:30:00Z",

@@ -118,6 +118,45 @@ window.FXE = (() => {
       document.head.appendChild(s);
     });
   }
+  /* ---------------- what the fog costs, and why it costs less now ----------------
+     The fog is a full-screen fragment shader — six octaves of noise, several
+     times over, for every pixel — and it was the most expensive thing in the
+     game by an order of magnitude. Two reasons, both fixed here:
+
+     RESOLUTION. Vanta renders at devicePixelRatio / scale, and scale was 1:
+     on a 2x laptop that is four shader runs per CSS pixel, on a 1440p 2x
+     monitor about fifteen million per frame — to draw a blur. The fog has no
+     edge anywhere in it, so it now renders at roughly half a sample per CSS
+     pixel whatever the screen, and the browser's own smooth upscale fills
+     the rest in. It looks the same: Vanta's shader works out its pattern
+     from gl_FragCoord / iResolution, and BOTH of those are divided by
+     `scale`, so the size of the clouds does not move — only how many
+     samples are spent on them.
+
+     FRAME RATE. It drew on every display refresh: 60 times a second, 120 on
+     a ProMotion phone, 144 on a gaming monitor — for clouds drifting a few
+     pixels a second. It now draws at 30. Vanta steps its clock by real
+     elapsed time, so the drift speed is unchanged; only redundant frames go.
+
+     Both matter most on exactly the machines that were struggling: a
+     Chromebook, an old phone, a laptop on battery, a Discord window sharing
+     the GPU with a video call. */
+  const FOG_SAMPLES_PER_CSS_PX = 0.5;
+  const FOG_FRAME_MS = 1000 / 30;
+  function fogScaleFor(dpr) { return Math.max(1, dpr / FOG_SAMPLES_PER_CSS_PX); }
+  function capFogFrameRate(v) {
+    if (!v || typeof v.animationLoop !== "function") return;
+    const draw = v.animationLoop;          // already bound to v by Vanta
+    let last = 0;
+    v.animationLoop = function cappedFogLoop(now) {
+      const t = typeof now === "number" ? now : performance.now();
+      // 2ms of slack so a 60Hz display lands on every other frame rather than
+      // drifting between one and three of them.
+      if (last && t - last < FOG_FRAME_MS - 2) { v.req = requestAnimationFrame(v.animationLoop); return; }
+      last = t;
+      return draw();                       // draws once, then schedules v.animationLoop — this wrapper
+    };
+  }
   async function bootVanta() {
     if (vanta || vantaLoading || !bgWanted) return;
     const el = document.getElementById("fxBackdrop");
@@ -131,16 +170,18 @@ window.FXE = (() => {
       if (!window.THREE) throw new Error("/vendor/three.min.js loaded but window.THREE is missing");
       if (!window.VANTA || !VANTA.FOG) await loadScript("/vendor/vanta.fog.min.js");
       if (!window.VANTA || !VANTA.FOG) throw new Error("/vendor/vanta.fog.min.js loaded but window.VANTA.FOG is missing");
+      const fogScale = fogScaleFor(window.devicePixelRatio || 1);
       vanta = VANTA.FOG({
         el,
         THREE: window.THREE,
         mouseControls: false, touchControls: false, gyroControls: false,
         minHeight: 200, minWidth: 200,
-        scale: 1, scaleMobile: 3,          // quarter-ish res on phones = cheap
+        scale: fogScale, scaleMobile: fogScale * 1.5,
         baseColor: 0x120d1d, blurFactor: 0.55,
         ...moodFor(pendingMood)
       });
       if (!el.querySelector("canvas")) throw new Error("VANTA.FOG initialized but produced no canvas (WebGL unavailable?)");
+      capFogFrameRate(vanta);
       el.classList.add("live");           // CSS fades the canvas in
     } catch (error) {
       // game plays fine on the plain gradient — but say WHY, loudly, for deploy debugging

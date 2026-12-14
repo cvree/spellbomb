@@ -1597,7 +1597,7 @@ function clearTurnVisuals({keepTimer=false}={}){
     // Fresh turn: full bar, calm bomb.
     setTimerFill(1);
     lastFuseFrac=0;
-    document.body.style.setProperty("--danger","0");
+    setDanger("0");
   }
 }
 /* The separate holder panel is gone: the bomb's position, the pass arrow,
@@ -2071,9 +2071,17 @@ socket.on("disconnect", ()=>{
     },1200);
   }
 });
+/* The room in the address bar is gone too: a page that keeps ?room=CODE
+   would offer to join it on every refresh. Not inside an Activity, where the
+   query string is Discord's handshake. */
+function forgetRoomInUrl(){
+  if(!(window.SBDiscord && SBDiscord.active) && new URLSearchParams(location.search).has("room")) history.replaceState(null,"",location.pathname);
+}
 socket.on("rejoin_failed", ()=>{
   // Seat expired (grace window over) or the room is gone — stop trying.
   sessionStorage.removeItem("spellbomb_room");
+  forgetRoomInUrl();
+  if(typeof leaveArrivedLink==="function") leaveArrivedLink();
   clearRoundTimer();
   clearTimeout(window._reconnShowT);
   clearTimeout(window._reconnGiveUpT);
@@ -2090,7 +2098,12 @@ socket.on("rejoin_failed", ()=>{
   }
   maybeJoinDiscordRoom();
 });
-socket.on("error_msg", msg=>{ releaseRoomButton(); AudioFX.deny(); toast(msg,{error:true}); });
+socket.on("error_msg", msg=>{
+  releaseRoomButton(); AudioFX.deny(); toast(msg,{error:true});
+  // A refused link (the room closed, filled up, or has your name) must not
+  // leave a page whose only button is the one that was just refused.
+  if(typeof leaveArrivedLink==="function") leaveArrivedLink();
+});
 
 /* ---------------- recovery paths that used to not exist ----------------
    Two ways the client could become a dead page with no way out:
@@ -2104,6 +2117,7 @@ function giveUpReconnect(){
   clearTimeout(window._reconnShowT);
   clearTimeout(window._reconnGiveUpT);
   sessionStorage.removeItem("spellbomb_room");
+  forgetRoomInUrl();
   clearRoundTimer();
   $("reconnectOverlay").classList.remove("show");
   showScreen("home",{force:true});     // giving up on a room is exactly the case `force` is for
@@ -2357,10 +2371,31 @@ $("streamBtn")?.addEventListener("click",e=>{
 });
 /* Arrived on a friend's (or a streamer's) link: the whole page becomes one
    button. PLAY NOW and the room doors step back; Join is the hero. */
-if(params.get("room")){
+const LINK_CODE=(params.get("room")||"").toUpperCase().slice(0,4);
+if(LINK_CODE){
   document.body.classList.add("arrived-link");
-  const jb=$("joinBtn"); if(jb) jb.textContent="🔑 Join room "+params.get("room").toUpperCase().slice(0,4);
+  const jb=$("joinBtn"); if(jb) jb.textContent="🔑 Join room "+LINK_CODE;
 }
+/* The one-button page is a shortcut, never a cage. It stands down — every
+   door back, the Join button back to its plain label — the moment it has
+   done its job (you are in the room), the moment it cannot (the server says
+   no: the room is gone, full, or your name is taken), or the moment you start
+   typing a different code, because then it is not the link's room any more
+   and a button still reading "Join room SVFX" would be lying about what it
+   is going to do. */
+function leaveArrivedLink(){
+  if(!document.body.classList.contains("arrived-link")) return;
+  document.body.classList.remove("arrived-link");
+  forgetRoomInUrl();   // `joined` writes the real room back a moment later
+  const jb=$("joinBtn");
+  if(jb){
+    if(jb===roomBtnPending) jb._roomLabel="🔑 Join room";   // released mid-knock: come back plain
+    else jb.textContent="🔑 Join room";
+  }
+}
+$("codeInput").addEventListener("input",()=>{
+  if(LINK_CODE && $("codeInput").value.trim().toUpperCase()!==LINK_CODE) leaveArrivedLink();
+});
 $("createBtn").addEventListener("click",e=>{
   unlockAudio();
   const name=ensureName();
@@ -2381,6 +2416,7 @@ $("joinBtn").addEventListener("click",e=>{
 });
 socket.on("joined", ({code,you,spectator,host,rejoined})=>{
   releaseRoomButton();          // the round trip this was waiting on is over
+  leaveArrivedLink();           // the link got you in; the front door is ordinary again
   ME=you; IS_SPECTATOR=!!spectator; document.body.classList.toggle("spectating",IS_SPECTATOR);
   // A genuinely NEW room is a clean slate: everyone in it is an arrival, its
   // code has never been dealt, and its settings are not a change to the last
@@ -2508,20 +2544,28 @@ if(navigator.share){
     });
   }
 }
+/* LEAVE THE LOBBY, IN PLACE.
+   This used to be location.reload() — and the reload took the page's own
+   address with it, which still said ?room=CODE (the lobby writes it there so
+   a refresh can find the room). So the "fresh" page woke up believing it had
+   just arrived on a friend's link: PLAY NOW, Party room and Stream room were
+   hidden, and the only thing on the screen was "Join room CODE". Pressing it
+   either put you straight back into the seat you had just left (the server
+   holds a dropped seat for 30 seconds) or, once that room was gone, said
+   "Room not found" — a loop with no way out but editing the URL by hand.
+
+   Now Leave does what it says: it tells the server (the seat goes now, not
+   after a 30-second hold), drops ?room= from the address, puts the front
+   door back the way a first visit sees it, and shows home. No reload, so
+   no re-download and no re-parse of the whole game either. */
 $("backHomeBtn").addEventListener("click",()=>{
-  sessionStorage.removeItem("spellbomb_room");
-  // In an Activity a reload would re-run the Discord handshake and drop the
-  // player straight back into the voice channel's lobby they just left — a
-  // trap door. Leave the room for real and show the home screen instead.
-  if(window.SBDiscord && SBDiscord.active){
-    socket.emit("leave_room");
-    DISCORD_AUTOJOIN=false;          // they asked to be out; a reconnect must not undo that
-    ROOM=null; IS_HOST=false; IS_SPECTATOR=false;
-    document.body.classList.remove("spectating");
-    showScreen("home");
-    return;
-  }
-  location.reload();
+  leaveRoomForDaily();
+  DISCORD_AUTOJOIN=false;          // they asked to be out; a reconnect must not undo that
+  if(typeof stopLobbyCountdown==="function") stopLobbyCountdown();
+  // In an Activity the query string is Discord's handshake — leave it alone.
+  if(!(window.SBDiscord && SBDiscord.active)) history.replaceState(null,"",location.pathname);
+  leaveArrivedLink();
+  showScreen("home",{force:true});
 });
 
 /* ---- lobby / settings ----
@@ -4143,6 +4187,17 @@ $("answerInput").addEventListener("input",()=>{
 $("repeatBtn").addEventListener("click",requestRelisten);
 
 /* ---- fuse / bomb pressure ---- */
+/* --danger is written up to seven times a second while a fuse burns, and it
+   used to be written on <body>. A custom property set on body is inherited
+   by every element in the document — and every screen of the game is in the
+   document at once — so each fuse tick restyled thousands of elements to
+   move two: the body's red underglow and the bomb. It is registered as a
+   NON-inherited property in style.css now, and written on exactly the two
+   elements that read it. */
+function setDanger(v){
+  document.body.style.setProperty("--danger",v);
+  const w=$("bombWrap"); if(w) w.style.setProperty("--danger",v);
+}
 socket.on("fuse", ({frac,seconds,label,warn})=>{
   const f=Math.max(0,Math.min(1,Number(frac)||0));
   if(f>=1){
@@ -4151,7 +4206,7 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     turnTimerActive=false;
     TickEngine.stop();      // impact imminent — the boom lands on silence
     lastFuseFrac=1;
-    document.body.style.setProperty("--danger","1");
+    setDanger("1");
     setTimerFill(0);
     return;
   }
@@ -4163,7 +4218,7 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
   // No face on the bomb: the fuse ring, the --danger tint and the panic shake
   // already carry the urgency, and a second emoji channel on top of them read
   // as clutter rather than escalation.
-  document.body.style.setProperty("--danger",f.toFixed(3));
+  setDanger(f.toFixed(3));
   const remaining=1-f;
   setTimerFill(remaining);
   const panic=f>.7;
@@ -5780,7 +5835,7 @@ function itemCardHtml(it){
   const source = owned ? "In your collection"
     : deal ? dealSourceLine(e)
     : (e ? shortSource(e,it.id) : ((it.unlock&&it.unlock.label)||""));
-  return `<div class="shop-item ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
+  return `<div class="shop-item si-type-${it.type} ${owned?"owned":""} ${equipped?"equipped":""} ${!owned?"locked":""} ${rar==="legendary"?"legendary-card":""} ${it.type==="emote"&&equipped?"em-in-loadout":""} ${deal?"on-sale":""}"
     data-id="${it.id}" data-rarity="${rar}" style="--sb-phase:${phaseFor(it.id)}"${it.feature?` data-feature="${it.feature}"`:""} tabindex="0" role="button" aria-label="${escapeHtml(it.name)} — ${rarityLabel(rar)}${owned?", owned":""}${deal?`, ${deal.discountPct}% off today`:""}">
     ${badge?`<span class="si-badge">${escapeHtml(badge)}</span>`:""}
     ${!owned&&it.type!=="emote"&&!deal?'<span class="si-lock">🔒</span>':""}

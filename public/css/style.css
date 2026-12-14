@@ -153,7 +153,12 @@ body{font-family:var(--font-body);line-height:1.4;
 body.shaking{animation:screenshake .12s infinite}
 @keyframes screenshake{0%{transform:translate(0,0)}25%{transform:translate(var(--shake),calc(var(--shake)*-1))}
   50%{transform:translate(calc(var(--shake)*-1),var(--shake))}75%{transform:translate(var(--shake),var(--shake))}}
-@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001s !important;transition-duration:.001s !important}}
+/* Reduced motion: every animation is cut to a single near-instant pass. The
+   iteration count matters as much as the duration: an `infinite` loop cut to
+   1ms is still infinite — a thousand cycles a second, each frame landing on
+   a random point of it — which reads as flicker and keeps the page painting
+   every frame for exactly the players who asked for stillness. */
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001s !important;animation-iteration-count:1 !important;transition-duration:.001s !important}}
 .screen{display:none;max-width:960px;margin:0 auto;padding:20px 16px 48px;min-height:100dvh}
 .screen.active{display:block}
 button{font:inherit;color:inherit;cursor:pointer;border:none;background:none}
@@ -245,6 +250,9 @@ body.in-discord #homeHint{color:var(--text);font-size:.92rem;font-weight:700;max
   animation:pulse .6s ease-in-out infinite alternate;text-transform:uppercase}
 @keyframes pulse{from{filter:brightness(1)}to{filter:brightness(1.25)}}
 .stage{position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0 4px}
+/* Not inherited: only body and .bomb-wrap read it, and setDanger() (game.js)
+   writes it on both. Inherited, every fuse tick restyled the whole document. */
+@property --danger{syntax:"<number>";inherits:false;initial-value:0}
 .bomb-wrap{position:relative;width:160px;height:180px;
   filter:drop-shadow(0 0 calc(6px + var(--danger)*34px) rgba(255,60,80,calc(.15 + var(--danger)*.75)));
   animation:wobble .5s ease-in-out infinite;animation-duration:calc(.9s - var(--danger)*.62s)}
@@ -1202,7 +1210,7 @@ body.spectating .stream-banner.show{
 
 
 /* ================= focused timer/arrow/audio patch ================= */
-.audio-control{position:fixed;top:var(--sp-3);right:var(--sp-3);z-index:82;display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2);border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16);backdrop-filter:blur(8px)}
+.audio-control{position:fixed;top:var(--sp-3);right:var(--sp-3);z-index:82;display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2);border-radius:999px;background:rgba(34,23,57,.94);border:1px solid rgba(180,130,255,.45);box-shadow:0 10px 30px rgba(0,0,0,.32),0 0 18px rgba(124,92,255,.16)}
 .audio-control .mute-btn{position:static;width:38px;height:38px;border-radius:50%;font-size:18px;background:#120a22;border:1px solid rgba(180,130,255,.45);flex:none}
 .volume-wrap{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.72);font-size:.62rem;font-weight:1000;letter-spacing:.09em;user-select:none}
 .volume-wrap input[type="range"]{-webkit-appearance:none;-moz-appearance:none;appearance:none;width:104px;height:22px;padding:0;border:none;background:transparent;accent-color:#ffb703;cursor:pointer;box-shadow:none}
@@ -1270,7 +1278,7 @@ body.spectating .stream-banner.show{
 
 /* ================= progression update: header, nav, pages, shop, cosmetics ================= */
 :root{--coin:#ffd253;--lp:#4cc9f0}
-.app-header{position:fixed;top:0;left:0;right:0;height:54px;z-index:96;display:flex;align-items:center;gap:8px;padding:0 10px;background:rgba(14,8,26,.94);border-bottom:1px solid rgba(180,130,255,.28);backdrop-filter:blur(12px)}
+.app-header{position:fixed;top:0;left:0;right:0;height:54px;z-index:96;display:flex;align-items:center;gap:8px;padding:0 10px;background:rgba(14,8,26,.94);border-bottom:1px solid rgba(180,130,255,.28)}
 .menu-btn{width:42px;height:42px;border-radius:12px;background:#1d1233;border:1px solid rgba(180,130,255,.4);font-size:19px;display:flex;align-items:center;justify-content:center;flex:none}
 .header-logo{display:flex;align-items:center;gap:6px;font-weight:1000;font-size:1rem;min-width:0;background:none;border:none;padding:4px}
 .header-logo .hl-a{color:var(--fuse)}.header-logo .hl-b{color:var(--hot)}
@@ -1283,8 +1291,10 @@ body.spectating .stream-banner.show{
 @keyframes pillBump{0%{transform:scale(1)}40%{transform:scale(1.24)}100%{transform:scale(1)}}
 .coin-fly{position:fixed;z-index:97;font-weight:1000;color:var(--coin);text-shadow:0 0 12px rgba(255,210,83,.75);pointer-events:none;animation:coinFly 1.1s ease-out forwards;font-size:.95rem}
 @keyframes coinFly{0%{opacity:0;transform:translateY(14px) scale(.7)}25%{opacity:1;transform:translateY(0) scale(1.1)}100%{opacity:0;transform:translateY(-28px) scale(.95)}}
-.nav-veil{position:fixed;inset:0;background:rgba(6,3,12,.55);backdrop-filter:blur(2px);z-index:110;opacity:0;pointer-events:none;transition:opacity .18s}
-.nav-veil.show{opacity:1;pointer-events:auto}
+/* visibility as well as opacity: a full-screen backdrop blur left at opacity 0
+   is still a blur the compositor may keep, over the fog, on every screen. */
+.nav-veil{position:fixed;inset:0;background:rgba(6,3,12,.55);backdrop-filter:blur(2px);z-index:110;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s,visibility 0s .18s}
+.nav-veil.show{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .18s,visibility 0s}
 .nav-sheet{position:fixed;top:0;bottom:0;left:0;width:min(300px,84vw);z-index:120;background:linear-gradient(180deg,#1c1130,#120a22);border-right:1px solid rgba(180,130,255,.3);box-shadow:18px 0 60px rgba(0,0,0,.5);transform:translateX(-103%);transition:transform .22s cubic-bezier(.2,.9,.25,1);display:flex;flex-direction:column;padding:14px 12px calc(14px + env(safe-area-inset-bottom))}
 .nav-sheet.open{transform:none}
 /* The wordmark at the top of the menu is the way HOME — tapping the game's
@@ -2323,6 +2333,32 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   animation:siSheen 5.2s ease-in-out infinite;
 }
 @keyframes siSheen{0%{background-position:130% 0}55%,100%{background-position:-130% 0}}
+/* A BOMB's light lands on the bomb. Both sweeps above are boxes — the card
+   sheen covers the card, this one covers the preview — and over a bomb, which
+   is a small round thing in the middle of a big empty square, a box of light
+   is mostly lighting the empty square: it read as a pale slab passing behind
+   the ball. So on bomb cards both are switched off and the same eased bell
+   is drawn on the ball itself, a circle exactly the bomb's size (.live-bomb
+   is shrink-wrapped to its .mini-bomb; the fuse is absolutely positioned and
+   does not count), where the border-radius does the clipping. */
+.shop-item.legendary-card.si-type-bomb .si-preview::after{content:none;animation:none}
+/* the card keeps its rarity's shelf glow (the plain ::before above); only the
+   travelling sweep the epic/legendary rule further down puts there goes */
+.shop-item.si-type-bomb[data-rarity="epic"]::before,
+.shop-item.si-type-bomb[data-rarity="legendary"]::before{
+  inset:0 0 auto 0;height:62%;border-radius:14px 14px 40% 40%;z-index:0;animation:none;
+  background:radial-gradient(68% 74% at 50% 30%,color-mix(in srgb,var(--rar) 26%,transparent),transparent 72%);
+  -webkit-mask-image:none;mask-image:none}
+.shop-item.si-type-bomb[data-rarity="epic"] .si-preview .live-bomb::after,
+.shop-item.si-type-bomb[data-rarity="legendary"] .si-preview .live-bomb::after{
+  content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;z-index:1;
+  background:linear-gradient(115deg,
+    transparent 30%,rgba(255,244,214,.03) 37%,rgba(255,244,214,.12) 42%,
+    rgba(255,244,214,.3) 47%,rgba(255,244,214,.42) 50%,rgba(255,244,214,.3) 53%,
+    rgba(255,244,214,.12) 58%,rgba(255,244,214,.03) 63%,transparent 70%) no-repeat;
+  background-size:300% 100%;background-position:130% 0;
+  animation:siSheen 5.2s ease-in-out infinite;animation-delay:calc(var(--sb-phase,0) * -1s)}
+.shop-item.si-type-bomb[data-rarity="epic"] .si-preview .live-bomb::after{opacity:.6;animation-duration:6.4s}
 /* the art grows with the room the card was given, rather than floating in the
    middle of a taller and taller empty box */
 /* Both of these used to be scaled by the pager's leftover height. They scale
@@ -2374,6 +2410,7 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 
 @media(prefers-reduced-motion:reduce){
   .shop-item.legendary-card .si-preview::after{animation:none;display:none}
+  .shop-item.si-type-bomb .si-preview .live-bomb::after{animation:none;display:none}
   .shop-item,.shop-item .si-preview,.shop-item .si-action,.shop-item .si-name,.shop-item .em-lock{transition:none;transform:none !important}
   .shop-item .em-rarity{transition:none;transform:translateX(-50%) !important} /* keep its centering, drop only the drift */
   .shop-item.selected .si-buy,.shop-item.selected [data-equip]{animation:none}
@@ -2588,15 +2625,33 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   background-size:220% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
   animation:shine-sweep 2.6s linear infinite}
 @keyframes shine-sweep{0%{background-position:120% 0}100%{background-position:-120% 0}}
+/* The logo's sweep of light rides the LETTERS, never the box they sit in.
+   It used to be a gradient over the h1's whole rectangle with
+   mix-blend-mode:overlay, and on the purple backdrop overlay brightens
+   everything it touches — so what crossed the title was a lit slab with two
+   straight edges, the word sitting inside it. The layer is now a second copy
+   of the word (data-text on the h1) whose fill is the gradient, clipped to
+   the glyphs: outside a letter there is nothing to paint. It sits exactly on
+   the real letters because it inherits the h1's font, size, tracking and
+   alignment, and inset:0 gives it the h1's own width to wrap in.
+
+   The sweep crosses in the first ~30% of a 6s cycle and then holds still off
+   to the side. A held value is not a changed value, so the browser stops
+   repainting the title for the rest of the cycle — the old 4.5s loop
+   repainted it every frame, forever, on the screen people idle on.
+   The second `content` gives the copy empty alt text, so a screen reader
+   reads the title once; a browser without that syntax keeps the first. */
 .logo{position:relative}
-.logo::after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:overlay;
+.logo::after{content:attr(data-text);content:attr(data-text) / "";position:absolute;inset:0;pointer-events:none;
+  color:transparent;-webkit-text-fill-color:transparent;text-shadow:none;
   background:linear-gradient(105deg,
-    transparent 30%,rgba(255,255,255,.02) 35%,rgba(255,255,255,.08) 39%,
-    rgba(255,255,255,.19) 42.5%,rgba(255,255,255,.34) 45.5%,rgba(255,255,255,.48) 48%,
-    rgba(255,255,255,.55) 50%,rgba(255,255,255,.48) 52%,rgba(255,255,255,.34) 54.5%,
-    rgba(255,255,255,.19) 57.5%,rgba(255,255,255,.08) 61%,rgba(255,255,255,.02) 65%,
-    transparent 70%);
-  background-size:260% 100%;animation:shine-sweep 4.5s ease-in-out infinite}
+    transparent 38%,rgba(255,255,255,.05) 42%,rgba(255,255,255,.18) 45%,
+    rgba(255,255,255,.38) 48%,rgba(255,255,255,.5) 50%,rgba(255,255,255,.38) 52%,
+    rgba(255,255,255,.18) 55%,rgba(255,255,255,.05) 58%,transparent 62%) no-repeat;
+  background-size:300% 100%;background-position:130% 0;
+  -webkit-background-clip:text;background-clip:text;
+  animation:logo-glint 6s cubic-bezier(.45,0,.25,1) infinite}
+@keyframes logo-glint{0%{background-position:130% 0}32%,100%{background-position:-30% 0}}
 
 /* react-bits GlareHover: diagonal glare sweeps across cards on hover (desktop only) */
 /* (shop items keep their own tilt/light juice from initShopJuice — no double glare) */
@@ -7606,14 +7661,20 @@ body.scr-rush{--rush-accent:var(--fuse)}
   --glass-deep:color-mix(in srgb, #180f2c 66%, transparent);
   --glass-line:color-mix(in srgb, var(--line) 72%, transparent);
   --glass-lit:inset 0 1px 0 rgba(255,255,255,.07);
-  --glass-blur:blur(14px) saturate(1.15);
 }
+/* NO BACKDROP BLUR ON THE GOODS. Every card, offer and toolbar chip here used
+   to carry backdrop-filter:blur(14px), and what sits behind all of them is
+   the fog — a WebGL canvas redrawn thirty times a second. A backdrop blur
+   over a moving backdrop is recomputed every time the backdrop moves, so a
+   shelf of forty cards was forty full blur passes per fog frame: the single
+   biggest reason the shop dropped frames on a laptop. And blurring the fog
+   bought nothing to look at: the fog has no edge or detail anywhere in it,
+   so fog-through-a-blur and fog-through-a-tint are the same picture. The
+   translucent glass gradient stays; only the blur pass is gone. */
 /* The card. background-clip keeps the translucency honest under the rarity
    border-top, which would otherwise paint its colour across the blur. */
 #screen-shop.active .shop-item{
   background:linear-gradient(168deg,var(--glass),var(--glass-deep));
-  backdrop-filter:var(--glass-blur);
-  -webkit-backdrop-filter:var(--glass-blur);
   border:1px solid var(--glass-line);
   box-shadow:var(--glass-lit), 0 10px 28px -14px rgba(0,0,0,.7);
 }
@@ -7642,8 +7703,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
 #screen-shop.active .feat-offer,
 #screen-shop.active .feat-mystery{
   background:linear-gradient(168deg,var(--glass),var(--glass-deep));
-  backdrop-filter:var(--glass-blur);
-  -webkit-backdrop-filter:var(--glass-blur);
   border-color:var(--glass-line);
   box-shadow:var(--glass-lit), 0 14px 34px -16px rgba(0,0,0,.7);
 }
@@ -7655,10 +7714,6 @@ body.scr-rush{--rush-accent:var(--fuse)}
 #screen-shop.active .shop-filters,
 #screen-shop.active .shop-search input,
 #screen-shop.active .shop-sort select,
-#screen-shop.active .shop-tabs button:not(.on){
-  backdrop-filter:blur(10px) saturate(1.1);
-  -webkit-backdrop-filter:blur(10px) saturate(1.1);
-}
 #screen-shop.active .shop-search input,
 #screen-shop.active .shop-sort select{
   background:color-mix(in srgb,#180f2c 58%,transparent);

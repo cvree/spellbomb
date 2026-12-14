@@ -1,3 +1,76 @@
+# SpellBomb V14.1 — a way out of the lobby, light on the right things, and the frame budget
+
+_Shipped 2026-12-14. Player-facing notes: patch note 14.1 in `public/js/patch-notes.js`
+(+ its drawing in `public/js/patch-art.js`). `package.json` 14.1.0._
+
+## 1. LEAVING A LOBBY COULD TRAP YOU ON A ONE-BUTTON PAGE
+
+`#backHomeBtn` did `location.reload()`, but the lobby had already written
+`?room=CODE` into the address (so a refresh can find the room). The reloaded
+page read that as a link arrival and set `body.arrived-link`, which hides
+PLAY NOW, Party room, Stream room and the door note, leaving only
+"Join room CODE". Joining it resumed the seat the player had just left (the
+server holds a dropped seat 30 s), or, once the room was gone, "Room not
+found", with no way back to the other doors except editing the URL.
+
+* Leave now leaves in place: `leaveRoomForDaily()` (the server frees the seat
+  now), `history.replaceState` drops `?room=`, `leaveArrivedLink()`, then
+  `showScreen("home",{force:true})`. No reload, so no re-download either.
+* `leaveArrivedLink()` retires the one-button mode and restores the Join
+  label. It runs on `joined`, on any `error_msg`, and when the code box is
+  edited away from the link's code. It also clears a stale `?room=`.
+* `forgetRoomInUrl()` on `rejoin_failed` and `giveUpReconnect()`.
+
+## 2. THE SHINE LIT A BOX, NOT THE THING IN IT
+
+* `.logo::after` was an overlay-blended gradient over the h1's rectangle. It is
+  now a copy of the word (`data-text` on the h1, `content:attr(data-text) / ""`)
+  with the gradient clipped to the glyphs (`background-clip:text`). It sweeps
+  in the first 32 % of a 6 s cycle and holds still the rest, so the title is
+  not repainted every frame.
+* Shop bomb cards (`.shop-item.si-type-bomb`, new class from the card's item
+  type): the epic/legendary card sweep and the legendary preview-box sweep are
+  off; the same eased band runs on `.live-bomb::after`, a circle the bomb's
+  size. The card keeps its static rarity shelf glow.
+
+## 3. FRAME RATE
+
+Measured in headless Chromium with software WebGL, 1280×800, fog on:
+
+| screen | before | after |
+|---|---|---|
+| home | 10 fps | 60 fps |
+| lobby | 10 fps | 60 fps |
+| shop (Featured) | 8 fps | 31 fps |
+| game (vs bots) | 26 fps | 55 fps |
+
+* Fog (`fx.js`): Vanta drew at `devicePixelRatio / scale` with `scale:1`.
+  `fogScaleFor(dpr)` now targets 0.5 samples per CSS pixel (scaleMobile
+  ×1.5). The fog's pattern size is unchanged because Vanta divides both
+  `gl_FragCoord` and `iResolution` by `scale`. `capFogFrameRate()` wraps
+  Vanta's bound `animationLoop` to draw at most 30 times a second; Vanta's
+  clock steps by elapsed time, so drift speed is unchanged.
+* Shop: no `backdrop-filter` on `.shop-item`, `.chest-card`, `.feat-offer`,
+  `.feat-mystery` or the toolbar. Over an animated canvas every backdrop blur
+  is recomputed each fog frame (one pass per card); the translucent glass
+  gradient stays.
+* Header and volume pill: blur under a 94 %-opaque fill removed.
+* `.nav-veil` is `visibility:hidden` when closed.
+* `--danger` is `@property … inherits:false` and written by `setDanger()` on
+  body and `#bombWrap` only. On body and inherited, every fuse tick
+  (150 ms) restyled the whole document. Game-screen style time fell from
+  ~58 to ~18 ms/s.
+* PLAY NOW's breathing glow animates the opacity of a pre-drawn `::before`
+  instead of the button's 48 px `box-shadow`.
+* Reduced motion: the global rule now also sets
+  `animation-iteration-count:1`. A 1 ms infinite loop ran a thousand cycles a
+  second, flickering and repainting every frame.
+
+Known and left alone: the pass-arrow ping animates an SVG circle's `r`, which
+lays out that SVG every frame. A `transform: scale` version measured the
+same (Blink lays out SVG children on transform changes too), so it was not
+shipped.
+
 # SpellBomb V14.0 — the audience gets a seat, and the front door is one button
 
 _Shipped 2026-12-13. Player-facing notes: patch note 14.0 in `public/js/patch-notes.js`

@@ -325,5 +325,70 @@ t("the decorative backdrop takes no pointer events and no selection", () => {
   assert.ok(/img\{-webkit-user-drag:none\}/.test(css), "and no image drags off as a ghost");
 });
 
+console.log("\n— v14.1: leaving a room, the logo's light, and what a frame costs —");
+const fx = read("public/js/fx.js");
+const arcade = read("public/css/arcade.css");
+
+t("Leave goes home in place, with the room taken out of the address", () => {
+  const h = js.slice(js.indexOf('$("backHomeBtn").addEventListener'), js.indexOf("/* ---- lobby / settings ----"));
+  assert.ok(h.length > 0, "the Leave handler is where it was");
+  assert.ok(!/location\.reload/.test(h),
+    "a reload keeps ?room=CODE and wakes up as a link arrival: the one-button page with nothing but 'Join room CODE' on it");
+  assert.ok(/leaveRoomForDaily\(\)/.test(h), "the server is told, so the seat goes now rather than after its 30s hold");
+  assert.ok(/history\.replaceState\(null,"",location\.pathname\)/.test(h), "?room= is dropped from the address");
+  assert.ok(/leaveArrivedLink\(\)/.test(h) && /showScreen\("home",\{force:true\}\)/.test(h), "and the front door comes back whole");
+});
+
+t("the link-arrival page stands down whenever it can no longer help", () => {
+  assert.ok(/function leaveArrivedLink\(\)\{[^]*?classList\.remove\("arrived-link"\)/.test(js), "there is one way to undo it");
+  const err = js.slice(js.indexOf('socket.on("error_msg"'), js.indexOf('socket.on("error_msg"') + 400);
+  assert.ok(/leaveArrivedLink\(\)/.test(err), "a refused join (room gone, full, name taken) brings PLAY NOW and the room doors back");
+  const joined = js.slice(js.indexOf('socket.on("joined"'), js.indexOf('socket.on("joined"') + 300);
+  assert.ok(/leaveArrivedLink\(\)/.test(joined), "getting in retires it, so a later trip home is an ordinary one");
+  assert.ok(/\$\("codeInput"\)\.addEventListener\("input"[^]{0,160}leaveArrivedLink\(\)/.test(js),
+    "typing another code retires it — the button must not keep promising the link's room");
+});
+
+t("the logo's sweep is clipped to its letters, not laid over its box", () => {
+  assert.ok(/<h1 class="logo" data-text="SpellBomb">/.test(html), "the h1 carries the copy of its own word");
+  const rule = css.slice(css.indexOf(".logo::after{"), css.indexOf("@keyframes logo-glint"));
+  assert.ok(/content:attr\(data-text\)/.test(rule), "the light is a second copy of the word");
+  assert.ok(/background-clip:text/.test(rule) && /-webkit-text-fill-color:transparent/.test(rule),
+    "…filled with the gradient and clipped to the glyphs, so there is nothing outside a letter to light");
+  assert.ok(!/mix-blend-mode/.test(rule), "no overlay blend over the whole rectangle");
+});
+
+t("a bomb card's light lands on the bomb, not on the square around it", () => {
+  assert.ok(/class="shop-item si-type-\$\{it\.type\}/.test(js), "shop cards say what kind of item they hold");
+  assert.ok(/\.shop-item\.legendary-card\.si-type-bomb \.si-preview::after\{content:none/.test(css), "the preview-box sweep is off for bombs");
+  assert.ok(/\.shop-item\.si-type-bomb\[data-rarity="legendary"\] \.si-preview \.live-bomb::after\{[^}]*border-radius:50%/.test(css),
+    "and the sweep is drawn on the ball itself, a circle the bomb's size");
+});
+
+t("the fog renders at a fixed low sample rate, thirty times a second", () => {
+  assert.ok(/scale: fogScale, scaleMobile: fogScale \* 1\.5/.test(fx), "Vanta's scale follows the screen's pixel ratio, not a flat 1");
+  assert.ok(/FOG_SAMPLES_PER_CSS_PX = 0\.5/.test(fx), "about half a shader sample per CSS pixel");
+  assert.ok(/capFogFrameRate\(vanta\)/.test(fx) && /FOG_FRAME_MS = 1000 \/ 30/.test(fx), "and no faster than 30fps, whatever the display's refresh");
+});
+
+t("nothing on the shop shelf re-blurs the moving fog behind it", () => {
+  const shelf = css.slice(css.indexOf("#screen-shop.active .shop-item{\n  background:linear-gradient(168deg,var(--glass)"));
+  const firstRules = shelf.slice(0, shelf.indexOf("@media(max-width:760px)"));
+  assert.ok(!/backdrop-filter:(?!none)/.test(firstRules), "the cards, offers and toolbar carry no backdrop blur on any width");
+});
+
+t("the fuse heat restyles two elements, not the document", () => {
+  assert.ok(/@property --danger\{syntax:"<number>";inherits:false/.test(css), "--danger does not inherit");
+  assert.ok(!/document\.body\.style\.setProperty\("--danger",f/.test(js), "the fuse tick goes through setDanger()");
+  assert.ok(/function setDanger\(v\)\{[^}]*bombWrap/.test(js), "…which writes it on the bomb as well as the body");
+});
+
+t("PLAY NOW's glow breathes by opacity, and reduced motion really stops loops", () => {
+  const kf = arcade.slice(arcade.indexOf("@keyframes cab-breathe"), arcade.indexOf("@keyframes cab-breathe") + 80);
+  assert.ok(/opacity/.test(kf) && !/box-shadow/.test(kf), "the breath animates opacity, not a 48px box-shadow");
+  assert.ok(/animation-duration:\.001s !important;animation-iteration-count:1 !important/.test(css),
+    "an infinite loop cut to 1ms must also be cut to one pass, or it flickers and repaints forever");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

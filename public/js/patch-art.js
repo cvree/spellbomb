@@ -170,6 +170,23 @@
   }
 
   const ART = {
+    /* 14.0 — a TV with a chat window, everybody in it shouting the same word,
+       aimed at a bomb; and one big PLAY button. */
+    "14.0": () => canvas(
+      "A hand-drawn picture: a TV showing a chat window full of people typing the same word, an arrow from it to a lit bomb, and a big red PLAY button.",
+      '<rect x="18" y="26" width="132" height="96" ' + fill(PAL.purple) + "/>" +
+      '<rect x="28" y="36" width="112" height="76" ' + fill(PAL.white) + "/>" +
+      '<path d="M60 122 l-12 18 M108 122 l12 18" ' + INK + "/>" +
+      label(84, 54, "spell!", 11, PAL.purple) +
+      label(84, 72, "spell!", 11, PAL.navy) +
+      label(84, 90, "spel!", 11, PAL.red) +
+      label(84, 106, "spell!", 11, PAL.green) +
+      '<path d="M156 74 l46 10" stroke="' + PAL.black + '" stroke-width="6" stroke-linecap="square" fill="none"/>' +
+      '<path d="M212 88 l-18 8 l2 -18 z" fill="' + PAL.red + '" stroke="' + PAL.black + '" stroke-width="2"/>' +
+      bomb(246, 92, 24, true) +
+      '<rect x="186" y="136" width="116" height="34" ' + fill(PAL.red) + "/>" +
+      label(244, 159, "\u25B6 PLAY", 18, PAL.white)
+    ),
     /* ---- 11.0 : three things, so three panels ----
        Three unrelated changes shipped together and there is no honest single
        image for that, so this is the only drawing in the set that admits it:
@@ -1471,5 +1488,56 @@
     const draw = ART[String(version)] || DEFAULT_ART;
     return draw();
   }
-  return { artFor, PAL, versions: Object.keys(ART) };
+
+  /* ERRORS, drawn the same way. Something going wrong is the one moment the
+     game is guaranteed to have your full attention, and a grey spinner is the
+     least SpellBomb thing it could show you. Same canvas, same pencil, same
+     sixteen crayons as the patch notes. Every kind has a fallback. */
+  function eyes(cx, cy, shut) {
+    return shut
+      ? '<path d="M' + (cx - 12) + " " + cy + "l7 0 M" + (cx + 5) + " " + cy + 'l7 0" stroke="' + PAL.white + '" stroke-width="3" stroke-linecap="square"/>'
+      : '<rect x="' + (cx - 11) + '" y="' + (cy - 3) + '" width="6" height="6" fill="' + PAL.white + '"/>' +
+        '<rect x="' + (cx + 5) + '" y="' + (cy - 3) + '" width="6" height="6" fill="' + PAL.white + '"/>';
+  }
+  const ERROR_ART = {
+    // The server is asleep (a free host spins down when nobody is playing).
+    napping: () => canvas(
+      "A hand-drawn bomb asleep in a little bed, snoring Z Z Z, with its fuse not lit.",
+      '<rect x="56" y="118" width="170" height="22" ' + fill(PAL.brown) + "/>" +
+      '<rect x="48" y="96" width="14" height="60" ' + fill(PAL.brown) + "/>" +
+      '<rect x="222" y="108" width="14" height="48" ' + fill(PAL.brown) + "/>" +
+      '<rect x="146" y="104" width="78" height="20" ' + fill(PAL.blue) + "/>" +
+      '<rect x="66" y="98" width="38" height="18" ' + fill(PAL.white) + "/>" +
+      bomb(104, 86, 24, false) + eyes(104, 86, true) +
+      label(170, 54, "z", 18, PAL.navy) + label(194, 38, "Z", 24, PAL.navy) + label(224, 24, "Z", 30, PAL.navy) +
+      label(268, 150, "zzz...", 13, PAL.grey)
+    ),
+    // The connection dropped: the bomb's plug came out of the wall.
+    unplugged: () => canvas(
+      "A hand-drawn bomb looking at its own power plug, which has fallen out of the wall socket.",
+      '<rect x="252" y="40" width="44" height="64" ' + fill(PAL.white) + "/>" +
+      '<rect x="264" y="58" width="6" height="14" fill="' + PAL.black + '"/><rect x="278" y="58" width="6" height="14" fill="' + PAL.black + '"/>' +
+      bomb(96, 104, 30, false) + eyes(96, 104, false) +
+      '<path d="M120 122 q40 40 80 6 q20 -14 30 0" ' + INK + "/>" +
+      '<rect x="226" y="118" width="22" height="18" ' + fill(PAL.silver) + "/>" +
+      '<path d="M248 122 l10 0 M248 132 l10 0" ' + INK + "/>" +
+      label(196, 66, "?!", 26, PAL.red) +
+      '<path d="M228 104 l8 -8 M240 112 l10 -4" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square"/>'
+    ),
+    // A page that does not exist.
+    lost: () => canvas(
+      "A hand-drawn bomb holding a map upside down, with a big question mark over its head.",
+      bomb(104, 108, 30, true) + eyes(104, 108, false) +
+      '<path d="M144 80 l70 -8 l6 64 l-70 8 z" ' + fill(PAL.yellow) + "/>" +
+      '<path d="M166 78 l6 62 M190 75 l6 62" ' + INK2 + "/>" +
+      '<path d="M158 104 l14 -6 l10 10 l16 -8" fill="none" stroke="' + PAL.red + '" stroke-width="3" stroke-dasharray="4 4"/>' +
+      '<path d="M200 120 l6 6 m0 -6 l-6 6" stroke="' + PAL.red + '" stroke-width="3" stroke-linecap="square"/>' +
+      label(250, 66, "?", 54, PAL.purple) +
+      label(260, 160, "404", 18, PAL.black)
+    )
+  };
+  function errorArt(kind) {
+    return (ERROR_ART[kind] || ERROR_ART.unplugged)();
+  }
+  return { artFor, errorArt, PAL, versions: Object.keys(ART), errorKinds: Object.keys(ERROR_ART) };
 });

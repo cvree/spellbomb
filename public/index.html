@@ -26,6 +26,7 @@
 <meta name="twitter:image" content="/icons/og-image.png">
 <link rel="stylesheet" href="/css/fonts.css">
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/arcade.css">
 <!-- The single avatar sprite. Preloaded so the fetch in avatars.js starts with
      the stylesheet rather than after game.js boots — the home screen's picker
      is one of the first things painted, and this is what keeps it from
@@ -98,6 +99,9 @@
   <button class="btn ghosty" id="soundGateSkip" type="button">Play muted (word lengths only)</button>
 </div>
 <div class="block-overlay" id="reconnectOverlay" role="alertdialog" aria-modal="true" aria-labelledby="reconnectTitle" aria-describedby="reconnectMsg">
+  <!-- Drawn, not spun: errors use the patch notes' MS Paint hand (see
+       errorArt in patch-art.js). Filled in by game.js at boot. -->
+  <div class="paint-err" id="reconnectArt" aria-hidden="true"></div>
   <div class="spin"></div>
   <h2 id="reconnectTitle">Reconnecting…</h2>
   <p id="reconnectMsg">Getting you back into the game. Your seat, hearts and streak are safe for a little while.</p>
@@ -176,7 +180,19 @@
     <div class="home-bomb">💣</div>
     <h1 class="logo"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb.</p>
-    <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
+    <!-- THE FRONT DOOR (V14). One question per row, in the order a player
+         actually asks them: who am I (face + name, one row — the avatar wall
+         folds away behind your own face), what do I press (PLAY NOW, the
+         biggest object on the page, which starts a real match against bots
+         with no lobby to fill in), and then the two social doors — a party
+         room for friends, a stream room for a Twitch chat. Joining by code is
+         the last row, because a friend's link fills it in for you and turns
+         the whole page into one "join" button (body.arrived-link). -->
+    <div class="you-row">
+      <button type="button" class="you-avatar" id="youAvatarBtn" aria-expanded="false" aria-controls="avatarPicker" aria-label="Change your avatar"><span class="ya-face" id="youAvatarFace" aria-hidden="true"></span><span class="ya-edit" aria-hidden="true">✎</span></button>
+      <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
+      <button type="button" class="you-dice" id="nameDiceBtn" aria-label="Pick a random name" title="Random name">🎲</button>
+    </div>
     <!-- data-lenis-prevent: without it, Lenis (public/js/fx.js — smooth-scroll
          over the whole document) intercepts every wheel/trackpad event whose
          path passes through this element, calls preventDefault(), and smooth-
@@ -188,12 +204,18 @@
          normal nested-scroll handling — including chaining to the page once
          this panel is scrolled to its end — runs untouched. See
          test/avatars.test.js for the regression pin. -->
-    <div class="avatar-picker sb-scroll" id="avatarPicker" role="radiogroup" data-lenis-prevent aria-label="Choose your avatar"></div>
+    <div class="avatar-picker sb-scroll collapsed" id="avatarPicker" role="radiogroup" data-lenis-prevent aria-label="Choose your avatar"></div>
     <div class="home-actions">
-      <button class="btn primary" id="createBtn">🎉 Create room</button>
-      <div class="divider">— or —</div>
-      <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
-      <button class="btn good" id="joinBtn">🔑 Join room</button>
+      <button class="btn arcade-play" id="playNowBtn" type="button"><span class="ap-label">▶ PLAY NOW</span><span class="ap-sub">vs bots · starts instantly</span></button>
+      <div class="door-row">
+        <button class="btn primary" id="createBtn">🎉 Party room</button>
+        <button class="btn stream-door" id="streamBtn" type="button">📺 Stream room</button>
+      </div>
+      <div class="code-row">
+        <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
+        <button class="btn good" id="joinBtn">🔑 Join room</button>
+      </div>
+      <p class="door-note">No signup. No download. Works in Discord, on a phone, or on a stream.</p>
     </div>
     <p class="hint" id="homeHint"></p>
   </div>
@@ -305,6 +327,24 @@
       </div>
       <span class="bot-full-hint" id="botFullHint" style="display:none">Room is full (8 max).</span>
     </div>
+    <!-- TWITCH CHAT SEAT (V14). The streamer types their channel and the
+         audience sits down as one player. Host-only, lobby-only — see
+         lib/twitch.js for how a chat of any size becomes one fair answer. -->
+    <div class="twitch-bar" id="twitchBar" style="display:none">
+      <span class="tw-label"><b class="tw-glyph" aria-hidden="true">📺</b> Let your Twitch chat play</span>
+      <form class="tw-form" id="twitchForm" autocomplete="off">
+        <span class="tw-prefix" aria-hidden="true">twitch.tv/</span>
+        <input id="twitchChannel" maxlength="60" placeholder="yourchannel" spellcheck="false" aria-label="Your Twitch channel name">
+        <button class="btn tw-go" id="twitchGo" type="submit">Seat chat</button>
+      </form>
+      <div class="tw-live" id="twitchLive" hidden>
+        <span class="tw-dot" id="twitchDot" aria-hidden="true"></span>
+        <span class="tw-chan">#<b id="twitchChan"></b></span>
+        <span class="tw-status" id="twitchStatus">connecting…</span>
+        <button type="button" class="btn ghosty tw-unseat" id="twitchUnlink">Unseat</button>
+      </div>
+      <p class="tw-hint">Chat becomes one player. When the bomb lands on chat, viewers type the word — the most popular spelling is chat's answer. On anyone else's turn, chat can shout <b>BOOM</b> or <b>SAFE</b>.</p>
+    </div>
     <div class="spectator-note" id="spectatorNote">👀 You joined mid-game — watch and listen to this round. You'll automatically get a seat and play in the next game.</div>
     <div class="spectator-note" id="waitingHostNote">⏳ Waiting for the host to start the rematch — you'll jump in automatically the moment they do.</div>
   </div>
@@ -358,6 +398,10 @@
   <div class="boss-banner" id="bossBanner">👑 BOSS WORD! 👑<small>slay it for +1 ❤️ — miss it, no extra pain</small></div>
   <div class="stream-banner" id="streamBanner" aria-live="polite"><span class="brand">SpellBomb Live</span><span class="holder" id="streamHolder">waiting…</span><span class="meta" id="streamMeta">Round 1</span><span class="watching" id="streamWatching">👀 0 watching</span></div>
   <button type="button" class="stop-watching-chip" id="stopWatchingBtn">👋 Stop watching</button>
+  <!-- On a stream, the board carries its own invitation: where to go and the
+       code, big enough to read off a phone across the room. Shown only while
+       a Twitch seat is linked (twitch-ui.js). -->
+  <div class="stream-join" id="streamJoin" hidden aria-hidden="true"><span class="sj-k">JOIN NEXT ROUND</span><span class="sj-site" id="streamJoinSite"></span><span class="sj-code" id="streamJoinCode">----</span></div>
   <div class="stage" id="stage">
     <div class="arena" id="arena">
       <!-- The pass arrow. RADIAL, not linear: every arrow in this layer starts
@@ -387,6 +431,13 @@
       </svg>
       <div class="arena-label" id="arenaLabel" aria-live="polite"></div>
       <div class="clip-card" id="clipCard" aria-live="polite"></div>
+      <!-- The audience, on screen: chat's live vote when the bomb is chat's,
+           and the BOOM / SAFE crowd meter on everybody else's turn. -->
+      <div class="chat-dock" id="chatDock" hidden aria-live="polite">
+        <div class="cd-head"><span class="cd-tag">📺 CHAT</span><span class="cd-title" id="chatDockTitle">is spelling…</span><span class="cd-voters" id="chatDockVoters">0 votes</span></div>
+        <ol class="cd-votes" id="chatDockVotes"></ol>
+        <div class="cd-pulse" id="chatDockPulse" hidden><span class="cdp-boom">💥 <b id="chatPulseBoom">0</b></span><span class="cdp-bar"><i id="chatPulseFill"></i></span><span class="cdp-safe"><b id="chatPulseSafe">0</b> 🛟</span></div>
+      </div>
       <div class="players arena-players" id="playerCards"></div>
       <div class="bomb-center" id="bombCenter">
         <div class="warn-text" id="warnText">FUSE UNSTABLE</div>
@@ -1332,6 +1383,7 @@
 <script src="/js/discord.js"></script>
 <script src="/js/gauntlet-fx.js"></script>
 <script src="/js/game.js"></script>
+<script src="/js/twitch-ui.js"></script>
 <!-- WORD RUSH. Loads AFTER game.js and deliberately so: it reads game.js's
      socket, screen switcher, audio and cosmetic helpers rather than owning a
      second copy of any of them. The mode is a first-class SpellBomb game mode

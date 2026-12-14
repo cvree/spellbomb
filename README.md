@@ -301,6 +301,65 @@ running for the session.
 
 Railway.app and Fly.io work the same way if you prefer those.
 
+### The GitHub Pages front door (a second address that shares everything)
+
+`pages/` is a single static page published to GitHub Pages by
+`.github/workflows/pages.yml`. It is **not** a second copy of the game: it
+loads instantly from GitHub's CDN, pings the Render server's `/healthz` to wake
+it from a free-tier nap (showing a hand-drawn sleeping bomb meanwhile), and
+then forwards the player to it — carrying `?room=CODE` along, so an invite
+link works from either address. Because there is only ever one game server,
+both addresses share the same rooms, profiles and database automatically.
+
+Why not run a second server against the same database instead? Because each
+server holds every profile in memory and writes whole profiles back
+(`initStorage` / `flushProfiles` in `server.js`), two live servers would
+silently overwrite each other's coins and chests, and players on different
+servers could never be in the same room.
+
+Setup, once: repository **Settings → Pages → Source: GitHub Actions**, then
+push to `main` (or run the workflow by hand). The server address lives in one
+`<meta name="spellbomb-server">` tag at the top of `pages/index.html`.
+GitHub Pages on a *private* repository needs a paid GitHub plan; the same
+`pages/` folder also deploys as-is to Netlify or Cloudflare Pages for free.
+
+## Twitch Chat plays (the chat seat)
+
+A host types their Twitch channel into the lobby's **Let your Twitch chat
+play** box (or opens a **Stream room** from the home screen, which focuses it)
+and a player called **Twitch Chat** sits down. Everything lives in
+`lib/twitch.js` (connection, parsing, the vote) and the "TWITCH CHAT SEAT"
+section of `server.js` (the seat in the game); the client is
+`public/js/twitch-ui.js`.
+
+- **Read-only and anonymous.** The server joins the channel's chat with
+  Twitch's documented anonymous `justinfan` login over TLS. No account, app
+  id, token or secret — nothing to configure, and the code never sends a chat
+  message, so it cannot post in anybody's channel. One connection per channel,
+  shared by every lobby linked to it, reconnecting with backoff; it closes the
+  moment the seat is kicked or the room ends.
+- **Chat's turn is a vote, not a race.** Each viewer's latest message is their
+  vote; the most popular spelling is submitted and judged by the same
+  `submitAnswer` as everybody else. It locks on a clear majority of a real
+  crowd, ~4 s after a small chat's first vote, or 0.9 s before the fuse, and
+  ties go to whoever proposed that spelling first. A chat of 5 and a chat of
+  50,000 are both one fair seat.
+- **Stream delay is given back.** Chat's own fuse is `CHAT_DELAY_MS` (5 s)
+  longer and the word is spoken a second time ~2.6 s in, because viewers hear
+  it through the stream. In Everyone Spells the shared clock stretches by
+  `CHAT_ES_DELAY_MS`, and chat's spellings stay sealed (a vote count, never
+  letters) exactly like a human's answer. In Word Rush chat hunts words too, at
+  one attempt per `CHAT_RUSH_GAP_MS`.
+- **The crowd.** On anybody else's turn, chat messages that say BOOM or SAFE
+  (and a few synonyms) feed a tug-of-war meter on the board.
+- **Rewards.** The seat is a bot to every reward rule — no profile, never the
+  host, never counted as a human, so it cannot pad a podium. Beating it pays
+  what beating a practice bot pays.
+- **Local testing.** With `ALLOW_TEST_CHEATS=1` the host can call
+  `socket.emit("dev_twitch_say", {user, text})` to speak in the linked chat
+  without a stream. `test/twitch.test.js` covers the parser, the vote, the
+  hub (against a fake IRC socket) and the seat end to end.
+
 ## Playing inside Discord (the Activity)
 
 SpellBomb runs as a **Discord Activity**: start it in a voice channel and

@@ -1,3 +1,82 @@
+# SpellBomb V14.0 — the audience gets a seat, and the front door is one button
+
+_Shipped 2026-12-13. Player-facing notes: patch note 14.0 in `public/js/patch-notes.js`
+(+ its drawing in `public/js/patch-art.js`). Versions are now in step:
+`package.json` 14.0.0, patch note 14.0, this log V14.0._
+
+## 1. TWITCH CHAT SEAT
+
+New `lib/twitch.js` (no new dependencies — Node's `tls`):
+
+* `parseIrcLine` / `parseChatMessage` — IRCv3 tags, CTCP ACTION, and a display
+  name that is only trusted if it is `[A-Za-z0-9_]{1,25}` (otherwise the login).
+* `normalizeChannel` — URLs, `@handles`, `#channels` → a legal login or null.
+* `chatGuess` / `chatCall` — what counts as a spelling attempt (word-shaped,
+  ≤ 40 chars, ≤ 3 words) and as a crowd call (BOOM / SAFE and synonyms).
+* `ChatVote` — latest message per viewer, ties to the earliest proposal,
+  `decided()` = ≥ 3 voters and a ≥ 50 % (min 3) leader.
+* `createTwitchHub` — anonymous `justinfan` read-only connections, pooled and
+  ref-counted per channel, PING/PONG, RECONNECT, backoff 1–30 s, 60-channel cap.
+  Injectable transport; never writes PRIVMSG.
+
+`server.js` — "TWITCH CHAT SEAT" section after the bot code:
+
+* `twitch_link` / `twitch_unlink` (host-only, lobby-only). The seat is a bot
+  (`botLevel: "twitch"`, `twitchSeat: true`, avatar `av_orb`) so every reward,
+  host and human-count rule already treats it correctly.
+* Passed Bomb: `scheduleBotAnswer` hands chat's turns to `startChatTurn` — a
+  `ChatVote`, a second read of the word at 2.6 s, and `lockChat` at majority,
+  first-vote + 4.2 s, or 0.9 s before the deadline. Chat's fuse gets
+  `CHAT_DELAY_MS` (5 s). The leader drives the ordinary `typing_preview`.
+* Everyone Spells: chat's plurality goes through `esSubmit` on every change;
+  `chat_votes` carries only `voters` in this mode. The shared clock gets
+  `CHAT_ES_DELAY_MS` when a live seat is alive.
+* Word Rush: chat messages go through `applyRushGuess` at most one per 1.1 s.
+* Crowd: `chat_pulse` {boom, safe} on other players' turns (250 ms throttle).
+* Teardown: kicking the seat, unlinking, or the room dying all unsubscribe.
+* `livePlayerWpm` returns null for the seat (client mirrors it).
+* `pub()` gains `twitch: {channel, status, chatters}` and `players[].twitch`.
+  No viewer names or messages ride on the snapshot.
+* `dev_twitch_say` behind `ALLOW_TEST_CHEATS=1` for local play.
+
+Client: `public/js/twitch-ui.js` (lobby bar, chat dock, stream join chip),
+markup in `index.html`, styles in the new `public/css/arcade.css`.
+Tests: `test/twitch.test.js` (15) added to `npm test`.
+
+## 2. THE FRONT DOOR
+
+* `quick_play` socket event: a room, two bots (easy + medium), and
+  `startMatch` 1.6 s later. `start_game`'s body moved into `startMatch(room)`
+  (returns an error string or null) so both paths share one start.
+* Home: avatar chip + name + 🎲 on one row; the avatar wall (`#avatarPicker`,
+  unchanged element) is `.collapsed` until the chip is tapped and folds back
+  after a pick; **▶ PLAY NOW** arcade button; Party room (`#createBtn`) and
+  Stream room side by side; code + Join on one row.
+* `ensureName()` replaces "Enter your name first!" with a dealt fun name; the
+  server's placeholder "Player" no longer overwrites a name in the box.
+* `body.arrived-link` (any `?room=`): the page is one Join button, and the
+  first-run tutorial is skipped for link and Discord arrivals.
+* Join-source counters gain `quick` and `stream`.
+
+## 3. ERRORS, HAND-DRAWN
+
+`patch-art.js` exports `errorArt(kind)` — `napping`, `unplugged`, `lost` —
+in the patch-note MS Paint rules. Used by the reconnect overlay, the server's
+404 page, and the Pages front door. Error toasts are pencil-on-white.
+
+## 4. GITHUB PAGES FRONT DOOR
+
+`pages/index.html` + `.github/workflows/pages.yml`: instant static doorway that
+wakes Render via a `no-cors` `/healthz` ping and forwards `?room=` / `?ref=`.
+One server, so one database — see README for why a second live server on the
+same database would corrupt profiles.
+
+## 5. ARCADE LAYER
+
+Self-hosted Press Start 2P (OFL, `public/fonts/press-start-2p-OFL.txt`) for
+shouts only: PLAY NOW, room code, chat dock counters, stamps. Scanlines as
+surface texture, a neon buzz on the logo, cabinet-button press physics.
+
 # SpellBomb V13.4 — the rivalry comes off the board, the frame is the frame, and the paint stops going dark
 
 _Shipped 2026-09-04. Player-facing notes live in the Updates section of the

@@ -2232,7 +2232,24 @@ function renderAvatarPicker(){
       btns.forEach(b=>b.tabIndex=-1); next.tabIndex=0; next.focus();
     });
   });
+  if(typeof paintYouAvatar==="function") paintYouAvatar();   // the front door's face (absent where this runs alone)
 }
+/* The front door's own face: the avatar you will walk in wearing, drawn on the
+   button that opens the full picker. */
+function paintYouAvatar(){
+  const face=$("youAvatarFace"); if(!face) return;
+  face.innerHTML=AV.avatarMarkup({avatarId:selectedAvatar, decorative:true, className:"ya-art"});
+}
+function setAvatarPickerOpen(open){
+  const picker=$("avatarPicker"), btn=$("youAvatarBtn"); if(!picker) return;
+  picker.classList.toggle("collapsed", !open);
+  if(btn) btn.setAttribute("aria-expanded", open?"true":"false");
+  if(open){ const on=picker.querySelector(".avatar-choice.on"); if(on) try{ on.focus({preventScroll:true}); }catch(e){} }
+}
+$("youAvatarBtn")?.addEventListener("click",()=>{
+  AudioFX.ensure(); AudioFX.play("ui_click",{vol:.3});
+  setAvatarPickerOpen($("avatarPicker").classList.contains("collapsed"));
+});
 
 function pickAvatar(btn){
   AudioFX.ensure();
@@ -2258,6 +2275,9 @@ function pickAvatar(btn){
     fresh.addEventListener("animationend",()=>fresh.classList.remove("just-picked"),{once:true});
     fresh.focus();
   }
+  // Picked: fold the wall back behind your face, so the doors are on screen again.
+  clearTimeout(pickAvatar._fold);
+  pickAvatar._fold=setTimeout(()=>setAvatarPickerOpen(false),420);
 }
 renderAvatarPicker();
 const savedName=localStorage.getItem("spellbomb_name")||""; if(savedName) $("nameInput").value=savedName;
@@ -2293,9 +2313,57 @@ function releaseRoomButton(){
   btn.disabled=false;
   if(btn._roomLabel!=null){ btn.textContent=btn._roomLabel; btn._roomLabel=null; }
 }
+/* ---- names you never have to think about ----------------------------------
+   An empty name box used to be a wall ("Enter your name first!") between a
+   new player and the game. Now an empty box gets a name dealt into it — a
+   silly one, which is half the fun — and the dice re-roll it. */
+const FUN_NAMES=["FuseGoblin","VowelThief","TypoTitan","Kaboomer","ComboCat","SpellLord","BoomBard","WordNinja","InkWizard","SyllaBoss","LetterLeech","ClutchKing","QuietRiot","DrSpello","ZapZebra","NeonNoodle","PixelPunk","MegaMoth","TurboToad","HexHound"];
+function randomName(){
+  const base=FUN_NAMES[Math.floor(Math.random()*FUN_NAMES.length)];
+  return base.length<=9 ? base+Math.floor(10+Math.random()*90) : base;
+}
+function ensureName(){
+  const box=$("nameInput");
+  let name=box.value.trim();
+  if(!name || name==="Player"){ name=randomName(); box.value=name; localStorage.setItem("spellbomb_name",name); }
+  return name;
+}
+// A brand-new player meets the front door already named — a silly name in
+// the box is an invitation to change it; an empty box is homework.
+if(!$("nameInput").value.trim() || $("nameInput").value.trim()==="Player") ensureName();
+$("nameDiceBtn")?.addEventListener("click",()=>{
+  AudioFX.ensure(); AudioFX.play("ui_click_hi",{vol:.35});
+  const n=randomName(); $("nameInput").value=n; localStorage.setItem("spellbomb_name",n);
+  $("nameInput").classList.remove("rolled"); void $("nameInput").offsetWidth; $("nameInput").classList.add("rolled");
+});
+/* PLAY NOW — a real match, no lobby to fill in. The server seats two bots and
+   starts by itself (see quick_play in server.js). */
+$("playNowBtn")?.addEventListener("click",e=>{
+  unlockAudio();
+  const name=ensureName();
+  DISCORD_AUTOJOIN=false;
+  armRoomButton(e.currentTarget,"🎮 Finding a match…");
+  socket.emit("quick_play",{name, avatar:selectedAvatar, pid:PID});
+});
+/* STREAM ROOM — an ordinary room that opens with the Twitch seat's channel
+   box focused, because that is the only thing a streamer came to do. */
+let STREAM_DOOR=false;
+$("streamBtn")?.addEventListener("click",e=>{
+  unlockAudio();
+  const name=ensureName();
+  DISCORD_AUTOJOIN=false; STREAM_DOOR=true;
+  armRoomButton(e.currentTarget,"📺 Opening a stream room…");
+  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:"stream"});
+});
+/* Arrived on a friend's (or a streamer's) link: the whole page becomes one
+   button. PLAY NOW and the room doors step back; Join is the hero. */
+if(params.get("room")){
+  document.body.classList.add("arrived-link");
+  const jb=$("joinBtn"); if(jb) jb.textContent="🔑 Join room "+params.get("room").toUpperCase().slice(0,4);
+}
 $("createBtn").addEventListener("click",e=>{
   unlockAudio();
-  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  const name=ensureName();
   // A deliberate room of their own outranks this channel's lobby from here on.
   DISCORD_AUTOJOIN=false;
   armRoomButton(e.currentTarget,"🎲 Opening a room…");
@@ -2303,7 +2371,7 @@ $("createBtn").addEventListener("click",e=>{
 });
 $("joinBtn").addEventListener("click",e=>{
   unlockAudio();
-  const name=$("nameInput").value.trim(); if(!name) return toast("Enter your name first!");
+  const name=ensureName();
   const code=$("codeInput").value.trim().toUpperCase(); if(code.length!==4) return toast("Enter the 4-letter room code.");
   // Typing a code inside Discord is how you join a friend who is playing on
   // the website — don't drag them back to the voice channel's lobby later.
@@ -3056,7 +3124,7 @@ function paintLobby(state=ROOM){
   paintLobbyPulse(state);
   $("lobbyList").innerHTML = state.players.map(p=>`
     <div class="lobby-item ${p.connected===false?"dc":""} ${p.bot?"is-bot "+(p.botLevel||""):""} ${lobbyEntranceClass(p)}">${AV.avatarMarkup({avatarId:p.avatar, className:"lobby-avatar", frameClass:frameClass(p.frame), style:"border-color:"+p.color, decorative:true})}<span class="lobby-name">${prizeNameHtml(p,{name:p.name})}</span>${prizeTitleHtml(p)}
-      ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:""}
+      ${p.bot?`<span class="bot-tag ${p.botLevel||""}">${p.twitch?"📺 LIVE CHAT":(p.botLevel||"bot").toUpperCase()+" BOT"}</span>`:""}
       ${p.id===state.hostId?'<span class="pill" style="background:#3a2c5e;color:var(--fuse)">HOST</span>':""}
       ${p.id===ME?'<span class="pill" style="background:#3a2c5e;color:var(--sky)">YOU</span>':""}
       ${p.connected===false?'<span class="dc-tag">📵 reconnecting…</span>':""}
@@ -3371,7 +3439,7 @@ function patchPlayerCard(card,p,holder){
   }
   const botTag=card.querySelector('[data-role="bot"]');
   if(botTag){
-    const wantBot=p.bot?`<span class="bot-tag ${p.botLevel||""}">${(p.botLevel||"bot").toUpperCase()} BOT</span>`:"";
+    const wantBot=p.bot?`<span class="bot-tag ${p.botLevel||""}">${p.twitch?"📺 LIVE CHAT":(p.botLevel||"bot").toUpperCase()+" BOT"}</span>`:"";
     if(botTag.dataset.val!==wantBot){ botTag.innerHTML=wantBot; botTag.dataset.val=wantBot; }
   }
   const ttl=card.querySelector('[data-role="title"]');
@@ -4015,7 +4083,10 @@ function paintTypeMeter(){
   // The live run only speaks for the person it belongs to; the moment the bomb
   // moves, the readout falls back to the server's figure for the new holder
   // rather than showing them the last player's speed.
-  const live = (TM_RUN && TM_RUN.id===id) ? tmLiveWpm() : null;
+  // Twitch Chat's "typing" is a vote leader changing hands, not keystrokes —
+  // there is no speed to measure, so it gets the dash.
+  const isChat = !!(ROOM.players||[]).find(p=>p.id===id && p.twitch);
+  const live = (!isChat && TM_RUN && TM_RUN.id===id) ? tmLiveWpm() : null;
   const wpm = live!=null ? live : (stats ? stats.wpm : null);
   const acc = stats ? stats.acc : null;
   const who=$("tmWho");
@@ -4290,7 +4361,7 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
   $("standings").innerHTML=standings.map((p,i)=>`
     <div class="row ${i===0?"first":""}"><span style="color:var(--fuse);font-weight:900;width:34px">${i===0?"🥇":i===1?"🥈":i===2?"🥉":"#"+(i+1)}</span>
     <span class="dot" style="width:12px;height:12px;border-radius:50%;background:${p.color}"></span><span class="st-name">${
-      prizeNameHtml(p,{name:p.name,suffix:p.bot?` <span class="bot-tag ${p.botLevel||""}">BOT</span>`:""})}</span>${prizeTitleHtml(p)}</div>`).join("");
+      prizeNameHtml(p,{name:p.name,suffix:p.bot?` <span class="bot-tag ${p.botLevel||""}">${p.botLevel==="twitch"?"📺 CHAT":"BOT"}</span>`:""})}</span>${prizeTitleHtml(p)}</div>`).join("");
   // Memorable match stats: top speller + hottest streak, computed from fields
   // already tracked live during play (p.correct/p.best) — nothing new measured,
   // just surfaced. Skipped for a 1-player result (nothing to compare).
@@ -5178,7 +5249,8 @@ socket.on("profile_data", ({profile,catalog,economy,freeAvatars,daily,quickRespo
   // The server is the authority on what's equipped — mirror it locally so a
   // second device can't leave this one showing a stale pick.
   if(PROFILE.equipped && PROFILE.equipped.avatar){ selectedAvatar=AV.resolveAvatarId(PROFILE.equipped.avatar); localStorage.setItem("spellbombAvatar",selectedAvatar); }
-  if(PROFILE.name){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
+  // The server's placeholder "Player" never overwrites a name already in the box.
+  if(PROFILE.name && !(PROFILE.name==="Player" && $("nameInput") && $("nameInput").value.trim())){ localStorage.setItem("spellbomb_name",PROFILE.name); if($("nameInput")) $("nameInput").value=PROFILE.name; }
   // The announcer is the one prize cosmetic that is heard rather than seen, so
   // it is applied here (with the profile) rather than on a room broadcast —
   // it is yours, on your device, on every screen including the Daily.
@@ -12526,6 +12598,10 @@ const Tutor=(()=>{
   }
   function start(){
     if(localStorage.getItem(TUTORIAL_SEEN_KEY)) return;
+    // Somebody sent you here to play WITH them — a friend's link, a stream's
+    // link, or a Discord voice channel. The room is the tutorial; a demo in
+    // front of it is a wall between you and the people waiting.
+    if(new URLSearchParams(location.search).get("room") || (window.SBDiscord && SBDiscord.active)) return;
     el("tutorialGate").classList.add("show");
     // The first spoken word needs a gesture on most browsers, so wait for one.
     const kick=()=>{ document.removeEventListener("pointerdown",kick,true); document.removeEventListener("keydown",kick,true); AudioFX.ensure(); present(); };
@@ -12541,6 +12617,9 @@ $("tutorReplay")?.addEventListener("click",()=>Tutor.replay());
 $("tutorDeaf")?.addEventListener("click",()=>Tutor.revealMode());
 $("tutorSkip")?.addEventListener("click",()=>Tutor.finish());
 Tutor.start();
+
+/* The reconnect overlay gets its drawing — the bomb, unplugged. */
+try{ if(window.SBPatchArt && $("reconnectArt")) $("reconnectArt").innerHTML=SBPatchArt.errorArt("unplugged"); }catch(e){}
 
 /* --- screen wake lock: a sleeping screen is a dropped socket --- */
 let wakeLock=null;

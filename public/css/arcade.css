@@ -1,0 +1,182 @@
+/* =====================================================================
+   ARCADE — V14. "The current neon, turned up, with crunchy retro arcade
+   wherever it fits."
+
+   Loaded after style.css and kept in its own file on purpose: everything
+   here is either NEW surface (the front door, the Twitch seat, the chat
+   dock) or a deliberate override, so the whole layer reads in one place.
+
+   The rules this layer keeps:
+     · pixel type (Press Start 2P) is for SHOUTS only — a button label, a
+       room code, a stamp, a counter. Never a sentence; it is unreadable at
+       paragraph length.
+     · scanlines are texture ON a surface, never a film over the screen.
+     · every animation is decoration; style.css's reduced-motion rule already
+       flattens all of them.
+   ===================================================================== */
+@font-face{
+  font-family:'Press Start 2P';font-style:normal;font-weight:400;font-display:swap;
+  src:url('/fonts/press-start-2p-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF,U+2000-206F,U+2122,U+2191,U+2193,U+25B6;
+}
+:root{
+  --font-arcade:'Press Start 2P',var(--font-display);
+  --twitch:#9146ff;
+  --scan:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);
+  --neon-hot:0 0 6px rgba(255,77,109,.9),0 0 22px rgba(255,77,109,.65),0 0 48px rgba(255,77,109,.35);
+  --neon-gold:0 0 6px rgba(255,209,102,.95),0 0 20px rgba(255,183,3,.6),0 0 44px rgba(255,183,3,.3);
+}
+
+/* ---------------- the front door ---------------- */
+#screen-home .home-wrap{gap:14px}
+#screen-home .home-bomb{filter:drop-shadow(0 0 18px rgba(255,183,3,.55)) drop-shadow(0 0 40px rgba(255,77,109,.35))}
+#screen-home .logo .l-c{animation:neon-buzz 7s steps(1,end) infinite}
+@keyframes neon-buzz{
+  0%,93%,100%{opacity:1}
+  94%{opacity:.55} 95%{opacity:1} 96.5%{opacity:.7} 97%{opacity:1}
+}
+
+.you-row{display:flex;align-items:center;gap:10px;width:min(360px,90vw)}
+.you-row #nameInput{flex:1;width:auto;min-width:0}
+.you-avatar{position:relative;flex:0 0 auto;width:56px;height:56px;padding:0;border-radius:50%;
+  border:2px solid var(--fuse);background:#120a22;cursor:pointer;
+  box-shadow:var(--neon-gold);transition:transform .12s ease}
+.you-avatar:hover{transform:translateY(-2px) rotate(-4deg)}
+.you-avatar:active{transform:scale(.94)}
+.you-avatar .ya-face{display:block;width:100%;height:100%;border-radius:50%;overflow:hidden}
+.you-avatar .ya-face > *{width:100%;height:100%}
+.you-avatar .ya-edit{position:absolute;right:-4px;bottom:-4px;width:22px;height:22px;border-radius:50%;
+  display:grid;place-items:center;font-size:.72rem;background:var(--fuse);color:#1a0f2e;font-weight:900;
+  box-shadow:0 2px 0 rgba(0,0,0,.4)}
+.you-avatar[aria-expanded="true"]{border-color:var(--hot);box-shadow:var(--neon-hot)}
+.you-dice{flex:0 0 auto;width:48px;height:48px;border-radius:12px;border:2px solid rgba(180,130,255,.55);
+  background:#120a22;font-size:1.3rem;cursor:pointer;transition:transform .15s ease}
+.you-dice:hover{transform:rotate(18deg)}
+.you-dice:active{transform:rotate(-30deg) scale(.9)}
+#nameInput.rolled{animation:name-roll .35s ease}
+@keyframes name-roll{0%{transform:translateY(-6px);opacity:.3}100%{transform:none;opacity:1}}
+
+/* The avatar wall folds away behind your face. Still in the DOM (and still
+   its own scroll container) — just not between you and the PLAY button. */
+.avatar-picker.collapsed{max-height:0 !important;padding-top:0 !important;padding-bottom:0 !important;
+  border-color:transparent !important;overflow:hidden !important;opacity:0;pointer-events:none;margin:-7px 0}
+.avatar-picker{transition:max-height .28s ease,opacity .2s ease,padding .28s ease}
+
+/* PLAY NOW — an arcade cabinet button. Thick bottom lip, pixel label,
+   scanline texture, a glow that breathes. */
+.btn.arcade-play{position:relative;flex-direction:column;gap:6px;padding:20px 18px 18px;border-radius:18px;
+  background:linear-gradient(180deg,#ff6b81 0%,var(--hot) 52%,#e0304f 100%);
+  border:3px solid #ffd6de;color:#fff;
+  box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),var(--neon-hot);
+  animation:cab-breathe 2.2s ease-in-out infinite;
+  transition:transform .08s ease,box-shadow .08s ease;overflow:hidden;isolation:isolate}
+.btn.arcade-play::after{content:"";position:absolute;inset:0;background:var(--scan);opacity:.35;pointer-events:none;z-index:-1}
+.btn.arcade-play .ap-label{font-family:var(--font-arcade);font-size:clamp(1rem,4.6vw,1.3rem);letter-spacing:.06em;
+  text-shadow:3px 3px 0 #8f1630}
+.btn.arcade-play .ap-sub{font-size:.78rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.92}
+.btn.arcade-play:hover{transform:translateY(-2px)}
+.btn.arcade-play:active,.btn.arcade-play.working{transform:translateY(6px);box-shadow:0 1px 0 #8f1630,0 3px 0 rgba(0,0,0,.35),var(--neon-hot)}
+@keyframes cab-breathe{
+  0%,100%{box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.55)}
+  50%{box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),var(--neon-hot)}
+}
+.door-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.door-row .btn{padding:13px 10px;font-size:.98rem !important}
+.btn.stream-door{background:linear-gradient(135deg,var(--twitch),#6b2cf5);border-color:transparent;color:#fff;
+  box-shadow:0 6px 22px rgba(145,70,255,.4)}
+.code-row{display:grid;grid-template-columns:1fr auto;gap:8px}
+.code-row #codeInput{font-family:var(--font-arcade);font-size:.9rem;letter-spacing:.3em}
+.code-row #codeInput::placeholder{font-family:var(--font-body);letter-spacing:.2em;font-size:.9rem}
+.code-row .btn{width:auto;padding-inline:18px}
+.door-note{margin:2px 0 0;font-size:.76rem;color:var(--dim);font-weight:700}
+
+/* Arrived on somebody's link: one button. */
+body.arrived-link #playNowBtn,body.arrived-link .door-row,body.arrived-link .door-note{display:none}
+body.arrived-link .code-row{grid-template-columns:1fr}
+body.arrived-link #joinBtn{width:100%;padding:20px 18px;font-family:var(--font-arcade);font-size:clamp(.82rem,3.8vw,1rem);
+  letter-spacing:.04em;border:3px solid #c9ffe6;box-shadow:0 7px 0 #137a51,0 10px 0 rgba(0,0,0,.35),0 0 26px rgba(61,220,151,.6)}
+body.arrived-link #joinBtn:active{transform:translateY(6px);box-shadow:0 1px 0 #137a51}
+
+/* ---------------- arcade type on the shouts ---------------- */
+.room-code{font-family:var(--font-arcade) !important;letter-spacing:.18em}
+.lobby-mode-tag,.mm-cta b{font-family:var(--font-arcade);font-size:.62rem;letter-spacing:.08em}
+
+/* ---------------- the Twitch seat, in the lobby ---------------- */
+.twitch-bar{margin-top:10px;padding:11px 12px;border:1px solid rgba(145,70,255,.6);border-radius:14px;
+  background:linear-gradient(135deg,rgba(145,70,255,.16),rgba(145,70,255,.05));position:relative;overflow:hidden}
+.twitch-bar::after{content:"";position:absolute;inset:0;background:var(--scan);opacity:.18;pointer-events:none}
+.twitch-bar.beckon{animation:tw-beckon 1.2s ease-in-out 3}
+@keyframes tw-beckon{50%{box-shadow:0 0 0 4px rgba(145,70,255,.35),0 0 30px rgba(145,70,255,.5)}}
+.tw-label{display:block;font-size:.76rem;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#d9c4ff;margin-bottom:8px}
+.tw-form{display:flex;align-items:center;gap:6px;position:relative;z-index:1}
+.tw-prefix{font-weight:800;color:var(--dim);font-size:.85rem}
+.tw-form input{flex:1;min-width:0;background:#120a22;color:#fff;border:2px solid rgba(145,70,255,.7);border-radius:10px;padding:9px 10px;font-weight:800}
+.btn.tw-go{padding:9px 14px;background:var(--twitch);border-color:transparent;color:#fff;font-weight:900}
+.tw-live{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative;z-index:1}
+.tw-live[hidden],.tw-form[hidden]{display:none}
+.tw-dot{width:10px;height:10px;border-radius:50%;background:#ffb703;box-shadow:0 0 10px #ffb703}
+.tw-dot[data-status="live"]{background:#ff3b3b;box-shadow:0 0 12px #ff3b3b;animation:tw-live 1.1s ease-in-out infinite}
+@keyframes tw-live{50%{opacity:.35}}
+.tw-chan{font-weight:900;color:#fff}
+.tw-status{font-size:.8rem;color:var(--dim);font-weight:700}
+.btn.tw-unseat{margin-left:auto;padding:6px 12px;font-size:.8rem}
+.tw-hint{margin:8px 0 0;font-size:.74rem;color:var(--dim);line-height:1.45;position:relative;z-index:1}
+.tw-hint b{color:#fff}
+.bot-tag.twitch{background:var(--twitch) !important;color:#fff !important}
+.lobby-item.is-bot.twitch{border-color:rgba(145,70,255,.7)}
+
+/* ---------------- the chat dock, on the board ---------------- */
+.chat-dock{position:absolute;left:12px;bottom:12px;z-index:30;width:min(300px,46%);
+  padding:10px 11px 11px;border-radius:12px;border:2px solid var(--twitch);
+  background:rgba(14,8,28,.9);box-shadow:0 0 0 2px #000,0 0 26px rgba(145,70,255,.55);
+  overflow:hidden;pointer-events:none;animation:dock-in .22s steps(4,end)}
+.chat-dock[hidden]{display:none}
+.chat-dock::after{content:"";position:absolute;inset:0;background:var(--scan);opacity:.3;pointer-events:none}
+@keyframes dock-in{from{transform:translateY(14px);opacity:0}to{transform:none;opacity:1}}
+.cd-head{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;position:relative;z-index:1}
+.cd-tag{font-family:var(--font-arcade);font-size:.6rem;color:#fff;background:var(--twitch);padding:4px 6px;border-radius:4px}
+.cd-title{font-weight:900;font-size:.86rem;color:#fff;flex:1;min-width:0}
+.cd-voters{font-family:var(--font-arcade);font-size:.55rem;color:var(--fuse)}
+.cd-votes{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:5px;position:relative;z-index:1}
+.cd-votes[hidden]{display:none}
+.cd-vote{display:grid;grid-template-columns:minmax(0,1fr) 70px auto;align-items:center;gap:7px}
+.cdv-word{font-weight:900;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#e9ddff}
+.cd-vote.lead .cdv-word{color:#fff;text-shadow:0 0 8px rgba(145,70,255,.9)}
+.cdv-bar{height:8px;background:rgba(255,255,255,.08);border-radius:2px;overflow:hidden}
+.cdv-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--twitch),#c79bff);transition:width .2s steps(5,end)}
+.cdv-n{font-family:var(--font-arcade);font-size:.6rem;color:#fff}
+.chat-dock.locked{border-color:var(--good);box-shadow:0 0 0 2px #000,0 0 30px rgba(61,220,151,.6)}
+.chat-dock.locked .cd-title{color:var(--good);font-family:var(--font-arcade);font-size:.62rem;line-height:1.6}
+.chat-dock.locked .cd-tag{background:var(--good);color:#06281a}
+.cd-pulse{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;margin-top:8px;position:relative;z-index:1}
+.cd-pulse[hidden]{display:none}
+.cd-pulse b{font-family:var(--font-arcade);font-size:.7rem}
+.cdp-boom b{color:var(--hot)} .cdp-safe b{color:var(--sky)}
+.cdp-bar{height:10px;border-radius:2px;background:var(--sky);overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.5)}
+.cdp-bar i{display:block;height:100%;width:50%;background:var(--hot);transition:width .25s steps(6,end)}
+@media (max-width:560px){
+  .chat-dock{left:6px;right:6px;bottom:6px;width:auto}
+}
+
+/* ---------------- the stream's own invitation ---------------- */
+.stream-join{position:fixed;right:12px;bottom:12px;z-index:40;display:flex;align-items:center;gap:10px;
+  padding:8px 12px;border-radius:10px;background:rgba(14,8,28,.92);border:2px solid var(--twitch);
+  box-shadow:0 0 0 2px #000,0 0 22px rgba(145,70,255,.5);pointer-events:none}
+.stream-join[hidden]{display:none}
+.sj-k{font-family:var(--font-arcade);font-size:.5rem;color:#d9c4ff;letter-spacing:.06em}
+.sj-site{font-weight:900;font-size:.82rem;color:#fff}
+.sj-code{font-family:var(--font-arcade);font-size:1rem;color:var(--fuse);text-shadow:var(--neon-gold);letter-spacing:.12em}
+@media (max-width:560px){ .stream-join{display:none !important} }
+
+/* ---------------- errors, hand-drawn ---------------- */
+.paint-err{width:min(320px,80vw);margin:0 auto 6px;border:3px solid #000;box-shadow:6px 6px 0 #000;background:#fff;line-height:0;
+  transform:rotate(-1.2deg)}
+.paint-err svg{width:100%;height:auto;display:block}
+#reconnectOverlay .spin{width:26px;height:26px;border-width:3px}
+#reconnectOverlay h2{font-family:"Courier New",monospace;font-weight:900}
+/* Error toasts are drawn in Paint too: white canvas, black pencil, a shadow
+   that is just the outline again, one step down and to the right. */
+#toast.bad{background:#fff !important;color:#000 !important;border:3px solid #000 !important;
+  box-shadow:5px 5px 0 #000 !important;font-family:"Courier New",monospace !important;font-weight:900 !important;
+  border-radius:0 !important;text-shadow:none !important}
+#toast.bad::before{content:"✏️ ";}

@@ -27,6 +27,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "14.0",
+      title: "Your chat gets a seat, and the front door is one button",
+      at: "2026-12-13T23:30:00Z",
+      intro: "The biggest update SpellBomb has had. If you stream, your Twitch chat can now sit at the table and play as one player \u2014 and lose, loudly. If you have never played, the first thing you see is a button that starts a real match. And when something goes wrong, it looks like the patch notes do.",
+      notes: [
+        { ico: "\uD83D\uDCFA", head: "Twitch Chat is a player now.",
+          text: "Open a Stream room (or any room), type your channel name, and \u201cTwitch Chat\u201d sits down. When the bomb lands on chat, every viewer types the word in chat \u2014 and the most popular spelling is chat's answer. Get it right and the bomb passes. Get it wrong and chat explodes, on stream, with everyone watching. It is a vote, not a race, so a chat of five and a chat of fifty thousand are both exactly one fair seat." },
+        { ico: "\u23F1\uFE0F", head: "Chat gets the stream delay back.",
+          text: "Your viewers hear the word seconds after you do, so chat's fuse is five seconds longer and the word is said twice. It is not a head start \u2014 it is the stream catching up." },
+        { ico: "\uD83D\uDCA5", head: "On everybody else's turn, chat is the crowd.",
+          text: "Chat can shout BOOM or SAFE while somebody else holds the bomb, and a little tug-of-war on the board shows which way the room is leaning. When the turn ends you find out whether chat called it \u2014 or got it hilariously wrong." },
+        { ico: "\uD83C\uDFAE", head: "PLAY NOW starts a real match.",
+          text: "The home screen used to ask you for a name, an avatar out of a wall of thirty, and whether you wanted to create or join. Now there is one big arcade button: press it and two bots sit down and the match starts by itself. Your avatar folds away behind your own face (tap it to change), and a new player is handed a silly name instead of a blank box." },
+        { ico: "\uD83D\uDD17", head: "A friend's link is one button.",
+          text: "Arrive on somebody's invite \u2014 from Discord, from a stream, from a text \u2014 and the whole page becomes \u201cJoin room ABCD\u201d. No tutorial in the way either: the room you were invited to is the tutorial." },
+        { ico: "\u270F\uFE0F", head: "Errors are drawn now, not spun.",
+          text: "Losing connection shows a bomb that has pulled its own plug out of the wall. A page that does not exist shows a bomb holding a map upside down. Error messages are pencil on white. Same MS Paint, same sixteen crayons, as these notes." },
+        { ico: "\uD83D\uDE34", head: "A second address that never naps.",
+          text: "SpellBomb now has a doorway on GitHub Pages that opens instantly, wakes the game server if it is asleep (with a very sleepy bomb to watch while it does) and walks you straight in \u2014 carrying your room code with it. Same game, same rooms, same profile behind both addresses." }
+      ]
+    },
+    {
       version: "11.0",
       title: "Your rival, on the board \u2014 and eighty-seven new things to chase",
       at: "2026-08-30T20:30:00Z",

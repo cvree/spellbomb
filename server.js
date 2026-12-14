@@ -68,6 +68,7 @@ const DISCORD = require("./lib/discord");
    generated offline by scripts/build-rush-puzzles.js and shipped as data, so
    nothing on a request path ever searches a dictionary. */
 const RUSH = require("./lib/word-rush");
+const TWITCH = require("./lib/twitch");
 const RUSH_PUZZLES = require("./lib/rush-puzzles");
 
 // All bot randomness routes through this so a test can force a deterministic
@@ -482,7 +483,7 @@ const ALLOW_TEST_CHEATS = process.env.ALLOW_TEST_CHEATS === "1";
    hand, "created" = started their own room, "rejoin" = reconnect resume. */
 // "discord" is one bucket on purpose: an Activity player never types a code
 // and never follows a link — the voice channel is the invite.
-const joinStats = { link: 0, typed: 0, created: 0, daily: 0, rejoin: 0, discord: 0 };
+const joinStats = { link: 0, typed: 0, created: 0, daily: 0, rejoin: 0, discord: 0, quick: 0, stream: 0 };
 function countJoin(src) {
   const key = joinStats.hasOwnProperty(src) ? src : "typed";
   joinStats[key]++;
@@ -1688,6 +1689,7 @@ function notePlayerMiss(p, word) {
 const WPM_MIN_MS = 900;        // under a second of typing is noise, not a speed
 const WPM_SANE_MAX = 400;      // beyond this, a clock skewed or a turn mis-measured
 function livePlayerWpm(p) {
+  if (p && p.twitchSeat) return null;   // a crowd has no typing speed — and a vote has no keystrokes
   const f = p && p._feats;
   if (!f || !(f.answerMs > WPM_MIN_MS) || !(f.charsTyped > 0)) return null;
   const wpm = Math.round((f.charsTyped / 5) / (f.answerMs / 60000));
@@ -2621,6 +2623,7 @@ function pub(room) {
       id: p.id, name: p.name, avatar: p.avatar, color: p.color, hearts: p.hearts, alive: p.alive, ghost: p.ghost,
       connected: p.connected !== false,
       bot: !!p.bot, botLevel: p.botLevel || null,
+      twitch: !!p.twitchSeat,
       frame: p.frame || "none", arrowSkin: p.arrowSkin || "classic",
       background: p.background || "none",
       /* Live typing telemetry for THIS match — see livePlayerWpm. Both are
@@ -2637,7 +2640,10 @@ function pub(room) {
       ...(p.prizes || defaultPrizeLook())
     })),
     spectatorCount: room.spectators.length,
-    spectators: room.spectators.map(s => ({ name: s.name }))
+    spectators: room.spectators.map(s => ({ name: s.name })),
+    // The linked stream, if any. Channel names are public; nothing else about
+    // the chat (no usernames, no message text) rides on the room snapshot.
+    twitch: room.twitch ? { channel: room.twitch.channel, status: room.twitch.status, chatters: room.twitch.seen.size } : null
   };
 }
 function broadcastRoom(room) { io.to(room.code).emit("room_update", pub(room)); }
@@ -3005,6 +3011,9 @@ function startTurn(room, playerId, turnMsOverride) {
   let totalMs = turnMsOverride != null ? turnMsOverride : computeTurnMs(room, words);
   if (chaos && chaos.id === "speed") totalMs = Math.max(computeTurnMs(room, words) * 0.65, Math.round(totalMs * 0.6));
   if (boss) totalMs = Math.round(totalMs * BOSS_TIME_BONUS); // extra clock: hype moment, not a trap
+  // Twitch Chat hears the word through the stream, which runs seconds behind
+  // the room. The allowance is the stream's delay, not a difficulty break.
+  if (p.twitchSeat && turnMsOverride == null) totalMs += CHAT_DELAY_MS;
   totalMs = Math.round(totalMs);
   room.turn = {
     playerId, words, wordIdx: 0, boss,
@@ -3333,6 +3342,10 @@ function startEveryoneRound(room) {
   const word = pickWords(room, 1)[0];
   let totalMs = computeTurnMs(room, [word]);
   if (chaos && chaos.id === "speed") totalMs = Math.round(Math.max(computeTurnMs(room, [word]) * 0.65, totalMs * 0.6));
+  // A live chat seat hears the word late (stream delay) — the shared clock
+  // stretches for everybody rather than the audience never making it in.
+  const seatForEs = chatSeat(room);
+  if (seatForEs && seatForEs.alive) totalMs += CHAT_ES_DELAY_MS;
   /* `at` stamps WHEN each answer landed, alongside `answers` which holds what
      it was. Only the last write before the deadline counts in this mode, so
      the last stamp is the one that measures how long that player actually
@@ -3766,7 +3779,7 @@ function applyRushGuess(room, p, text) {
    there is no separate bot scoring path that could drift. */
 function scheduleRushBots(room) {
   const rs = room.rush; if (!rs) return;
-  room.players.filter(p => p.bot).forEach(bot => {
+  room.players.filter(p => p.bot && !p.twitchSeat).forEach(bot => {
     bot.rushBotTimers = bot.rushBotTimers || [];
     const plan = RUSH.botFindPlan(rs.puzzle, bot.botLevel, RUSH.ROUND_MS, botRng);
     for (const step of plan) {
@@ -4090,6 +4103,9 @@ function removePlayerNow(room, p, opts) {
   const idx = room.players.indexOf(p);
   if (idx === -1) return;
   room.players.splice(idx, 1);
+  // The chat seat leaving (kicked, or the host unlinked) takes the stream
+  // connection with it — a seat nobody can see should not keep reading chat.
+  if (p.twitchSeat && room.twitch) unlinkTwitch(room);
   /* Walking out of a LIVE round is not the same news as leaving a lobby, and
      the people still playing should not have to guess which one just happened
      to the name that vanished off the board. Announcement only: the seat is
@@ -4105,6 +4121,7 @@ function removePlayerNow(room, p, opts) {
     stopTicker(room); clearTimeout(room.lobbyTimer); clearBotTimers(room);
     clearRushTimers(room); room.rush = null;   // a Word Rush round is a pile of timers — none may outlive the room
     room.players.forEach(pl => clearTimeout(pl.dcTimer));
+    if (room.twitch) unlinkTwitch(room);
     rooms.delete(room.code);
     // A Discord instance must not outlive its room, or the next person to
     // open the Activity would be sent to a lobby that no longer exists.
@@ -4195,6 +4212,7 @@ function makeBot(room, level) {
 function scheduleBotAnswer(room, t) {
   const bot = playerById(room, t.playerId);
   if (!bot || !bot.bot) return;
+  if (bot.twitchSeat) return startChatTurn(room, t);   // the audience answers, not a timer
   clearBotTypingTimers(bot);
   clearTimeout(bot._actT); bot._actT = null;
   const plan = botPlan(bot.botLevel, botRng);
@@ -4234,7 +4252,7 @@ function clearBotTypingTimers(bot) {
 /* Everyone Spells: every alive bot submits its own guess before the deadline. */
 function scheduleBotEsAnswers(room) {
   const es = room.es; if (!es) return;
-  room.players.filter(p => p.alive && p.bot).forEach(bot => {
+  room.players.filter(p => p.alive && p.bot && !p.twitchSeat).forEach(bot => {
     clearTimeout(bot._esT); bot._esT = null;
     clearBotTypingTimers(bot);
     const plan = botPlan(bot.botLevel, botRng);
@@ -4264,6 +4282,179 @@ function scheduleBotEsAnswers(room) {
 
 function clearBotTimers(room) {
   room.players.forEach(p => { if (p.bot) { clearTimeout(p._actT); clearTimeout(p._esT); p._actT = p._esT = null; clearBotTypingTimers(p); } });
+}
+
+/* =====================================================================
+   TWITCH CHAT SEAT — see lib/twitch.js for the why.
+   One seat per room, added by the host typing a channel name in the lobby.
+   It is a "bot" to every reward and ownership rule (no profile, never host,
+   never counted as a human, so it can't pad a podium) — but its answers come
+   from the audience instead of a timer.
+   ===================================================================== */
+const CHAT_DELAY_MS = 5000;               // stream latency allowance on chat's own turn
+const CHAT_ES_DELAY_MS = 3500;            // ... and on a shared Everyone Spells clock
+const CHAT_LOCK_AFTER_FIRST_MS = 4200;    // a small chat locks this long after its first vote
+const CHAT_LOCK_BEFORE_DEADLINE_MS = 900; // everybody else locks with this much fuse left
+const CHAT_MIN_DECIDE_MS = 1200;          // a landslide still waits this long for latecomers
+const CHAT_RUSH_GAP_MS = 1100;            // chat finds Word Rush words at a human pace, not a firehose
+const CHAT_SEEN_CAP = 20000;
+const twitchHub = TWITCH.createTwitchHub({
+  connect: process.env.SPELLBOMB_TEST === "1"
+    ? (global.__twitchConnect || (() => { const E = require("events"); const e = new E(); e.write = () => {}; e.destroy = () => {}; return e; }))
+    : undefined,
+  log: (...a) => console.warn("[twitch]", ...a)
+});
+
+function chatSeat(room) { return room.players.find(p => p.twitchSeat) || null; }
+
+function makeChatSeat(room, channel) {
+  return {
+    id: "twitch_" + Math.random().toString(36).slice(2, 10),
+    name: "Twitch Chat", bot: true, botLevel: "twitch", twitchSeat: true, channel,
+    connected: true, dcTimer: null, _actT: null, _esT: null, _typT: [],
+    avatar: "av_orb", color: "#9146ff",
+    hearts: room.settings.hearts, alive: true, ghost: false, streak: 0, best: 0,
+    profileId: null, correct: 0, outRound: null,
+    frame: "none", arrowSkin: "classic", background: "none"
+  };
+}
+
+function chatName(tw, login) { return (tw && tw.names.get(login)) || login; }
+
+function linkTwitch(room, channel) {
+  const name = TWITCH.normalizeChannel(channel);
+  if (!name) return "That isn't a Twitch channel name — use the name from twitch.tv/yourname.";
+  if (room.twitch && room.twitch.channel === name) return null;
+  if (!room.twitch && room.players.length >= 8) return "Room is full (8 players max) — free a seat for chat.";
+  const prev = room.twitch;
+  const tw = { channel: name, status: "connecting", names: new Map(), seen: new Set(), unsub: null, voteT: null, pulseT: null, pulse: null, rushNextAt: 0 };
+  room.twitch = tw;
+  const unsub = twitchHub.subscribe(name, {
+    onMessage: m => onTwitchMessage(room, tw, m),
+    onStatus: st => { if (room.twitch !== tw) return; const was = tw.status; tw.status = st; if (was !== st && rooms.get(room.code) === room) broadcastRoom(room); }
+  });
+  if (!unsub) { room.twitch = prev; return "Twitch chat is busy on this server right now — try again in a minute."; }
+  tw.unsub = unsub;
+  if (prev) { try { prev.unsub && prev.unsub(); } catch (_) {} clearTimeout(prev.voteT); clearTimeout(prev.pulseT); }
+  let seat = chatSeat(room);
+  if (!seat) { seat = makeChatSeat(room, name); room.players.push(seat); }
+  seat.channel = name;
+  sys(room, `📺 Twitch Chat (#${name}) took a seat. When the bomb lands on chat, everybody types the word — the most popular spelling is chat's answer.`, "good");
+  return null;
+}
+
+function unlinkTwitch(room) {
+  const tw = room.twitch; if (!tw) return;
+  room.twitch = null;
+  try { tw.unsub && tw.unsub(); } catch (_) {}
+  clearTimeout(tw.voteT); clearTimeout(tw.pulseT);
+  const seat = chatSeat(room);
+  if (seat) removePlayerNow(room, seat);          // re-enters with room.twitch already null
+}
+
+function clearChatTimers(t) { (t.chatTimers || []).forEach(h => clearTimeout(h)); t.chatTimers = []; }
+
+/* Passed Bomb: the bomb just landed on chat. */
+function startChatTurn(room, t) {
+  clearChatTimers(t);
+  t.chatVote = new TWITCH.ChatVote();
+  t.chatLocked = false;
+  t.chatStartedAt = now();
+  const seat = playerById(room, t.playerId);
+  // Say it twice. The stream may have been mid-sentence, mid-ad, or buffering
+  // when the first read went out — viewers deserve the same "say it again"
+  // a player at the keyboard has.
+  t.chatTimers.push(setTimeout(() => {
+    if (room.turn !== t || !t.started) return;
+    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true, repeat: true });
+  }, 2600));
+  t.chatTimers.push(setTimeout(() => lockChat(room, t), Math.max(600, (t.deadline - now()) - CHAT_LOCK_BEFORE_DEADLINE_MS)));
+  io.to(room.code).emit("chat_turn", { playerId: seat ? seat.id : null, channel: room.twitch ? room.twitch.channel : null, deadline: t.deadline, now: now() });
+}
+
+function lockChat(room, t) {
+  if (room.turn !== t || !t.started || t.chatLocked || !t.chatVote) return;
+  const lead = t.chatVote.leader();
+  if (!lead) return;                                 // silence: the fuse times chat out like anybody
+  t.chatLocked = true;
+  clearChatTimers(t);
+  const tw = room.twitch;
+  const first = lead.first ? chatName(tw, lead.first) : null;
+  io.to(room.code).emit("chat_lock", { text: lead.text, count: lead.count, voters: t.chatVote.voters, first });
+  sys(room, `📺 Chat locked in with ${lead.count} of ${t.chatVote.voters} vote${t.chatVote.voters === 1 ? "" : "s"}${first ? ` — first called by ${first}` : ""}.`);
+  clearTypingPreview(room);
+  submitAnswer(room, t.playerId, lead.text);
+}
+
+function emitChatVotes(room, tw, mode, vote) {
+  if (tw.voteT) return;                              // trailing throttle: ~5 paints a second
+  tw.voteT = setTimeout(() => {
+    tw.voteT = null;
+    if (room.twitch !== tw) return;
+    // Everyone Spells grades every player on the same word, so chat's
+    // spellings stay sealed there exactly like a human's: a count, no letters.
+    if (mode === "es") io.to(room.code).emit("chat_votes", { mode, voters: vote.voters });
+    else {
+      io.to(room.code).emit("chat_votes", { mode, voters: vote.voters, top: vote.top(3).map(v => ({ text: v.text, count: v.count })) });
+      // The leading spelling also drives the ordinary live-typing preview, so
+      // every board that already shows a player typing shows chat typing too.
+      const seat = chatSeat(room), lead = vote.leader();
+      if (seat && lead && room.turn && room.turn.playerId === seat.id) io.to(room.code).emit("typing_preview", { playerId: seat.id, name: seat.name, text: sanitizePreviewText(lead.text) });
+    }
+  }, 200);
+}
+
+function onTwitchMessage(room, tw, msg) {
+  if (room.twitch !== tw || rooms.get(room.code) !== room) return;
+  if (tw.seen.size < CHAT_SEEN_CAP && !tw.seen.has(msg.user)) tw.seen.add(msg.user);
+  if (tw.names.size < CHAT_SEEN_CAP) tw.names.set(msg.user, msg.display);
+  if (!room.running) return;
+  const seat = chatSeat(room);
+  if (!seat || !seat.alive) return;
+
+  if (room.rush) {                                   // WORD RUSH: chat hunts words too
+    const rs = room.rush; if (!rs || rs.phase !== "live" || now() > rs.endsAt) return;
+    const g = TWITCH.chatGuess(msg.text);
+    if (!g || g.includes(" ") || now() < tw.rushNextAt) return;
+    tw.rushNextAt = now() + CHAT_RUSH_GAP_MS;
+    applyRushGuess(room, seat, g);
+    return;
+  }
+
+  if (room.settings.turnStyle === "everyone") {      // EVERYONE SPELLS: chat's answer is its plurality
+    const es = room.es; if (!es || now() > es.deadline) return;
+    const g = TWITCH.chatGuess(msg.text); if (!g) return;
+    es.chatVote = es.chatVote || new TWITCH.ChatVote();
+    if (!es.chatVote.add(msg.user, g, now())) return;
+    esSubmit(room, seat.id, es.chatVote.leader().text);
+    emitChatVotes(room, tw, "es", es.chatVote);
+    return;
+  }
+
+  const t = room.turn;
+  if (!t || !t.started) return;
+  if (t.playerId === seat.id) {                      // PASSED BOMB, chat's turn: vote
+    if (t.chatLocked || !t.chatVote) return;
+    const g = TWITCH.chatGuess(msg.text); if (!g) return;
+    const firstVote = t.chatVote.firstAt == null;
+    if (!t.chatVote.add(msg.user, g, now())) return;
+    emitChatVotes(room, tw, "bomb", t.chatVote);
+    if (firstVote) t.chatTimers.push(setTimeout(() => lockChat(room, t), Math.min(CHAT_LOCK_AFTER_FIRST_MS, Math.max(300, t.deadline - now() - CHAT_LOCK_BEFORE_DEADLINE_MS))));
+    if (t.chatVote.decided() && now() - t.chatStartedAt >= CHAT_MIN_DECIDE_MS) lockChat(room, t);
+    return;
+  }
+
+  // Somebody else is holding the bomb: chat is the crowd. BOOM or SAFE.
+  const call = TWITCH.chatCall(msg.text); if (!call) return;
+  if (!tw.pulse || tw.pulse.turn !== t) tw.pulse = { turn: t, boom: new Set(), safe: new Set() };
+  tw.pulse.boom.delete(msg.user); tw.pulse.safe.delete(msg.user);
+  tw.pulse[call].add(msg.user);
+  if (tw.pulseT) return;
+  tw.pulseT = setTimeout(() => {
+    tw.pulseT = null;
+    if (room.twitch !== tw || !tw.pulse || room.turn !== tw.pulse.turn) return;
+    io.to(room.code).emit("chat_pulse", { playerId: t.playerId, boom: tw.pulse.boom.size, safe: tw.pulse.safe.size });
+  }, 250);
 }
 
 /* =====================================================================
@@ -4298,6 +4489,66 @@ function clientIp(socket) {
   }
   return socket.handshake.address;
 }
+/* The one way a match starts — the host's Start button and the front door's
+   PLAY NOW both come through here. Returns an error to show, or null. */
+function startMatch(room) {
+  clearTimeout(room.lobbyTimer);
+  promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
+  // A lone player can no longer start: they add bots (or wait for a friend).
+  if (room.players.length < 2) return "Add a bot or a friend — you need at least 2 players to start.";
+  // `_feats` is the per-match counter block behind the live WPM/accuracy
+  // readout and the end-of-match stats. It is cleared HERE, with every other
+  // per-match field, so a rematch starts from a clean speed and a clean hit
+  // rate instead of inheriting the last game's — the previous match's totals
+  // were already folded into the profile at its game over.
+  room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; p.missStreak = 0; p._feats = null; });
+  // One id per match — every chest and every gold payout is keyed on it, so
+  // no reconnect, retry or duplicated game_over can ever pay twice.
+  room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  room.turnsResolved = 0;
+  room.running = true; room.round = 1; room.passes = 0; room.eliminationOrder = []; room.duelAnnounced = false;
+  // A NEW match gets a new progression. This is the only place one is built.
+  // Starting Level picks WHERE the ladder begins; growth paces how fast it
+  // climbs from there. This is the ONLY place a progression is constructed —
+  // mid-match nothing may rebuild it, which is what stops a reconnect or a
+  // host migration from handing anyone a fresh, easier game.
+  room.diff = DIFF.createProgression({
+    growth: room.settings.growth,
+    startTier: Math.max(0, TIERS.findIndex(t => t.toLowerCase() === room.settings.startTier))
+  });
+  syncTier(room);
+  room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
+  room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
+  room.roundStartedAt = Date.now(); room.roundEndedAt = null; // round clock: 00:00, resumes live for everyone
+  /* WORD RUSH takes the whole match from here. It shares the match id, the
+     proof-of-play counters and the reward path with Passed Bomb — it just
+     does not have turns, a bomb timer or hearts, so none of the machinery
+     below (the tick loop, the fuse, the turn scheduler) is started for it. */
+  if (room.settings.mode === "rush") {
+    room.turn = null; room.es = null;
+    startRushMatch(room);
+    return null;
+  }
+  room.rush = null;
+  startTicker(room);
+  io.to(room.code).emit("sfx", { name: "roundStart" });
+  if (room.settings.turnStyle === "everyone") {
+    sys(room, `📢 EVERYONE SPELLS (${TIERS[room.tier]}) — same word, secret answers, big reveal.`, "boom");
+    broadcastRoom(room);
+    setTimeout(() => startEveryoneRound(room), 900);
+  } else {
+    const firstPool = connectedAlive(room);
+    const first = rand(firstPool.length ? firstPool : alivePlayers(room)).id;
+    sys(room, `💣 Round 1 (${TIERS[room.tier]})! The bomb lands on ${playerById(room, first).name}…`, "boom");
+    broadcastRoom(room);
+    setTimeout(() => startTurn(room, first), 900);
+  }
+  return null;
+}
+
+const QUICK_PLAY_BOTS = ["easy", "medium"];
+const QUICK_PLAY_LEAD_MS = 1600;   // long enough to see the seats fill, short enough to feel instant
+
 io.on("connection", socket => {
   const ip = clientIp(socket);
   const ipCount = (socketsByIp.get(ip) || 0) + 1;
@@ -4361,7 +4612,7 @@ io.on("connection", socket => {
     pid = guardPid(pid); if (pid === false) return rejectPid();
     let code; do { code = roomCode(); } while (rooms.has(code));
     const room = newRoom(code); rooms.set(code, room);
-    countJoin(typeof src === "string" && src === "daily" ? "daily" : "created");
+    countJoin(src === "daily" || src === "stream" ? src : "created");
     joinRoom(socket, room, name, true, avatar, pid);
   });
 
@@ -4651,57 +4902,32 @@ io.on("connection", socket => {
 
   socket.on("start_game", () => {
     const room = rooms.get(roomCodeRef); if (!room || room.hostId !== socket.id || room.running) return;
-    clearTimeout(room.lobbyTimer);
-    promoteSpectators(room); // safety net — never start a game with someone stuck watching a lobby
-    // A lone player can no longer start: they add bots (or wait for a friend).
-    if (room.players.length < 2) return socket.emit("error_msg", "Add a bot or a friend — you need at least 2 players to start.");
-    // `_feats` is the per-match counter block behind the live WPM/accuracy
-    // readout and the end-of-match stats. It is cleared HERE, with every other
-    // per-match field, so a rematch starts from a clean speed and a clean hit
-    // rate instead of inheriting the last game's — the previous match's totals
-    // were already folded into the profile at its game over.
-    room.players.forEach(p => { p.hearts = room.settings.hearts; p.alive = true; p.ghost = false; p.streak = 0; p.best = 0; p.correct = 0; p.outRound = null; p.turnsTaken = 0; p.missStreak = 0; p._feats = null; });
-    // One id per match — every chest and every gold payout is keyed on it, so
-    // no reconnect, retry or duplicated game_over can ever pay twice.
-    room.matchId = "m_" + room.code + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
-    room.turnsResolved = 0;
-    room.running = true; room.round = 1; room.passes = 0; room.eliminationOrder = []; room.duelAnnounced = false;
-    // A NEW match gets a new progression. This is the only place one is built.
-    // Starting Level picks WHERE the ladder begins; growth paces how fast it
-    // climbs from there. This is the ONLY place a progression is constructed —
-    // mid-match nothing may rebuild it, which is what stops a reconnect or a
-    // host migration from handing anyone a fresh, easier game.
-    room.diff = DIFF.createProgression({
-      growth: room.settings.growth,
-      startTier: Math.max(0, TIERS.findIndex(t => t.toLowerCase() === room.settings.startTier))
-    });
-    syncTier(room);
-    room.masteryStage = 0; room.bossCooldown = 2; // small grace: no boss in the first couple of turns
-    room.usedWords = new Set(); // recentWords is NOT reset — anti-repeat carries across rematches
-    room.roundStartedAt = Date.now(); room.roundEndedAt = null; // round clock: 00:00, resumes live for everyone
-    /* WORD RUSH takes the whole match from here. It shares the match id, the
-       proof-of-play counters and the reward path with Passed Bomb — it just
-       does not have turns, a bomb timer or hearts, so none of the machinery
-       below (the tick loop, the fuse, the turn scheduler) is started for it. */
-    if (room.settings.mode === "rush") {
-      room.turn = null; room.es = null;
-      startRushMatch(room);
-      return;
+    const err = startMatch(room);
+    if (err) socket.emit("error_msg", err);
+  });
+
+  /* PLAY NOW — the front door's one button. A room of your own, two bots
+     already in their seats, and the match starting by itself a beat after you
+     land, so the lobby reads as "match found" rather than a form to fill in.
+     Everything after this is the ordinary room: invite a friend from the
+     results screen and the next match is a real one. */
+  socket.on("quick_play", ({ name, avatar, pid } = {}) => {
+    if (tooFast("create_room", 1500)) return;
+    pid = guardPid(pid); if (pid === false) return rejectPid();
+    let code; do { code = roomCode(); } while (rooms.has(code));
+    const room = newRoom(code); rooms.set(code, room);
+    countJoin("quick");
+    joinRoom(socket, room, name, true, avatar, pid);
+    if (!room.players.some(p => p.id === socket.id)) return;
+    for (const level of QUICK_PLAY_BOTS) {
+      const bot = makeBot(room, level); bot.hearts = room.settings.hearts; room.players.push(bot);
     }
-    room.rush = null;
-    startTicker(room);
-    io.to(room.code).emit("sfx", { name: "roundStart" });
-    if (room.settings.turnStyle === "everyone") {
-      sys(room, `📢 EVERYONE SPELLS (${TIERS[room.tier]}) — same word, secret answers, big reveal.`, "boom");
-      broadcastRoom(room);
-      setTimeout(() => startEveryoneRound(room), 900);
-    } else {
-      const firstPool = connectedAlive(room);
-      const first = rand(firstPool.length ? firstPool : alivePlayers(room)).id;
-      sys(room, `💣 Round 1 (${TIERS[room.tier]})! The bomb lands on ${playerById(room, first).name}…`, "boom");
-      broadcastRoom(room);
-      setTimeout(() => startTurn(room, first), 900);
-    }
+    sys(room, "🎮 Match found — two bots took their seats. Invite friends any time from the results screen.", "good");
+    broadcastRoom(room);
+    room.quickStartT = setTimeout(() => {
+      if (rooms.get(code) !== room || room.running || !room.players.some(p => p.id === socket.id)) return;
+      startMatch(room);
+    }, QUICK_PLAY_LEAD_MS);
   });
 
   /* Host-only: add a practice bot (easy / medium / hard) up to the 8-seat cap.
@@ -4724,6 +4950,32 @@ io.on("connection", socket => {
     // choice, not a surprise.
     const hardN = room.players.filter(p => p.bot && p.botLevel === "hard").length;
     if (level === "hard" && hardN === 3) sys(room, "⚠️ Three HARD bots — that's a gauntlet. Mix in an easy one if you want mercy.", "boom");
+    broadcastRoom(room);
+  });
+
+  /* Host-only, lobby-only: seat (or re-point) the Twitch Chat player. */
+  socket.on("twitch_link", ({ channel } = {}) => {
+    if (tooFast("twitch_link", 1500)) return;
+    const room = rooms.get(roomCodeRef);
+    if (!room || room.hostId !== socket.id || room.running) return;
+    const err = linkTwitch(room, channel);
+    if (err) return socket.emit("error_msg", err);
+    broadcastRoom(room);
+  });
+  /* DEV ONLY (ALLOW_TEST_CHEATS=1): speak in this room's linked chat without
+     a stream, so the chat seat can be played and screenshot locally. Dead in
+     production — the flag is never set there. */
+  if (ALLOW_TEST_CHEATS) socket.on("dev_twitch_say", ({ user, text } = {}) => {
+    const room = rooms.get(roomCodeRef);
+    if (!room || !room.twitch || room.hostId !== socket.id) return;
+    const login = String(user || "viewer").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 25) || "viewer";
+    onTwitchMessage(room, room.twitch, { user: login, display: login, text: String(text || "").slice(0, 200) });
+  });
+  socket.on("twitch_unlink", () => {
+    if (tooFast("twitch_unlink", 500)) return;
+    const room = rooms.get(roomCodeRef);
+    if (!room || room.hostId !== socket.id || room.running || !room.twitch) return;
+    unlinkTwitch(room);
     broadcastRoom(room);
   });
 
@@ -5933,6 +6185,13 @@ if (process.env.SPELLBOMB_TEST === "1") {
     NAME_CODE_NAMES, LIVE_NAME_CODES, LEADERBOARD_FIELDS,
     forgetProfile,     // erasure, so test/privacy.test.js can prove the delete button really deletes
     setBotRng(fn) { botRng = typeof fn === "function" ? fn : Math.random; },
+    // Twitch: feed a chat line straight into a room, as the hub would.
+    twitch: {
+      say(room, user, text) { if (room.twitch) onTwitchMessage(room, room.twitch, { user, display: user, text }); },
+      lockNow(room) { if (room.turn) lockChat(room, room.turn); },
+      startTurn(room, id) { clearTimeout(room.nextTurnHandle); startTurn(room, id); },
+      hub: twitchHub, CHAT_DELAY_MS
+    },
     // Pure helpers, exposed so their edge cases can be tested directly rather
     // than inferred from a whole staged match.
     normalizeAnswer,
@@ -6070,15 +6329,19 @@ function diagnose(pid) {
 // this is a page that at least looks like the rest of the site. There are
 // no server-rendered deep links to fall back to (the client is a single
 // page that switches screens via ?room=/?ref= query params, not paths).
+const PAINT = require("./public/js/patch-art.js");
+const LOST_ART = PAINT.errorArt("lost");
 app.use((req, res) => {
+  // Drawn in the patch notes' MS Paint hand — errors look like the game.
   res.status(404).type("html").send(
-    `<!doctype html><html lang="en"><head><meta charset="UTF-8">` +
+    `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>404 — SpellBomb</title>` +
     `<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;` +
     `font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#120d1d;color:#f6efff;text-align:center;padding:24px}` +
-    `a{color:#ffb703;font-weight:800}</style></head><body>` +
-    `<div style="font-size:3.2rem">💣</div><h1>404 — nothing here</h1>` +
-    `<p style="color:#a291c9">That page doesn't exist. <a href="/">Back to SpellBomb</a></p>` +
+    `.pa{width:min(420px,92vw);border:3px solid #000;box-shadow:6px 6px 0 #000;background:#fff;line-height:0}.pa svg{width:100%;height:auto}` +
+    `h1{font-family:"Courier New",monospace;margin:6px 0 0}a{color:#ffb703;font-weight:800}</style></head><body>` +
+    `<div class="pa">${LOST_ART}</div><h1>404 — nothing here</h1>` +
+    `<p style="color:#a291c9">The bomb looked everywhere. That page doesn't exist. <a href="/">Back to SpellBomb</a></p>` +
     `</body></html>`
   );
 });

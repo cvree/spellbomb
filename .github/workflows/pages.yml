@@ -1,0 +1,53 @@
+name: Pages front door
+
+# Publishes pages/ to GitHub Pages: the instant-loading doorway that wakes the
+# Render server and forwards players (and their ?room= code) to it. It is not
+# a copy of the game — the game, the rooms and the database all stay on the
+# one Render server, which is why both addresses share everything.
+#
+# One-time setup: repository Settings → Pages → Source: "GitHub Actions".
+# (GitHub Pages on a PRIVATE repository needs a paid GitHub plan.)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pages/**"
+      - "public/js/patch-art.js"
+      - "public/fonts/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/fonts
+          cp -r pages/. _site/
+          cp public/js/patch-art.js _site/
+          cp public/fonts/press-start-2p-latin.woff2 public/fonts/baloo2-variable-latin.woff2 _site/fonts/
+          cp public/icons/icon-192.png _site/
+          cp _site/index.html _site/404.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

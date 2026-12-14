@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<!--
+  SPELLBOMB — THE GITHUB PAGES FRONT DOOR
+
+  This is NOT a second copy of the game. It is a doorway that loads in a
+  blink from GitHub's CDN while the real server (Render) wakes up, then walks
+  the player through to it — carrying ?room=CODE with it, so a friend's
+  invite link works from either address.
+
+  Because it forwards to the ONE real server, both links share everything:
+  the same rooms, the same profiles, the same database. There is nothing to
+  keep in sync.
+
+  Point it at a different server by changing the meta tag below.
+  Deployed by .github/workflows/pages.yml (which also copies in
+  patch-art.js and the fonts this page uses).
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="spellbomb-server" content="https://spell-bob.onrender.com">
+<title>SpellBomb — play live with friends</title>
+<meta name="description" content="Spell the word. Pass the bomb. A live multiplayer spelling party game — play free with friends, in Discord, or with your Twitch chat.">
+<meta property="og:title" content="SpellBomb — play live with friends">
+<meta property="og:description" content="Spell the word. Pass the bomb. Free, live, no signup — bring your Discord or your Twitch chat.">
+<meta property="og:image" content="https://spell-bob.onrender.com/icons/og-image.png">
+<meta name="theme-color" content="#120d1d">
+<link rel="icon" href="icon-192.png">
+<style>
+  @font-face{font-family:'Press Start 2P';src:url('fonts/press-start-2p-latin.woff2') format('woff2');font-display:swap}
+  @font-face{font-family:'Baloo 2';src:url('fonts/baloo2-variable-latin.woff2') format('woff2');font-weight:400 900;font-display:swap}
+  :root{--hot:#ff4d6d;--fuse:#ffb703;--good:#3ddc97;--twitch:#9146ff;--dim:#a291c9}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;
+    background:radial-gradient(ellipse at 30% 20%,#3a1d5c 0%,#120d1d 60%) fixed,#120d1d;color:#f6efff;
+    font-family:'Baloo 2',system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:center}
+  main{width:min(440px,100%);display:flex;flex-direction:column;align-items:center;gap:14px}
+  h1{margin:0;font-size:clamp(2.4rem,11vw,3.8rem);font-weight:900;line-height:1}
+  h1 .a{color:var(--fuse);text-shadow:0 0 26px rgba(255,183,3,.4)} h1 .b{color:var(--hot);text-shadow:0 0 6px rgba(255,77,109,.9),0 0 26px rgba(255,77,109,.6)}
+  .tag{margin:0;color:var(--dim);font-weight:700}
+  .paint{width:100%;border:3px solid #000;box-shadow:6px 6px 0 #000;background:#fff;line-height:0;transform:rotate(-1deg)}
+  .paint svg{width:100%;height:auto;display:block}
+  .status{font-family:'Press Start 2P',monospace;font-size:.7rem;line-height:1.7;color:#fff;min-height:2.4em}
+  .fuse{width:100%;height:14px;border:3px solid #000;background:#2a1c45;box-shadow:3px 3px 0 #000}
+  .fuse i{display:block;height:100%;width:0;background:repeating-linear-gradient(90deg,var(--fuse) 0 10px,var(--hot) 10px 20px);transition:width .5s steps(8,end)}
+  .go{display:flex;flex-direction:column;gap:4px;align-items:center;width:100%;padding:16px;border-radius:16px;text-decoration:none;color:#fff;
+    background:linear-gradient(180deg,#ff6b81,var(--hot) 55%,#e0304f);border:3px solid #ffd6de;box-shadow:0 6px 0 #8f1630,0 0 26px rgba(255,77,109,.55)}
+  .go b{font-family:'Press Start 2P',monospace;font-size:.95rem;text-shadow:3px 3px 0 #8f1630}
+  .go small{font-weight:800;letter-spacing:.05em;text-transform:uppercase;font-size:.72rem;opacity:.9}
+  .go:active{transform:translateY(5px);box-shadow:0 1px 0 #8f1630}
+  .meta{font-size:.82rem;color:var(--dim);font-weight:700;line-height:1.5}
+  .meta a{color:var(--fuse)}
+  .chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  .chips span{font-size:.75rem;font-weight:900;padding:5px 10px;border-radius:999px;border:1px solid rgba(180,130,255,.5);background:rgba(124,92,255,.12)}
+  .chips .tw{border-color:var(--twitch);background:rgba(145,70,255,.22)}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="a">Spell</span><span class="b">Bomb</span></h1>
+  <p class="tag">Spell the word. Pass the bomb.</p>
+  <div class="paint" id="art" aria-hidden="true"></div>
+  <div class="status" id="status" role="status" aria-live="polite">Waking the bomb…</div>
+  <div class="fuse" aria-hidden="true"><i id="fuse"></i></div>
+  <a class="go" id="go" href="#"><b id="goLabel">▶ PLAY NOW</b><small id="goSub">opens the moment the server is up</small></a>
+  <div class="chips"><span>🎮 vs bots</span><span>🎉 party rooms</span><span class="tw">📺 Twitch chat plays</span><span>🎧 Discord</span></div>
+  <p class="meta" id="meta">Free · no signup · any device<br>Main address: <a id="serverLink" href="#"></a></p>
+</main>
+<script src="patch-art.js"></script>
+<script>
+(function () {
+  "use strict";
+  var SERVER = (document.querySelector('meta[name="spellbomb-server"]').content || "").replace(/\/$/, "");
+  var params = new URLSearchParams(location.search);
+  var room = (params.get("room") || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+  // Only the query keys the game understands travel on — nothing else from
+  // this page's URL is forwarded.
+  var fwd = new URLSearchParams();
+  if (room) fwd.set("room", room);
+  if (params.get("ref")) fwd.set("ref", params.get("ref").replace(/[^a-z0-9_-]/gi, "").slice(0, 20));
+  var target = SERVER + "/" + (fwd.toString() ? "?" + fwd.toString() : "");
+  var $ = function (id) { return document.getElementById(id); };
+  var draw = function (kind) { try { if (window.SBPatchArt) $("art").innerHTML = SBPatchArt.errorArt(kind); } catch (e) {} };
+
+  $("go").href = target;
+  $("serverLink").href = SERVER; $("serverLink").textContent = SERVER.replace(/^https?:\/\//, "");
+  if (room) { $("goLabel").textContent = "▶ JOIN " + room; }
+  draw("napping");
+
+  var started = Date.now(), EXPECT_MS = 50000, GIVE_UP_MS = 150000, awake = false;
+  function tick() {
+    if (awake) return;
+    var s = Math.round((Date.now() - started) / 1000);
+    $("fuse").style.width = Math.min(96, ((Date.now() - started) / EXPECT_MS) * 100) + "%";
+    if (s >= 3) $("status").textContent = "Waking the bomb… " + s + "s" + (s > 20 ? " (free servers nap — almost there)" : "");
+  }
+  var tickT = setInterval(tick, 500);
+
+  function wake() {
+    if (awake) return;
+    if (Date.now() - started > GIVE_UP_MS) return giveUp();
+    // no-cors: we never read the answer, we only need the server to have
+    // answered at all — which a sleeping host does only once it is up.
+    fetch(SERVER + "/healthz?wake=" + Date.now(), { mode: "no-cors", cache: "no-store" })
+      .then(function () { ready(); })
+      .catch(function () { setTimeout(wake, 3000); });
+  }
+  function ready() {
+    awake = true; clearInterval(tickT);
+    $("fuse").style.width = "100%";
+    $("status").textContent = room ? "AWAKE! Taking you to room " + room + "…" : "AWAKE! Lighting the fuse…";
+    $("goSub").textContent = "server is up — tap if it doesn't open";
+    setTimeout(function () { location.replace(target); }, 500);
+  }
+  function giveUp() {
+    clearInterval(tickT);
+    draw("unplugged");
+    $("status").textContent = "The bomb won't wake up.";
+    $("goLabel").textContent = "↻ TRY AGAIN";
+    $("goSub").textContent = "or try the main address below";
+    $("go").href = location.href;
+  }
+  wake();
+})();
+</script>
+</body>
+</html>

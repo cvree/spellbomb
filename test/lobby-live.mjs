@@ -459,7 +459,7 @@ section("9. Opening a room commits, and always releases");
     disabled: document.getElementById("createBtn").disabled,
     label: document.getElementById("createBtn").textContent,
   }));
-  ok("the room opening releases the button and restores its label", !btn.working && !btn.disabled && /party room/i.test(btn.label), JSON.stringify(btn));
+  ok("the room opening releases the button and restores its label", !btn.working && !btn.disabled && /create room/i.test(btn.label), JSON.stringify(btn));
 
   // …and so does a refusal, which is the case that would otherwise strand it.
   await page.evaluate(() => { showScreen("home"); document.getElementById("codeInput").value = "ZZZZ"; });

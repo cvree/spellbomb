@@ -53,18 +53,6 @@
   el("twitchUnlink")?.addEventListener("click", () => { play("ui_toggle_off", { vol: .35 }); socket.emit("twitch_unlink"); });
   try { const saved = localStorage.getItem("spellbomb_twitch"); if (saved && el("twitchChannel")) el("twitchChannel").value = saved; } catch (e) {}
 
-  // The Stream room door lands you in a lobby with the channel box ready.
-  socket.on("joined", ({ host } = {}) => {
-    if (typeof STREAM_DOOR === "undefined" || !STREAM_DOOR) return;
-    STREAM_DOOR = false;
-    if (!host) return;
-    setTimeout(() => {
-      const box = el("twitchChannel"); if (!box) return;
-      box.closest(".twitch-bar")?.classList.add("beckon");
-      try { box.focus(); box.select(); } catch (e) {}
-    }, 350);
-  });
-
   function paintStreamJoin(state) {
     const box = el("streamJoin"); if (!box || !state) return;
     const on = !!state.twitch;

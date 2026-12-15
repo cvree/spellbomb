@@ -2345,32 +2345,17 @@ function ensureName(){
 // A brand-new player meets the front door already named — a silly name in
 // the box is an invitation to change it; an empty box is homework.
 if(!$("nameInput").value.trim() || $("nameInput").value.trim()==="Player") ensureName();
-$("nameDiceBtn")?.addEventListener("click",()=>{
-  AudioFX.ensure(); AudioFX.play("ui_click_hi",{vol:.35});
-  const n=randomName(); $("nameInput").value=n; localStorage.setItem("spellbomb_name",n);
-  $("nameInput").classList.remove("rolled"); void $("nameInput").offsetWidth; $("nameInput").classList.add("rolled");
-});
-/* PLAY NOW — a real match, no lobby to fill in. The server seats two bots and
-   starts by itself (see quick_play in server.js). */
+/* Practice vs bots — a real match, no lobby to fill in. The server seats two
+   bots and starts by itself (see quick_play in server.js). */
 $("playNowBtn")?.addEventListener("click",e=>{
   unlockAudio();
   const name=ensureName();
   DISCORD_AUTOJOIN=false;
-  armRoomButton(e.currentTarget,"🎮 Finding a match…");
+  armRoomButton(e.currentTarget,"🤖 Finding a match…");
   socket.emit("quick_play",{name, avatar:selectedAvatar, pid:PID});
 });
-/* STREAM ROOM — an ordinary room that opens with the Twitch seat's channel
-   box focused, because that is the only thing a streamer came to do. */
-let STREAM_DOOR=false;
-$("streamBtn")?.addEventListener("click",e=>{
-  unlockAudio();
-  const name=ensureName();
-  DISCORD_AUTOJOIN=false; STREAM_DOOR=true;
-  armRoomButton(e.currentTarget,"📺 Opening a stream room…");
-  socket.emit("create_room",{name, avatar:selectedAvatar, pid:PID, src:"stream"});
-});
 /* Arrived on a friend's (or a streamer's) link: the whole page becomes one
-   button. PLAY NOW and the room doors step back; Join is the hero. */
+   button. Create room and practice step back; Join is the hero. */
 const LINK_CODE=(params.get("room")||"").toUpperCase().slice(0,4);
 if(LINK_CODE){
   document.body.classList.add("arrived-link");

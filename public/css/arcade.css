@@ -49,57 +49,22 @@
   display:grid;place-items:center;font-size:.72rem;background:var(--fuse);color:#1a0f2e;font-weight:900;
   box-shadow:0 2px 0 rgba(0,0,0,.4)}
 .you-avatar[aria-expanded="true"]{border-color:var(--hot);box-shadow:var(--neon-hot)}
-.you-dice{flex:0 0 auto;width:48px;height:48px;border-radius:12px;border:2px solid rgba(180,130,255,.55);
-  background:#120a22;font-size:1.3rem;cursor:pointer;transition:transform .15s ease}
-.you-dice:hover{transform:rotate(18deg)}
-.you-dice:active{transform:rotate(-30deg) scale(.9)}
-#nameInput.rolled{animation:name-roll .35s ease}
-@keyframes name-roll{0%{transform:translateY(-6px);opacity:.3}100%{transform:none;opacity:1}}
-
 /* The avatar wall folds away behind your face. Still in the DOM (and still
-   its own scroll container) — just not between you and the PLAY button. */
+   its own scroll container) — just not between you and Create room. */
 .avatar-picker.collapsed{max-height:0 !important;padding-top:0 !important;padding-bottom:0 !important;
   border-color:transparent !important;overflow:hidden !important;opacity:0;pointer-events:none;margin:-7px 0}
 .avatar-picker{transition:max-height .28s ease,opacity .2s ease,padding .28s ease}
 
-/* PLAY NOW — an arcade cabinet button. Thick bottom lip, pixel label,
-   scanline texture, a glow that breathes. */
-.btn.arcade-play{position:relative;flex-direction:column;gap:6px;padding:20px 18px 18px;border-radius:18px;
-  background:linear-gradient(180deg,#ff6b81 0%,var(--hot) 52%,#e0304f 100%);
-  border:3px solid #ffd6de;color:#fff;
-  box-shadow:0 7px 0 #8f1630,0 10px 0 rgba(0,0,0,.35),0 0 18px rgba(255,77,109,.55);
-  transition:transform .08s ease,box-shadow .08s ease;isolation:isolate}
-.btn.arcade-play::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--scan);opacity:.35;pointer-events:none;z-index:-1}
-/* The breath. It used to animate the button's own box-shadow between a small
-   glow and the full neon, and a box-shadow is paint: the browser re-drew a
-   48px blur around the button sixty times a second for as long as the front
-   door was open — which is the whole time anyone is deciding what to do.
-   The full neon is drawn ONCE now, on a layer of its own, and only that
-   layer's opacity breathes; opacity is the compositor's job, not paint's.
-   (The button no longer clips its overflow, or the glow would be cut off at
-   its edge; the scanlines take the radius instead.) */
-.btn.arcade-play::before{content:"";position:absolute;inset:-3px;border-radius:inherit;pointer-events:none;z-index:-2;
-  box-shadow:var(--neon-hot);opacity:0;animation:cab-breathe 2.2s ease-in-out infinite}
-.btn.arcade-play .ap-label{font-family:var(--font-arcade);font-size:clamp(1rem,4.6vw,1.3rem);letter-spacing:.06em;
-  text-shadow:3px 3px 0 #8f1630}
-.btn.arcade-play .ap-sub{font-size:.78rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.92}
-.btn.arcade-play:hover{transform:translateY(-2px)}
-.btn.arcade-play:active,.btn.arcade-play.working{transform:translateY(6px);box-shadow:0 1px 0 #8f1630,0 3px 0 rgba(0,0,0,.35),var(--neon-hot)}
-@keyframes cab-breathe{0%,100%{opacity:0}50%{opacity:1}}
-
-.door-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.door-row .btn{padding:13px 10px;font-size:.98rem !important}
-.btn.stream-door{background:linear-gradient(135deg,var(--twitch),#6b2cf5);border-color:transparent;color:#fff;
-  box-shadow:0 6px 22px rgba(145,70,255,.4)}
-.code-row{display:grid;grid-template-columns:1fr auto;gap:8px}
-.code-row #codeInput{font-family:var(--font-arcade);font-size:.9rem;letter-spacing:.3em}
-.code-row #codeInput::placeholder{font-family:var(--font-body);letter-spacing:.2em;font-size:.9rem}
-.code-row .btn{width:auto;padding-inline:18px}
-.door-note{margin:2px 0 0;font-size:.76rem;color:var(--dim);font-weight:700}
+/* Practice vs bots: there for anyone playing alone, quiet enough that it is
+   not a fourth thing to choose between. */
+.home-solo{align-self:center;margin-top:2px;padding:6px 10px;background:none;border:0;cursor:pointer;
+  color:var(--dim);font:inherit;font-weight:800;font-size:.88rem;
+  text-decoration:underline;text-decoration-color:rgba(180,130,255,.45);text-underline-offset:4px}
+.home-solo:hover,.home-solo:focus-visible{color:var(--text);text-decoration-color:currentColor}
+.home-solo.working{opacity:.7;cursor:progress}
 
 /* Arrived on somebody's link: one button. */
-body.arrived-link #playNowBtn,body.arrived-link .door-row,body.arrived-link .door-note{display:none}
-body.arrived-link .code-row{grid-template-columns:1fr}
+body.arrived-link #createBtn,body.arrived-link #screen-home .divider,body.arrived-link #playNowBtn{display:none}
 body.arrived-link #joinBtn{width:100%;padding:20px 18px;font-family:var(--font-arcade);font-size:clamp(.82rem,3.8vw,1rem);
   letter-spacing:.04em;border:3px solid #c9ffe6;box-shadow:0 7px 0 #137a51,0 10px 0 rgba(0,0,0,.35),0 0 26px rgba(61,220,151,.6)}
 body.arrived-link #joinBtn:active{transform:translateY(6px);box-shadow:0 1px 0 #137a51}

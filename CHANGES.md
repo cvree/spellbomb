@@ -33,7 +33,19 @@ found", with no way back to the other doors except editing the URL.
   off; the same eased band runs on `.live-bomb::after`, a circle the bomb's
   size. The card keeps its static rarity shelf glow.
 
-## 3. FRAME RATE
+## 3. THE HOME SCREEN IS THE ORIGINAL SHAPE AGAIN
+
+V14's front door had six controls (dice, PLAY NOW cabinet button, Party room,
+Stream room, a code row, a note). It is back to the pre-V14 layout: name,
+Create room, "— or —", code, Join. Kept from V14: the avatar face beside the
+name (the avatar wall stays folded behind it) and quick play, now a quiet
+"Practice vs bots" link (`.home-solo`, still `#playNowBtn`, still
+`quick_play`). Removed: `#nameDiceBtn`, `#streamBtn` and its `STREAM_DOOR`
+focus hook in `twitch-ui.js` (the Twitch seat is in every lobby), the
+`.arcade-play` / `.door-row` / `.code-row` / `.door-note` CSS. A link arrival
+still hides Create, "or" and practice so Join is the only button.
+
+## 4. FRAME RATE
 
 Measured in headless Chromium with software WebGL, 1280×800, fog on:
 

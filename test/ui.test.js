@@ -383,11 +383,20 @@ t("the fuse heat restyles two elements, not the document", () => {
   assert.ok(/function setDanger\(v\)\{[^}]*bombWrap/.test(js), "…which writes it on the bomb as well as the body");
 });
 
-t("PLAY NOW's glow breathes by opacity, and reduced motion really stops loops", () => {
-  const kf = arcade.slice(arcade.indexOf("@keyframes cab-breathe"), arcade.indexOf("@keyframes cab-breathe") + 80);
-  assert.ok(/opacity/.test(kf) && !/box-shadow/.test(kf), "the breath animates opacity, not a 48px box-shadow");
+t("reduced motion really stops infinite loops", () => {
   assert.ok(/animation-duration:\.001s !important;animation-iteration-count:1 !important/.test(css),
     "an infinite loop cut to 1ms must also be cut to one pass, or it flickers and repaints forever");
+});
+
+t("the home screen is the original shape: you, Create room, or a code and Join", () => {
+  const home = html.slice(html.indexOf('<section class="screen active" id="screen-home">'), html.indexOf("<!-- LOBBY -->"));
+  const ids = [...home.matchAll(/<(?:button|input)[^>]*id="([^"]+)"/g)].map(m => m[1]);
+  assert.deepStrictEqual(ids, ["youAvatarBtn", "nameInput", "createBtn", "codeInput", "joinBtn", "playNowBtn"],
+    "home controls, in order: " + ids.join(", "));
+  assert.ok(/— or —/.test(home), "Create and Join are split by the plain 'or'");
+  assert.ok(/class="home-solo" id="playNowBtn"/.test(home), "practice vs bots is a quiet link, not a hero button");
+  assert.ok(!/arcade-play|door-row|stream-door|door-note|you-dice/.test(home), "none of the V14 front-door extras are back");
+  assert.ok(/body\.arrived-link #createBtn/.test(arcade), "a friend's link still turns the page into one Join button");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

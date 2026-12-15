@@ -180,42 +180,27 @@
     <div class="home-bomb">💣</div>
     <h1 class="logo" data-text="SpellBomb"><span class="l-a">Spell</span><span class="l-c">Bomb</span></h1>
     <p class="tagline">Spell the word. Pass the bomb.</p>
-    <!-- THE FRONT DOOR (V14). One question per row, in the order a player
-         actually asks them: who am I (face + name, one row — the avatar wall
-         folds away behind your own face), what do I press (PLAY NOW, the
-         biggest object on the page, which starts a real match against bots
-         with no lobby to fill in), and then the two social doors — a party
-         room for friends, a stream room for a Twitch chat. Joining by code is
-         the last row, because a friend's link fills it in for you and turns
-         the whole page into one "join" button (body.arrived-link). -->
+    <!-- THE FRONT DOOR (V14.2) — back to the original shape: who you are,
+         Create room, or a code and Join. V14 had grown it to six controls
+         (dice, PLAY NOW, Party room, Stream room, a code row, a note); it was
+         too much to read before playing. Your face sits beside your name and
+         opens the avatar wall; streamers seat their chat from any lobby, so
+         there is no separate stream door; practice against bots is one quiet
+         link under Join. Arriving on a friend's link still turns the page into
+         one Join button (body.arrived-link). -->
     <div class="you-row">
       <button type="button" class="you-avatar" id="youAvatarBtn" aria-expanded="false" aria-controls="avatarPicker" aria-label="Change your avatar"><span class="ya-face" id="youAvatarFace" aria-hidden="true"></span><span class="ya-edit" aria-hidden="true">✎</span></button>
       <input id="nameInput" maxlength="12" placeholder="Your name" autocomplete="off">
-      <button type="button" class="you-dice" id="nameDiceBtn" aria-label="Pick a random name" title="Random name">🎲</button>
     </div>
-    <!-- data-lenis-prevent: without it, Lenis (public/js/fx.js — smooth-scroll
-         over the whole document) intercepts every wheel/trackpad event whose
-         path passes through this element, calls preventDefault(), and smooth-
-         scrolls the PAGE instead of letting this panel's own overflow-y:auto
-         handle it — the picker's native scrolling never even sees the event.
-         This attribute is Lenis's own opt-out mechanism (same one already used
-         by .shop-rail, .hscroll-track, #itemDetailCard, #vaultCard, .cs-inner,
-         #feed): Lenis skips any event whose path contains it, so the browser's
-         normal nested-scroll handling — including chaining to the page once
-         this panel is scrolled to its end — runs untouched. See
-         test/avatars.test.js for the regression pin. -->
+    <!-- data-lenis-prevent: Lenis's own opt-out, so this panel scrolls itself
+         instead of the page (see test/avatars.test.js). -->
     <div class="avatar-picker sb-scroll collapsed" id="avatarPicker" role="radiogroup" data-lenis-prevent aria-label="Choose your avatar"></div>
     <div class="home-actions">
-      <button class="btn arcade-play" id="playNowBtn" type="button"><span class="ap-label">▶ PLAY NOW</span><span class="ap-sub">vs bots · starts instantly</span></button>
-      <div class="door-row">
-        <button class="btn primary" id="createBtn">🎉 Party room</button>
-        <button class="btn stream-door" id="streamBtn" type="button">📺 Stream room</button>
-      </div>
-      <div class="code-row">
-        <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
-        <button class="btn good" id="joinBtn">🔑 Join room</button>
-      </div>
-      <p class="door-note">No signup. No download. Works in Discord, on a phone, or on a stream.</p>
+      <button class="btn primary" id="createBtn">🎉 Create room</button>
+      <div class="divider">— or —</div>
+      <input id="codeInput" maxlength="4" placeholder="ROOM CODE" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em">
+      <button class="btn good" id="joinBtn">🔑 Join room</button>
+      <button type="button" class="home-solo" id="playNowBtn">🤖 Practice vs bots</button>
     </div>
     <p class="hint" id="homeHint"></p>
   </div>

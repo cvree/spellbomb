@@ -34,6 +34,8 @@
       notes: [
         { ico: "\uD83D\uDEAA", head: "Leaving a lobby takes you home. Properly.",
           text: "Pressing Leave used to reload the page with the room still in the address, so you came back to a screen with only \u201cJoin room ABCD\u201d on it \u2014 which put you straight back in the lobby you left, or said the room was gone. Now Leave tells the room you have gone and lands you on the normal home screen with PLAY NOW and every door back." },
+        { ico: "\uD83C\uDFE0", head: "The home screen is simple again.",
+          text: "Back to how it started: your name, Create room, or type a code and Join. Your face sits next to your name \u2014 tap it to change avatar. Playing alone? \u201cPractice vs bots\u201d is right under Join. Streamers can still seat their Twitch chat from any lobby." },
         { ico: "\uD83D\uDD17", head: "An invite link never locks you in.",
           text: "Arriving on a friend's link still gives you one big Join button. But if that room has closed or filled up, or you type a different code, the rest of the home screen comes back straight away instead of leaving you stuck." },
         { ico: "\u2728", head: "The shine is on the letters and the bombs.",

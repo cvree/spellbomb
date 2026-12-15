@@ -176,6 +176,40 @@
        MIDDLE is the shine: a bomb with its streak of light on the ball, and
        beside it the grey box the light used to fill, crossed out in red.
        RIGHT is the speed: a speedometer with the needle over in the fast end. */
+    /* 14.2 — the sound update. LEFT is the quiet: a mouse cursor clicking a
+       button with one tiny sound wave, labelled SHH. MIDDLE is the chest:
+       a chest blown wide open with big yellow sparkles and music notes
+       flying out of it. RIGHT is a coin with a small note, not a big one. */
+    "14.2": () => canvas(
+      "A hand-drawn picture in three panels. The left panel, labelled SOFT, shows a grey button being clicked by a mouse pointer with one small curved sound wave. The middle panel, labelled WOW, shows an open yellow chest with its lid flying off and big yellow sparkles and black music notes bursting out of it. The right panel, labelled TING, shows a yellow coin with one small music note above it.",
+      '<path d="M107 22 l0 132 M213 22 l0 132" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(56, 18, "SOFT", 10, PAL.black) +
+      label(160, 18, "WOW", 10, PAL.black) +
+      label(266, 18, "TING", 10, PAL.black) +
+      // ---- LEFT: a click, and only a little wave of sound off it.
+      '<rect x="18" y="78" width="52" height="26" ' + fill(PAL.silver) + "/>" +
+      label(44, 96, "OK", 11, PAL.black) +
+      '<path d="M58 96 l0 26 l7 -6 l6 12 l5 -3 l-6 -11 l9 -1 z" ' + fill(PAL.white) + "/>" +
+      '<path d="M78 72 q8 8 0 16" ' + INK + "/>" +
+      label(56, 160, "SHH", 9, PAL.grey) +
+      // ---- MIDDLE: the chest, blown open, joy coming out of it.
+      chest(160, 140) +
+      '<path d="M130 64 l4 -10 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 z" ' + fill(PAL.yellow) + "/>" +
+      '<path d="M182 52 l3 -8 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 z" ' + fill(PAL.yellow) + "/>" +
+      '<path d="M196 86 l2 -6 l2 6 l6 2 l-6 2 l-2 6 l-2 -6 l-6 -2 z" ' + fill(PAL.cyan) + "/>" +
+      '<circle cx="148" cy="44" r="5" ' + fill(PAL.black) + "/>" +
+      '<path d="M152 44 l0 -18 l10 4" ' + INK + "/>" +
+      '<circle cx="124" cy="96" r="4" ' + fill(PAL.black) + "/>" +
+      '<path d="M127 96 l0 -14 l8 3" ' + INK + "/>" +
+      label(160, 162, "BURST", 9, PAL.grey) +
+      // ---- RIGHT: a coin with a little note, not a big one.
+      '<circle cx="266" cy="104" r="24" ' + fill(PAL.yellow) + "/>" +
+      '<circle cx="266" cy="104" r="15" fill="none" stroke="' + PAL.olive + '" stroke-width="3"/>' +
+      '<circle cx="284" cy="60" r="4" ' + fill(PAL.black) + "/>" +
+      '<path d="M287 60 l0 -14 l7 3" ' + INK + "/>" +
+      label(266, 160, "NOT LOUD", 9, PAL.grey)
+    ),
     "14.1": () => canvas(
       "A hand-drawn picture in three panels. The left panel, labelled OUT, shows an open brown door with an arrow going through it to a red PLAY button. The middle panel, labelled SHINE, shows a black bomb with a yellow streak of light across it, and beside it a small dashed grey box crossed out with a red X. The right panel, labelled FAST, shows a speedometer with its needle pointing far to the right.",
       '<path d="M107 22 l0 132 M213 22 l0 132" stroke="' + PAL.black +

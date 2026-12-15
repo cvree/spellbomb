@@ -539,6 +539,35 @@
 
      Timing cues (ticks, typing, letter feedback) are never in this family —
      jitter there would be a gameplay bug, not a performance. */
+  /* ---- how loud each family sits in the mix ----
+     A gain applied at play time, on top of the caller's own `vol`. The rule
+     is simple: things you do a hundred times a session (hover, click, a
+     menu, a coin ticking up, someone joining) are SMALL, so the moments
+     that matter — a chest, a fanfare, the bomb — have room to be big. 1 is
+     "as the caller asked"; everything not listed stays at 1. */
+  const SFX_LEVEL_RULES = [
+    ["ui_hover", 0.45], ["ui_click", 0.42], ["ui_dropdown", 0.42], ["ui_toggle", 0.42],
+    ["ui_page_open", 0.45], ["ui_error", 0.5], ["ui_success", 0.5], ["room_copy_code", 0.42],
+    ["room_", 0.5], ["lobby_", 0.42], ["profile_open", 0.45], ["type_tick", 0.5],
+    ["coin", 0.3], ["leader_points", 0.5], ["leaderboard_row", 0.5], ["word_correct", 0.6],
+    ["equip_", 0.5], ["daily_", 0.55], ["streak_bonus", 0.55], ["shop_buy", 0.65],
+    ["shop_broke", 0.5], ["personal_best", 0.7],
+    /* the peaks keep every bit of their level */
+    ["chest_buy", 1], ["chest_open", 1], ["reward_fanfare", 1], ["rare_unlock", 0.9]
+  ];
+  function sfxLevel(name) {
+    const n = String(name || "");
+    let best = null;
+    for (const [prefix, amount] of SFX_LEVEL_RULES)
+      if (n.indexOf(prefix) === 0 && (!best || prefix.length > best[0].length)) best = [prefix, amount];
+    return best ? best[1] : 1;
+  }
+  /* The same idea for the synthesized cues: screen arrivals, tab flicks,
+     ladders, leaderboard notes and coin melodies play at CUE_CALM; only the
+     moments that are meant to land (chest reveal/payoff, victory, the
+     pangram) are rendered at full level. */
+  const CUE_CALM = 0.5;
+
   const REWARD_VARY_PREFIXES = ["coin", "shop_buy", "shop_broke", "ui_success", "personal_best",
     "rare_unlock", "chest_open", "equip_", "leader_points", "leaderboard_row", "streak_bonus",
     "daily_", "word_correct", "chest_buy", "reward_fanfare",
@@ -1505,6 +1534,7 @@
     /* the house band, playing the whole game — see THE HOUSE BAND above */
     hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
     REWARD_VARY_PREFIXES, REWARD_VARY_CENTS, REWARD_VARY_MS, rewardVary,
+    SFX_LEVEL_RULES, sfxLevel, CUE_CALM,
     SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
     /* Word Rush's own voice — see THE BOARD IS AN INSTRUMENT above */
     rushComboCue, rushComboBreakCue,

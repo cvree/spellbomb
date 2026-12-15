@@ -1231,5 +1231,25 @@ t("the chest flow is built for the peak", () => {
   assert.ok(!/type_tick_hi",\{vol:\.08\+heat/.test(js), "no sharp tick under the charge taps");
 });
 
+t("everyday sounds are turned down; the peaks keep their level", () => {
+  for (const n of ["ui_hover", "ui_click", "ui_click_hi", "ui_dropdown_open", "ui_toggle_on", "ui_page_open",
+                   "lobby_player_join", "lobby_player_join_hi", "room_copy_code", "type_tick", "coin", "coin_hi"])
+    assert.ok(core.sfxLevel(n) <= 0.5, n + " sits at " + core.sfxLevel(n));
+  assert.ok(core.sfxLevel("coin") <= 0.35, "coins are a trickle, not a jackpot every time");
+  for (const n of ["chest_buy", "chest_open", "reward_fanfare", "reward_fanfare_small", "bomb_explosion", "fuse_tick", "win_sting"])
+    assert.strictEqual(core.sfxLevel(n), 1, n + " must not be turned down");
+  assert.ok(core.CUE_CALM > 0 && core.CUE_CALM <= 0.6, "everyday scored cues play calm");
+});
+
+t("play() and renderCue apply the levels; only the big moments render at full", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  const body = js.slice(js.indexOf("function play(name,"), js.indexOf("function playV("));
+  assert.ok(/SBAudioCore\.sfxLevel\(name\)/.test(body), "play() must apply sfxLevel");
+  assert.ok(/function renderCue\(events,level\)/.test(js) && /CUE_CALM/.test(js), "renderCue defaults to calm");
+  for (const cue of ["chestRevealCue", "chestPayoffCue", "victoryCue", "rushPangramCue"])
+    assert.ok(new RegExp(cue + "\\([^;]*\\),1\\);").test(js), cue + " should render at full level");
+  assert.ok(!/v%3===0\)\{ AudioFX\.playV\("coin"/.test(js), "counting coins must not fire on every frame");
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

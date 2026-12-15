@@ -27,6 +27,26 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "14.2",
+      title: "Every sound, redone: quieter clicks, happier coins, and a chest that goes BOOM",
+      at: "2026-12-15T19:30:00Z",
+      intro: "The whole game has a new voice. The sounds you hear a hundred times a match (clicks, hovers, menus, coins, someone sitting down) are small and soft now, so they never shout at you. That leaves the big moments plenty of room, and the biggest moment of all, opening a chest, has been rebuilt from the first tap to the last sparkle.",
+      notes: [
+        { ico: "\uD83E\uDD2B", head: "Clicks, hovers and menus are much quieter.",
+          text: "Every button is now a soft little pop instead of a sharp click, and it plays at a small fraction of its old volume. Hovering is barely a whisper. Opening menus, flipping toggles and copying a room code are all gentle and round." },
+        { ico: "\uD83E\uDE99", head: "Coins stopped yelling.",
+          text: "Watching your gold count up used to fire a coin sound on almost every frame, which on a big payout was a wall of noise. Now it's a soft trickle that settles as the number lands, and every coin is a warm little chime instead of a bright one." },
+        { ico: "\uD83D\uDCE6", head: "Buying a chest feels like buying a chest.",
+          text: "A handful of coins hits the counter, a sparkly run climbs up, and a big warm chord opens out. You'll know you just got something." },
+        { ico: "\uD83D\uDCA5", head: "Opening a chest builds all the way to the top.",
+          text: "Every tap of the charge is a musical note that climbs higher and brighter as the chest heats up, over a swell that speeds up like a drum roll. Then the lid BURSTS: a deep thump, a huge bright chord and a shower of sparkles. Every card that lands rings out, and the haul ends on a fanfare. Even a common chest opens on a happy note." },
+        { ico: "\uD83E\uDD16", head: "Adding a bot is one friendly \u201cbloop\u201d, not three.",
+          text: "Players and bots joining, leaving and readying up each have their own little sound, and they no longer stack on top of each other when you fill a lobby." },
+        { ico: "\uD83C\uDFB5", head: "Everything is in the same key, and nothing repeats exactly.",
+          text: "Every reward, click and chime now comes from one set of instruments in one musical key, so sounds that overlap always fit together. Each one also plays a tiny bit differently every time, so the twentieth coin of the night doesn't sound like a copy of the first. Mistakes are a soft \u201cboop\u201d now, never a buzzer." }
+      ]
+    },
+    {
       version: "14.1",
       title: "A way out of the lobby, light on the right things, and a smoother game",
       at: "2026-12-14T23:30:00Z",

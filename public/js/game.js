@@ -369,7 +369,7 @@ const AudioFX = (() => {
     const hv=SBAudioCore.rewardVary ? SBAudioCore.rewardVary(name) : null;
     const t=ctx.currentTime+when+(hv?hv.delay:0), src=ctx.createBufferSource(), g=ctx.createGain();
     src.buffer=b; src.playbackRate.value=rate*announcerRate(name)*(hv?hv.rate:1);
-    g.gain.value=vol;
+    g.gain.value=vol*(SBAudioCore.sfxLevel ? SBAudioCore.sfxLevel(name) : 1);   // the family's place in the mix
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
     else src.connect(g);
     g.connect(bus==="tick"?tickBus:master);
@@ -643,10 +643,13 @@ const AudioFX = (() => {
      only place that turns it into sound. An unknown voice name is ignored
      rather than thrown: a cue is decoration, and decoration must never be
      able to take a screen down with it. */
-  function renderCue(events){
+  function renderCue(events,level){
     if(muted || !events || !events.length) return;
     ensure(); if(!ctx) return;
-    for(const e of events){
+    /* Everyday cues sit at CUE_CALM; the big moments pass level 1. */
+    const lv=level==null ? (SBAudioCore.CUE_CALM||1) : level;
+    for(const raw of events){
+      const e=(lv!==1 && raw && raw.vol!=null) ? Object.assign({},raw,{vol:raw.vol*lv}) : raw;
       switch(e && e.v){
         case "bell":   bell(e.f,e); break;
         case "pad":    pad(e.f,e); break;
@@ -753,7 +756,7 @@ const AudioFX = (() => {
     /* The jackpot: the whole board struck as one chord, which is what a
        pangram is. The loudest cue in the mode, and the only one allowed. */
     rushPangram(){
-      renderCue(SBAudioCore.rushPangramCue && SBAudioCore.rushPangramCue(rushPerf));
+      renderCue(SBAudioCore.rushPangramCue && SBAudioCore.rushPangramCue(rushPerf),1);
       play("rare_unlock",{vol:.34});
     },
     /* Being told no — five mistakes, five sounds, each about its own mistake.
@@ -992,12 +995,12 @@ const AudioFX = (() => {
     chestReveal(rar,i=0){
       const p=perf();
       renderCue(SBAudioCore.chestRevealCue && SBAudioCore.chestRevealCue(rar,i,
-        p?{key:p.key,shape:p.reveal,drift:p.drift}:null));
+        p?{key:p.key,shape:p.reveal,drift:p.drift}:null),1);
     },
     chestPayoff(rar){
       const p=perf();
       renderCue(SBAudioCore.chestPayoffCue && SBAudioCore.chestPayoffCue(rar,
-        p?{key:p.key,shape:p.payoff,flourish:p.flourish}:null));
+        p?{key:p.key,shape:p.payoff,flourish:p.flourish}:null),1);
       /* The peak. The scored tower above is the chord; the fanfare is the
          cheer — da-da-da DAAAH with a sparkle shower for the good stuff, a
          short happy version for everything else. Nobody leaves a chest sad. */
@@ -1015,7 +1018,7 @@ const AudioFX = (() => {
        it got wrong was the instruments. The score now lives in
        SBAudioCore.victoryCue and is played by the studio, in the room.
        `place` is 1-based; 0 means "not in the standings" (spectator). */
-    victoryFanfare(place=0){ renderCue(SBAudioCore.victoryCue && SBAudioCore.victoryCue(place)); },
+    victoryFanfare(place=0){ renderCue(SBAudioCore.victoryCue && SBAudioCore.victoryCue(place),1); },
     /* Gold pouring out. The samples are the metal — real coins, struck — and
        the scored ladder underneath them is the MELODY, so a cascade climbs
        instead of rattling. Neither half works alone: the ladder without the
@@ -1078,7 +1081,7 @@ const AudioFX = (() => {
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
     /* Your own keystroke. `gain` scales the whole thing so the SAME sound can
        be used for somebody else's keystrokes at a lower level — see keyRemote. */
-    key(m=1,gain=1){ if(playV("type_tick",{vol:.2*gain,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07*gain}); },
+    key(m=1,gain=1){ if(playV("type_tick",{vol:.16*gain,rate:.94+Math.random()*.12})) return; tone(430*m+(Math.random()*30-15),.04,{type:"triangle",vol:.07*gain}); },
     /* Somebody ELSE typing. Deliberately the same tick, deliberately quieter
        and a little duller: you should be able to HEAR the person on the bomb
        hammering the keyboard — that panic is half the game — without it
@@ -4910,12 +4913,15 @@ function coinFly(anchor, text){
   document.body.appendChild(s); setTimeout(()=>s.remove(),1300);
 }
 function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
-  const t0=performance.now(); let lastTick=0;
+  const t0=performance.now(); let lastTick=0, lastCoinAt=0;
   if(tick==="lp") AudioFX.play("leader_points",{vol:.3});
   function step(t){
     const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
     el.textContent=prefix+v+suffix;
-    if(tick==="coin" && v!==lastTick && v%3===0){ AudioFX.playV("coin",{vol:.2})||AudioFX.pop(); lastTick=v; }
+    /* A soft trickle while the number climbs: at most one coin every 90ms,
+       getting quieter as the count settles. It used to fire every third
+       value on every frame, which on a big payout was a wall of coins. */
+    if(tick==="coin" && v!==lastTick && t-lastCoinAt>=90){ AudioFX.playV("coin",{vol:.16*(1-k*.6)}); lastCoinAt=t; lastTick=v; }
     if(k<1) requestAnimationFrame(step);
   }
   requestAnimationFrame(step);

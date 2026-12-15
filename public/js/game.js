@@ -12013,9 +12013,9 @@ const Drops = (() => {
         ' aria-label="' + esc(title) + ": " + (on ? "rank " + s.rank + " of " + s.entrants : "not on this board") + '">' +
         '<header class="rwc-top"><span class="rwc-ico" aria-hidden="true">' + icon + "</span>" +
         "<span class='rwc-title'>" + esc(title) + "</span></header>" +
-        '<div class="rwc-rank">' + (on
+        '<div class="rwc-rank' + (on ? "" : " off") + '">' + (on
           ? '<b>#' + s.rank + "</b><small>of " + num(s.entrants) + "</small>"
-          : '<b class="none">—</b><small>unranked</small>') + "</div>" +
+          : '<b class="none">Unranked</b>') + "</div>" +
         '<div class="rwc-score">' + num(s.score) + " LP</div>" +
         (s.settlesInMs != null
           ? '<div class="rwc-ends"><span class="rw-cd" data-ends="' + s.settlesInMs + '" data-at="' + (s.settlesAt || 0) + '">' +
@@ -12098,7 +12098,7 @@ const Drops = (() => {
         ? '<div class="pj-now"><b>#' + s.rank + "</b><span>of " + num(s.entrants) + " — " + esc(tier ? tier.label : "in the running") + "</span></div>" +
           (tier ? '<div class="pj-pay">' + (tier.gold ? '<span class="dc-gold">🪙 ' + num(tier.gold) + "</span>" : "") + chestPips(tier.chests) + "</div>"
                 : '<div class="pj-pay muted">No reward at this position yet.</div>')
-        : '<div class="pj-now off"><b>—</b><span>' + num(s.score) + " of " + num(s.minLp) + " LP to enter</span></div>" +
+        : '<div class="pj-now off"><b>' + num(s.score) + "</b><span>of " + num(s.minLp) + " LP to enter</span></div>" +
           '<div class="pj-pay muted">' + esc(ladder ? ladder.blurb : "") + "</div>") +
       progressRing(pct, on ? "to " + (next ? next.label : "the top") : "to entry") +
       (on && next
@@ -12110,13 +12110,14 @@ const Drops = (() => {
     return '<article class="near-card rar-' + esc(a.rarity) + '">' +
       '<span class="nc-ico" aria-hidden="true">' + esc(a.icon) + "</span>" +
       '<div class="nc-text"><b>' + esc(a.name) + "</b><small>" + esc(a.desc) + "</small></div>" +
-      bar(a.pct, a.progress + " / " + a.goal) + "</article>";
+      '<div class="nc-prog">' + bar(a.pct, num(a.progress) + " / " + num(a.goal), true) +
+        '<span class="nc-num">' + num(a.progress) + " / " + num(a.goal) + "</span></div></article>";
   }
   /* A progress bar with its own label. `--p` drives the width so the fill can
      be transitioned by CSS without the JS touching layout. */
-  function bar(pct, label) {
-    return '<div class="rw-bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"' +
-      ' aria-label="' + esc(label) + '"><i style="--p:' + pct + '%"></i><small>' + esc(label) + "</small></div>";
+  function bar(pct, label, bare) {
+    return '<div class="rw-bar' + (bare ? " bare" : "") + '" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"' +
+      ' aria-label="' + esc(label) + '"><i style="--p:' + pct + '%"></i>' + (bare ? "" : "<small>" + esc(label) + "</small>") + "</div>";
   }
   /* A conic-gradient ring. Pure CSS from one custom property, so it costs
      nothing to animate and nothing to render still. */
@@ -12151,7 +12152,7 @@ const Drops = (() => {
             '<div class="by-pay">' + (s.tier
               ? (s.tier.gold ? '<span class="dc-gold">🪙 ' + num(s.tier.gold) + "</span>" : "") + chestPips(s.tier.chests)
               : '<span class="muted">nothing yet</span>') + "</div>"
-          : '<div class="by-rank"><b>—</b><small>unranked</small></div>' +
+          : '<div class="by-rank off"><b>Unranked</b></div>' +
             '<div class="by-mid"><b>' + num(s.score) + " / " + num(s.minLp) + " LP</b>" +
               "<small>needed to enter this board</small></div>" +
             '<div class="by-pay">' + bar(Math.min(100, Math.round(s.score / Math.max(1, s.minLp) * 100)), num(s.score) + " / " + num(s.minLp)) + "</div>") +

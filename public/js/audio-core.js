@@ -528,6 +528,30 @@
     return best ? best[1] : SFX_SPACE_DEFAULT;
   }
 
+  /* ---- the reward kit is played, not replayed ----
+     Every sound that GIVES the player something (scripts/build-reward-sfx.py
+     builds them: coins, purchases, chests, unlocks, dailies, streaks, points,
+     the right-word "yes") is nudged a little each time it plays: a few cents
+     of pitch and a few milliseconds of lateness. Small enough that the note is
+     still the note (everything stays inside a quarter-tone of the G pentatonic
+     it was written in) and the timing still lands on the action, big enough
+     that the twentieth coin of the night is not the first coin again.
+
+     Timing cues (ticks, typing, letter feedback) are never in this family —
+     jitter there would be a gameplay bug, not a performance. */
+  const REWARD_VARY_PREFIXES = ["coin", "shop_buy", "shop_broke", "ui_success", "personal_best",
+    "rare_unlock", "chest_open", "equip_", "leader_points", "leaderboard_row", "streak_bonus",
+    "daily_", "word_correct"];
+  const REWARD_VARY_CENTS = 14;     // ± — a sixth of a semitone at most
+  const REWARD_VARY_MS = 9;         // 0..this late, never early
+  function rewardVary(name, rnd) {
+    const n = String(name || "");
+    if (!REWARD_VARY_PREFIXES.some(p => n.indexOf(p) === 0)) return null;
+    const r = typeof rnd === "function" ? rnd : Math.random;
+    const cents = (r() * 2 - 1) * REWARD_VARY_CENTS;
+    return { rate: Math.pow(2, cents / 1200), delay: r() * REWARD_VARY_MS / 1000, cents };
+  }
+
   /* ---- cue construction helpers ----
      Written once so a screen's arrival is three lines of intent rather
      than fifteen lines of object literals. */
@@ -1477,6 +1501,7 @@
     lbAllCues, cueLength, cuePeak,
     /* the house band, playing the whole game — see THE HOUSE BAND above */
     hz, SCALE, step, SFX_SPACE_RULES, SFX_SPACE_DEFAULT, SFX_SPACE_MAX, sfxVerb,
+    REWARD_VARY_PREFIXES, REWARD_VARY_CENTS, REWARD_VARY_MS, rewardVary,
     SCREEN_CUES, screenCue, streakCue, victoryCue, tabCue,
     /* Word Rush's own voice — see THE BOARD IS AN INSTRUMENT above */
     rushComboCue, rushComboBreakCue,

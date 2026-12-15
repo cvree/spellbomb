@@ -364,8 +364,11 @@ const AudioFX = (() => {
   function play(name,{vol=1,rate=1,when=0,lp=null,bus=null,verb=null}={}){
     if(muted) return false; ensure();
     const b=buffers[name]; if(!b) return false;
-    const t=ctx.currentTime+when, src=ctx.createBufferSource(), g=ctx.createGain();
-    src.buffer=b; src.playbackRate.value=rate*announcerRate(name);
+    /* The reward kit is humanized: a few cents and a few ms, fresh every
+       play, so repeats never sound copy-pasted (SBAudioCore.rewardVary). */
+    const hv=SBAudioCore.rewardVary ? SBAudioCore.rewardVary(name) : null;
+    const t=ctx.currentTime+when+(hv?hv.delay:0), src=ctx.createBufferSource(), g=ctx.createGain();
+    src.buffer=b; src.playbackRate.value=rate*announcerRate(name)*(hv?hv.rate:1);
     g.gain.value=vol;
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; src.connect(f); f.connect(g); }
     else src.connect(g);
@@ -393,7 +396,11 @@ const AudioFX = (() => {
     const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
     o.type=type; o.frequency.setValueAtTime(freq,t);
     if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
-    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    /* 4ms onset, not a step: a gain that jumps from 0 to `vol` in one sample
+       is a click on every speaker, and it was on every raw tone in the game. */
+    const atk=Math.min(.004,dur*.2);
+    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+atk);
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
     o.connect(g); g.connect(bus==="tick"?tickBus:master); if(wet) g.connect(echo); o.start(t); o.stop(t+dur+.05);
   }
   function noise(dur,{vol=.5,when=0,lp=null,hp=null,rise=false}={}){
@@ -406,7 +413,8 @@ const AudioFX = (() => {
     const src=ctx.createBufferSource(); src.buffer=buf;
     const g=ctx.createGain();
     if(rise){ g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+dur); }
-    else { g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
+    else { g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+Math.min(.003,dur*.2));
+           g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
     let node=src;
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; node.connect(f); node=f; }
     if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=hp; node.connect(f); node=f; }
@@ -625,7 +633,7 @@ const AudioFX = (() => {
     o.connect(lp); g2.connect(lp); lp.connect(g);
     outTo(g,{pan,verb});
     o.start(t); o2.start(t); o.stop(t+dur+.05); o2.stop(t+dur+.05);
-    if(vol>.03) noise(.02,{vol:vol*.5,hp:2400,when});                     // the chiff of the strike
+    if(vol>.03) noise(.02,{vol:vol*.3,hp:1200,lp:4200,when});                     // the chiff of the strike
   }
 
   /* ---- the conductor ----
@@ -860,7 +868,7 @@ const AudioFX = (() => {
       const k=(i+1)/Math.max(1,total);                 // 1/3, 2/3, 1
       const up=Math.pow(2,i*2/12);
       noise(.13,{vol:.22+k*.16,lp:3400+k*3200,hp:260});
-      tone(root*.5*up,.30,{type:"square",vol:.15+k*.10,slide:root*.3});
+      tone(root*.5*up,.30,{type:"triangle",vol:.15+k*.10,slide:root*.3});
       tone(root*2*up,.16,{type:"triangle",vol:.07+k*.05,when:.02,wet:true});
       tone(root*.25,.5,{type:"sine",vol:.16+k*.16,when:.01});     // the floor drops a little each time
       if(i+1>=total){ // the last seal rings the room
@@ -923,21 +931,21 @@ const AudioFX = (() => {
       const p=perf(), mat=p?p.seal:"wood";
       const j=()=>1+(Math.random()-.5)*.12;                    // the strike is never twice the same
       if(mat==="metal"){                                       // a latch snapping off a hasp
-        noise(.10,{vol:.30,lp:6000,hp:900});
-        tone(root*2*j(),.13,{type:"square",vol:.12,slide:root*1.1});
+        noise(.10,{vol:.20,lp:3800,hp:700});
+        tone(root*2*j(),.13,{type:"triangle",vol:.12,slide:root*1.1});
         tone(root*.5,.24,{type:"sine",vol:.14,slide:root*.36,when:.02});
-        noise(.13,{vol:.10,lp:8000,hp:2600,when:.06});         // the ring off the metal
+        noise(.13,{vol:.06,lp:5000,hp:2000,when:.06});         // the ring off the metal
       } else if(mat==="crystal"){                              // something set into the lid shearing
-        noise(.07,{vol:.20,lp:9000,hp:3000});
+        noise(.07,{vol:.12,lp:5500,hp:2200});
         tone(root*4*j(),.16,{type:"sine",vol:.10,slide:root*3});
         tone(root*6*j(),.11,{type:"triangle",vol:.06,when:.03,wet:true});
         tone(root*.5,.26,{type:"sine",vol:.13,slide:root*.4,when:.01});
-        noise(.16,{vol:.07,lp:11000,hp:4200,when:.08});        // shards falling back in
+        noise(.16,{vol:.045,lp:6000,hp:3000,when:.08});        // shards falling back in
       } else {                                                 // wood: the original, and still the best
-        noise(.16,{vol:.34,lp:2200,hp:120});
-        tone(root*.5*j(),.22,{type:"square",vol:.16,slide:root*.34});
+        noise(.16,{vol:.24,lp:2200,hp:120});
+        tone(root*.5*j(),.22,{type:"triangle",vol:.16,slide:root*.34});
         tone(root*1.5,.1,{type:"triangle",vol:.09,when:.04});
-        noise(.09,{vol:.14,lp:5200,when:.07});
+        noise(.09,{vol:.10,lp:3600,when:.07});
       }
     },
     /* The lid leaves the chest. The sample is the hit; the sweep under it is
@@ -945,10 +953,10 @@ const AudioFX = (() => {
     chestLid(tier,rar){
       const root=(CHEST_ROOT[tier]||220)*chestBend(), big=rar==="epic"||rar==="legendary";
       const p=perf(), shape=p?p.lid:"heave";
-      // the pack has ONE chest_open hit, so it is pitched a little each time
-      if(!play("chest_open",{vol:big?.5:.4,rate:.93+Math.random()*.16})) noise(.3,{vol:.3,lp:3000});
+      // one chest_open hit; play() humanizes it, and the sweep below is the variety
+      if(!play("chest_open",{vol:big?.5:.4})) noise(.3,{vol:.3,lp:3000});
       if(shape==="burst"){          // straight up and gone: short, bright, no swing
-        sweep(root*.75,root*5,big?.34:.26,{vol:big?.17:.11,type:"sawtooth",lp:5200});
+        sweep(root*.75,root*5,big?.34:.26,{vol:big?.17:.11,type:"triangle",lp:2800});
         noise(.26,{vol:big?.16:.1,lp:7000,hp:800,when:.02});
         tone(root*.5,.46,{type:"sine",vol:big?.28:.17,slide:root*.3});
       } else if(shape==="unlatch"){ // the hinge takes it: slower, heavier, further down
@@ -956,7 +964,7 @@ const AudioFX = (() => {
         tone(root*.5,.6,{type:"sine",vol:big?.3:.18,slide:root*.28,when:.03});
         noise(.2,{vol:.09,lp:1800,when:.12});                  // the lid meeting its own weight
       } else {                      // heave: the original whoomph
-        sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"sawtooth",lp:3200});
+        sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"triangle",lp:2400});
         tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});
       }
       if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,
@@ -1002,13 +1010,14 @@ const AudioFX = (() => {
       const p=perf();
       renderCue(SBAudioCore.coinCue && SBAudioCore.coinCue(n, p?{key:p.key,shape:p.coins}:null));
       for(let i=0;i<n;i++){
-        /* The metal is deliberately looser than the melody under it: coins
-           land when they land. Jitter and pitch spread are both wider than
-           they were — a cascade is a handful of change, and a handful of
-           change is never evenly spaced. */
+        /* The metal is looser in TIME than the melody under it: coins land
+           when they land. It is not looser in PITCH — the coins are in the
+           house key now, and the old ±15% rate spread pulled them off it,
+           which is what made a cascade sound like a jar of change being
+           shaken. play() adds a few cents of life on its own. */
         const when=i*.052+Math.random()*.034;
         const v=Math.random();
-        if(!play("coin"+(v<.34?"_hi":v<.67?"_lo":""),{vol:.10+Math.random()*.035,when,rate:.88+Math.random()*.3}))
+        if(!play("coin"+(v<.34?"_hi":v<.67?"_lo":""),{vol:.09+Math.random()*.03,when}))
           tone(880+Math.random()*500,.08,{type:"triangle",vol:.05,when,wet:true});
       }
     },
@@ -9406,10 +9415,10 @@ const ChestStage=(()=>{
      there was — the loudness comes from the pile, not from forty stingers. */
   function playHaulStinger(){
     const rar=current.topRarity;
-    const r=()=>.95+Math.random()*.1;
-    if(rar==="legendary") AudioFX.play("rare_unlock",{vol:.5,rate:r()});
-    else if(rar==="epic") AudioFX.play("personal_best",{vol:.38,rate:r()});
-    else AudioFX.play("ui_success",{vol:.32,rate:r()});
+    // play() humanizes these by a few cents; a wider rate spread pulled them out of key
+    if(rar==="legendary") AudioFX.play("rare_unlock",{vol:.5});
+    else if(rar==="epic") AudioFX.play("personal_best",{vol:.38});
+    else AudioFX.play("ui_success",{vol:.32});
     AudioFX.chestReveal(rar,0);
     const n=(current.rewards||[]).length;
     if(n>1) AudioFX.coinCascade(Math.min(10,3+Math.round(n/3)));

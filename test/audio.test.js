@@ -1146,5 +1146,64 @@ t("game.js plays the score everywhere, not just on the leaderboard", () => {
     assert.ok(new RegExp('SCORED_ARRIVALS=new Set\\([^)]*"' + n + '"').test(js), n + " has no scored arrival");
 });
 
+/* ---------------- the reward kit ---------------- */
+console.log("\n— reward kit: warm, in key, never the same twice —");
+
+const REWARD_KIT = ["coin", "coin_hi", "coin_lo", "shop_buy", "shop_broke", "ui_success", "personal_best",
+  "rare_unlock", "chest_open", "equip_avatar", "equip_arrow", "equip_bomb_skin", "leader_points",
+  "leaderboard_row", "leaderboard_row_hi", "leaderboard_row_lo", "streak_bonus", "daily_start",
+  "daily_complete", "daily_streak", "daily_failed", "word_correct", "word_correct_alt1"];
+
+function readWav(name) {
+  const b = fs.readFileSync(path.join(__dirname, "..", "public", "audio", "sfx", name + ".wav"));
+  const dataAt = b.indexOf("data") + 8;
+  const n = (b.length - dataAt) >> 1, x = new Float64Array(n);
+  for (let i = 0; i < n; i++) x[i] = b.readInt16LE(dataAt + i * 2) / 32768;
+  return { x, rate: b.readUInt32LE(24), channels: b.readUInt16LE(22) };
+}
+
+t("every reward is humanized; timing cues never are", () => {
+  for (const n of REWARD_KIT) assert.ok(core.rewardVary(n), n + " should vary");
+  for (const n of ["fuse_tick", "fuse_tick_hi", "type_tick", "letter_correct", "letter_wrong", "ui_click", "bomb_explosion", "countdown_1"])
+    assert.strictEqual(core.rewardVary(n), null, n + " must play exactly as written");
+});
+
+t("variation stays inside a quarter-tone and is never early", () => {
+  for (const r of [0, 0.5, 0.999999]) {
+    const v = core.rewardVary("coin", () => r);
+    assert.ok(Math.abs(v.cents) <= core.REWARD_VARY_CENTS && core.REWARD_VARY_CENTS <= 25, "cents " + v.cents);
+    assert.ok(v.delay >= 0 && v.delay <= 0.012, "delay " + v.delay);
+    assert.ok(Math.abs(v.rate - Math.pow(2, v.cents / 1200)) < 1e-12);
+  }
+  // and it actually varies with real randomness
+  const seen = new Set(); for (let i = 0; i < 20; i++) seen.add(core.rewardVary("shop_buy").rate.toFixed(5));
+  assert.ok(seen.size > 10, "twenty plays should not sound like one");
+});
+
+t("play() applies the humanizer to the buffer it starts", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  const body = js.slice(js.indexOf("function play(name,"), js.indexOf("function playV("));
+  assert.ok(/SBAudioCore\.rewardVary\(name\)/.test(body), "play() must ask rewardVary");
+  assert.ok(/playbackRate\.value=[^;]*hv\.rate/.test(body), "…and use its rate");
+  assert.ok(!/rate:\.88\+Math\.random\(\)\*\.3/.test(js), "coin cascade must not detune coins out of key");
+});
+
+t("reward samples are warm: no clipping, no clicks, no harsh highs", () => {
+  for (const n of REWARD_KIT) {
+    const { x, rate, channels } = readWav(n);
+    assert.strictEqual(rate, 44100); assert.strictEqual(channels, 1);
+    let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v));
+    assert.ok(peak <= 0.85, n + " peaks at " + peak.toFixed(2));
+    assert.ok(Math.abs(x[0]) < 0.01, n + " starts with a click");
+    assert.ok(Math.abs(x[x.length - 1]) < 0.01, n + " ends with a click");
+    // Harshness: energy through a third-order difference (gain (2·sin(πf/sr))³,
+    // ~-55 dB at 1 kHz, ~-9 dB at 5 kHz) over total energy. The old stock pack
+    // ran 0.002–1.4 here; the warm kit stays under 0.004 even with its sparkle.
+    let d = 0, a = 0;
+    for (let i = 3; i < x.length; i++) { const v = x[i] - 3 * x[i - 1] + 3 * x[i - 2] - x[i - 3]; d += v * v; a += x[i] * x[i]; }
+    assert.ok(d / a < 0.004, n + " is too bright: " + (d / a).toFixed(4));
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

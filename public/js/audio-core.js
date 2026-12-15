@@ -515,7 +515,7 @@
     /* Big. The moments the room is FOR. */
     ["win_sting", 0.46], ["lose_sting", 0.42], ["game_over", 0.46], ["round_over", 0.42],
     ["bomb_explosion", 0.40], ["post_boom_pop", 0.30], ["final_two", 0.46], ["sudden_death", 0.46],
-    ["boss_word", 0.44], ["chest_open", 0.44], ["rare_unlock", 0.48], ["personal_best", 0.46],
+    ["boss_word", 0.44], ["chest_open", 0.44], ["chest_buy", 0.40], ["reward_fanfare", 0.44], ["rare_unlock", 0.48], ["personal_best", 0.46],
     ["leader_points", 0.44], ["leaderboard_row", 0.40]
   ];
   const SFX_SPACE_DEFAULT = 0.12;
@@ -541,7 +541,10 @@
      jitter there would be a gameplay bug, not a performance. */
   const REWARD_VARY_PREFIXES = ["coin", "shop_buy", "shop_broke", "ui_success", "personal_best",
     "rare_unlock", "chest_open", "equip_", "leader_points", "leaderboard_row", "streak_bonus",
-    "daily_", "word_correct"];
+    "daily_", "word_correct", "chest_buy", "reward_fanfare",
+    /* the everyday UI too: a click is not a timing cue, and twenty identical
+       clicks in a row is exactly the machine-gun feel this is here to stop */
+    "ui_click", "ui_page_open", "ui_dropdown", "ui_toggle", "ui_error", "room_", "lobby_", "profile_open"];
   const REWARD_VARY_CENTS = 14;     // ± — a sixth of a semitone at most
   const REWARD_VARY_MS = 9;         // 0..this late, never early
   function rewardVary(name, rnd) {

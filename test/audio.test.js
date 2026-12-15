@@ -1152,7 +1152,15 @@ console.log("\n— reward kit: warm, in key, never the same twice —");
 const REWARD_KIT = ["coin", "coin_hi", "coin_lo", "shop_buy", "shop_broke", "ui_success", "personal_best",
   "rare_unlock", "chest_open", "equip_avatar", "equip_arrow", "equip_bomb_skin", "leader_points",
   "leaderboard_row", "leaderboard_row_hi", "leaderboard_row_lo", "streak_bonus", "daily_start",
-  "daily_complete", "daily_streak", "daily_failed", "word_correct", "word_correct_alt1"];
+  "daily_complete", "daily_streak", "daily_failed", "word_correct", "word_correct_alt1",
+  "chest_buy", "reward_fanfare", "reward_fanfare_small",
+  "ui_click", "ui_click_hi", "ui_click_lo", "ui_page_open", "ui_dropdown_open", "ui_dropdown_close",
+  "ui_toggle_on", "ui_toggle_off", "ui_error", "room_create", "room_join", "room_copy_code",
+  "lobby_player_join", "lobby_player_join_hi", "lobby_player_join_lo", "lobby_player_leave",
+  "lobby_ready", "lobby_unready", "profile_open"];
+/* The three peak moments may sparkle more than everything else — that is
+   what makes them the peak — but still a fraction of the old pack. */
+const PEAK_SOUNDS = new Set(["chest_buy", "chest_open", "reward_fanfare"]);
 
 function readWav(name) {
   const b = fs.readFileSync(path.join(__dirname, "..", "public", "audio", "sfx", name + ".wav"));
@@ -1164,7 +1172,7 @@ function readWav(name) {
 
 t("every reward is humanized; timing cues never are", () => {
   for (const n of REWARD_KIT) assert.ok(core.rewardVary(n), n + " should vary");
-  for (const n of ["fuse_tick", "fuse_tick_hi", "type_tick", "letter_correct", "letter_wrong", "ui_click", "bomb_explosion", "countdown_1"])
+  for (const n of ["fuse_tick", "fuse_tick_hi", "type_tick", "letter_correct", "letter_wrong", "ui_hover", "bomb_explosion", "countdown_1"])
     assert.strictEqual(core.rewardVary(n), null, n + " must play exactly as written");
 });
 
@@ -1189,11 +1197,11 @@ t("play() applies the humanizer to the buffer it starts", () => {
 });
 
 t("reward samples are warm: no clipping, no clicks, no harsh highs", () => {
-  for (const n of REWARD_KIT) {
+  for (const n of [...REWARD_KIT, "ui_hover"]) {
     const { x, rate, channels } = readWav(n);
     assert.strictEqual(rate, 44100); assert.strictEqual(channels, 1);
     let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v));
-    assert.ok(peak <= 0.85, n + " peaks at " + peak.toFixed(2));
+    assert.ok(peak <= (PEAK_SOUNDS.has(n) ? 0.9 : 0.85), n + " peaks at " + peak.toFixed(2));
     assert.ok(Math.abs(x[0]) < 0.01, n + " starts with a click");
     assert.ok(Math.abs(x[x.length - 1]) < 0.01, n + " ends with a click");
     // Harshness: energy through a third-order difference (gain (2·sin(πf/sr))³,
@@ -1201,8 +1209,26 @@ t("reward samples are warm: no clipping, no clicks, no harsh highs", () => {
     // ran 0.002–1.4 here; the warm kit stays under 0.004 even with its sparkle.
     let d = 0, a = 0;
     for (let i = 3; i < x.length; i++) { const v = x[i] - 3 * x[i - 1] + 3 * x[i - 2] - x[i - 3]; d += v * v; a += x[i] * x[i]; }
-    assert.ok(d / a < 0.004, n + " is too bright: " + (d / a).toFixed(4));
+    assert.ok(d / a < (PEAK_SOUNDS.has(n) ? 0.012 : 0.004), n + " is too bright: " + (d / a).toFixed(4));
   }
+});
+
+t("everyday UI sits well under the rewards: clicks and hovers are quiet", () => {
+  const peak = n => { let p = 0; for (const v of readWav(n).x) p = Math.max(p, Math.abs(v)); return p; };
+  for (const n of ["ui_hover", "ui_click", "ui_click_hi", "ui_click_lo", "ui_dropdown_open", "ui_toggle_on", "ui_error"])
+    assert.ok(peak(n) <= 0.45, n + " peaks at " + peak(n).toFixed(2));
+  assert.ok(peak("ui_hover") <= 0.25, "hover is a whisper");
+  assert.ok(peak("chest_open") > peak("ui_click") * 1.8, "the chest has to be the loudest joy in the game");
+});
+
+t("the chest flow is built for the peak", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "js", "game.js"), "utf8");
+  assert.ok(/AudioFX\.play\("chest_buy"/.test(js), "buying a chest plays its own cue");
+  const pay = js.slice(js.indexOf("chestPayoff(rar){"), js.indexOf("chestPayoff(rar){") + 900);
+  assert.ok(/reward_fanfare/.test(pay), "the payoff ends on the fanfare");
+  const charge = js.slice(js.indexOf("chestCharge(tier,heat){"), js.indexOf("/* ---- THE ULTRA CEREMONY"));
+  assert.ok(!/type:"square"|type:"sawtooth"/.test(charge), "charge taps are notes, not buzzes");
+  assert.ok(!/type_tick_hi",\{vol:\.08\+heat/.test(js), "no sharp tick under the charge taps");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

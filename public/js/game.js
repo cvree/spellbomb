@@ -300,7 +300,7 @@ const AudioFX = (() => {
     "fuse_tick","fuse_tick_hi","fuse_tick_lo","bomb_half","bomb_low","bomb_critical","bomb_final","bomb_explosion","post_boom_pop","player_eliminated","player_survive",
     "difficulty_up","difficulty_down","new_round","hard_word","boss_word","final_two","sudden_death",
     "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
-    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
+    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
   const raw={}, buffers={};
   /* --- two-stage loading -------------------------------------------------
      The full pack is 89 WAVs / ~2.8 MB, and `audio/wav` is not compressible,
@@ -820,24 +820,24 @@ const AudioFX = (() => {
        ceremony rather than a different one — and every beat below reads from
        the same choice. */
     chestPerform(seed){ chestPerf=SBAudioCore.chestPerformance?SBAudioCore.chestPerformance(seed):null; return chestPerf; },
-    chestCharge(tier,heat){                       // per-tap/tick blip, climbing with the charge
+    /* One tap of the charge. Every tap is a NOTE, climbing a pentatonic
+       ladder as the chest heats, played on mallet and glass so the run reads
+       as music filling up rather than a meter ticking. Near the top it gets
+       brighter, gains a glassy octave and a breath of sparkle: the chest is
+       about to give, and you can hear it wanting to. */
+    chestCharge(tier,heat){
       const root=(CHEST_ROOT[tier]||220)*chestBend();
-      const step=Math.floor(heat*7);              // walks a pentatonic ladder as it heats
-      /* Three ladders up the same pentatonic, not one. The chest still
-         CLIMBS on every performance — that is the promise the bar is making
-         — but a run of taps is a different phrase each time rather than the
-         same eight notes played back. */
+      const h=Math.max(0,Math.min(1,heat||0));
       const p=perf();
-      const LADDERS=[[1,1.125,1.25,1.5,1.6875,2,2.25,2.5],      // straight up
-                     [1,1.25,1.5,1.6875,2,2.25,2.5,3],          // wider strides
-                     [1,1.125,1.5,1.6875,1.875,2.25,2.5,2.8125]];// pentatonic skips
+      const LADDERS=[[1,1.125,1.25,1.5,1.6875,2,2.25,2.5,3,3.375,3.75,4],
+                     [1,1.25,1.5,1.6875,2,2.25,2.5,3,3.375,4,4.5,5],
+                     [1,1.125,1.5,1.6875,2,2.25,2.5,3,3.375,3.75,4,4.5]];
       const ladder=LADDERS[p?p.seed%LADDERS.length:0];
-      tone(root*ladder[Math.min(step,ladder.length-1)]*2,.09,{type:"triangle",vol:.05+heat*.05,wet:true});
-      if(heat>.55) tone(root*4,.05,{type:"sine",vol:.02+heat*.03,when:.02});
-      /* Near the top a tap sometimes answers an octave up. Never at the
-         bottom of the charge, never on every tap — it is the chest starting
-         to give, not a second layer of blip. */
-      if(heat>.72 && Math.random()<.35) tone(root*ladder[7]*4,.07,{type:"sine",vol:.018+heat*.02,when:.03,wet:true});
+      const f=root*ladder[Math.min(ladder.length-1,Math.floor(h*ladder.length))];
+      const det=(Math.random()-.5)*10;
+      pluck(f*2,{dur:.32+h*.2,vol:.07+h*.08,verb:.25+h*.2,tone:4+h*3,det,pan:(Math.random()-.5)*.3});
+      if(h>.35) bell(f*4,{dur:.5+h*.5,vol:.02+h*.04,ratio:2.4,index:.9,verb:.45,det,when:.015});
+      if(h>.7)  air(.18,{vol:.012+h*.02,from:3200,to:7800,verb:.4,fall:true,when:.02});
     },
     /* ---- THE ULTRA CEREMONY ----
        Four cues that only the endgame chest ever spends, because the whole
@@ -908,19 +908,23 @@ const AudioFX = (() => {
     /* The bed under CHARGING. One swell under the whole charge, in one of
        three shapes: air pulled inward, a slow breath, or a swarm gathering. */
     chestRiser(tier,ms){
+      /* The anticipation. A swell of air and a warm rising sweep, and over it
+         a run of glass notes up the chest's own pentatonic that gets FASTER
+         and LOUDER as it climbs — the musical version of a drum roll. The
+         shape (pull / breath / swarm) still decides the texture underneath. */
       const root=(CHEST_ROOT[tier]||220)*chestBend(), s=Math.max(.4,ms/1000);
       const p=perf(), shape=p?p.riser:"pull";
-      if(shape==="breath"){
-        noise(s,{vol:.05,lp:900,hp:150,rise:true});
-        sweep(root*.75,root*2,s*.62,{vol:.045,type:"triangle",lp:1500});
-        sweep(root*.5,root*2.5,s,{vol:.03,type:"sine",lp:1200,when:s*.34});
-      } else if(shape==="swarm"){
-        noise(s*.7,{vol:.04,lp:1600,hp:400,rise:true});
-        sweep(root*.5,root*2.6,s*.5,{vol:.036,type:"sawtooth",lp:1700});
-        sweep(root*.75,root*3.2,s*.5,{vol:.032,type:"sawtooth",lp:2000,when:s*.5});
-      } else {
-        noise(s,{vol:.055,lp:1200,hp:200,rise:true});
-        sweep(root*.5,root*3,s,{vol:.05,type:"sawtooth",lp:1800});
+      noise(s,{vol:shape==="swarm"?.035:.045,lp:shape==="breath"?900:1300,hp:180,rise:true});
+      sweep(root*.5,root*(shape==="swarm"?2.6:2),s*(shape==="breath"?.7:1),{vol:.04,type:"triangle",lp:1500});
+      sub(root*.5,{dur:s,vol:.09,drop:1.5});
+      const PENTA=[1,1.125,1.25,1.5,1.6875];
+      const n=Math.max(6,Math.min(18,Math.round(s*7)));
+      let t=0;
+      for(let i=0;i<n;i++){
+        const k=i/(n-1), oct=Math.floor(i/5), f=root*2*PENTA[i%5]*Math.pow(2,oct);
+        if(t>s-.02) break;
+        bell(Math.min(f,2400),{dur:.35,vol:.016+k*.05,ratio:2.4,index:.6+k*.5,verb:.35+k*.2,when:t,pan:(i%2?.18:-.18)});
+        t+=(s/n)*1.7*(1-k*.75);           // accelerando: wide steps first, a flurry at the top
       }
     },
     /* The seal giving way. Same gesture every time — strain, crack, debris —
@@ -967,8 +971,14 @@ const AudioFX = (() => {
         sweep(root*4,root*.75,big?.5:.34,{vol:big?.2:.13,type:"triangle",lp:2400});
         tone(root*.5,.5,{type:"sine",vol:big?.3:.18,slide:root*.35});
       }
-      if(big) chord(RARITY_CHORD[rar].map(m=>root*m*2),{type:"sine",vol:.06,dur:.9,
-        spread:shape==="burst"?.018:.03,wet:true});
+      /* Every chest opens onto a major chord — a common is still a GIFT. The
+         good ones get the whole tower, longer, and a second bloom an octave up. */
+      const tower=(RARITY_CHORD[rar]||RARITY_CHORD.uncommon);
+      tower.forEach((m,i)=>bell(root*m*2,{dur:big?2.2:1.4,vol:(big?.05:.036)-i*.003,ratio:2.02,index:.9,
+        verb:.55,when:.04+i*(shape==="burst"?.012:.022),pan:(i%2?.2:-.2)}));
+      pad([root,root*1.5,root*2,root*2.5],{dur:big?2.4:1.6,vol:big?.07:.05,type:"triangle",cut:[500,2600],verb:.6,when:.03});
+      air(big?1.4:.9,{vol:big?.03:.02,from:7000,to:3000,verb:.5,fall:true,when:.05});
+      if(big) tower.slice(-3).forEach((m,i)=>bell(root*m*4,{dur:1.4,vol:.018,ratio:2.4,index:.8,verb:.6,when:.28+i*.06}));
     },
     /* One card landing, and the summary sting once the whole haul has. These
        were the last two raw-oscillator moments in the game's biggest payoff,
@@ -988,6 +998,11 @@ const AudioFX = (() => {
       const p=perf();
       renderCue(SBAudioCore.chestPayoffCue && SBAudioCore.chestPayoffCue(rar,
         p?{key:p.key,shape:p.payoff,flourish:p.flourish}:null));
+      /* The peak. The scored tower above is the chord; the fanfare is the
+         cheer — da-da-da DAAAH with a sparkle shower for the good stuff, a
+         short happy version for everything else. Nobody leaves a chest sad. */
+      const good=rar==="rare"||rar==="epic"||rar==="legendary";
+      play(good?"reward_fanfare":"reward_fanfare_small",{vol:good?(rar==="legendary"?.55:.46):.34});
     },
     /* ---- victory fanfare ----
        The match payoff. Placement drives KEY and SHAPE, not just loudness —
@@ -2981,7 +2996,6 @@ function renderBotBar(state){
 }
 $("botBar")?.addEventListener("click",e=>{
   const b=e.target.closest("[data-bot]"); if(!b || !IS_HOST) return;
-  AudioFX.play("lobby_player_join",{vol:.4});
   socket.emit("add_bot",{level:b.dataset.bot});
 });
 
@@ -7644,7 +7658,10 @@ function holdUltraAtmosphere(on){
 socket.on("chest_result", res=>{
   if(!res.ok){ AudioFX.play("ui_error",{vol:.3})||AudioFX.deny(); toast(res.error||"Couldn't do that."); return; }
   PROFILE=res.profile; renderHeader(); saveProfileBackup();
-  AudioFX.play("shop_buy",{vol:.38})||AudioFX.correct(1);
+  /* Buying a chest is a promise of joy, so it sounds like one: a fistful of
+     coins on the counter, a sparkling run up, and the chord blooming open. */
+  if(AudioFX.play("chest_buy",{vol:.5})) AudioFX.coinCascade(5);
+  else AudioFX.play("shop_buy",{vol:.38})||AudioFX.correct(1);
   if(window.FXE && res.cost>0)
     FXE.deltaChip(lastSpendPt || $("shopGrid"), $("headerCoins"), "− " + gold(res.cost), "spend");
   lastSpendPt=null;
@@ -8677,7 +8694,6 @@ const ChestStage=(()=>{
     const t=performance.now();
     if(t-lastSfxAt<70) return;
     lastSfxAt=t;
-    AudioFX.play("type_tick_hi",{vol:.08+heat*.10, rate:.9+heat*.7});
     AudioFX.chestCharge(current?current.chestId:"bronze", heat);
   }
   function duckFor(ms){ Music.setDuck(.4); AudioFX.duckTicks(true,{to:.4,ms:90}); setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:220}); }, ms); }

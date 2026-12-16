@@ -197,8 +197,8 @@ async function activityTests() {
   const cfg = await (await fetch(ACTIVITY + "/api/discord/config")).json();
   ok(cfg.enabled === true, "/api/discord/config reports the Activity as live");
   ok(cfg.clientId === FAKE_ID, "…and names the application the client should hand to the SDK");
-  ok(cfg.scopes.length === 1 && cfg.scopes[0] === "identify",
-     "…asking for identify and nothing else (every extra scope is another consent line)");
+  ok(cfg.scopes.length === 2 && cfg.scopes[0] === "identify" && cfg.scopes[1] === "rpc.activities.write",
+     "…asking for identify + rpc.activities.write and nothing else (every extra scope is another consent line)");
   ok(cfg.siteUrl === "https://spellbomb.example",
      "…and tells the client the game's real public address, which is what a shared link has to be");
   ok(!JSON.stringify(cfg).includes(FAKE_SECRET), "the client secret is nowhere in the client's config");

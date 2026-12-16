@@ -2556,6 +2556,36 @@ if(navigator.share){
     });
   }
 }
+/* Inside Discord the best invite is Discord's own sheet: friends get a card
+   that drops them straight into this Activity. Shown only there; on the
+   website the copy/share buttons above stay the way in. */
+if(window.SBDiscord && SBDiscord.active){
+  const ib=$("discordInviteBtn");
+  if(ib){
+    ib.style.display="";
+    ib.addEventListener("click",async()=>{
+      AudioFX.play("room_copy_code",{vol:.25});
+      const opened=await SBDiscord.invite();
+      if(!opened){
+        const link=$("shareLink").value;
+        copyTextWithFallback(link,"Link copied — send it to your friends!","Couldn't auto-copy — here's the link: "+link);
+      }
+    });
+  }
+}
+/* The player's Discord status line ("In the lobby · 3 of 8"). Called on every
+   room_update; SBDiscord.setStatus drops repeats, so it costs nothing. */
+function updateDiscordStatus(state){
+  if(!(window.SBDiscord && SBDiscord.active && SBDiscord.setStatus)) return;
+  if(!state){ SBDiscord.setStatus({details:"On the home screen"}); return; }
+  const n=Array.isArray(state.players)?state.players.length:0;
+  const mode=(state.settings&&state.settings.mode==="rush")?"Word Rush":"Spell Bomb";
+  SBDiscord.setStatus({
+    details: state.running ? "Playing "+mode : "In the lobby",
+    state: IS_SPECTATOR ? "Watching" : (state.running ? n+" players" : "Waiting for players"),
+    partySize: Math.max(1,n), partyMax: 8
+  });
+}
 /* LEAVE THE LOBBY, IN PLACE.
    This used to be location.reload() — and the reload took the page's own
    address with it, which still said ?room=CODE (the lobby writes it there so
@@ -3046,6 +3076,7 @@ socket.on("room_update", state=>{
   // for that first turn by forgetting whatever round we last saw.
   if(prev && !prev.running && state.running) lastKnownRound=null;
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
+  try{ updateDiscordStatus(state); }catch(e){}
   // Screen sync FIRST so a spectator (or anyone) joining a running game can't get
   // stranded on the lobby screen if anything below hiccups.
   {
@@ -12866,6 +12897,7 @@ function maybeJoinDiscordRoom(){
     try{ localStorage.setItem("spellbomb_name",nameEl.value); }catch(e){}
   }
   if(hint) hint.textContent="Signed in as "+(st.user.name||"your Discord account")+" — putting you in this channel's game…";
+  try{ updateDiscordStatus(ROOM); }catch(e){}
 
   DISCORD_HANDSHAKE_DONE=true;
   // The socket is almost certainly already up: it opened while the OAuth

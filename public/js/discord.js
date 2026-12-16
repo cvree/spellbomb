@@ -162,7 +162,7 @@
       response_type: "code",
       state: "",
       prompt: "none",             // don't re-prompt somebody who already said yes
-      scope: cfg.scopes || ["identify"]
+      scope: cfg.scopes || ["identify", "rpc.activities.write"]
     });
 
     const res = await fetch(url("/api/discord/token"), {
@@ -180,6 +180,45 @@
     return state;
   }
 
+  /* ---------------- the friends list ----------------
+     Discord's own invite sheet: one tap, pick friends or a channel, and they
+     get a card that drops them straight into this Activity instance. Far
+     better than pasting a link inside Discord. Resolves false when the SDK
+     is not up (website, or a handshake that failed) so callers can fall back
+     to copy-the-link. Needs no extra OAuth scope. */
+  async function invite() {
+    if (!state.sdk || !state.sdk.commands || !state.sdk.commands.openInviteDialog) return false;
+    try { await state.sdk.commands.openInviteDialog(); return true; }
+    catch (e) { return false; }
+  }
+
+  /* ---------------- "Playing SpellBomb" ----------------
+     The line under a player's name in the member list and on their profile
+     ("In the lobby · 3 of 8"). Rich Presence needs the rpc.activities.write
+     scope, which the server asks for alongside identify. Cosmetic and
+     fire-and-forget: identical calls are skipped (room_update arrives many
+     times a second during a match) and any failure is swallowed, because a
+     status line must never be able to break the game. */
+  let lastStatus = "";
+  const startedAt = Math.floor(Date.now() / 1000);
+  function setStatus(info) {
+    if (!state.sdk || !state.user || !state.sdk.commands || !state.sdk.commands.setActivity) return;
+    const activity = {
+      type: 0,
+      details: String(info.details || "").slice(0, 128) || undefined,
+      state: String(info.state || "").slice(0, 128) || undefined,
+      timestamps: { start: startedAt },
+      assets: { large_image: "spellbomb", large_text: "SpellBomb" }
+    };
+    if (info.partySize && info.partyMax) {
+      activity.party = { id: state.instanceId || undefined, size: [info.partySize, info.partyMax] };
+    }
+    const key = JSON.stringify([activity.details, activity.state, activity.party && activity.party.size]);
+    if (key === lastStatus) return;
+    lastStatus = key;
+    state.sdk.commands.setActivity({ activity }).catch(() => {});
+  }
+
   window.SBDiscord = {
     get active() { return state.active; },
     get user() { return state.user; },
@@ -187,6 +226,6 @@
     get instanceId() { return state.instanceId; },
     get error() { return state.error; },
     get sdk() { return state.sdk; },
-    socketOptions, publicOrigin, openLink, url, ready
+    socketOptions, publicOrigin, openLink, url, ready, invite, setStatus
   };
 })(window);

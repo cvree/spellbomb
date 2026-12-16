@@ -54,7 +54,7 @@
 <a class="back" href="/">← Back to SpellBomb</a>
 
 <h1>Privacy Policy</h1>
-<p class="updated">Last updated: 8 August 2026</p>
+<p class="updated">Last updated: 16 December 2026</p>
 
 <p class="lead">SpellBomb has no accounts. It never asks for your email, your password, your real name, your age or your location — because it does not want them and has nowhere to put them. This page explains the small amount it does keep, and how to delete all of it yourself in about five seconds.</p>
 
@@ -128,6 +128,15 @@
 </ul>
 <p>The random ID described above is a persistent identifier, and under the United States' Children's Online Privacy Protection Act (COPPA) a persistent identifier counts as personal information. SpellBomb uses it solely to remember a player's own game progress on their own device — what COPPA calls support for internal operations — and never to build an advertising profile, never to track anyone across other websites, and never to share with a third party.</p>
 <p>If you are a parent or guardian and you want your child's data removed, you do not need to contact anyone: open Settings on the device they play on and press <b>Delete everything</b>. If you would prefer we do it, or you have any question at all, write to us at the address below and we will action it promptly.</p>
+
+<h2>Playing inside Discord</h2>
+<p>SpellBomb can also be launched as an Activity inside a Discord voice channel. There it asks Discord for two permissions, shown on Discord's own consent screen:</p>
+<ul>
+  <li><b>Know who you are</b> (Discord's <code>identify</code> scope) — your Discord user ID, display name and avatar. It does <b>not</b> include your email address, your servers, your friends list or your messages.</li>
+  <li><b>Update your activity</b> (<code>rpc.activities.write</code>) — so your Discord status can say "Playing SpellBomb · In the lobby". SpellBomb can only write that line; it cannot read anything with it.</li>
+</ul>
+<p>What SpellBomb keeps from that: your progress is saved under your Discord user ID instead of a random ID, so it follows you between devices, and your Discord display name is used as your starting display name (cut to 12 characters — you can change it). The access token Discord issues is passed straight back to Discord in your browser and is never written to the database or a log. Everything else on this page applies the same way, including <b>Settings → Your data → Delete everything</b>.</p>
+<p>Discord requires its users to be at least 13 (older in some countries), and Discord's own privacy policy also applies while you play there.</p>
 
 <h2>Where you are playing matters</h2>
 <p>This policy covers SpellBomb as served from its own website. SpellBomb may also appear embedded on third-party game portals or inside other platforms. When you play it there, <b>that platform's own privacy policy also applies to you</b>, and those platforms generally do run their own analytics and advertising, which this policy has no control over. If that matters to you, play on SpellBomb's own site.</p>

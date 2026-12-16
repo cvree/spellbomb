@@ -38,7 +38,7 @@ services:
         value: "1"
       # DATABASE_URL is optional but STRONGLY recommended for a real deploy:
       # set it in the Render dashboard to persist profiles/coins/leaderboard
-      # in Postgres (a free Neon project works — see README). Without it,
+      # in Postgres (a free Neon project works — see docs/LAUNCH.md). Without it,
       # profiles fall back to a JSON file on Render's disk, which is WIPED on
       # every redeploy. Optional hardening env vars (also dashboard-set):
       #   ALLOWED_ORIGINS  — lock CORS to your domain(s)

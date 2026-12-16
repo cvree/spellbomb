@@ -434,7 +434,10 @@ app.get("/api/words", (req, res) => {
 // read, no room lookup) so it stays fast and green even if storage is
 // degraded; render.yaml points its healthCheckPath here instead of "/".
 app.get("/healthz", (req, res) => {
-  res.status(200).json({ status: "ok", uptime: process.uptime() });
+  // `storage` says whether progress is going to Postgres ("postgres") or to the
+  // throwaway local file ("file") — the quickest way to confirm DATABASE_URL
+  // actually took on a deploy. It names a mode, never the connection string.
+  res.status(200).json({ status: "ok", uptime: process.uptime(), storage: pgPool ? "postgres" : "file" });
 });
 /* ---------------- lightweight operational analytics ----------------
    No third-party analytics SaaS (no tracking script, no cookies, nothing
@@ -698,7 +701,30 @@ let pgPool = null;
 const lastSaved = new Map(); // pid -> JSON string of last persisted state
 
 async function initStorage() {
+  if (!DB_URL && IS_PROD) {
+    // Loud on purpose: on Render (and most hosts) the local disk is wiped on
+    // every deploy and restart, so without a database every player's gold,
+    // chests and cosmetics vanish the next time the server restarts.
+    console.warn("⚠️  Storage: NODE_ENV=production but DATABASE_URL is not set — player progress is saved to a local file that this host will WIPE on the next deploy/restart. Set DATABASE_URL (a free Neon Postgres works; see docs/LAUNCH.md).");
+  }
   if (DB_URL) {
+    /* A free serverless Postgres (Neon) can take a few seconds to wake its
+       compute on the very first connection. Falling back to the local file
+       on one slow handshake would quietly split progress between two stores,
+       so try a few times, backing off, before giving up. */
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        const { Pool } = require("pg");
+        const probe = new Pool({ connectionString: DB_URL, ssl: DB_URL.includes("localhost") ? false : { rejectUnauthorized: false }, max: 1, connectionTimeoutMillis: 15000 });
+        probe.on("error", () => {});
+        await probe.query("SELECT 1");
+        await probe.end();
+        break;
+      } catch (e) {
+        console.warn(`Storage: Postgres not answering yet (attempt ${attempt}/4): ${e.message}`);
+        if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 2000));
+      }
+    }
     try {
       const { Pool } = require("pg");
       pgPool = new Pool({

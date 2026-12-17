@@ -110,9 +110,11 @@ async function main() {
       ok(r.status === 200, `GET ${url} → 200`);
     }
 
-    // 3) fx.js served is the real one (has the bootVanta loader)
+    // 3) fx.js served is the real one (has the Vanta loader). It is served
+    // minified (lib/asset-pack.js), so local names like bootVanta are
+    // shortened; the VANTA global and the debug field names survive.
     const fx = await (await fetch(BASE + "/js/fx.js")).text();
-    ok(fx.includes("bootVanta"), "/js/fx.js is the current FX layer (contains bootVanta)");
+    ok(fx.includes("VANTA") && fx.includes("attempted"), "/js/fx.js is the current FX layer (has the Vanta loader)");
 
     // 4) Cache policy. The rule that matters: a stamped URL is immutable for a
     // year, the page that names it is never cached, and media sits in between.

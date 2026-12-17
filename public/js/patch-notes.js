@@ -27,6 +27,20 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "14.4",
+      title: "The game opens twice as fast",
+      at: "2026-12-18T03:00:00Z",
+      intro: "SpellBomb now gets onto your screen in about half the time. On a slow phone connection the home screen used to take three and a half seconds to show up. Now it takes under two.",
+      notes: [
+        { ico: "\u26A1", head: "Much less to download.",
+          text: "The game's code is now packed down before it is sent to you, so your phone downloads about a third of what it used to before the home screen appears." },
+        { ico: "\uD83D\uDD0A", head: "Same sounds, smaller files.",
+          text: "Every sound effect now comes in a smaller file that sounds exactly the same, bit for bit. And the sounds wait until the page has loaded before they download, so they never slow down the first screen." },
+        { ico: "\uD83D\uDCF6", head: "Kinder to slow connections.",
+          text: "The connection to the game server starts with a smaller file too, so joining a room on bad Wi-Fi or in Discord is quicker." }
+      ]
+    },
+    {
       version: "14.3",
       title: "A real voice reads every word",
       at: "2026-12-18T02:00:00Z",

@@ -341,6 +341,39 @@ t("no two words in a category are indistinguishable when spoken", () => {
   assert.strictEqual(bad.length, 0, "indistinguishable pairs: " + bad.slice(0, 8).join(", "));
 });
 
+t("no word sounds like a different word (homophones are out of every pack)", () => {
+  /* The prompt is spoken. `sleigh` read aloud is also `slay`, `weight` is
+     also `wait`, `principal` is also `principle`: the player hears one sound
+     and has to guess which spelling the round wants. Every member of each
+     such set was removed (2026-12-17). Same-word spelling variants
+     (`barbecue`/`barbeque`) are kept and handled by ANSWER_ALIASES instead.
+     This list stops them from being re-added by a rebuild. */
+  const BANNED = new Set([
+    "adieu", "aerial", "basque", "burrow", "ceiling", "christie", "council",
+    "counselor", "cruise", "descent", "dough", "grizzly", "guise", "henchman",
+    "higher", "horseman", "premiere", "praise", "quartz", "raise", "rough",
+    "scene", "sellers", "sighted", "sighting", "sleigh", "slay", "stationary",
+    "stationery", "tighten", "titan", "wiener", "wrapping", "hymn", "damn",
+    "knead", "knight", "knot", "yolk", "would", "aisle", "corps", "sword",
+    "bough", "tough", "through", "sleight", "weight", "straight", "colonel",
+    "chic", "hors", "coup", "queue", "gauge", "quay", "bologna", "brooch",
+    "scent", "lamb", "hour", "seize", "weather", "whether", "principal",
+    "principle", "magnet", "rosie", "rose", "dominic", "haaland", "stephens",
+    "thiem", "greece", "seine", "cameraman", "congressman", "gentleman",
+    "watchman", "policeman", "cheater", "guilt", "insight", "knave",
+    "patience", "presence", "assistance", "innocence", "adolescence",
+    "correspondence", "attendance", "complement", "compliment", "symbol",
+    "humorous", "shilling", "scarlett", "niamh", "callous", "ascent",
+    "current", "coachman", "dutchman", "handyman", "patrolman", "weatherman",
+    "businessman", "businessmen", "clergyman", "councilman", "postman"
+  ]);
+  const bad = [];
+  for (const cat of CATS) for (const w of wordsOf(cat)) if (BANNED.has(w)) bad.push(`${cat}: ${w}`);
+  const { DAILY_RARE } = require("../lib/daily-words.js");
+  for (const w of DAILY_RARE || []) if (BANNED.has(w)) bad.push(`daily: ${w}`);
+  assert.strictEqual(bad.length, 0, "sound-alike words in the bank: " + bad.slice(0, 12).join(", "));
+});
+
 t("proper-noun packs mark their names, and only their names", () => {
   /* The premium is per word: `overwatch` holds both `zenyatta` (a name, no
      rules to reason from) and `invulnerability` (ordinary English). Charging

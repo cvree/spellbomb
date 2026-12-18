@@ -1155,7 +1155,7 @@ $("volumeSlider").value=String(MASTER_VOLUME);
 $("muteBtn").textContent = MUTED ? "🔇" : "🔊";
 $("volumeSlider").addEventListener("input",e=>{ MASTER_VOLUME=Math.max(0,Math.min(1.1,Number(e.target.value)||0)); localStorage.setItem("spellbomb_volume",String(MASTER_VOLUME)); AudioFX.setVolume(MASTER_VOLUME); if(MASTER_VOLUME<=0 && window.TickEngine) TickEngine.stop(); if(MASTER_VOLUME>0 && MUTED){ MUTED=false; AudioFX.setMuted(false); localStorage.setItem("spellbomb_muted","0"); $("muteBtn").textContent="🔊"; } });
 $("muteBtn").addEventListener("click",()=>{ MUTED=!MUTED; AudioFX.setMuted(MUTED); localStorage.setItem("spellbomb_muted",MUTED?"1":"0");
-  if(MUTED){ if(window.speechSynthesis) speechSynthesis.cancel(); if(window.TickEngine) TickEngine.stop(); if(window.SpeechDuck) SpeechDuck.release(true); }
+  if(MUTED){ if(window.WordVoice) WordVoice.stop(); if(window.speechSynthesis) speechSynthesis.cancel(); if(window.TickEngine) TickEngine.stop(); if(window.SpeechDuck) SpeechDuck.release(true); }
   $("muteBtn").textContent = MUTED ? "🔇" : "🔊"; });
 
 /* ---------------- bomb tick engine ----------------
@@ -1489,10 +1489,41 @@ const SpeechDuck=(()=>{
   return { begin, release, isActive:()=>active };
 })();
 window.SpeechDuck=SpeechDuck;
-function speak(word,{volume=1,robot=false}={}){
+/* ---- the studio voice ----
+   The server sends a `say` token with every word: a pre-recorded clip in the
+   SpellBomb voice (see public/js/word-voice.js and lib/voice.js). That is what
+   plays, unless the player picked "Device voice" in Settings. Everyone Spells
+   sends ONLY the token — no text — so there the studio voice always plays.
+   If a clip can't play and the text is here, the browser's voice steps in. */
+function speak(word,opts={}){
+  const {volume=1,robot=false,say=null}=opts;
+  // opts.sample: a fixed preview word (Settings, the first-run demo) that the
+  // server keeps a public clip of, so it can be heard in the studio voice too.
+  if(MUTED||window.VOICE_VOLUME<=0){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
+  const WV=window.WordVoice;
+  const sample = opts.sample && !say && word && WV && WV.isSample(word) ? word : null;
+  const forced = !!say && !word;                      // no text: studio or nothing
+  if(WV && (say||sample) && (forced || WV.enabled())){
+    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    clearTimeout(speak._pending); clearTimeout(speak._watch);
+    AudioFX.play("word_incoming",{vol:.06,lp:5000});
+    SpeechDuck.begin();
+    const vol = SBAudioCore.voiceVolume({voiceVol:window.VOICE_VOLUME??SBAudioCore.DEFAULT_VOICE_VOL, base:volume});
+    WV.play({ say, sample, volume:vol, rate:(window.VOICE_RATE||1)*0.95, robot, onEnd:()=>SpeechDuck.release() }).then(ok=>{
+      if(ok){ TTS_OK=true; hideTtsWarn(); return; }
+      SpeechDuck.release(true);
+      if(word && window.speechSynthesis) deviceSpeak(word,{volume,robot});
+      else if(CURRENT_SCREEN==="game") showTtsWarn();
+    });
+    return;
+  }
+  if(word) deviceSpeak(word,{volume,robot});
+}
+function deviceSpeak(word,{volume=1,robot=false}={}){
   // Master Volume deliberately does NOT gate the spoken word — only the
   // discrete Sound mute toggle and the word's own Voice Volume slider do.
   if(MUTED||window.VOICE_VOLUME<=0||!window.speechSynthesis){ if(CURRENT_SCREEN==="game"&&!MUTED) showTtsWarn(); return; }
+  if(window.WordVoice) WordVoice.stop();
   speechSynthesis.cancel();
   AudioFX.play("word_incoming",{vol:.06,lp:5000});
   SpeechDuck.begin(); // duck music + ticks under the spoken word
@@ -2155,7 +2186,7 @@ $("reconnectGiveUp").addEventListener("click", giveUpReconnect);
 let CRASHED=false;
 function showCrash(detail){
   if(CRASHED) return; CRASHED=true;          // one overlay, however many errors follow
-  try{ TickEngine.stop(); SpeechDuck.release(true); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+  try{ TickEngine.stop(); SpeechDuck.release(true); if(window.WordVoice) WordVoice.stop(); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
   const msg=$("crashMsg");
   if(msg && detail) msg.textContent=msg.textContent+" ("+String(detail).slice(0,120)+")";
   $("crashOverlay").classList.add("show");
@@ -3742,9 +3773,10 @@ socket.on("word_hint", ({length,part})=>{
   // DOUBLE WORD the holder kept staring at word 1's letter count.
   renderWordHint({length,part,tier:myTurn?null:undefined});
 });
-socket.on("speak_word", ({word,volume,robot,audioOnly})=>{
-  if(!audioOnly) window.CURRENT_WORD=word;
-  speak(word,{volume,robot});
+socket.on("speak_word", ({word,volume,robot,audioOnly,say})=>{
+  // Everyone Spells sends no text at all, so there is no word to remember.
+  if(!audioOnly) window.CURRENT_WORD=word||null;
+  speak(word||null,{volume,robot,say});
 });
 socket.on("typing_open", ({deadline:dl,playerId,everyone,now:srvNow})=>{
   // Before anything reads the deadline: line the two clocks up. The deadline is
@@ -10644,7 +10676,7 @@ $("dailyStartBtn").addEventListener("click",()=>{
    full word list anymore (devtools can't read ahead), never reports its own
    timing (the server measures each word itself), and never touches
    window.CURRENT_WORD — the current word lives only in dailyState. */
-socket.on("daily_word", ({date,index,total,word,fresh,dots})=>{
+socket.on("daily_word", ({date,index,total,word,fresh,dots,say})=>{
   // If the player paused (dailyState cleared) and this is a stray in-flight word
   // they didn't just ask for, ignore it — the resume path re-issues it next visit.
   if(!dailyState && !window._dailyAwait) return;
@@ -10657,7 +10689,7 @@ socket.on("daily_word", ({date,index,total,word,fresh,dots})=>{
     showScreen("daily"); updateMusic();
     $("dailyInput").value=""; $("dailyInput").disabled=true; $("dailyGoBtn").disabled=true;
   }
-  dailyState.word=word; dailyState.idx=index; dailyState.total=total; dailyState.dots=(dots||dailyState.dots).slice();
+  dailyState.word=word; dailyState.say=say||null; dailyState.idx=index; dailyState.total=total; dailyState.dots=(dots||dailyState.dots).slice();
   if(first && fresh){
     // Fresh run: 3‑2‑1 focus countdown, then the first word
     renderDailyDots();
@@ -10700,7 +10732,7 @@ function startDailyWord(){
   $("dailyWordHint").textContent=`Word ${dailyState.idx+1} of ${dailyState.total}${len} · take your time`;
   $("dailyInput").value=""; $("dailyInput").disabled=false; $("dailyGoBtn").disabled=false;
   setTimeout(()=>{ $("dailyInput").focus(); },50);
-  speak(w);
+  speak(w,{say:dailyState.say});
 }
 function submitDailyWord(){
   if(!dailyState || dailyState.locked) return; // one submission per word — blocks Enter+GO double-fires
@@ -10736,7 +10768,7 @@ $("dailyRepeatBtn").addEventListener("click",()=>{
   if($("dailyRepeatBtn")._lastAt && now-$("dailyRepeatBtn")._lastAt<800) return;
   $("dailyRepeatBtn")._lastAt=now;
   AudioFX.play("word_repeat",{vol:.1,lp:3200});
-  speak(dailyState.word);
+  speak(dailyState.word,{say:dailyState.say});
 });
 socket.on("daily_result", res=>{
   dailyState=null; window.CURRENT_WORD=null; updateMusic();
@@ -11176,7 +11208,7 @@ socket.on("gauntlet_begin", ({state,summary})=>{
 });
 
 socket.on("gauntlet_word", w=>{
-  gaRun = { word:w.word, ms:w.ms, at:Date.now(), floor:w.floor, index:w.index, locked:false };
+  gaRun = { word:w.word, say:w.say||null, ms:w.ms, at:Date.now(), floor:w.floor, index:w.index, locked:false };
   window.CURRENT_WORD = w.word;
   renderGauntlet(); paintGaState(w.state);
   $("gaWordHint").textContent = "· ".repeat(w.length).trim();
@@ -11186,7 +11218,7 @@ socket.on("gauntlet_word", w=>{
   if(!window.IS_MOBILE) inp.focus();
   gaStartFuse(w.ms);
   AudioFX.play("word_incoming",{vol:.16});
-  speak(w.word);
+  speak(w.word,{say:w.say});
 });
 
 socket.on("gauntlet_graded", g=>{
@@ -11346,7 +11378,7 @@ function gaRepeat(){
   if(btn._lastAt && now-btn._lastAt<800) return;
   btn._lastAt=now;
   AudioFX.play("word_repeat",{vol:.1,lp:3200});
-  speak(gaRun.word);
+  speak(gaRun.word,{say:gaRun.say});
 }
 $("gaGoBtn").addEventListener("click",gaSubmit);
 /* ENTER ON AN EMPTY BOX IS "SAY IT AGAIN", NOT AN ERROR.
@@ -11714,7 +11746,7 @@ function initVoicePicker(){
     AudioFX.play("ui_click",{vol:.3});
     unlockAudio();          // picking a voice IS a user gesture — arm speech on it
     renderVoiceHint();
-    speak("spelling");      // hear the pick immediately, in the real speak() path
+    speak("spelling",{sample:true});      // hear the pick immediately, in the real speak() path
   });
 }
 
@@ -11728,7 +11760,7 @@ function initVoicePicker(){
   voiceSlider.addEventListener("input",applyVoiceVol);
   // Touch: some mobile drags fire only "change" — apply the value there too,
   // then speak a sample so the player can actually hear the level they picked.
-  voiceSlider.addEventListener("change",()=>{ applyVoiceVol(); speak("spelling"); });
+  voiceSlider.addEventListener("change",()=>{ applyVoiceVol(); speak("spelling",{sample:true}); });
   function segInit(id, current, onPick){
     const seg=$(id);
     seg.querySelectorAll("button").forEach(b=>{
@@ -11737,7 +11769,7 @@ function initVoicePicker(){
     });
   }
   segInit("setMute", (typeof MUTED!=="undefined"&&MUTED)?"off":"on", v=>{ const want=(v==="off"); if(typeof MUTED!=="undefined" && MUTED!==want && $("muteBtn")) $("muteBtn").click(); });
-  segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling"); });
+  segInit("setRate", String(window.VOICE_RATE), v=>{ window.VOICE_RATE=parseFloat(v); localStorage.setItem("spellbomb_rate",v); speak("spelling",{sample:true}); });
   initVoicePicker();
   segInit("setMusic", Music.isOn()?"on":"off", v=>{ AudioFX.play(v==="on"?"ui_toggle_on":"ui_toggle_off",{vol:.5}); Music.setOn(v==="on"); });
   const mvSlider=$("setMusicVol"); mvSlider.value=String(Music.vol());
@@ -11856,6 +11888,7 @@ function focusAnswer(){
 let AUDIO_UNLOCKED=false;
 function unlockAudio(){
   AudioFX.ensure(); AUDIO_UNLOCKED=true;
+  if(window.WordVoice) WordVoice.unlock();   // the studio voice's <audio> needs the same tap
   Music.unlock();   // same gesture also satisfies HTMLAudio autoplay rules
   try{
     if(window.speechSynthesis){
@@ -11881,8 +11914,9 @@ function maybeShowSoundGate(){
    a standing Settings button (re-testable any time volume/device changes). */
 const VOICE_TEST_WORDS=["banana","rhythm","spellbomb","kaleidoscope","umbrella"];
 function speakVoiceSample(){
-  if(!window.speechSynthesis){ toast("This browser can't speak words — you'll see word lengths only."); return false; }
-  speak(rand(VOICE_TEST_WORDS));
+  const studio = window.WordVoice && WordVoice.enabled() && WordVoice.voices.length;
+  if(!studio && !window.speechSynthesis){ toast("This browser can't speak words — you'll see word lengths only."); return false; }
+  speak(rand(VOICE_TEST_WORDS),{sample:true});
   return true;
 }
 $("testVoiceBtn")?.addEventListener("click",()=>{
@@ -11891,9 +11925,33 @@ $("testVoiceBtn")?.addEventListener("click",()=>{
   toast("🔊 Testing the word voice…");
   clearTimeout($("testVoiceBtn")._watch);
   $("testVoiceBtn")._watch=setTimeout(()=>{
-    try{ if(!speechSynthesis.speaking && TTS_OK!==true) toast("Didn't hear it? Check your silent switch, device volume, and that Sound is On above."); }catch(e){}
+    try{ if(TTS_OK!==true && !(window.speechSynthesis && speechSynthesis.speaking)) toast("Didn't hear it? Check your silent switch, device volume, and that Sound is On above."); }catch(e){}
   },1900);
 });
+
+/* ---- Reading voice: the studio voices, or the device's own ---- */
+function renderStudioVoicePicker(){
+  const seg=$("setStudioVoice"); if(!seg || !window.WordVoice) return;
+  const voices=WordVoice.voices;
+  const row=seg.closest(".setting");
+  if(!voices.length){ if(row) row.style.display="none"; if($("deviceVoiceRow")) $("deviceVoiceRow").style.display=""; return; }
+  if(row) row.style.display="";
+  const cur=WordVoice.choice();
+  const opts=voices.map((v,i)=>({id:v.id,label:v.name+(i===0?" ★":""),blurb:v.blurb})).concat([{id:"device",label:"Device",blurb:"Your browser's built-in voice. Pick which one below."}]);
+  seg.innerHTML=opts.map(o=>'<button type="button" role="radio" data-v="'+escapeHtml(o.id)+'" aria-checked="'+(o.id===cur)+'" class="'+(o.id===cur?"on":"")+'">'+escapeHtml(o.label)+'</button>').join("");
+  const pick=opts.find(o=>o.id===cur)||opts[0];
+  if($("studioVoiceHint")) $("studioVoiceHint").textContent=pick.blurb+(pick.id==="device"?"":" Everyone Spells always uses a studio voice, so nobody can peek at the answer.");
+  if($("deviceVoiceRow")) $("deviceVoiceRow").style.display = cur==="device" ? "" : "none";
+  if($("voiceHint")) $("voiceHint").style.display = cur==="device" ? "" : "none";
+  seg.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+    WordVoice.setChoice(b.dataset.v);
+    AudioFX.play("ui_click",{vol:.3});
+    unlockAudio();
+    renderStudioVoicePicker();
+    speak("spelling",{sample:true});
+  }));
+}
+if(window.WordVoice) WordVoice.load().then(renderStudioVoicePicker);
 
 $("deleteDataBtn")?.addEventListener("click",deleteMyData);
 
@@ -12630,7 +12688,7 @@ const Tutor=(()=>{
   function finish(){
     if(done) return; done=true;
     stopFuse();
-    try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+    try{ if(window.WordVoice) WordVoice.stop(); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
     localStorage.setItem(TUTORIAL_SEEN_KEY,"1");
     el("tutorialGate").classList.remove("show");
     // Land them on the name field — the one thing they must do next.
@@ -12649,7 +12707,7 @@ const Tutor=(()=>{
   function say(){
     const w=TUTOR_WORDS[idx];
     // The real path: same voice pick, same ducking, same failure banner.
-    try{ speak(w,{volume:1}); }catch(e){}
+    try{ speak(w,{volume:1,sample:true}); }catch(e){}
     if(reveal) el("tutorWord").textContent=w;
   }
   function present(){

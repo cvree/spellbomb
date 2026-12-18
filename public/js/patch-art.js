@@ -176,6 +176,39 @@
        MIDDLE is the shine: a bomb with its streak of light on the ball, and
        beside it the grey box the light used to fill, crossed out in red.
        RIGHT is the speed: a speedometer with the needle over in the fast end. */
+    /* 14.3 — the voice update. LEFT is the voice: a big red mouth with
+       sound waves coming out, saying a word. MIDDLE is the lock: a padlock
+       over a row of hidden letters. RIGHT is the choice: three little faces,
+       one with a star over it. */
+    "14.3": () => canvas(
+      "A hand-drawn picture in three panels. The left panel, labelled VOICE, shows a big red mouth with three curved sound waves coming out of it. The middle panel, labelled LOCKED, shows a yellow padlock in front of a row of question marks. The right panel, labelled PICK ONE, shows three round faces in a row, the first with a yellow star above it.",
+      '<path d="M107 22 l0 132 M213 22 l0 132" stroke="' + PAL.black +
+        '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(56, 18, "VOICE", 10, PAL.black) +
+      label(160, 18, "LOCKED", 10, PAL.black) +
+      label(266, 18, "PICK ONE", 10, PAL.black) +
+      // ---- LEFT: a mouth, mid-word, with the sound coming off it.
+      '<path d="M16 92 q22 -26 46 0 q-22 30 -46 0 z" ' + fill(PAL.red) + "/>" +
+      '<path d="M22 92 q17 8 34 0" ' + INK + "/>" +
+      '<path d="M70 80 q8 12 0 24" ' + INK + "/>" +
+      '<path d="M80 72 q13 20 0 40" ' + INK + "/>" +
+      '<path d="M90 64 q18 28 1 56" ' + INK + "/>" +
+      label(54, 150, "RHYTHM", 9, PAL.grey) +
+      // ---- MIDDLE: the letters are behind a lock now.
+      label(160, 70, "? ? ? ? ?", 14, PAL.grey) +
+      '<path d="M146 98 l0 -12 q14 -20 28 0 l0 12" ' + INK + "/>" +
+      '<rect x="138" y="98" width="44" height="36" ' + fill(PAL.yellow) + "/>" +
+      '<circle cx="160" cy="112" r="4" ' + fill(PAL.black) + "/>" +
+      '<path d="M160 116 l0 8" ' + INK + "/>" +
+      label(160, 156, "NO PEEKING", 9, PAL.grey) +
+      // ---- RIGHT: three voices to pick from, the house one starred.
+      '<circle cx="236" cy="98" r="14" ' + fill(PAL.skin) + "/>" +
+      '<circle cx="266" cy="98" r="14" ' + fill(PAL.skin) + "/>" +
+      '<circle cx="296" cy="98" r="14" ' + fill(PAL.skin) + "/>" +
+      '<path d="M230 104 q6 5 12 0 M260 104 q6 5 12 0 M290 104 q6 5 12 0" ' + INK + "/>" +
+      '<path d="M236 58 l4 -10 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 z" ' + fill(PAL.yellow) + ' transform="translate(-4 4)"/>' +
+      label(266, 150, "ARIA MICHAEL EMMA", 7, PAL.grey)
+    ),
     /* 14.2 — the sound update. LEFT is the quiet: a mouse cursor clicking a
        button with one tiny sound wave, labelled SHH. MIDDLE is the chest:
        a chest blown wide open with big yellow sparkles and music notes

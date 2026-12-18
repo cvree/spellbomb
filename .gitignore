@@ -4,3 +4,4 @@ data/
 test/screenshots/
 # Visual-QA output from `npm run test:rewards` — regenerated on every run.
 .qa-rewards/
+__pycache__/

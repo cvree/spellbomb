@@ -27,6 +27,24 @@
 })(typeof self !== "undefined" ? self : this, function () {
   const NOTES = [
     {
+      version: "14.3",
+      title: "A real voice reads every word",
+      at: "2026-12-18T02:00:00Z",
+      intro: "Every word in SpellBomb now has a real voice. Before, the game used whatever voice your phone or browser came with, so the same word could sound clear on one device and like a robot on the next. Now all of it is read by a warm, clear studio voice, the same voice on every device.",
+      notes: [
+        { ico: "\uD83C\uDF99\uFE0F", head: "Meet Aria, the voice of SpellBomb.",
+          text: "Every word in the game, all six thousand of them, was recorded ahead of time in one clear, friendly voice. She says each word slowly and plainly, like the person reading words out at a spelling bee, and every word comes out just as loud as the last one." },
+        { ico: "\uD83C\uDFA7", head: "Pick your reader.",
+          text: "Open Settings and choose your Reading voice. More studio voices are joining Aria there, and if you liked the old way, pick Device and your browser's own voice reads the words again." },
+        { ico: "\uD83C\uDDEA\uD83C\uDDF8", head: "Spanish words get a Spanish speaker.",
+          text: "Words in the Spanish pack are read by a real Spanish voice, so cerveza and biblioteca sound the way they are spelled." },
+        { ico: "\uD83D\uDD12", head: "No more peeking in Everyone Spells.",
+          text: "In Everyone Spells the whole room spells the same word at the same time. Until now the word was hidden in your browser where a sneaky player could dig it out. Now the game only sends the sound, never the letters, so nobody can peek." },
+        { ico: "\uD83E\uDD16", head: "Robot chaos still sounds like a robot.",
+          text: "When the chaos wheel lands on Robot, the studio voice slows down and drops low. Good luck." }
+      ]
+    },
+    {
       version: "14.2",
       title: "Every sound, redone: quieter clicks, happier coins, and a chest that goes BOOM",
       at: "2026-12-15T19:30:00Z",

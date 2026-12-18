@@ -58,6 +58,20 @@ function lastBroadcast(ev) {
   return m.length ? m[m.length - 1].payload : null;
 }
 // Profile-audit helpers — read the REAL server's live state, not a copy.
+/* Everyone Spells dictation: the studio-voice token, and NOT the text, since
+   every player is graded on this exact word. The token must resolve to the
+   round's word on the server. (Text only travels when no recording exists.) */
+function assertSpeaksWord(ev, word, msg) {
+  assert.ok(ev, msg + " (no speak_word)");
+  const VOICE = require("../lib/voice.js");
+  if (ev.say) {
+    assert.ok(!("word" in ev), msg + ": Everyone Spells must not send the word as text");
+    const entry = VOICE._tokens.get(ev.say);
+    assert.ok(entry && entry.word === word, msg + ": the token resolves to the round's word");
+  } else {
+    assert.strictEqual(ev.word, word, msg + " (no recording, so the text is the fallback)");
+  }
+}
 function profiles() { return global.__spellbombTest.profiles; }
 function profileCoins(pid) { const p = profiles().get(pid); return p ? p.coins : undefined; }
 function ownsEmote(pid, id) { const p = profiles().get(pid); return !!(p && p.owned && p.owned.emotes.includes(id)); }
@@ -637,7 +651,7 @@ const CATALOG = require("../lib/reward-catalog");
     await sleep(60);
     assert.strictEqual(a.sent.filter(m => m.ev === "speak_word").length, spokenBefore + 1,
       "asking for the word again gets it again in this mode");
-    assert.strictEqual(a.last("speak_word").word, word, "…and it is this round's word");
+    assertSpeaksWord(a.last("speak_word"), word, "…and it is this round's word");
     assert.strictEqual(b.sent.filter(m => m.ev === "speak_word").length, bSpokenBefore,
       "the replay is private — the rest of the table hears nothing");
 
@@ -718,8 +732,7 @@ const CATALOG = require("../lib/reward-catalog");
       "the full round length comes too — both numbers are needed to draw a part-spent bar");
     assert.ok(b2.last("word_hint") && b2.last("word_hint").length === word.length,
       "the length is resent (what the client does with it is the player's setting)");
-    assert.ok(b2.last("speak_word") && b2.last("speak_word").word === word,
-      "and they hear the word they missed");
+    assertSpeaksWord(b2.last("speak_word"), word, "and they hear the word they missed");
 
     // Their answer survived, and they are told so — es_round_start has just
     // reset their client to "not sent", which would otherwise have them
@@ -1177,12 +1190,14 @@ const CATALOG = require("../lib/reward-catalog");
     assert.ok(all.length >= 2, "both clients were sent the dictation event");
     assert.ok(all.some(e => !e.audioOnly), "the holder's copy is not flagged audioOnly");
     assert.ok(all.some(e => e.audioOnly === true), "the non-holder's copy IS flagged audioOnly");
-    // Documented, deliberately: audioOnly is a RENDERING hint, not a secret.
-    // Both copies carry the string because each browser speaks it locally.
-    // If server-rendered word audio ever lands, this assertion is the one to
-    // flip to `assert.ok(!("word" in e))` for the audioOnly copies.
+    // Passed Bomb: every copy carries the studio-voice token, and the text too
+    // (only the holder is graded, so a non-holder reading it gains nothing,
+    // and it lets a player who picked "Device voice" hear it). Everyone
+    // Spells is the mode that withholds the text; see assertSpeaksWord.
     assert.ok(all.every(e => typeof e.word === "string" && e.word.length),
-      "every dictation payload currently carries the word (see README: what the server does and does not hide)");
+      "every Passed Bomb dictation payload carries the word (see README: what the server does and does not hide)");
+    assert.ok(all.every(e => typeof e.say === "string" && e.say.length >= 12),
+      "…and a studio-voice token for it");
     host.fire("leave_room"); other.fire("leave_room");
   });
 

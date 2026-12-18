@@ -614,27 +614,24 @@ the word was sent "only to whoever's turn it is", and that was not true.
 grading, placements, gold, LP, inventory, chests and every reward. A client
 sends intents; it cannot claim an outcome. That part holds.
 
-**The current word is sent to every client that is meant to hear it.** It has
-to be: pronunciation happens in each browser through `speechSynthesis`, which
-takes text, so a device that speaks the word necessarily has the word. The
-`audioOnly` flag on that event is a rendering hint, not a security control — a
-player with devtools open can read the answer off the socket.
+**The word is read by a studio voice, and in Everyone Spells it never travels as text.**
+Every word in the bank is pre-recorded on the server (see *Word voices* below).
+When a word is dictated, the server sends a random, short-lived token; the
+browser fetches the audio for that token from `/api/voice/say/<token>` and
+plays it. There is no endpoint that maps a word to its audio (apart from a few
+fixed Settings sample words), so the clips cannot be fingerprinted in bulk.
 
-What that does and doesn't cost you:
-
-| Mode | Who is graded on the word | Is the leak exploitable? |
+| Mode | Who is graded on the word | What goes over the wire |
 | --- | --- | --- |
-| **Passed Bomb** | the holder only | **No.** Non-holders draw a different word on their own turn, so reading this one wins them nothing — and anyone in voice chat could just say it aloud. |
-| **Everyone Spells** | *everyone, simultaneously* | **Yes.** Every player is graded on this exact string. A determined player can read it. |
-| **Daily Challenge** | you, solo | **Yes,** but it is solo practice; the daily board is a personal-best list, not the ranked ladder. |
+| **Passed Bomb** | the holder only | token **and** text. The holder needs the text for the per-letter typing sounds; non-holders draw a different word on their own turn, so reading this one wins them nothing, and it lets a player who picked *Device voice* hear it. |
+| **Everyone Spells** | *everyone, simultaneously* | **token only.** Everyone hears a studio voice, even players who picked *Device voice*. The text is sent only if a word somehow has no recording, so the round still works. |
+| **Daily / Gauntlet** | you, solo | token and text (solo practice, the word is yours). |
 
-Closing the Everyone Spells hole properly means rendering the dictation audio
-server-side and shipping bytes instead of text. That is the fix; it is not
-done. Until it is, treat Everyone Spells as a party mode among people who
-trust each other, not as a competitive one. The **all-time LP ladder** — the
-one competitive surface — is fed by Passed Bomb placement, and is additionally
-gated behind a minimum match duration and turn count so it cannot be farmed by
-fast scripted loops.
+A very determined player could still run speech recognition on the audio;
+that is the same position every listening game is in. The **all-time LP
+ladder**, the one competitive surface, is fed by Passed Bomb placement, and is
+additionally gated behind a minimum match duration and turn count so it cannot
+be farmed by fast scripted loops.
 
 **Client backups cannot mint anything.** The browser keeps a snapshot so a
 player survives a server wipe, but it restores *cosmetics only* — catalog
@@ -642,6 +639,41 @@ player survives a server wipe, but it restores *cosmetics only* — catalog
 lifetime stats are never taken from it, because an unsigned client blob is
 indistinguishable from a forged one. Set `DATABASE_URL` if you want currency
 and ladder position to actually survive a redeploy.
+
+## Word voices
+
+Every word is read aloud by a pre-recorded studio voice instead of whatever
+voice the player's browser happens to have. The recordings are made offline
+with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), an open-weight
+text-to-speech model under the Apache 2.0 license: free to use in the game,
+no account, no API bill, and it runs on an ordinary CPU.
+
+| Voice | Reads English with | Reads the Spanish pack with |
+| --- | --- | --- |
+| **Aria** (default, the house voice) | `af_heart`, Kokoro's best-rated voice | `ef_dora` |
+| Michael | `am_michael` | `em_alex` |
+| Emma (British) | `bf_emma` | `ef_dora` |
+| Device | the browser's own voice, picked in Settings | the browser's Spanish voice |
+
+Players pick under **Settings → Reading voice**. Clips are trimmed, levelled
+to the same loudness, and stored as one MP3 pack per voice in `voices/`
+(`<voice>.bin` + a `<voice>.json` index of byte ranges); `lib/voice.js` serves
+them. The client side is `public/js/word-voice.js`.
+
+**After adding words to the bank**, render the new ones (only missing words are
+rendered, a few minutes for a handful). `test/voice.test.js` fails until every
+word has a recording in the house voice:
+
+```
+python3.12 -m venv /opt/kvenv && /opt/kvenv/bin/pip install kokoro soundfile "misaki[en]"
+apt-get install espeak-ng ffmpeg
+node scripts/word-voice-list.js > /tmp/words.json
+/opt/kvenv/bin/python scripts/build-word-voices.py /tmp/words.json --prune
+```
+
+If a word is read wrong, add how to *say* it to `SAY` in
+`scripts/build-word-voices.py`, delete it from the packs (or pass `--force`),
+and render again.
 
 ## Player data, and deleting it
 

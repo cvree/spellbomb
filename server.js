@@ -70,6 +70,7 @@ const DISCORD = require("./lib/discord");
 const RUSH = require("./lib/word-rush");
 const TWITCH = require("./lib/twitch");
 const RUSH_PUZZLES = require("./lib/rush-puzzles");
+const VOICE = require("./lib/voice");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
@@ -385,6 +386,22 @@ if (SDK_DIR && fs.existsSync(SDK_DIR)) {
    and every "read the privacy policy" would otherwise point at a URL that
    only works inside Discord. This hands the client the real public address
    of the game, which is what a friend on the web needs. */
+/* Studio word voices: /api/voice/voices, /api/voice/say/:token and the
+   Settings preview samples. See lib/voice.js. */
+VOICE.mount(app);
+
+/* A speak_word payload. The `say` token lets the browser fetch the studio
+   recording; the text is only included where the recipient may have it
+   (`reveal`), or when no recording exists and the browser's own voice is the
+   only way to say the word at all. */
+function speakPayload(room, word, { reveal = true, robot = false, ...extra } = {}) {
+  const spanish = !!(room && room.settings && room.settings.category === "spanish");
+  const say = VOICE.say(word, { spanish });
+  const out = { volume: 1, robot: !!robot, say, ...extra };
+  if (reveal || !say) out.word = word;
+  return out;
+}
+
 app.get("/api/discord/config", (req, res) => {
   res.json({
     enabled: DISCORD.ENABLED && !!SDK_DIR,
@@ -3078,12 +3095,11 @@ function speakToHolder(room) {
      voice chat this game is built for could just say it out loud anyway.
 
      Where it is NOT acceptable is Everyone Spells, in which every player is
-     graded on this exact string; see startEveryoneRound. Closing that properly
-     requires the dictation audio to be rendered server-side and shipped as
-     bytes rather than text. That is a real, tracked limitation, documented in
-     the README under "What the server does and does not hide". */
-  io.to(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot" });
-  io.to(room.code).except(t.playerId).emit("speak_word", { word, volume: 1, robot: t.chaos === "robot", audioOnly: true });
+     graded on this exact string; there the server sends only the studio-voice
+     token (speakPayload with reveal:false), never the text. See the README
+     under "What the server does and does not hide". */
+  io.to(t.playerId).emit("speak_word", speakPayload(room, word, { robot: t.chaos === "robot" }));
+  io.to(room.code).except(t.playerId).emit("speak_word", speakPayload(room, word, { robot: t.chaos === "robot", audioOnly: true }));
   io.to(room.code).emit("word_hint", { length: word.length, part: t.words.length > 1 ? t.wordIdx + 1 : 0 });
   t.started = true;
   t.deadline = now() + t.totalMs;                // <-- the ONE deadline that can trigger an explosion
@@ -3382,7 +3398,9 @@ function startEveryoneRound(room) {
   io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: totalMs / 1000, chaos: chaos ? chaos.label : null });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
   // V3: one shared lobby prompt; everyone hears what is being spelled.
-  io.to(room.code).emit("speak_word", { word, volume: 1, robot: chaos === "robot" });
+  // The studio recording only, never the text: every player in the room is
+  // graded on this exact word. (Text goes out only if no recording exists.)
+  io.to(room.code).emit("speak_word", speakPayload(room, word, { reveal: false, robot: !!(chaos && chaos.id === "robot") }));
   // Everyone Spells used to send no word_hint at all, so the whole room typed
   // blind: no letter count, nothing on screen, one spoken word and eight
   // seconds. Passed Bomb has published the length since forever and the mode
@@ -4392,7 +4410,7 @@ function startChatTurn(room, t) {
   // a player at the keyboard has.
   t.chatTimers.push(setTimeout(() => {
     if (room.turn !== t || !t.started) return;
-    io.to(room.code).emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true, repeat: true });
+    io.to(room.code).emit("speak_word", speakPayload(room, t.words[t.wordIdx], { robot: t.chaos === "robot", audioOnly: true, repeat: true }));
   }, 2600));
   t.chatTimers.push(setTimeout(() => lockChat(room, t), Math.max(600, (t.deadline - now()) - CHAT_LOCK_BEFORE_DEADLINE_MS)));
   io.to(room.code).emit("chat_turn", { playerId: seat ? seat.id : null, channel: room.twitch ? room.twitch.channel : null, deadline: t.deadline, now: now() });
@@ -4796,7 +4814,7 @@ io.on("connection", socket => {
       });
       if (t.started && t.deadline) socket.emit("typing_open", { deadline: t.deadline, playerId: t.playerId, now: now() });
       // Let them hear the word that's currently in play (audio only — no letters stored).
-      if (t.started) socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot", audioOnly: true });
+      if (t.started) socket.emit("speak_word", speakPayload(room, t.words[t.wordIdx], { robot: t.chaos === "robot", audioOnly: true }));
     }
     /* A spectator arriving thirty seconds into a Word Rush round sees thirty
        seconds left, the same board and the same live scoreboard everyone else
@@ -4810,7 +4828,7 @@ io.on("connection", socket => {
       // the full round length, so the client has both numbers it needs to draw
       // a part-spent bar instead of restarting the countdown at full.
       socket.emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
-      socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
+      socket.emit("speak_word", speakPayload(room, room.es.word, { reveal: false, robot: room.es.chaos === "robot", audioOnly: true }));
     }
   }
 
@@ -4863,7 +4881,7 @@ io.on("connection", socket => {
       socket.emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: room.es.totalMs / 1000, chaos: null });
       socket.emit("word_hint", { length: room.es.word.length, part: 0 });
       socket.emit("typing_open", { deadline: room.es.deadline, everyone: true, now: now() });
-      socket.emit("speak_word", { word: room.es.word, volume: 1, robot: room.es.chaos === "robot", audioOnly: true });
+      socket.emit("speak_word", speakPayload(room, room.es.word, { reveal: false, robot: room.es.chaos === "robot", audioOnly: true }));
       // Their answer survived the drop — it was re-keyed to the new socket id
       // above. es_round_start has just reset the client to "not sent", which
       // would be a lie about an answer the server is holding and would push
@@ -5063,12 +5081,12 @@ io.on("connection", socket => {
     if (room.settings.turnStyle === "everyone") {
       const es = room.es;
       if (!es || now() > es.deadline || es.chaos === "norepeat") return;
-      return socket.emit("speak_word", { word: es.word, volume: 1, robot: es.chaos === "robot" });
+      return socket.emit("speak_word", speakPayload(room, es.word, { reveal: false, robot: es.chaos === "robot" }));
     }
     const t = room.turn;
     if (!t || t.playerId !== socket.id || !t.started || t.chaos === "norepeat") return;
     // Replays only for the player who asked — the room hears the word once by default.
-    socket.emit("speak_word", { word: t.words[t.wordIdx], volume: 1, robot: t.chaos === "robot" });
+    socket.emit("speak_word", speakPayload(room, t.words[t.wordIdx], { robot: t.chaos === "robot" }));
   });
 
   /* ---------------- reactions: quick responses + animated emotes ----------------
@@ -5720,7 +5738,7 @@ io.on("connection", socket => {
     saveProfiles();
     socket.emit("daily_word", {
       date: prog.date, index: idx, total: words.length,
-      word: words[idx], fresh,
+      word: words[idx], say: VOICE.say(words[idx]), fresh,
       dots: prog.results.map(r => !!r.correct) // lets a resumed client repaint its progress dots
     });
   }
@@ -5900,7 +5918,7 @@ io.on("connection", socket => {
     run.wordAt = Date.now();
     saveProfiles();
     socket.emit("gauntlet_word", {
-      index: run.depth, floor, word: pick.word, ms,
+      index: run.depth, floor, word: pick.word, say: VOICE.say(pick.word), ms,
       length: pick.word.length,
       state: gauntletState(prof)
     });

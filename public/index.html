@@ -1244,7 +1244,12 @@
          speech engine. The list is device-specific (a phone, a laptop and a
          different browser on the same laptop all offer different ones), so it
          is filled in at runtime rather than written down here. -->
-    <div class="setting"><label for="setVoice">Word voice</label><select id="setVoice" aria-label="Which voice reads the words aloud"><option value="">Automatic</option></select></div>
+    <!-- The studio voices are recorded on the server (lib/voice.js); the
+         buttons are filled in at runtime from /api/voice/voices. "Device"
+         hands reading back to the browser's own voice, chosen below. -->
+    <div class="setting"><label>Reading voice</label><div class="seg voice-seg" id="setStudioVoice" role="radiogroup" aria-label="Who reads the words aloud"></div></div>
+    <p class="setting-note" id="studioVoiceHint" role="status" aria-live="polite"></p>
+    <div class="setting" id="deviceVoiceRow"><label for="setVoice">Device voice</label><select id="setVoice" aria-label="Which voice reads the words aloud"><option value="">Automatic</option></select></div>
     <p class="setting-note" id="voiceHint" role="status" aria-live="polite"></p>
     <div class="setting"><label>Test voice</label><button class="btn ghosty" id="testVoiceBtn" type="button">🔊 Hear a sample word</button></div>
     <div class="setting"><label title="A heavier, wider-spaced typeface that many dyslexic readers find easier to decode">Dyslexia-friendly text</label><div class="seg" id="setDyslexic"><button data-v="on">On</button><button data-v="off">Off</button></div></div>
@@ -1370,6 +1375,7 @@
      the Discord SDK is only ever fetched from inside Discord's iframe. -->
 <script src="/js/discord.js"></script>
 <script src="/js/gauntlet-fx.js"></script>
+<script src="/js/word-voice.js"></script>
 <script src="/js/game.js"></script>
 <script src="/js/twitch-ui.js"></script>
 <!-- WORD RUSH. Loads AFTER game.js and deliberately so: it reads game.js's

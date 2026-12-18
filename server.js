@@ -3398,8 +3398,7 @@ function startEveryoneRound(room) {
   io.to(room.code).emit("es_round_start", { round: room.round, tier: TIERS[room.tier], turnTime: totalMs / 1000, chaos: chaos ? chaos.label : null });
   if (chaos) sys(room, `🌀 CHAOS: ${chaos.label}`, "boom");
   // V3: one shared lobby prompt; everyone hears what is being spelled.
-  // The studio recording only, never the text: every player in the room is
-  // graded on this exact word. (Text goes out only if no recording exists.)
+  // Audio token only, no text: the whole room is graded on this word.
   io.to(room.code).emit("speak_word", speakPayload(room, word, { reveal: false, robot: !!(chaos && chaos.id === "robot") }));
   // Everyone Spells used to send no word_hint at all, so the whole room typed
   // blind: no letter count, nothing on screen, one spoken word and eight

@@ -313,18 +313,34 @@ const AudioFX = (() => {
      i.e. once someone is committed to playing, not while they are reading. */
   const EAGER_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_error","ui_success","room_create","room_join"];
   let restRequested=false;
-  function fetchOne(n){
-    if(raw[n]||fetchOne._seen&&fetchOne._seen[n]) return;
+  /* FLAC first: lossless, so every cue sounds exactly like its WAV, at ~60%
+     of the bytes (WAV does not compress on the wire). A browser that cannot
+     decode FLAC gets the WAV instead — see decode(). */
+  const wavFallback={};
+  function fetchOne(n,ext){
+    ext=ext||"flac";
+    if(ext==="flac" && (raw[n]||fetchOne._seen&&fetchOne._seen[n])) return;
     (fetchOne._seen||(fetchOne._seen={}))[n]=1;
-    fetch("/audio/sfx/"+n+".wav").then(r=>r.ok?r.arrayBuffer():null).then(b=>{ if(b){ raw[n]=b; if(ctx) decode(n); } }).catch(()=>{});
+    fetch("/audio/sfx/"+n+"."+ext).then(r=>r.ok?r.arrayBuffer():null).then(b=>{
+      if(b){ raw[n]=b; if(ctx) decode(n); }
+      else if(ext==="flac") useWav(n);
+    }).catch(()=>{ if(ext==="flac") useWav(n); });
   }
-  EAGER_NAMES.forEach(fetchOne);
-  function fetchRest(){ if(restRequested) return; restRequested=true; SFX_NAMES.forEach(fetchOne); }
+  function useWav(n){ if(wavFallback[n]) return; wavFallback[n]=1; delete raw[n]; fetchOne(n,"wav"); }
+  // Not before the page has loaded: the home screen's CSS, fonts and code
+  // come first, and no sound can play before the first tap anyway.
+  if(document.readyState==="complete") EAGER_NAMES.forEach(n=>fetchOne(n));
+  else addEventListener("load",()=>EAGER_NAMES.forEach(n=>fetchOne(n)),{once:true});
+  function fetchRest(){ if(restRequested) return; restRequested=true; SFX_NAMES.forEach(n=>fetchOne(n)); }
   // Safety net: if the player somehow reaches gameplay without ever tripping
   // ensure() (all audio muted from a saved setting), still warm the pack when
   // the tab has been idle for a moment so a later unmute isn't silent.
   (window.requestIdleCallback||(f=>setTimeout(f,3000)))(()=>fetchRest(),{timeout:8000});
-  function decode(n){ if(!raw[n]||buffers[n]) return; ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>{}); }
+  function decode(n){
+    if(!raw[n]||buffers[n]) return;
+    const p=ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>useWav(n));
+    if(p&&p.catch) p.catch(()=>{});   // the error callback above already handled it
+  }
   function decodeAll(){ SFX_NAMES.forEach(decode); }
   function ensure(){
     fetchRest(); // first gesture → pull the rest of the pack

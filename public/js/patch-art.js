@@ -176,6 +176,26 @@
        MIDDLE is the shine: a bomb with its streak of light on the ball, and
        beside it the grey box the light used to fill, crossed out in red.
        RIGHT is the speed: a speedometer with the needle over in the fast end. */
+    /* 14.4 — the speed update. LEFT is a fat parcel squashed down into a
+       small one. RIGHT is a rocket taking off from a phone. */
+    "14.4": () => canvas(
+      "A hand-drawn picture in two panels. The left panel, labelled SMALLER, shows a big brown box with an arrow pointing to a much smaller brown box. The right panel, labelled FASTER, shows a red rocket flying up out of a grey phone screen with yellow flames under it.",
+      '<path d="M160 22 l0 132" stroke="' + PAL.black + '" stroke-width="3" stroke-dasharray="6 5" fill="none"/>' +
+      label(80, 18, "SMALLER", 10, PAL.black) +
+      label(240, 18, "FASTER", 10, PAL.black) +
+      // ---- LEFT: big box, arrow, small box.
+      '<rect x="14" y="60" width="62" height="62" ' + fill(PAL.brown) + "/>" +
+      '<path d="M14 80 l62 0 M45 60 l0 20" ' + INK + "/>" +
+      '<path d="M86 92 l22 0 m-8 -8 l8 8 l-8 8" ' + INK + "/>" +
+      '<rect x="118" y="80" width="26" height="26" ' + fill(PAL.brown) + "/>" +
+      label(80, 150, "1/3 THE SIZE", 9, PAL.grey) +
+      // ---- RIGHT: a rocket off a phone.
+      '<rect x="210" y="96" width="60" height="62" ' + fill(PAL.silver) + "/>" +
+      '<rect x="218" y="104" width="44" height="40" ' + fill(PAL.white) + "/>" +
+      '<path d="M240 34 l12 22 l0 30 l-24 0 l0 -30 z" ' + fill(PAL.red) + "/>" +
+      '<circle cx="240" cy="62" r="5" ' + fill(PAL.cyan) + "/>" +
+      '<path d="M232 88 l8 16 l8 -16 z" ' + fill(PAL.yellow) + "/>"
+    ),
     /* 14.3 — the voice update. LEFT is the voice: a big red mouth with
        sound waves coming out, saying a word. MIDDLE is the lock: a padlock
        over a row of hidden letters. RIGHT is the choice: three little faces,

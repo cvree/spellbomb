@@ -71,6 +71,7 @@ const RUSH = require("./lib/word-rush");
 const TWITCH = require("./lib/twitch");
 const RUSH_PUZZLES = require("./lib/rush-puzzles");
 const VOICE = require("./lib/voice");
+const ASSETS = require("./lib/asset-pack");
 
 // All bot randomness routes through this so a test can force a deterministic
 // game (see the SPELLBOMB_TEST hook at the bottom of this file).
@@ -347,6 +348,27 @@ app.get("/sitemap.xml", (req, res) => {
     `</urlset>\n`
   );
 });
+
+/* Minified, pre-compressed client code (lib/asset-pack.js). Rebuilt whenever
+   the source hash in indexPage() changes, which in production is never after
+   boot, and in dev is whenever a file is edited. */
+let assetPack = null, assetPackVersion = null;
+function currentAssetPack() {
+  const v = indexPage().version;
+  if (assetPackVersion !== v) {
+    const t0 = Date.now();
+    assetPack = ASSETS.build(PUBLIC_DIR, { fast: !IS_PROD });
+    assetPackVersion = v;
+    console.log(`[assets] client code ${assetPack.minified ? "minified" : "packed"}: ${(assetPack.before / 1024).toFixed(0)} KB source -> ${(assetPack.after / 1024).toFixed(0)} KB over the wire (br), ${Date.now() - t0} ms`);
+  }
+  return assetPack;
+}
+if (IS_PROD) {
+  const pack = currentAssetPack();
+  // A minute after boot, quietly squeeze the last ~10% out of the bytes.
+  setTimeout(() => ASSETS.upgrade(pack).then(p => console.log(`[assets] max-quality Brotli ready: ${(p.after / 1024).toFixed(0)} KB over the wire`)), 60 * 1000).unref();
+}
+app.use(ASSETS.middleware(currentAssetPack));
 
 app.use(express.static(PUBLIC_DIR, { cacheControl: false, index: false }));
 

@@ -32,13 +32,13 @@ window.io = function(){
 
 const TYPES = {
   ".html": "text/html", ".js": "application/javascript", ".css": "text/css",
-  ".json": "application/json", ".wav": "audio/wav", ".mp3": "audio/mpeg",
+  ".json": "application/json", ".wav": "audio/wav", ".flac": "audio/flac", ".mp3": "audio/mpeg",
   ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2",
 };
 
 const server = http.createServer((req, res) => {
   let url = decodeURIComponent(req.url.split("?")[0]);
-  if (url === "/socket.io/socket.io.js") {
+  if (url === "/socket.io/socket.io.js" || url === "/socket.io/socket.io.min.js") {
     res.writeHead(200, { "Content-Type": "application/javascript" });
     return res.end(MOCK_SOCKET_IO);
   }

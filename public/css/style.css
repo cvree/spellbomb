@@ -638,10 +638,9 @@ select:-webkit-autofill{
     margin:2px auto 8px;
     padding:10px;
     border-radius:18px;
-    background:rgba(18,10,34,.92);
+    background:rgba(18,10,34,.95);   /* no blur: it was redone for every frame of fog behind it */
     border-color:rgba(180,130,255,.34);
     box-shadow:0 -10px 34px rgba(0,0,0,.35),0 0 20px rgba(124,92,255,.12);
-    backdrop-filter:blur(10px);
   }
   .turn-name{font-size:1.02rem;line-height:1.15}
   .turn-status{font-size:.76rem;margin:3px 0 6px}
@@ -1194,7 +1193,7 @@ body.spectating .stream-banner.show{
   .hud{margin-bottom:6px}
   .hud .stat{font-size:.68rem;padding:5px 8px}
   .chaos-banner{font-size:.75rem;padding:6px;margin-bottom:6px}
-  .turn-zone{position:sticky;bottom:8px;z-index:45;margin:6px auto 8px;padding:8px 9px;border-radius:16px;background:rgba(18,10,34,.88);backdrop-filter:blur(8px)}
+  .turn-zone{position:sticky;bottom:8px;z-index:45;margin:6px auto 8px;padding:8px 9px;border-radius:16px;background:rgba(18,10,34,.95)}
   .turn-zone .word-hint{font-size:.72rem;margin-bottom:6px}
   .feed-shell{opacity:.72}
   .feed-shell.open{opacity:1}
@@ -1241,8 +1240,10 @@ body.spectating .stream-banner.show{
 .pass-arrow-body{fill:url(#arrowGrad);stroke:rgba(255,255,255,.45);stroke-width:1.6;stroke-linejoin:round;filter:drop-shadow(0 0 12px rgba(255,183,3,.85)) drop-shadow(0 3px 6px rgba(0,0,0,.45))}
 .pass-arrow-flow{stroke:rgba(255,255,255,.9);stroke-width:3.4;stroke-linecap:round;stroke-dasharray:5 17;animation:arrowFlow .6s linear infinite;opacity:.85}
 @keyframes arrowFlow{to{stroke-dashoffset:-22}}
-.pass-arrow-pulse{fill:none;stroke:#ffd166;stroke-width:3;opacity:0;animation:arrowPing 1.3s ease-out infinite}
-@keyframes arrowPing{0%{opacity:.85;r:5}70%{opacity:0;r:26}100%{opacity:0;r:26}}
+/* Scaled, not resized: animating `r` is a layout of the whole drawing per frame. */
+.pass-arrow-pulse{fill:none;stroke:#ffd166;stroke-width:3;opacity:0;r:26px;
+  transform-box:fill-box;transform-origin:center;animation:arrowPing 1.3s ease-out infinite}
+@keyframes arrowPing{0%{opacity:.85;transform:scale(.19)}70%,100%{opacity:0;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.pass-arrow-flow,.pass-arrow-pulse{animation:none;opacity:0}}
 
 /* Make the desktop bar the authoritative visible timer. */
@@ -2553,12 +2554,20 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 .em-eq-toggle{font-size:.68rem}
 
 /* ================= FX layer (fx.js) — living backdrop, particles, react-bits ports ================= */
-/* Vanta fog canvas: fixed behind everything; body's gradient stays as the no-WebGL fallback */
+/* The fog canvas (fog.js): fixed behind everything; body's gradient stays as the no-WebGL fallback */
 .fx-backdrop{position:fixed;inset:0;z-index:-1;opacity:0;transition:opacity 1.6s ease;pointer-events:none}
 .fx-backdrop.live{opacity:.9}
 .fx-backdrop::after{content:"";position:absolute;inset:0;
   background:radial-gradient(120% 90% at 50% 40%, rgba(18,13,29,.18) 0%, rgba(18,13,29,.66) 100%)}
 .fx-backdrop canvas{display:block}
+/* Set by calm.js on endless animations: out of view, or nobody here. */
+:is([data-offview],html[data-rest] [data-loop]),
+:is([data-offview],html[data-rest] [data-loop])::before,
+:is([data-offview],html[data-rest] [data-loop])::after{animation-play-state:paused !important}
+/* The chests' own idle runs inside /img/chests.svg, where only a custom
+   property can reach. The thumbnails in Rewards sit still: the wobble is two
+   pixels at 200 and invisible at 54, and it relaid the whole page each frame. */
+[data-offview],html[data-rest] [data-loop],#screen-drops .chest-art{--rig:paused}
 
 /* particle layer: sparks, embers, confetti, shockwaves, the flying bomb */
 /* ---- every room has its own light ----------------------------------
@@ -3003,7 +3012,8 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 @keyframes fuseFlick{50%{opacity:.35;transform:translateX(-50%) scale(.85)}}
 .si-preview .arrow-track{position:relative;width:60px;height:22px;overflow:hidden}
 .si-preview .arrow-track .arrow-swatch{position:absolute;left:0;top:0;font-size:1.35rem;animation:arrowFly 1.9s ease-in-out infinite}
-@keyframes arrowFly{0%{left:-18%;opacity:0}18%{opacity:1}82%{opacity:1}100%{left:82%;opacity:0}}
+/* px, not %: a percentage here would be of the glyph; the track is 60px wide */
+@keyframes arrowFly{0%{transform:translateX(-11px);opacity:0}18%{opacity:1}82%{opacity:1}100%{transform:translateX(49px);opacity:0}}
 /* The expansion's arrows are real SVG rather than a ➤ glyph — half of what
    makes one different from another is its silhouette, and a glyph cannot
    show that. They need the whole card width to read, and they travel with a
@@ -3013,6 +3023,12 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
   display:flex;align-items:center;justify-content:center}
 .si-preview .arrow-track .arrow-preview{width:100%;height:100%;animation:arrowGlide 2.4s ease-in-out infinite}
 @keyframes arrowGlide{0%{transform:translateX(-13%);opacity:.3}22%{opacity:1}78%{opacity:1}100%{transform:translateX(13%);opacity:.3}}
+/* On the shelf an arrow glides, and that is all it does until you point at it.
+   The crawling dashes and the ping redraw the whole arrow, glow included, on
+   every frame, and a shelf holds a dozen. The one in the display case, and the
+   one in the arena, are the real thing and always run. */
+:is(.shop-item,.feat-offer):not(:hover,:focus-within,.lit) .si-preview .arrow-preview *{animation-play-state:paused !important}
+:is(.shop-item,.feat-offer):not(:hover,:focus-within,.lit) .si-preview .pass-arrow-pulse{visibility:hidden}
 @media(prefers-reduced-motion:reduce){
   .si-preview .live-fuse::after,.si-preview .arrow-track .arrow-swatch{animation:none}
   .si-preview .arrow-track .arrow-swatch{left:28%;opacity:1}
@@ -3020,13 +3036,12 @@ body.kb-open .turn-zone{padding:var(--sp-2)}
 }
 
 /* ---- sticky category rail ----
-   The border and blur appear only once the rail is actually stuck (class set
+   The border and fill appear only once the rail is actually stuck (class set
    by a ScrollTrigger), so a rail at rest carries no floating chrome. */
 #shopTabsWrap{position:sticky;top:56px;z-index:20;
   transition:background-color .22s ease-out,box-shadow .22s ease-out}
 #shopTabsWrap.stuck{
-  background:color-mix(in srgb,var(--bg) 82%,transparent);
-  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  background:color-mix(in srgb,var(--bg) 94%,transparent);
   box-shadow:0 8px 22px rgba(0,0,0,.28),inset 0 -1px 0 var(--line);
   border-radius:0 0 14px 14px;
 }
@@ -6542,26 +6557,25 @@ body:not(.kb-open) #screen-game.active .arena{
 .feat-offer[data-tier="prestige"] .fo-glow,
 .feat-offer[data-tier="ultra"] .fo-glow{opacity:1}
 /* The top two tiers get a border that is actually moving light: a conic
-   gradient masked down to a 1.6px ring, so it is a RIM and not a wash over the
-   card's own content. The sweep animates the gradient's own start ANGLE rather
-   than rotating the element — rotating it would spin the rounded-rectangle mask
-   with it, which is why the angle is a registered property. */
-@property --rim-angle{syntax:"<angle>";inherits:false;initial-value:0deg}
-.feat-offer[data-tier="prestige"]::before,
-.feat-offer[data-tier="ultra"]::before{
-  content:"";position:absolute;inset:0;z-index:4;border-radius:inherit;pointer-events:none;
+   gradient showing through a 1.6px ring, so it is a RIM and not a wash over
+   the card's own content. The ring (.fo-rim) is the mask and holds still; the
+   light (its <i>) is a square turning underneath it. Turning a layer is free.
+   Animating the gradient's own angle, which this used to do, redrew the whole
+   card sixty times a second and was the most expensive thing in the shop.
+   The square is drawn small and scaled up: it is a blur, it has no detail. */
+.fo-rim{position:absolute;inset:0;z-index:4;border-radius:inherit;pointer-events:none;overflow:hidden;
   padding:1.6px;
-  background:conic-gradient(from var(--rim-angle),
-    transparent 0deg, color-mix(in srgb, var(--rar) 85%, transparent) 40deg,
-    #fff 62deg, color-mix(in srgb, var(--rar) 85%, transparent) 84deg, transparent 150deg,
-    transparent 360deg);
   -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite:xor;
   mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite:exclude;
-  animation:foRim 5.5s linear infinite;
-}
-@keyframes foRim{to{--rim-angle:360deg}}
+  mask-composite:exclude}
+.fo-rim i{position:absolute;left:50%;top:50%;width:300px;height:300px;margin:-150px 0 0 -150px;
+  background:conic-gradient(
+    transparent 0deg, color-mix(in srgb, var(--rar) 85%, transparent) 40deg,
+    #fff 62deg, color-mix(in srgb, var(--rar) 85%, transparent) 84deg, transparent 150deg,
+    transparent 360deg);
+  animation:foRim 5.5s linear infinite}
+@keyframes foRim{from{transform:scale(6)}to{transform:scale(6) rotate(1turn)}}
 .feat-offer[data-tier="ultra"] .fo-stage{
   background:
     radial-gradient(80% 70% at 22% 18%, rgba(255,46,136,.26), transparent 60%),
@@ -6569,7 +6583,8 @@ body:not(.kb-open) #screen-game.active .arena{
     radial-gradient(120% 100% at 50% 112%, rgba(124,0,255,.30), transparent 62%),
     rgba(6,3,14,.5);
   background-size:180% 180%,180% 180%,200% 200%,auto;
-  animation:ultraBloom 7s ease-in-out infinite alternate;
+  /* a soft glow drifting a few pixels a second: 8 redraws a second, not 60 */
+  animation:ultraBloom 7s steps(56) infinite alternate;
 }
 
 /* =========================================================================
@@ -9690,4 +9705,22 @@ body.settings-open .match-marquee::after{animation-play-state:paused}
 @media(min-width:720px) and (min-height:560px){
   #screen-lobby .lobby-seats{scrollbar-gutter:stable}
   #screen-lobby .lobby-seats.is-settling{overflow-y:hidden}
+}
+
+/* ---- small screens and fingers ----
+   The floating volume pill sat on top of the Daily's title and, on the
+   narrowest phones, the home bomb. A phone has volume keys and Settings has
+   the slider, so out there it is just the mute button, and the Daily's heading
+   leaves room for it. (In a match and in the lobby it keeps its slider.) */
+@media(max-width:760px){
+  body.scr-home .audio-control .volume-wrap,body.scr-daily .audio-control .volume-wrap{display:none}
+  body.scr-home .audio-control,body.scr-daily .audio-control{padding:5px}
+  #screen-daily > .page-head{padding-right:56px}
+}
+/* The controls that are drawn small are not small to a thumb: an invisible
+   margin brings each one to about 44px without moving anything. */
+@media(pointer:coarse){
+  .header-logo,.app-header button.currency-pill{position:relative}
+  .header-logo::after,.app-header button.currency-pill::after{content:"";position:absolute;inset:-8px 0}
+  .feat-offer .fo-info::after{content:"";position:absolute;inset:-11px}
 }

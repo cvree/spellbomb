@@ -244,7 +244,7 @@ function buildIndex() {
     html = html.replace(/(<meta (?:property|name)="(?:og:image|twitter:image)" content=")\//g, `$1${site}/`)
                .replace("</head>", `<link rel="canonical" href="${site}/">\n</head>`);
   }
-  return { version, html, builtAt: Date.now() };
+  return { version, html, page: ASSETS.page(html, { fast: !IS_PROD }), builtAt: Date.now() };
 }
 
 function indexPage() {
@@ -291,7 +291,7 @@ app.use((req, res, next) => {
 // so that the ?v= stamps are applied. ETag stays on: an unchanged page still
 // answers a revalidation with a 304 and no body.
 app.get(["/", "/index.html"], (req, res) => {
-  res.type("html").send(indexPage().html);
+  ASSETS.send(req, res, indexPage().page);
 });
 
 /* The policy pages, on clean URLs. They are plain files in public/ (so

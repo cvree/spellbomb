@@ -753,7 +753,7 @@
 @keyframes sbBgFloat{from{transform:translateY(3%)}to{transform:translateY(-4%)}}
 @keyframes sbBgFlash{0%,88%{opacity:0}90%{opacity:.55}92%{opacity:.1}94%{opacity:.4}100%{opacity:0}}
 @keyframes sbArrowFlow{to{stroke-dashoffset:-22}}
-@keyframes sbArrowPing{0%{opacity:.85;r:5}70%{opacity:0;r:26}100%{opacity:0;r:26}}
+@keyframes sbArrowPing{0%{opacity:.85;transform:scale(.19)}70%,100%{opacity:0;transform:scale(1)}}
 @keyframes sbArrowGlow{0%,100%{filter:drop-shadow(0 0 calc(var(--ar-glow-r,12px) * .7) var(--ar-glow,rgba(255,183,3,.85))) drop-shadow(0 3px 6px rgba(0,0,0,.45))}50%{filter:drop-shadow(0 0 calc(var(--ar-glow-r,12px) * 1.7) var(--ar-glow,rgba(255,183,3,.85))) drop-shadow(0 3px 6px rgba(0,0,0,.45))}}
 @keyframes sbArrowThrob{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
 @keyframes sbArrowFlicker{0%,100%{opacity:1}48%{opacity:.72}52%{opacity:1}}

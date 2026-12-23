@@ -68,6 +68,26 @@ t("FLAC twins are real FLAC, and the set is far smaller than the WAVs", () => {
   assert.ok(flac < wav * 0.75, `FLAC ${flac} vs WAV ${wav} bytes`);
 });
 
+t("every sound effect has an Opus twin, and the set is under half the FLACs", () => {
+  const dir = path.join(PUBLIC, "audio", "sfx");
+  let ogg = 0, flac = 0;
+  for (const n of fs.readdirSync(dir).filter(n => n.endsWith(".flac"))) {
+    const b = fs.readFileSync(path.join(dir, n.replace(/\.flac$/, ".ogg")));   // throws, naming the file, if missing
+    assert.strictEqual(b.slice(0, 4).toString(), "OggS", n);
+    ogg += b.length; flac += fs.statSync(path.join(dir, n)).size;
+  }
+  assert.ok(ogg < flac * 0.5, `Opus ${ogg} vs FLAC ${flac} bytes`);
+});
+
+t("the page is sent without its comments, and with everything else", () => {
+  const html = fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8");
+  const sent = ASSETS.page(html).body.toString();
+  assert.ok(!sent.includes("<!--"), "no comments on the wire");
+  const count = (s, re) => (s.match(re) || []).length;
+  const bare = html.replace(/<!--[\s\S]*?-->/g, "");
+  for (const re of [/\sid="/g, /<script/g, /<\/section>/g]) assert.strictEqual(count(sent, re), count(bare, re), String(re));
+});
+
 t("the page uses the minified socket.io client", () => {
   const html = fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8");
   assert.ok(html.includes("/socket.io/socket.io.min.js"));

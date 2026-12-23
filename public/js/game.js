@@ -5013,7 +5013,8 @@ function animateCount(el, from, to, ms=900, prefix="", suffix="", tick="coin"){
   const t0=performance.now(); let lastTick=0, lastCoinAt=0;
   if(tick==="lp") AudioFX.play("leader_points",{vol:.3});
   function step(t){
-    const k=Math.min(1,(t-t0)/ms), v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
+    // ms is 0 under reduced motion: 0/0 is NaN, which froze the total at "NaN".
+    const k=ms>0 ? Math.max(0,Math.min(1,(t-t0)/ms)) : 1, v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));
     el.textContent=prefix+v+suffix;
     /* A soft trickle while the number climbs: at most one coin every 90ms,
        getting quieter as the count settles. It used to fire every third

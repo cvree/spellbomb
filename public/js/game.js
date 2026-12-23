@@ -303,8 +303,7 @@ const AudioFX = (() => {
     "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
   const raw={}, buffers={};
   /* --- two-stage loading -------------------------------------------------
-     The full pack is 89 WAVs / ~2.8 MB, and `audio/wav` is not compressible,
-     so fetching it all at module scope used to put ~2.8 MB of uncompressed
+     The full pack is 89 sounds, so fetching it all at module scope used to put ~2.8 MB of uncompressed
      audio on the wire before the player had typed their name — competing
      with the socket handshake and the avatar sprite for the first connection.
      Now only the handful of sounds the HOME SCREEN can actually trigger are
@@ -313,20 +312,27 @@ const AudioFX = (() => {
      i.e. once someone is committed to playing, not while they are reading. */
   const EAGER_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_error","ui_success","room_create","room_join"];
   let restRequested=false;
-  /* FLAC first: lossless, so every cue sounds exactly like its WAV, at ~60%
-     of the bytes (WAV does not compress on the wire). A browser that cannot
-     decode FLAC gets the WAV instead — see decode(). */
-  const wavFallback={};
-  function fetchOne(n,ext){
-    ext=ext||"flac";
-    if(ext==="flac" && (raw[n]||fetchOne._seen&&fetchOne._seen[n])) return;
-    (fetchOne._seen||(fetchOne._seen={}))[n]=1;
-    fetch("/audio/sfx/"+n+"."+ext).then(r=>r.ok?r.arrayBuffer():null).then(b=>{
-      if(b){ raw[n]=b; if(ctx) decode(n); }
-      else if(ext==="flac") useWav(n);
-    }).catch(()=>{ if(ext==="flac") useWav(n); });
+  /* Opus at 128 kbps first: past the point where anyone can pick it from the
+     original, at a fraction of the bytes. FLAC (lossless) is next for a
+     browser that cannot decode Ogg Opus, which is mostly Safari before 18.4,
+     and WAV after that. A file that fails to load or decode moves down one. */
+  const FORMATS=["ogg","flac","wav"];
+  const firstFormat=(()=>{ try{ return new Audio().canPlayType('audio/ogg; codecs="opus"')?0:1; }catch(e){ return 1; } })();
+  const formatOf={};
+  function fetchOne(n){
+    if(formatOf[n]===undefined) load(n,firstFormat);
   }
-  function useWav(n){ if(wavFallback[n]) return; wavFallback[n]=1; delete raw[n]; fetchOne(n,"wav"); }
+  function load(n,f){
+    formatOf[n]=f;
+    fetch("/audio/sfx/"+n+"."+FORMATS[f]).then(r=>r.ok?r.arrayBuffer():null).then(b=>{
+      if(b){ raw[n]=b; if(ctx) decode(n); }
+      else nextFormat(n,f);
+    }).catch(()=>nextFormat(n,f));
+  }
+  function nextFormat(n,from){
+    if(formatOf[n]!==from || from+1>=FORMATS.length) return;
+    delete raw[n]; load(n,from+1);
+  }
   // Not before the page has loaded: the home screen's CSS, fonts and code
   // come first, and no sound can play before the first tap anyway.
   if(document.readyState==="complete") EAGER_NAMES.forEach(n=>fetchOne(n));
@@ -335,10 +341,12 @@ const AudioFX = (() => {
   // Safety net: if the player somehow reaches gameplay without ever tripping
   // ensure() (all audio muted from a saved setting), still warm the pack when
   // the tab has been idle for a moment so a later unmute isn't silent.
-  (window.requestIdleCallback||(f=>setTimeout(f,3000)))(()=>fetchRest(),{timeout:8000});
+  // Not on a connection that asked to save data: there the first tap decides.
+  if(!(navigator.connection && navigator.connection.saveData)) (window.requestIdleCallback||(f=>setTimeout(f,3000)))(()=>fetchRest(),{timeout:8000});
   function decode(n){
     if(!raw[n]||buffers[n]) return;
-    const p=ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; }, ()=>useWav(n));
+    const f=formatOf[n];
+    const p=ctx.decodeAudioData(raw[n].slice(0), buf=>{ buffers[n]=buf; delete raw[n]; }, ()=>nextFormat(n,f));
     if(p&&p.catch) p.catch(()=>{});   // the error callback above already handled it
   }
   function decodeAll(){ SFX_NAMES.forEach(decode); }
@@ -485,11 +493,16 @@ const AudioFX = (() => {
     const ir=ctx.createBuffer(2,len,rate);
     for(let ch=0;ch<2;ch++){
       const d=ir.getChannelData(ch);
-      for(let i=pre;i<len;i++){
-        const t=(i-pre)/(len-pre);
-        // (1-t)^2.6 is the tail; the slow sine on top is early reflections,
-        // offset per channel so the two ears never hear the same room.
-        d[i]=(Math.random()*2-1)*Math.pow(1-t,2.6)*(1+.35*Math.sin(t*90+ch*2.1));
+      // (1-t)^2.6 is the tail; the slow sine on top is early reflections,
+      // offset per channel so the two ears never hear the same room. Both move
+      // far slower than the noise under them, so they are worked out every 64
+      // samples and joined with straight lines: this runs inside the player's
+      // very first tap, and per-sample it held a phone up for 150 ms.
+      const env=i=>{ const t=Math.min(1,(i-pre)/(len-pre)); return Math.pow(1-t,2.6)*(1+.35*Math.sin(t*90+ch*2.1)); };
+      for(let i=pre,e=env(pre);i<len;i+=64){
+        const next=env(i+64), step=(next-e)/64;
+        for(let k=0;k<64 && i+k<len;k++) d[i+k]=(Math.random()*2-1)*(e+step*k);
+        e=next;
       }
     }
     try{
@@ -4284,9 +4297,14 @@ $("repeatBtn").addEventListener("click",requestRelisten);
    move two: the body's red underglow and the bomb. It is registered as a
    NON-inherited property in style.css now, and written on exactly the two
    elements that read it. */
+/* Both are big repaints (the body's glow is the whole window, the bomb's is a
+   blurred shadow), so each moves in steps just under what the eye can catch:
+   twenty shades for the page, fifty for the bomb. */
 function setDanger(v){
-  document.body.style.setProperty("--danger",v);
-  const w=$("bombWrap"); if(w) w.style.setProperty("--danger",v);
+  const n=Number(v)||0, page=(Math.round(n*20)/20).toFixed(2), bomb=(Math.round(n*50)/50).toFixed(2);
+  if(setDanger._page!==page){ setDanger._page=page; document.body.style.setProperty("--danger",page); }
+  const w=$("bombWrap");
+  if(w && setDanger._bomb!==bomb){ setDanger._bomb=bomb; w.style.setProperty("--danger",bomb); }
 }
 socket.on("fuse", ({frac,seconds,label,warn})=>{
   const f=Math.max(0,Math.min(1,Number(frac)||0));
@@ -6643,6 +6661,7 @@ function featOfferHtml(entry, role){
       tabindex="0" role="button"
       aria-label="${escapeHtml(it.name)} — ${escapeHtml(featTierLabel(tier))}, ${deal.discountPct}% off today, ${gold(deal.price)}${owned?", already owned":""}">
     <span class="fo-glow" aria-hidden="true"></span>
+    ${tier==="prestige"||tier==="ultra"?'<span class="fo-rim" aria-hidden="true"><i></i></span>':""}
     <span class="fo-cut"><b>-${deal.discountPct}%</b><small>off</small></span>
     ${owned?'<span class="fo-ownedpill">In your collection</span>':""}
     <div class="fo-stage">${shopPreview(it)}</div>
@@ -11650,8 +11669,34 @@ function patchBodyHtml(n){
         <span>${item.head?`<b>${escapeHtml(item.head)}</b> `:""}${escapeHtml(item.text||"")}</span></div>`).join("")}
     </div>`;
 }
+/* The update log is the largest text in the game and one page reads it, so
+   index.html names both files without running them (type="text/plain") and they
+   are fetched when About opens, or quietly once the page has settled. The
+   quiet fetch is not optional: the "connection lost" drawing is in there too,
+   and that one cannot be downloaded at the moment it is needed. */
+let patchFiles=null;
+function loadPatchFiles(){
+  return patchFiles || (patchFiles=Promise.all([...document.querySelectorAll("script[data-later]")].map(tag=>new Promise(done=>{
+    const s=document.createElement("script");
+    s.src=tag.getAttribute("src"); s.onload=()=>done(true); s.onerror=()=>done(false);
+    document.head.appendChild(s);
+  }))).then(oks=>{
+    if(!oks.every(Boolean)) patchFiles=null;   // offline just now: the next visit tries again
+    try{ if(window.SBPatchArt && $("reconnectArt")) $("reconnectArt").innerHTML=SBPatchArt.errorArt("unplugged"); }catch(e){}
+    return oks.every(Boolean);
+  }));
+}
+addEventListener("load",()=>setTimeout(()=>(window.requestIdleCallback||(f=>f()))(()=>loadPatchFiles()),4000),{once:true});
 function renderPatchNotes(){
   const box=$("patchList"); if(!box) return;
+  if(!window.SBPatchNotes || !window.SBPatchArt){
+    loadPatchFiles().then(ok=>{
+      if(CURRENT_SCREEN!=="about") return;
+      if(ok) renderPatchNotes();
+      else box.innerHTML='<div class="empty-note">The patch notes didn\'t load. Open this page again to retry.</div>';
+    });
+    return;
+  }
   const notes=(window.SBPatchNotes && SBPatchNotes.NOTES)||[];
   if(!notes.length){ box.innerHTML='<div class="empty-note">No patch notes yet — check back after the next update.</div>'; return; }
   box.innerHTML=notes.map((n,i)=>{
@@ -11851,7 +11896,7 @@ function renderLivingBgStatus(){
   } else if(s.reducedMotion){
     text="Living background is paused because Reduce Motion is enabled in your browser or Windows settings.";
     showHowto=true;
-  } else if(!s.attempted || s.loading){
+  } else if(!s.attempted){
     text="Starting living background…";
   } else if(s.live){
     text="Animated fog is running behind the game. This may use additional graphics power.";
@@ -12796,7 +12841,6 @@ $("tutorSkip")?.addEventListener("click",()=>Tutor.finish());
 Tutor.start();
 
 /* The reconnect overlay gets its drawing — the bomb, unplugged. */
-try{ if(window.SBPatchArt && $("reconnectArt")) $("reconnectArt").innerHTML=SBPatchArt.errorArt("unplugged"); }catch(e){}
 
 /* --- screen wake lock: a sleeping screen is a dropped socket --- */
 let wakeLock=null;

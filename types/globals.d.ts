@@ -164,11 +164,12 @@ declare var gsap: any;
 declare var ScrollTrigger: any;
 declare var Flip: any;
 declare var Lenis: any;
-declare var THREE: any;
-declare var VANTA: any;
 
 // --- app globals ------------------------------------------------------------
 declare var FXE: FXEApi;
+/** The fog renderer (public/js/fog.js) and the off-screen/at-rest pauser (public/js/calm.js). */
+declare var SBFog: any;
+declare var SBCalm: any;
 /** Set by public/js/audio-core.js, consumed by game.js and fx.js. */
 declare var SBAudioCore: any;
 /** Set by public/js/avatars.js (and require()d by server.js + lib/economy.js). */
@@ -179,9 +180,9 @@ interface Window {
   ScrollTrigger?: any;
   Flip?: any;
   Lenis?: any;
-  THREE?: any;
-  VANTA?: any;
   FXE?: FXEApi;
+  SBFog?: any;
+  SBCalm?: any;
   SBAudioCore?: any;
   SBAvatars?: SBAvatarsApi;
   /** The Discord Activity bridge (public/js/discord.js). Absent on the website. */

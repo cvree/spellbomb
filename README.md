@@ -889,7 +889,9 @@ tool/dependency and a maintained baseline-image set).
   whenever something ships (see "Patch notes" above).
 - `public/js/patch-art.js` — one MS Paint-style SVG drawing per update, keyed
   by `version`. Add one alongside every new patch note.
-- `public/js/fx.js` — the living background (Vanta/GSAP) and juice effects.
+- `public/js/fx.js` — motion and juice effects (GSAP); starts the living background.
+- `public/js/fog.js` — the living background: one WebGL shader, with quality levels that step down on a slow device.
+- `public/js/calm.js` — pauses endless animations that are off screen, or on a page nobody is touching.
 - `lib/discord.js` / `public/js/discord.js` — the Discord Activity, server half
   and client half: OAuth exchange, signed identities, the `dc_` profile
   namespace, and the bridge that puts a voice channel into one lobby. Both are

@@ -535,6 +535,8 @@ section("6. Responsive: composed, centred and on-screen at every width");
        GSAP's clearProps) and measure the settled page. */
     await page.evaluate(() => {
       if (window.gsap) gsap.globalTimeline.getChildren(true, true, true).forEach((t) => { try { t.progress(1); } catch (e) {} });
+      // The opened crate lands with a CSS animation of its own (fmLand).
+      for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
     });
     await sleep(120);
     const m = await page.evaluate(() => {

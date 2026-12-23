@@ -223,6 +223,8 @@ t("the update log lives inside About — one destination, not two", () => {
     "the patch list is rendered inside the About section");
   assert.ok(html.includes("/js/patch-notes.js"), "the notes file is loaded by the page");
   assert.ok(html.includes("/js/patch-art.js"), "and so are the drawings");
+  assert.strictEqual((html.match(/<script type="text\/plain" data-later src="\/js\/patch-/g) || []).length, 2,
+    "…but neither runs before the player can play; loadPatchFiles() fetches them");
   assert.ok(js.includes('NAV_SCREENS=["daily"') && js.includes('"about"'), "nav treats About as a real page");
   assert.ok(js.includes("function renderPatchNotes"), "and something draws it");
   assert.ok(/if\(name==="about"\) renderPatchNotes\(\)/.test(js), "opening About paints the notes");
@@ -365,10 +367,21 @@ t("a bomb card's light lands on the bomb, not on the square around it", () => {
     "and the sweep is drawn on the ball itself, a circle the bomb's size");
 });
 
-t("the fog renders at a fixed low sample rate, thirty times a second", () => {
-  assert.ok(/scale: fogScale, scaleMobile: fogScale \* 1\.5/.test(fx), "Vanta's scale follows the screen's pixel ratio, not a flat 1");
-  assert.ok(/FOG_SAMPLES_PER_CSS_PX = 0\.5/.test(fx), "about half a shader sample per CSS pixel");
-  assert.ok(/capFogFrameRate\(vanta\)/.test(fx) && /FOG_FRAME_MS = 1000 \/ 30/.test(fx), "and no faster than 30fps, whatever the display's refresh");
+t("the fog draws at a low, fixed rate and backs off on a slow device", () => {
+  const fog = read("public/js/fog.js");
+  assert.ok(/fps: 30, samples: 0\.5,\s+octaves: 6/.test(fog), "at most 30 draws a second and half a sample per CSS pixel");
+  assert.ok(/fps: 0,/.test(fog), "the last step down is a still frame");
+  assert.ok(/setTimeout\([^\n]*requestAnimationFrame\(tick\)/.test(fog), "it sleeps between draws instead of waking on every refresh");
+  assert.ok(!/THREE|VANTA/.test(fog + fx), "no 3D engine behind it");
+});
+
+t("endless animations pause out of view, and the pause reaches pseudo-elements and chests", () => {
+  assert.ok(/\[data-offview\][^{]*::before/.test(css) && /\[data-offview\][^{]*::after/.test(css), "pseudo-elements too");
+  assert.ok(/--rig:paused/.test(css), "and the chests' own idle");
+  const chests = read("public/img/chests.svg");
+  for (const m of chests.match(/animation:c[A-Z][^}]*infinite[^}]*/g)) assert.ok(m.includes("var(--rig,running)"), m);
+  const calm = read("public/js/calm.js");
+  for (const c of ["scr-lobby", "scr-game", "scr-over", "scr-rush"]) assert.ok(calm.includes(`"${c}"`), c + " never rests");
 });
 
 t("nothing on the shop shelf re-blurs the moving fog behind it", () => {
@@ -380,7 +393,7 @@ t("nothing on the shop shelf re-blurs the moving fog behind it", () => {
 t("the fuse heat restyles two elements, not the document", () => {
   assert.ok(/@property --danger\{syntax:"<number>";inherits:false/.test(css), "--danger does not inherit");
   assert.ok(!/document\.body\.style\.setProperty\("--danger",f/.test(js), "the fuse tick goes through setDanger()");
-  assert.ok(/function setDanger\(v\)\{[^}]*bombWrap/.test(js), "…which writes it on the bomb as well as the body");
+  assert.ok(/function setDanger\(v\)\{[\s\S]{0,400}\$\("bombWrap"\)[\s\S]{0,200}setProperty\("--danger",bomb\)/.test(js), "…which writes it on the bomb as well as the body");
 });
 
 t("reduced motion really stops infinite loops", () => {

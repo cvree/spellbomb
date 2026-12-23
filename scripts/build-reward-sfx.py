@@ -501,8 +501,10 @@ if __name__ == "__main__":
     os.makedirs(args.out, exist_ok=True)
     for name, x in build().items():
         write(os.path.join(args.out, name + ".wav"), x)
-        # The game fetches the lossless FLAC twin first (see fetchOne in game.js).
+        # The game fetches the Opus twin first, then FLAC, then WAV (see FORMATS in game.js).
         import subprocess
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", os.path.join(args.out, name + ".wav"),
+                        "-c:a", "libopus", "-b:a", "128k", "-application", "audio", os.path.join(args.out, name + ".ogg")], check=True)
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", os.path.join(args.out, name + ".wav"),
                         "-c:a", "flac", "-compression_level", "12", os.path.join(args.out, name + ".flac")], check=True)
         print(f"{name:20s} {len(x) / SR:4.2f}s  peak {np.abs(x).max():.2f}")

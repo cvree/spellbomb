@@ -1348,13 +1348,18 @@
 <script src="/vendor/ScrollTrigger.min.js"></script>
 <script src="/vendor/Flip.min.js"></script>
 <script src="/vendor/lenis.min.js"></script>
+<!-- The living fog, then the thing that stops anything moving unseen. Both must
+     load before fx.js, which starts one and is called by the other. -->
+<script src="/js/fog.js"></script>
+<script src="/js/calm.js"></script>
 <script src="/js/fx.js"></script>
 <script src="/js/audio-core.js"></script>
 <script src="/js/settings-schema.js"></script>
-<!-- Patch notes: the words, then the drawings. Both must load before game.js,
-     which renders them into the About page. -->
-<script src="/js/patch-notes.js"></script>
-<script src="/js/patch-art.js"></script>
+<!-- Patch notes: the words, then the drawings. NOT run here: text/plain means
+     the browser skips them, and loadPatchFiles() in game.js fetches them later.
+     They are named here so the server stamps their ?v= like everything else. -->
+<script type="text/plain" data-later src="/js/patch-notes.js"></script>
+<script type="text/plain" data-later src="/js/patch-art.js"></script>
 <!-- Avatar registry + renderer. MUST load before game.js, which reads
      window.SBAvatars at module scope. Also require()d by the server, so this
      one file is the only place avatar identity is written down. -->

@@ -87,10 +87,11 @@ async function main() {
     const canonical = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
     // The server stamps ?v=<hash> onto the /js and /css references (cache
     // busting — see ASSET VERSIONING in server.js). Strip the stamps back off
-    // and the page must still be byte-for-byte public/index.html: that is what
-    // catches a stale nested copy being served, which is why this test exists.
+    // and the page must be exactly public/index.html as lib/asset-pack.js slims
+    // it (comments and blank lines out, nothing else): that is what catches a stale nested copy being served, which is why this test exists.
     const unstamped = html.replace(/\?v=[0-9a-f]{10}"/g, '"');
-    ok(unstamped === canonical, "/ serves EXACTLY public/index.html (not any stale copy), modulo ?v= stamps");
+    const slim = require("../lib/asset-pack.js").page(canonical).body.toString();
+    ok(unstamped === slim, "/ serves EXACTLY public/index.html (not any stale copy), modulo ?v= stamps and comments");
     const stamps = [...html.matchAll(/(?:src|href)="(\/(?:js|css)\/[^"]+)"/g)].map(m => m[1]);
     ok(stamps.length >= 6, `every /js and /css reference is present (${stamps.length} found)`);
     ok(stamps.every(u => /\?v=[0-9a-f]{10}$/.test(u)), "every /js and /css reference carries a ?v= stamp");
@@ -100,7 +101,7 @@ async function main() {
     for (const url of ["/js/fx.js", "/js/game.js", "/css/style.css",
                        "/vendor/gsap.min.js", "/vendor/lenis.min.js",
                        "/vendor/ScrollTrigger.min.js", "/vendor/Flip.min.js",
-                       "/vendor/three.min.js", "/vendor/vanta.fog.min.js",
+                       "/js/fog.js", "/js/calm.js",
                        "/img/chests.svg", "/img/trophy.svg",
                        "/manifest.json", "/css/fonts.css",
                        "/fonts/baloo2-variable-latin.woff2", "/fonts/nunito-variable-latin.woff2",
@@ -110,11 +111,11 @@ async function main() {
       ok(r.status === 200, `GET ${url} → 200`);
     }
 
-    // 3) fx.js served is the real one (has the Vanta loader). It is served
-    // minified (lib/asset-pack.js), so local names like bootVanta are
-    // shortened; the VANTA global and the debug field names survive.
+    // 3) fx.js served is the real one. It is served minified (lib/asset-pack.js),
+    // so local names are shortened; globals and the debug field names survive.
     const fx = await (await fetch(BASE + "/js/fx.js")).text();
-    ok(fx.includes("VANTA") && fx.includes("attempted"), "/js/fx.js is the current FX layer (has the Vanta loader)");
+    ok(fx.includes("SBFog") && fx.includes("attempted"), "/js/fx.js is the current FX layer (starts the fog)");
+    ok((await fetch(BASE + "/vendor/three.min.js")).status === 404, "the 600 KB 3D engine is gone");
 
     // 4) Cache policy. The rule that matters: a stamped URL is immutable for a
     // year, the page that names it is never cached, and media sits in between.

@@ -4,8 +4,7 @@
    Run: node test/living-background.test.js
 
    Loads the REAL public/js/fx.js in a jsdom window (with lightweight
-   stubs for GSAP, THREE and VANTA.FOG standing in for the vendored
-   libraries) and exercises FXE's actual status/retry API. This exists
+   stubs standing in for GSAP and for the WebGL renderer, fog.js) and exercises FXE's actual status/retry API. This exists
    because the Settings toggle alone can't tell a player WHY the fog isn't
    visible — "on" and "paused by reduced motion" used to look identical.
    ===================================================================== */
@@ -28,9 +27,9 @@ function section(title) { pending.push(async () => console.log("\n— " + title 
 const FX_JS = fs.readFileSync(path.join(__dirname, "..", "public", "js", "fx.js"), "utf8");
 
 /* Builds a fresh window with fx.js loaded for real. `reduced` controls what
-   matchMedia("(prefers-reduced-motion: reduce)") reports; `failVanta` makes
-   the stub VANTA.FOG throw, simulating a real init failure (e.g. no WebGL). */
-function makeFxWindow({ reduced = false, failVanta = false, savedPref = null } = {}) {
+   matchMedia("(prefers-reduced-motion: reduce)") reports; `failFog` makes
+   the stub SBFog throw, simulating a real init failure (e.g. no WebGL). */
+function makeFxWindow({ reduced = false, failFog = false, savedPref = null } = {}) {
   const dom = new JSDOM(`<!doctype html><html><body><div id="fxBackdrop"></div></body></html>`, {
     runScripts: "dangerously", pretendToBeVisual: true, url: "https://example.test/"
   });
@@ -63,44 +62,21 @@ function makeFxWindow({ reduced = false, failVanta = false, savedPref = null } =
   w.gsap = { ticker: { add(){}, lagSmoothing(){} }, set(){}, to(){}, fromTo(){}, killTweensOf(){}, timeline(){ return { to(){ return this; } }; } };
   w.Lenis = undefined; // not under test here
 
-  // Stand-ins for the vendored /vendor/three.min.js and /vendor/vanta.fog.min.js —
-  // fx.js's loadScript() appends a <script src="/vendor/..."> tag; jsdom has no
-  // network, so intercept script insertion and synthesize the load instead.
-  w.__scriptLoads = [];
-  const origCreateElement = w.document.createElement.bind(w.document);
-  w.document.createElement = (tag) => {
-    const el = origCreateElement(tag);
-    if (tag === "script") {
-      let _src = "";
-      Object.defineProperty(el, "src", {
-        get() { return _src; },
-        set(v) {
-          _src = v;
-          w.__scriptLoads.push(v);
-          setTimeout(() => {
-            if (v.includes("three.min.js")) { w.THREE = { fakeThree: true }; el.onload && el.onload(); }
-            else if (v.includes("vanta.fog.min.js")) {
-              w.VANTA = { FOG(opts) {
-                if (failVanta) throw new Error("simulated WebGL init failure");
-                const canvas = w.document.createElement("canvas");
-                opts.el.appendChild(canvas);
-                return { setOptions(){}, destroy(){ canvas.remove(); } };
-              } };
-              el.onload && el.onload();
-            } else { el.onerror && el.onerror(); }
-          }, 0);
-        }
-      });
-    }
-    return el;
-  };
+  // Stand-in for public/js/fog.js: jsdom has no WebGL. Same contract — create()
+  // appends one canvas or throws, destroy() takes it away again.
+  w.SBFog = { create(el) {
+    if (failFog) throw new Error("simulated WebGL init failure");
+    const canvas = w.document.createElement("canvas");
+    el.appendChild(canvas);
+    return { setOptions(){}, pause(){ w.__fogPaused = true; }, resume(){ w.__fogPaused = false; }, destroy(){ canvas.remove(); }, level: () => 0 };
+  } };
 
   w.eval(FX_JS);
   return { dom, w };
 }
 async function tick(w, ms = 30) { await new Promise(r => w.setTimeout(r, ms)); }
 /* jsdom has no requestIdleCallback, so fx.js's real init() falls back to
-   `setTimeout(bootVanta, 900)` for the automatic (page-load) boot path —
+   `setTimeout(bootFog, 900)` for the automatic (page-load) boot path —
    polling for "attempted" is both correct and faster than a blind sleep for
    whichever path (automatic or an explicit setBackdrop/retryBackdrop call)
    a given test is exercising. */
@@ -137,13 +113,12 @@ t("running: saved=on, motion allowed — boots to a live canvas", async () => {
   assert.ok(w.document.getElementById("fxBackdrop").classList.contains("live"));
 });
 
-t("failed: saved=on, motion allowed, but VANTA.FOG throws — reports failed, not stuck loading", async () => {
-  const { w } = makeFxWindow({ reduced: false, savedPref: "on", failVanta: true });
+t("failed: saved=on, motion allowed, but the renderer throws — reports failed, with the reason", async () => {
+  const { w } = makeFxWindow({ reduced: false, savedPref: "on", failFog: true });
   await waitForAttempt(w);
   const s = w.FXE.getStatus();
   assert.strictEqual(s.live, false);
   assert.strictEqual(s.attempted, true);
-  assert.strictEqual(s.loading, false);
   assert.ok(s.error && /simulated WebGL init failure/.test(s.error), "the actual failure reason is surfaced, not swallowed");
 });
 
@@ -173,16 +148,15 @@ t("turning it back on recreates the canvas (only one — no duplicates)", async 
 section("living background: retry");
 
 t("retry after a failure recovers without a page reload and without duplicate canvases", async () => {
-  const { w } = makeFxWindow({ reduced: false, savedPref: "on", failVanta: true });
+  const { w } = makeFxWindow({ reduced: false, savedPref: "on", failFog: true });
   await waitForAttempt(w);
   assert.strictEqual(w.FXE.getStatus().live, false, "fails on the first attempt (simulated GPU/driver hiccup)");
-  assert.ok(w.VANTA && w.VANTA.FOG, "the vendor script itself loaded fine — only init failed");
-  // Swap in a working FOG implementation, exactly like a transient failure
-  // clearing up. Retry re-runs the SAME init path bootVanta always uses —
+  // Swap in a working renderer, exactly like a transient failure
+  // clearing up. Retry re-runs the SAME init path bootFog always uses —
   // no separate code path, no page reload, no reconnect.
-  w.VANTA.FOG = (opts) => {
+  w.SBFog.create = el => {
     const canvas = w.document.createElement("canvas");
-    opts.el.appendChild(canvas);
+    el.appendChild(canvas);
     return { setOptions(){}, destroy(){ canvas.remove(); } };
   };
   await w.FXE.retryBackdrop();
@@ -238,7 +212,7 @@ t("a fresh window reading a saved OFF preference never even attempts to boot", a
   const { w } = makeFxWindow({ reduced: false, savedPref: "off" });
   await tick(w, 50);
   const s = w.FXE.getStatus();
-  assert.strictEqual(s.attempted, false, "OFF means bootVanta never runs at all — no wasted three.js download");
+  assert.strictEqual(s.attempted, false, "OFF means bootFog never runs at all — no WebGL context, no shader");
   assert.strictEqual(s.live, false);
 });
 
@@ -260,6 +234,18 @@ t("the Settings toggle reads getStatus().saved, not backdropOn() — a real bug 
   const line = src.slice(idx, src.indexOf("\n", idx));
   assert.ok(/FXE\.getStatus\(\)\.saved/.test(line), "setFancyBg's initial on/off must come from getStatus().saved (the raw stored preference)");
   assert.ok(!/FXE\.backdropOn\(\)/.test(line), "must NOT use backdropOn() to paint the toggle — that reflects effective state (false during reduced motion), not the saved preference");
+});
+
+section("living background: at rest");
+
+t("FXE.rest holds the fog still and lets it go again, without destroying it", async () => {
+  const { w } = makeFxWindow({ reduced: false, savedPref: "on" });
+  await waitForAttempt(w);
+  w.FXE.rest(true);
+  assert.strictEqual(w.__fogPaused, true);
+  assert.strictEqual(w.FXE.getStatus().live, true, "a resting fog is still the same fog");
+  w.FXE.rest(false);
+  assert.strictEqual(w.__fogPaused, false);
 });
 
 runAll().then(() => {

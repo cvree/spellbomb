@@ -36,6 +36,9 @@
   that names the parts, which is why neither style.css nor game.js can touch a
   lid.
 
+  (One more crosses the same way: rig, set to "paused" to hold a chest still
+  when it is out of view. See calm.js.)
+
   What CAN cross that boundary is a custom property: inheritance works straight
   through the shadow tree. So the shelf drives the idle from outside through
   three of them (written with the usual two-hyphen prefix), set on the
@@ -257,8 +260,8 @@
        loop, which at a glance reads as a chest that occasionally moves by
        itself. transform-origin sits on the hinge (back of the lid at the seam,
        y=98 in the shared rig) so the lid pivots where a lid pivots. */
-    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
-    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1.7s)}
     @keyframes cIdle{
       0%,100%{transform:translateY(0) scaleY(1)}
       42%{transform:translateY(-2.4px) scaleY(1.008)}
@@ -282,7 +285,7 @@
       91%{transform:rotate(-.35deg) translateY(-.55px)}}
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
-    .chest-sparks circle{animation:cSpark 1.6s ease-in-out infinite}
+    .chest-sparks circle{animation:cSpark 1.6s ease-in-out infinite;animation-play-state:var(--rig,running)}
     .chest-sparks circle:nth-child(2){animation-delay:.4s}
     .chest-sparks circle:nth-child(3){animation-delay:.9s}
     @keyframes cSpark{0%,100%{opacity:.35}50%{opacity:1}}
@@ -292,7 +295,7 @@
 </symbol>
 <symbol id="chest-bronze-base" viewBox="0 0 200 200">
   <style>
-    .chest-sparks circle{animation:cSpark 1.6s ease-in-out infinite}
+    .chest-sparks circle{animation:cSpark 1.6s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cSpark{0%,100%{opacity:.35}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-sparks circle{animation:none}}
   </style>
@@ -310,8 +313,8 @@
        loop, which at a glance reads as a chest that occasionally moves by
        itself. transform-origin sits on the hinge (back of the lid at the seam,
        y=98 in the shared rig) so the lid pivots where a lid pivots. */
-    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
-    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1.7s)}
     @keyframes cIdle{
       0%,100%{transform:translateY(0) scaleY(1)}
       42%{transform:translateY(-2.4px) scaleY(1.008)}
@@ -335,7 +338,7 @@
       91%{transform:rotate(-.35deg) translateY(-.55px)}}
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
-    .chest-seam-glow{animation:cSeam 2.4s ease-in-out infinite}
+    .chest-seam-glow{animation:cSeam 2.4s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cSeam{0%,100%{opacity:.4}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-seam-glow{animation:none}}
   </style>
@@ -343,7 +346,7 @@
 </symbol>
 <symbol id="chest-silver-base" viewBox="0 0 200 200">
   <style>
-    .chest-seam-glow{animation:cSeam 2.4s ease-in-out infinite}
+    .chest-seam-glow{animation:cSeam 2.4s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cSeam{0%,100%{opacity:.4}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-seam-glow{animation:none}}
   </style>
@@ -361,8 +364,8 @@
        loop, which at a glance reads as a chest that occasionally moves by
        itself. transform-origin sits on the hinge (back of the lid at the seam,
        y=98 in the shared rig) so the lid pivots where a lid pivots. */
-    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
-    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1.7s)}
     @keyframes cIdle{
       0%,100%{transform:translateY(0) scaleY(1)}
       42%{transform:translateY(-2.4px) scaleY(1.008)}
@@ -386,7 +389,7 @@
       91%{transform:rotate(-.35deg) translateY(-.55px)}}
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
-    .chest-gem{animation:cGem 2.2s ease-in-out infinite}
+    .chest-gem{animation:cGem 2.2s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cGem{0%,100%{opacity:.75}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-gem{animation:none}}
   </style>
@@ -394,7 +397,7 @@
 </symbol>
 <symbol id="chest-golden-base" viewBox="0 0 200 200">
   <style>
-    .chest-gem{animation:cGem 2.2s ease-in-out infinite}
+    .chest-gem{animation:cGem 2.2s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cGem{0%,100%{opacity:.75}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-gem{animation:none}}
   </style>
@@ -412,8 +415,8 @@
        loop, which at a glance reads as a chest that occasionally moves by
        itself. transform-origin sits on the hinge (back of the lid at the seam,
        y=98 in the shared rig) so the lid pivots where a lid pivots. */
-    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
-    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1.7s)}
     @keyframes cIdle{
       0%,100%{transform:translateY(0) scaleY(1)}
       42%{transform:translateY(-2.4px) scaleY(1.008)}
@@ -437,7 +440,7 @@
       91%{transform:rotate(-.35deg) translateY(-.55px)}}
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
-    .chest-streak-arc{stroke-dasharray:34;animation:cDraw 3s ease-in-out infinite}
+    .chest-streak-arc{stroke-dasharray:34;animation:cDraw 3s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cDraw{0%,100%{stroke-dashoffset:34}50%{stroke-dashoffset:0}}
     @media(prefers-reduced-motion:reduce){.chest-streak-arc{animation:none;stroke-dashoffset:0}}
   </style>
@@ -445,7 +448,7 @@
 </symbol>
 <symbol id="chest-daily-base" viewBox="0 0 200 200">
   <style>
-    .chest-streak-arc{stroke-dasharray:34;animation:cDraw 3s ease-in-out infinite}
+    .chest-streak-arc{stroke-dasharray:34;animation:cDraw 3s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cDraw{0%,100%{stroke-dashoffset:34}50%{stroke-dashoffset:0}}
     @media(prefers-reduced-motion:reduce){.chest-streak-arc{animation:none;stroke-dashoffset:0}}
   </style>
@@ -463,8 +466,8 @@
        loop, which at a glance reads as a chest that occasionally moves by
        itself. transform-origin sits on the hinge (back of the lid at the seam,
        y=98 in the shared rig) so the lid pivots where a lid pivots. */
-    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1s)}
-    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-delay:calc(var(--phase,0) * -1.7s)}
+    .chest-body{transform-origin:100px 164px;animation:cIdle var(--idle,4.6s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1s)}
+    .chest-lid{transform-origin:100px 98px;animation:cLid var(--lid,17s) ease-in-out infinite;animation-play-state:var(--rig,running);animation-delay:calc(var(--phase,0) * -1.7s)}
     @keyframes cIdle{
       0%,100%{transform:translateY(0) scaleY(1)}
       42%{transform:translateY(-2.4px) scaleY(1.008)}
@@ -488,8 +491,8 @@
       91%{transform:rotate(-.35deg) translateY(-.55px)}}
     @media(prefers-reduced-motion:reduce){
       .chest-body,.chest-lid{animation:none;transform:none}}
-    .chest-core-glow{animation:cCore 1.8s ease-in-out infinite}
-    .chest-cracks{animation:cCore 2.8s ease-in-out infinite}
+    .chest-core-glow{animation:cCore 1.8s ease-in-out infinite;animation-play-state:var(--rig,running)}
+    .chest-cracks{animation:cCore 2.8s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cCore{0%,100%{opacity:.55}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks{animation:none}}
   </style>
@@ -497,8 +500,8 @@
 </symbol>
 <symbol id="chest-ultra-base" viewBox="0 0 200 200">
   <style>
-    .chest-core-glow{animation:cCore 1.8s ease-in-out infinite}
-    .chest-cracks{animation:cCore 2.8s ease-in-out infinite}
+    .chest-core-glow{animation:cCore 1.8s ease-in-out infinite;animation-play-state:var(--rig,running)}
+    .chest-cracks{animation:cCore 2.8s ease-in-out infinite;animation-play-state:var(--rig,running)}
     @keyframes cCore{0%,100%{opacity:.55}50%{opacity:1}}
     @media(prefers-reduced-motion:reduce){.chest-core-glow,.chest-cracks{animation:none}}
   </style>

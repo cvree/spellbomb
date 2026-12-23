@@ -1,7 +1,7 @@
 "use strict";
 /* =====================================================================
    FXE — SpellBomb's motion & atmosphere layer.
-   Powered by GSAP (tweens), Lenis (smooth scroll) and Vanta/three (living
+   Powered by GSAP (tweens), Lenis (smooth scroll) and fog.js (the living
    fog backdrop), plus vanilla ports of react-bits effects (ClickSpark,
    Magnet, CountUp, ShinyText/StarBorder live in CSS).
 
@@ -64,13 +64,13 @@ window.FXE = (() => {
   function lift(el) { if (el && el.style) el.style.willChange = "transform, opacity"; }
   function drop(el) { if (el && el.style) el.style.willChange = ""; }
 
-  /* ---------------- living fog backdrop (Vanta + three, lazy-loaded) ----------------
-     three.js is ~600KB, so it is NOT loaded up front — the game boots instantly and
-     the fog fades in a moment later. localStorage "spellbomb_fancy_bg" turns it off. */
+  /* ---------------- living fog backdrop (public/js/fog.js) ----------------
+     Started once the browser is idle, so the game is usable first and the fog
+     fades in a moment later. localStorage "spellbomb_fancy_bg" turns it off. */
   const BG_KEY = "spellbomb_fancy_bg";
   const savedBgPref = () => localStorage.getItem(BG_KEY) !== "off";
   let bgWanted = savedBgPref() && !reducedMotionNow();
-  let vanta = null, vantaLoading = false, pendingMood = "home";
+  let fog = null, pendingMood = "home";
   let bgAttempted = false, lastBgError = null;
   const statusListeners = [];
   function notifyStatus() { const s = getStatus(); statusListeners.forEach(fn => { try { fn(s); } catch (e) {} }); }
@@ -108,93 +108,29 @@ window.FXE = (() => {
     rush:      { highlightColor: 0xffb703, midtoneColor: 0xff4d6d, lowlightColor: 0x2a1b0d, speed: 2.6, zoom: 1.0 },
     "rush-over": { highlightColor: 0xffd166, midtoneColor: 0x7c5cff, lowlightColor: 0x3a2b10, speed: 2.2, zoom: 0.85 }
   };
-  const moodFor = n => MOODS[n] || MOODS.page;
+  const moodFor = n => ({ inMatch: n === "game" || n === "rush", ...(MOODS[n] || MOODS.page) });
 
-  function loadScript(src) {
-    return new Promise((res, rej) => {
-      const s = document.createElement("script");
-      s.src = src; s.onload = res;
-      s.onerror = () => rej(new Error("failed to load " + src + " (check that the server serves /vendor/ — it must be the ROOT server.js serving the root public/ directory)"));
-      document.head.appendChild(s);
-    });
-  }
-  /* ---------------- what the fog costs, and why it costs less now ----------------
-     The fog is a full-screen fragment shader — six octaves of noise, several
-     times over, for every pixel — and it was the most expensive thing in the
-     game by an order of magnitude. Two reasons, both fixed here:
-
-     RESOLUTION. Vanta renders at devicePixelRatio / scale, and scale was 1:
-     on a 2x laptop that is four shader runs per CSS pixel, on a 1440p 2x
-     monitor about fifteen million per frame — to draw a blur. The fog has no
-     edge anywhere in it, so it now renders at roughly half a sample per CSS
-     pixel whatever the screen, and the browser's own smooth upscale fills
-     the rest in. It looks the same: Vanta's shader works out its pattern
-     from gl_FragCoord / iResolution, and BOTH of those are divided by
-     `scale`, so the size of the clouds does not move — only how many
-     samples are spent on them.
-
-     FRAME RATE. It drew on every display refresh: 60 times a second, 120 on
-     a ProMotion phone, 144 on a gaming monitor — for clouds drifting a few
-     pixels a second. It now draws at 30. Vanta steps its clock by real
-     elapsed time, so the drift speed is unchanged; only redundant frames go.
-
-     Both matter most on exactly the machines that were struggling: a
-     Chromebook, an old phone, a laptop on battery, a Discord window sharing
-     the GPU with a video call. */
-  const FOG_SAMPLES_PER_CSS_PX = 0.5;
-  const FOG_FRAME_MS = 1000 / 30;
-  function fogScaleFor(dpr) { return Math.max(1, dpr / FOG_SAMPLES_PER_CSS_PX); }
-  function capFogFrameRate(v) {
-    if (!v || typeof v.animationLoop !== "function") return;
-    const draw = v.animationLoop;          // already bound to v by Vanta
-    let last = 0;
-    v.animationLoop = function cappedFogLoop(now) {
-      const t = typeof now === "number" ? now : performance.now();
-      // 2ms of slack so a 60Hz display lands on every other frame rather than
-      // drifting between one and three of them.
-      if (last && t - last < FOG_FRAME_MS - 2) { v.req = requestAnimationFrame(v.animationLoop); return; }
-      last = t;
-      return draw();                       // draws once, then schedules v.animationLoop — this wrapper
-    };
-  }
-  async function bootVanta() {
-    if (vanta || vantaLoading || !bgWanted) return;
+  /* How the fog is drawn, how often, and how it backs off on a slow device all
+     live in fog.js. This half owns WHEN it runs: the saved preference, reduced
+     motion, the retry button, and which mood it is in. */
+  function bootFog() {
+    if (fog || !bgWanted) return;
     const el = document.getElementById("fxBackdrop");
     if (!el) return;
-    vantaLoading = true;
     bgAttempted = true;
     lastBgError = null;
-    notifyStatus();
     try {
-      if (!window.THREE) await loadScript("/vendor/three.min.js");
-      if (!window.THREE) throw new Error("/vendor/three.min.js loaded but window.THREE is missing");
-      if (!window.VANTA || !VANTA.FOG) await loadScript("/vendor/vanta.fog.min.js");
-      if (!window.VANTA || !VANTA.FOG) throw new Error("/vendor/vanta.fog.min.js loaded but window.VANTA.FOG is missing");
-      const fogScale = fogScaleFor(window.devicePixelRatio || 1);
-      vanta = VANTA.FOG({
-        el,
-        THREE: window.THREE,
-        mouseControls: false, touchControls: false, gyroControls: false,
-        minHeight: 200, minWidth: 200,
-        scale: fogScale, scaleMobile: fogScale * 1.5,
-        baseColor: 0x120d1d, blurFactor: 0.55,
-        ...moodFor(pendingMood)
-      });
-      if (!el.querySelector("canvas")) throw new Error("VANTA.FOG initialized but produced no canvas (WebGL unavailable?)");
-      capFogFrameRate(vanta);
+      if (!window.SBFog) throw new Error("/js/fog.js did not load");
+      fog = SBFog.create(el, { baseColor: 0x120d1d, blurFactor: 0.55, ...moodFor(pendingMood) });
       el.classList.add("live");           // CSS fades the canvas in
     } catch (error) {
       // game plays fine on the plain gradient — but say WHY, loudly, for deploy debugging
       console.warn("[SpellBomb FX] Living background failed:", error);
       lastBgError = error;
-      if (vanta) { try { vanta.destroy(); } catch (e) {} }
-      vanta = null;
-      // Belt-and-suspenders: a half-constructed VANTA instance can leave a stray
-      // canvas behind even though we never flipped "live" — wipe it so a Retry
-      // can never end up stacking a second canvas on top of a dead one.
+      fog = null;
+      // A half-built attempt must never leave a canvas for Retry to stack on.
       while (el.firstChild) el.removeChild(el.firstChild);
     } finally {
-      vantaLoading = false;
       notifyStatus();
     }
   }
@@ -259,18 +195,18 @@ window.FXE = (() => {
     if (name === moodNow) return;
     dropRarityHold();          // a held rarity atmosphere belongs to the shop only
     // moodNow is updated whether or not the fog is running. It used to be set
-    // only inside the vanta branch, which meant that on any machine without
+    // only inside the fog branch, which meant that on any machine without
     // WebGL the mood was permanently stuck at "home" — and everything gated on
     // "are we on the shop screen" (the rarity atmospheres) silently never fired
     // for exactly the players who most needed the non-WebGL fallback.
     moodNow = name;
-    if (!vanta) return;
-    try { vanta.setOptions(moodFor(name)); } catch (e) {}
+    if (!fog) return;
+    try { fog.setOptions(moodFor(name)); } catch (e) {}
   }
   /* fuse heat: as the bomb gets angrier the fog reddens & churns. Throttled hard. */
   let lastHeat = -1, lastHeatAt = 0;
   function danger(frac) {
-    if (!vanta || moodNow !== "game") return;
+    if (!fog || moodNow !== "game") return;
     const now = performance.now();
     if (now - lastHeatAt < 300 || Math.abs(frac - lastHeat) < 0.08) return;
     lastHeat = frac; lastHeatAt = now;
@@ -279,7 +215,7 @@ window.FXE = (() => {
       return (Math.round(A[0] + (B[0] - A[0]) * k) << 16) | (Math.round(A[1] + (B[1] - A[1]) * k) << 8) | Math.round(A[2] + (B[2] - A[2]) * k);
     };
     try {
-      vanta.setOptions({
+      fog.setOptions({
         midtoneColor: mix(0xb03055, 0xff2244, frac),
         highlightColor: mix(0x53387a, 0xff7b54, frac * 0.8),
         speed: 1 + frac * 2.4
@@ -334,9 +270,9 @@ window.FXE = (() => {
     const base = moodFor("shop");
     const peak = RARITY_MOODS[holdKind] || RARITY_MOODS.legendary;
     const k = easeInOutQuad(holdK);
-    if (vanta) {
+    if (fog) {
       try {
-        vanta.setOptions({
+        fog.setOptions({
           highlightColor: mixColor(base.highlightColor, peak.highlightColor, k),
           midtoneColor: mixColor(base.midtoneColor, peak.midtoneColor, k),
           lowlightColor: mixColor(base.lowlightColor, peak.lowlightColor, k),
@@ -362,7 +298,7 @@ window.FXE = (() => {
     if (holdKind === kind && holdTarget === 1) return;
     holdKind = kind; holdTarget = 1;
     setVeil(RARITY_MOODS[kind].veil);
-    if (reducedMotionNow()) { holdK = 1; if (vanta) holdStep(); return; }
+    if (reducedMotionNow()) { holdK = 1; if (fog) holdStep(); return; }
     pumpHold();
   }
   function rarityRelease() {
@@ -372,7 +308,7 @@ window.FXE = (() => {
     setVeil(null);
     if (holdTarget === 0 && holdK === 0) return;
     holdTarget = 0;
-    if (reducedMotionNow()) { holdK = 0; holdKind = null; setVeil(null); if (vanta) { try { vanta.setOptions(moodFor("shop")); } catch (e) {} } return; }
+    if (reducedMotionNow()) { holdK = 0; holdKind = null; setVeil(null); if (fog) { try { fog.setOptions(moodFor("shop")); } catch (e) {} } return; }
     pumpHold();
   }
   /* Back-compat one-shot: hold, then let go on its own. Nothing in the shop
@@ -398,10 +334,12 @@ window.FXE = (() => {
     localStorage.setItem(BG_KEY, onOff ? "on" : "off");
     bgWanted = !!onOff && !reducedMotionNow();
     const el = document.getElementById("fxBackdrop");
-    if (!bgWanted && vanta) { try { vanta.destroy(); } catch (e) {} vanta = null; if (el) el.classList.remove("live"); }
-    if (bgWanted && !vanta) bootVanta();
+    if (!bgWanted && fog) { try { fog.destroy(); } catch (e) {} fog = null; if (el) el.classList.remove("live"); }
+    if (bgWanted && !fog) bootFog();
     else notifyStatus();
   }
+  /* Nobody has touched the page for a while (see calm.js): hold the fog still. */
+  function rest(on) { if (fog && fog.pause) { if (on) fog.pause(); else fog.resume(); } }
 
   /* ---------------- status API (for the Settings screen) ----------------
      The toggle alone can't tell a player WHY the fog isn't there — "on" and
@@ -414,26 +352,24 @@ window.FXE = (() => {
       saved: savedBgPref(),                 // the player's stored preference
       reducedMotion: reducedMotionNow(),     // live OS/browser check, not a boot-time snapshot
       wanted: bgWanted,                      // saved AND not reduced-motion
-      loading: vantaLoading,
-      attempted: bgAttempted,                // has bootVanta ever actually run?
-      live: !!vanta,
+      attempted: bgAttempted,                // has bootFog ever actually run?
+      live: !!fog,
       hasCanvas: !!(el && el.classList.contains("live") && el.querySelector("canvas")),
-      three: !!window.THREE,
-      vantaFog: !!(window.VANTA && window.VANTA.FOG),
+      level: fog && fog.level ? fog.level() : null,   // 0 full … 3 still (see fog.js)
       error: lastBgError ? String((lastBgError && lastBgError.message) || lastBgError) : null
     };
   }
   /* Retry: re-checks the saved preference and reduced motion fresh (never
-     trusts stale in-memory state), then re-runs the SAME init path bootVanta
+     trusts stale in-memory state), then re-runs the SAME init path bootFog
      always uses — no separate "retry" code path to drift out of sync, no
-     page reload, no duplicate canvas (bootVanta's own guard + the cleanup
+     page reload, no duplicate canvas (bootFog's own guard + the cleanup
      above make a second call always safe). */
   async function retryBackdrop() {
     lastBgError = null;
     bgWanted = savedBgPref() && !reducedMotionNow();
     notifyStatus();
     if (!bgWanted) return getStatus();       // still off, or still reduced-motion — nothing to retry
-    await bootVanta();
+    bootFog();
     return getStatus();
   }
   function onStatusChange(fn) {
@@ -449,9 +385,9 @@ window.FXE = (() => {
   const reducedMql = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)");
   if (reducedMql && reducedMql.addEventListener) {
     reducedMql.addEventListener("change", () => {
-      if (reducedMotionNow() && vanta) {
-        try { vanta.destroy(); } catch (e) {}
-        vanta = null;
+      if (reducedMotionNow() && fog) {
+        try { fog.destroy(); } catch (e) {}
+        fog = null;
         const el = document.getElementById("fxBackdrop");
         if (el) el.classList.remove("live");
       }
@@ -470,16 +406,52 @@ window.FXE = (() => {
   function bootPlugins() {
     if (!G) return;
     try {
-      if (window.ScrollTrigger) { G.registerPlugin(ScrollTrigger); ScrollTrigger.defaults({ markers: false }); }
+      if (window.ScrollTrigger) {
+        G.registerPlugin(ScrollTrigger); ScrollTrigger.defaults({ markers: false });
+        ScrollTrigger.disable(false);   // it switches itself on as it loads; see scrollTriggerOn
+      }
       if (window.Flip) G.registerPlugin(Flip);
     } catch (e) { /* plugins are optional everywhere they're used */ }
   }
+  /* ScrollTrigger serves one screen, the shop, and while it is on it asks for a
+     frame on every refresh and wakes four times a second whether anything
+     scrolls or not. So it is on in the shop and off everywhere else. */
+  let stState = "off";
+  function scrollTriggerOn() {
+    if (stState === "on") return;
+    stState = "on";
+    ScrollTrigger.enable();
+    ScrollTrigger.getAll().forEach(t => t.enable());
+  }
+  function scrollTriggerOff() {
+    if (stState !== "on") return;
+    stState = "off";
+    ScrollTrigger.disable(false);
+  }
+  /* Lenis only ever smooths a WHEEL, so it is not started at all on a device
+     that has no mouse or trackpad, and it only runs while a scroll is actually
+     travelling. It used to hang off GSAP's ticker, which kept a frame loop
+     alive for as long as the page was open, on every screen. */
+  let lenisRaf = 0;
+  function lenisStep(t) {
+    lenis.raf(t);
+    lenisRaf = lenis.isScrolling ? requestAnimationFrame(lenisStep) : 0;
+  }
+  function lenisWake() {
+    if (!lenis || lenisRaf) return;
+    // Lenis moves by the time since its last step; without this it would count
+    // the whole pause and arrive in one jump.
+    lenis.raf(performance.now());
+    lenisRaf = requestAnimationFrame(lenisStep);
+  }
   function bootLenis() {
     if (REDUCED || !window.Lenis || !G || lenis) return;
+    if (window.matchMedia && !matchMedia("(any-pointer:fine)").matches) return;
     try {
+      // Registered before Lenis's own listener, so its clock is right first.
+      window.addEventListener("wheel", lenisWake, { capture: true, passive: true });
       lenis = new Lenis({ duration: 1.0, smoothWheel: true, syncTouch: false });
-      if (window.ScrollTrigger) lenis.on("scroll", ScrollTrigger.update);
-      G.ticker.add(t => lenis.raf(t * 1000));
+      if (window.ScrollTrigger) lenis.on("scroll", () => { if (stState === "on") ScrollTrigger.update(); });
       G.ticker.lagSmoothing(0);
     } catch (e) { lenis = null; }
   }
@@ -502,6 +474,8 @@ window.FXE = (() => {
   }
 
   function screenChange(name) {
+    if (name !== "shop") scrollTriggerOff();
+    if (window.SBCalm) SBCalm.wake();   // a match can pull a resting player onto the board
     // Every screen with weather of its own gets it; the rest fall to `page`.
     setMood(MOODS[name] ? name : "page");
     /* The accent is published even when motion is off and even when the fog
@@ -586,10 +560,10 @@ window.FXE = (() => {
       G.to(e, { x: cx + Math.cos(a) * v, duration: 0.8, ease: "power2.out" });
       G.to(e, { y: cy + Math.sin(a) * v * 0.6 + 130, duration: 0.8, ease: "power1.in", opacity: 0, scale: 0.3, onComplete: () => e.remove() });
     }
-    if (vanta && moodNow === "game") {   // one hot flash through the fog
+    if (fog && moodNow === "game") {   // one hot flash through the fog
       try {
-        vanta.setOptions({ midtoneColor: 0xffe08a, speed: 4 });
-        setTimeout(() => { lastHeat = -1; try { vanta.setOptions(moodFor("game")); } catch (e) {} }, 550);
+        fog.setOptions({ midtoneColor: 0xffe08a, speed: 4 });
+        setTimeout(() => { lastHeat = -1; try { fog.setOptions(moodFor("game")); } catch (e) {} }, 550);
       } catch (e) {}
     }
   }
@@ -832,12 +806,18 @@ window.FXE = (() => {
     if (!G || REDUCED) return;
     const els = typeof sel === "string" ? document.querySelectorAll(sel) : sel;
     if (!els || !els.length) return;
+    // Cards carry a CSS transition on transform for hover. Left on, it restarts
+    // on every frame GSAP writes, so the entrance trails behind itself. It goes
+    // back a frame AFTER the transform is cleared, or clearing it would start one.
+    const restore = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (const el of els) if (!G.isTweening(el)) el.style.transition = "";
+    }));
     G.fromTo(els,
-      { opacity: 0, y, scale: 0.97, clipPath: "inset(0 0 12% 0 round 16px)" },
+      { opacity: 0, y, scale: 0.97, clipPath: "inset(0 0 12% 0 round 16px)", transition: "none" },
       { opacity: 1, y: 0, scale: 1, clipPath: "inset(0 0 0% 0 round 16px)",
         duration: MOTION.arrive.d, ease: MOTION.arrive.e,
         stagger: { each: MOTION.stagger, from: "start" },
-        clearProps: "opacity,transform,clipPath" });
+        clearProps: "opacity,transform,clipPath", onComplete: restore });
   }
 
   /* The missing half of gridReveal: content used to be replaced by a hard
@@ -887,6 +867,7 @@ window.FXE = (() => {
   let shopScrollBuilt = false;
   function shopScroll() {
     if (!G || REDUCED || !window.ScrollTrigger) return;
+    scrollTriggerOn();
     const wrap = document.getElementById("shopTabsWrap");
     // Sticky category rail: the border only appears once it is actually stuck,
     // so a rail at rest has no floating chrome around it.
@@ -909,7 +890,7 @@ window.FXE = (() => {
      Total travel is +/-8px. It reads as depth; more reads as drunk. */
   let driftTrigger = null;
   function refreshShopScroll() {
-    if (!G || REDUCED || !window.ScrollTrigger) return;
+    if (!G || REDUCED || !window.ScrollTrigger || stState !== "on") return;
     const grid = document.getElementById("shopGrid");
     if (!grid) return;
     if (driftTrigger) { try { driftTrigger.kill(); } catch (e) {} driftTrigger = null; }
@@ -934,15 +915,15 @@ window.FXE = (() => {
 
   /* ---------------- boot ---------------- */
   function init() {
-    bootPlugins();   // must precede bootLenis — it wires ScrollTrigger.update
+    bootPlugins();
     bootLenis();
     bootClickSpark();
     bootMagnet();
     bootGridLight();
     // fog waits until the browser is idle so game boot stays instant
     if (bgWanted) {
-      if ("requestIdleCallback" in window) requestIdleCallback(() => bootVanta(), { timeout: 2500 });
-      else setTimeout(bootVanta, 900);
+      if ("requestIdleCallback" in window) requestIdleCallback(() => bootFog(), { timeout: 2500 });
+      else setTimeout(bootFog, 900);
     }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
@@ -975,6 +956,7 @@ window.FXE = (() => {
     accent: () => accentNow,
     screenBloom: on(screenBloom),
     setBackdrop: on(setBackdrop),
+    rest: on(rest),
     backdropOn: () => bgWanted,
     getStatus,
     retryBackdrop: on(retryBackdrop),

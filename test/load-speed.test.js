@@ -54,7 +54,7 @@ t("every sound effect has a FLAC twin", () => {
   const dir = path.join(PUBLIC, "audio", "sfx");
   const names = fs.readdirSync(dir);
   const missing = names.filter(n => n.endsWith(".wav") && !names.includes(n.replace(/\.wav$/, ".flac")));
-  assert.deepStrictEqual(missing, [], "run scripts/build-reward-sfx.py, or ffmpeg -i x.wav -c:a flac x.flac");
+  assert.deepStrictEqual(missing, [], "run scripts/build-cv-sfx.py, or ffmpeg -i x.wav -c:a flac x.flac");
 });
 
 t("FLAC twins are real FLAC, and the set is far smaller than the WAVs", () => {

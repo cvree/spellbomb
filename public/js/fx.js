@@ -473,7 +473,31 @@ window.FXE = (() => {
     document.documentElement.style.setProperty("--scr-accent", accentNow);
   }
 
-  function screenChange(name) {
+  /* ---- the handoff ----
+     The old screen used to vanish in one frame and the new one fade up from
+     nothing: a hard cut to black with a nice ending. Now the old screen stays
+     where the eye left it, lets go over a few frames, and the new one is
+     already on its way in. It is display only: `.active` has moved on, clicks
+     go to the new screen, and nothing waits for this. */
+  const HANDOFF_MS = 180;
+  let leaver = null, leaverTimer = 0;
+  function letGo() {
+    clearTimeout(leaverTimer);
+    if (leaver) { leaver.classList.remove("leaving"); leaver.style.removeProperty("--left-at"); leaver.inert = false; }
+    leaver = null;
+  }
+  function handoff(from, to, leftAt) {
+    letGo();
+    if (!from || from === to || REDUCED) return;
+    leaver = from;
+    from.style.setProperty("--left-at", -(leftAt || 0) + "px");
+    from.inert = true;
+    from.classList.add("leaving");
+    leaverTimer = setTimeout(letGo, HANDOFF_MS + 20);
+  }
+
+  function screenChange(name, from, leftAt) {
+    handoff(from, document.getElementById("screen-" + name), leftAt);
     if (name !== "shop") scrollTriggerOff();
     if (window.SBCalm) SBCalm.wake();   // a match can pull a resting player onto the board
     // Every screen with weather of its own gets it; the rest fall to `page`.
@@ -500,21 +524,25 @@ window.FXE = (() => {
       // runTheShow in word-rush.js). A 16px slide on the whole section on top
       // of that is a second entrance moving the same pixels the first one is
       // trying to hold still.
-      G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
+      G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.32, delay: 0.07, ease: "power2.out", clearProps: "opacity" });
       return;
     }
     const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .lb-bar, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .invite-band, :scope > .lobby-pulse, :scope > .share-box, :scope > .start-bar, :scope > .updates-block");
     const targets = kids.length ? kids : [sec];
     G.killTweensOf(targets);
     G.fromTo(targets,
-      { opacity: 0, y: 16 },
-      { opacity: 1, y: 0, duration: 0.42, ease: "power3.out", stagger: 0.045, overwrite: "auto", clearProps: "opacity,transform" });
+      { opacity: 0, y: name === "home" ? -12 : 18 },      // home is back, everything else is onward
+      // The stagger is a total, not a per-item step: a page of twelve blocks
+      // must settle as quickly as a page of three.
+      { opacity: 1, y: 0, duration: 0.46, delay: 0.07, ease: "expo.out", stagger: { amount: Math.min(0.2, targets.length * 0.04) }, overwrite: "auto", clearProps: "opacity,transform" });
     if (name === "over") setTimeout(() => { confetti(); standingsReveal(); }, 60);
     // rush-over runs its own beat-by-beat show (see public/js/word-rush.js) —
     // it fires its own confetti at the winner reveal, not on arrival.
   }
 
   /* ---------------- flying bomb pass (GSAP arc between player cards) ---------------- */
+  const PASS_MS = 460;                       // touch-down, which is also when the catch is heard
+  const passMs = () => (G && !REDUCED ? PASS_MS : 0);
   function bombPass(fromEl, toEl) {
     if (!G || REDUCED || !fromEl || !toEl || fromEl === toEl) return;
     const fr = fromEl.getBoundingClientRect(), tr = toEl.getBoundingClientRect();
@@ -529,7 +557,7 @@ window.FXE = (() => {
     const p = { t: 0 };
     G.timeline({ onComplete: () => { sparkBurst(x1, y1, 6, "#ffd166"); b.remove(); } })
       .to(p, {
-        t: 1, duration: 0.5, ease: "power1.inOut",
+        t: 1, duration: PASS_MS / 1000, ease: "power1.inOut",
         onUpdate: () => {
           const k = p.t, ik = 1 - k;
           const x = ik * ik * x0 + 2 * ik * k * mx + k * k * x1;
@@ -936,6 +964,7 @@ window.FXE = (() => {
     screenChange: on(screenChange),
     mood: on(mood),
     bombPass: on(bombPass),
+    passMs,
     explosion: on(explosion),
     correct: on(correct),
     danger: on(danger),

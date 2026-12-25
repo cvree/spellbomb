@@ -184,6 +184,7 @@ function showScreen(name,opts){
     return;
   }
   onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
+  const leaving=document.querySelector(".screen.active"), leftAt=scrollY;
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("screen-"+name).classList.add("active");
   [...document.body.classList].filter(c=>c.startsWith("scr-")).forEach(c=>document.body.classList.remove(c));
@@ -191,7 +192,7 @@ function showScreen(name,opts){
   if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
   CURRENT_SCREEN=name;
   onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
-  if(window.FXE) FXE.screenChange(name); // GSAP entrance + backdrop mood shift
+  if(window.FXE) FXE.screenChange(name,leaving,leftAt); // GSAP entrance + backdrop mood shift
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
@@ -300,8 +301,31 @@ const AudioFX = (() => {
     "fuse_tick","fuse_tick_hi","fuse_tick_lo","bomb_half","bomb_low","bomb_critical","bomb_final","bomb_explosion","post_boom_pop","player_eliminated","player_survive",
     "difficulty_up","difficulty_down","new_round","hard_word","boss_word","final_two","sudden_death",
     "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
-    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
+    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak",
+    /* more takes of the above, the transition whoosh, and the raw instruments */
+    "bomb_catch_2","bomb_catch_3","bomb_catch_4","bomb_catch_5","bomb_explosion_2","bomb_explosion_3","bomb_pass_2","bomb_pass_3","chest_lock","chest_lock_2",
+    "chest_lock_3","chest_open_2","chest_open_3","chest_riser","chest_riser_2","coin_2","coin_3","equip_avatar_2","equip_bomb_skin_2","heartbeat","inst_bell",
+    "inst_noise","inst_thump","leaderboard_row_2","leaderboard_row_3","letter_correct_2","letter_correct_3","letter_wrong_2","lobby_player_join_2","lobby_player_join_3",
+    "new_round_2","post_boom_pop_2","shop_buy_2","shop_buy_3","streak_bonus_2","travel","travel_2","travel_3","travel_4","type_tick_2","type_tick_3","ui_click_2",
+    "ui_click_3","ui_dropdown_close_2","ui_dropdown_open_2","ui_error_2","ui_hover_2","ui_hover_3","ui_page_open_2","ui_page_open_3","ui_success_2","ui_success_3",
+    "word_correct_2","word_correct_3","word_correct_4","word_correct_alt1_2","word_correct_alt1_3","word_failed_2","word_failed_3"];
   const raw={}, buffers={};
+  /* --- takes ---
+     Most sounds ship as several takes cut from different recordings
+     (scripts/build-cv-sfx.py). Asking for the plain name plays any of them
+     except the one that played last; asking for a take by its full name
+     still plays exactly that one. The countdown is numbered, not takes. */
+  const TAKES={}, lastTake={};
+  for(const n of SFX_NAMES){
+    const base=/^countdown_/.test(n) ? n : n.replace(/_(hi|lo|\d)$/,"");
+    (TAKES[base]=TAKES[base]||[]).push(n);
+  }
+  function pickTake(name){
+    const all=TAKES[name]; if(!all || all.length<2) return name;
+    const ready=all.filter(n=>buffers[n]); if(ready.length<2) return ready[0]||name;
+    const fresh=ready.filter(n=>n!==lastTake[name]);
+    return (lastTake[name]=fresh[Math.floor(Math.random()*fresh.length)]);
+  }
   /* --- two-stage loading -------------------------------------------------
      The full pack is 89 sounds, so fetching it all at module scope used to put ~2.8 MB of uncompressed
      audio on the wire before the player had typed their name — competing
@@ -312,7 +336,7 @@ const AudioFX = (() => {
      i.e. once someone is committed to playing, not while they are reading. */
   const EAGER_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_error","ui_success","room_create","room_join"];
   let restRequested=false;
-  /* Opus at 128 kbps first: past the point where anyone can pick it from the
+  /* Opus at 96 kbps (mono) first: past the point where anyone can pick it from the
      original, at a fraction of the bytes. FLAC (lossless) is next for a
      browser that cannot decode Ogg Opus, which is mostly Safari before 18.4,
      and WAV after that. A file that fails to load or decode moves down one. */
@@ -387,6 +411,7 @@ const AudioFX = (() => {
      an explicit number to override, including 0 for bone dry. */
   function play(name,{vol=1,rate=1,when=0,lp=null,bus=null,verb=null}={}){
     if(muted) return false; ensure();
+    name=pickTake(name);
     const b=buffers[name]; if(!b) return false;
     /* The reward kit is humanized: a few cents and a few ms, fresh every
        play, so repeats never sound copy-pasted (SBAudioCore.rewardVary). */
@@ -403,23 +428,50 @@ const AudioFX = (() => {
     src.start(t);
     return true;
   }
-  function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
-    const variants=[base,base+"_hi",base+"_lo"].filter(n=>buffers[n]);
-    if(!variants.length) return play(base,opts);
-    // An equipped announcer pins the variant for its own calls, which is what
-    // makes a pack sound like one voice instead of three. Everything else
-    // keeps the random pick that stops repeated calls sounding machine-gunned.
+  function playV(base,opts={}){ // a take of `base`; an equipped announcer pins which one for its own calls
     if(announcer && ANNOUNCER_SFX.has(base)){
       const pinned=base+"_"+announcer.variant;
       if(buffers[pinned]) return play(pinned,opts);
     }
-    return play(variants[Math.floor(Math.random()*variants.length)],opts);
+    return play(base,opts);
   }
+  /* --- the instruments are recordings too ---
+     cv's bell, steam and boom, prepared as loopable instruments by the build
+     script. Every voice below asks for one of these first and only falls back
+     to an oscillator or white noise while the pack is still loading, so the
+     scored cues and the sample pack are made of the same stuff. The gains
+     bring each recording to the level of the oscillator it stands in for. */
+  const INST={
+    bell:  {hz:523.25, start:.30, loop:100/523.25, gain:1.1},
+    noise: {start:.12, loop:.45, gain:1.5}
+  };
+  /* A held, looping source at `freq`, or null if it is not loaded. Below 150 Hz
+     a slowed-down bell is mud, so the low voices keep their sine. */
+  function bellSrc(freq,det=0){
+    const b=buffers.inst_bell; if(!b || !(freq>=150)) return null;
+    const s=ctx.createBufferSource(); s.buffer=b; s.loop=true;
+    s.loopStart=INST.bell.start; s.loopEnd=INST.bell.start+INST.bell.loop;
+    s.playbackRate.value=freq/INST.bell.hz*Math.pow(2,det/1200);
+    return s;
+  }
+  /* A stretch of noise. A random speed each time, so no two bursts match. */
+  function noiseSrc(){
+    const b=buffers.inst_noise; if(!b) return null;
+    const s=ctx.createBufferSource(); s.buffer=b; s.loop=true;
+    s.loopStart=INST.noise.start; s.loopEnd=INST.noise.start+INST.noise.loop;
+    s.playbackRate.value=.92+Math.random()*.16;
+    return s;
+  }
+  function gainOf(v){ const g=ctx.createGain(); g.gain.value=v; return g; }
   function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false,bus=null}={}){
     if(muted) return; ensure();
-    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
-    o.type=type; o.frequency.setValueAtTime(freq,t);
-    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    const t=ctx.currentTime+when, g=ctx.createGain();
+    const smp=bellSrc(freq), o=smp||ctx.createOscillator();
+    if(smp){ if(slide) o.playbackRate.exponentialRampToValueAtTime(Math.max(.06,slide/INST.bell.hz),t+dur); vol*=INST.bell.gain; }
+    else {
+      o.type=type; o.frequency.setValueAtTime(freq,t);
+      if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    }
     /* 4ms onset, not a step: a gain that jumps from 0 to `vol` in one sample
        is a click on every speaker, and it was on every raw tone in the game. */
     const atk=Math.min(.004,dur*.2);
@@ -429,7 +481,9 @@ const AudioFX = (() => {
   }
   function noise(dur,{vol=.5,when=0,lp=null,hp=null,rise=false}={}){
     if(muted) return; ensure();
-    const t=ctx.currentTime+when, len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const t=ctx.currentTime+when, smp=noiseSrc();
+    if(smp) return void steam(smp,t,dur,{vol,lp,hp,rise});
+    const len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
     const d=buf.getChannelData(0);
     // `rise` inverts the envelope: a swell into the hit instead of a decay away
     // from it — the difference between a riser and a crash.
@@ -443,6 +497,19 @@ const AudioFX = (() => {
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; node.connect(f); node=f; }
     if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=hp; node.connect(f); node=f; }
     node.connect(g).connect(master); src.start(t);
+  }
+  /* noise(), played on the steam recording. A burst eases in over 8ms instead
+     of snapping, and tops out at 4.5 kHz: this is where most of the old hiss was. */
+  function steam(src,t,dur,{vol,lp,hp,rise}){
+    const g=ctx.createGain(), peak=Math.max(.0002,vol*INST.noise.gain), top=ctx.createBiquadFilter();
+    top.type="lowpass"; top.frequency.value=Math.min(4500,lp||4500);
+    g.gain.setValueAtTime(.0001,t);
+    if(rise) g.gain.exponentialRampToValueAtTime(peak,t+dur*.92);
+    else g.gain.linearRampToValueAtTime(peak,t+Math.min(.008,dur*.25));
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    let node=src.connect(top);
+    if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=Math.min(1200,hp); node=node.connect(f); }
+    node.connect(g).connect(master); src.start(t); src.stop(t+dur+.03);
   }
   /* A chord, struck or rolled. `spread` is the per-note delay, so the same
      call covers a stab (0) and an arpeggio (0.06) without a second helper. */
@@ -539,6 +606,19 @@ const AudioFX = (() => {
   function bell(freq,{dur=1.6,vol=.08,when=0,ratio=2.74,index=1.8,verb=.55,pan=0,tone=1,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    const smp=bellSrc(freq,det);
+    if(smp){
+      const g=ctx.createGain(), lp=ctx.createBiquadFilter();
+      lp.type="lowpass";
+      lp.frequency.setValueAtTime(Math.min(7000,freq*8*tone),t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(300,freq*2.2),t+dur);
+      g.gain.setValueAtTime(.0001,t);
+      g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol*INST.bell.gain),t+.006);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      smp.connect(lp); lp.connect(g); outTo(g,{pan,verb});
+      smp.start(t); smp.stop(t+dur+.06);
+      return;
+    }
     const car=ctx.createOscillator(), mod=ctx.createOscillator();
     const mg=ctx.createGain(), g=ctx.createGain(), lp=ctx.createBiquadFilter();
     /* `det` is CENTS, and it is deliberately not a change of frequency: a
@@ -575,8 +655,10 @@ const AudioFX = (() => {
     f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[1]),t+dur*.45);
     f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[0]*.8),t+dur);
     list.forEach(fr=>[-detune,detune].forEach(d=>{
-      const o=ctx.createOscillator(); o.type=type; o.frequency.value=fr; o.detune.value=d;
-      o.connect(f); o.start(t); o.stop(t+dur+.06);
+      let o=bellSrc(fr,d);
+      if(o) o.connect(gainOf(INST.bell.gain)).connect(f);
+      else { o=ctx.createOscillator(); o.type=type; o.frequency.value=fr; o.detune.value=d; o.connect(f); }
+      o.start(t); o.stop(t+dur+.06);
     }));
     const peak=Math.max(.0002,vol/(list.length*2));
     g.gain.setValueAtTime(.0001,t);
@@ -608,10 +690,15 @@ const AudioFX = (() => {
      more than heard, and the moment you can pick it out it is too loud. */
   function air(dur,{vol=.04,when=0,from=400,to=5200,q=.8,verb=.4,pan=0,fall=false}={}){
     if(muted) return; ensure(); if(!ctx) return;
-    const t=ctx.currentTime+when, len=Math.max(1,Math.floor(ctx.sampleRate*dur));
-    const buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
-    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
-    const src=ctx.createBufferSource(); src.buffer=buf;
+    const t=ctx.currentTime+when;
+    let src=noiseSrc();
+    if(src){ from=Math.min(from,3600); to=Math.min(to,3600); vol*=INST.noise.gain; }   // air you feel, not hiss
+    else {
+      const len=Math.max(1,Math.floor(ctx.sampleRate*dur));
+      const buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
+      for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      src=ctx.createBufferSource(); src.buffer=buf;
+    }
     const bp=ctx.createBiquadFilter(); bp.type="bandpass"; bp.Q.value=q;
     bp.frequency.setValueAtTime(Math.max(40,from),t);
     bp.frequency.exponentialRampToValueAtTime(Math.max(40,to),t+dur);
@@ -619,7 +706,7 @@ const AudioFX = (() => {
     if(fall){ g.gain.setValueAtTime(Math.max(.0002,vol),t); g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
     else { g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+dur*.82);
            g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
-    src.connect(bp); bp.connect(g); outTo(g,{pan,verb}); src.start(t);
+    src.connect(bp); bp.connect(g); outTo(g,{pan,verb}); src.start(t); src.stop(t+dur+.05);
   }
 
   /* ---- impact: the arrival ----
@@ -629,6 +716,11 @@ const AudioFX = (() => {
   function impact({vol=.24,when=0,f=88,verb=.3}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    if(buffers.inst_thump){
+      const s=ctx.createBufferSource(), sg=gainOf(vol*1.1);
+      s.buffer=buffers.inst_thump; s.playbackRate.value=Math.max(.6,Math.min(1.6,f/88))*(.96+Math.random()*.08);
+      s.connect(sg); outTo(sg,{verb}); s.start(t); return;
+    }
     noise(.075,{vol:vol*.42,lp:1300,when});                        // contact
     const o=ctx.createOscillator(), g=ctx.createGain();
     o.type="sine"; o.frequency.setValueAtTime(f,t);
@@ -648,6 +740,20 @@ const AudioFX = (() => {
   function pluck(freq,{dur=.4,vol=.06,when=0,verb=.35,pan=0,tone=6,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    const smp=bellSrc(freq,det);
+    if(smp){   // the bell with a hand on it: same strike, damped
+      const g=ctx.createGain(), lp=ctx.createBiquadFilter();
+      lp.type="lowpass";
+      lp.frequency.setValueAtTime(Math.min(6000,freq*tone),t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(240,freq*1.4),t+dur*.7);
+      g.gain.setValueAtTime(.0001,t);
+      g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol*INST.bell.gain),t+.004);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      smp.connect(lp); lp.connect(g); outTo(g,{pan,verb});
+      smp.start(t); smp.stop(t+dur+.05);
+      if(vol>.03) noise(.03,{vol:vol*.3,hp:900,lp:3200,when});
+      return;
+    }
     const o=ctx.createOscillator(), o2=ctx.createOscillator();
     const g=ctx.createGain(), lp=ctx.createBiquadFilter();
     o.type="triangle"; o.frequency.value=freq; o.detune.value=det;        // `det` is cents — see bell()
@@ -735,7 +841,7 @@ const AudioFX = (() => {
     duckTicks(down,{to=.4,ms=200}={}){ if(!ctx||!tickBus) return; const t=ctx.currentTime;
       tickBus.gain.cancelScheduledValues(t); tickBus.gain.setValueAtTime(tickBus.gain.value,t);
       tickBus.gain.linearRampToValueAtTime(down?to:1, t+ms/1000); },
-    heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
+    heartbeat(){ if(play("heartbeat",{vol:.35})) return; tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
     /* A run of correct answers CLIMBS. The ladder (SBAudioCore.streakCue) is
        layered ON TOP of whichever sample plays, never instead of it: the
        sample is the "right!", the ladder is the "…again, and again, and
@@ -899,6 +1005,11 @@ const AudioFX = (() => {
       const root=(CHEST_ROOT[tier]||220)*chestBend();
       const k=(i+1)/Math.max(1,total);                 // 1/3, 2/3, 1
       const up=Math.pow(2,i*2/12);
+      if(play("chest_lock",{vol:.34+k*.2,rate:.94+k*.1})){
+        tone(root*2*up,.3,{vol:.05+k*.04,when:.02,wet:true});     // which seal this was, as a note
+        if(i+1>=total) chord([root*2,root*3,root*4],{vol:.05,dur:.9,spread:.03,wet:true});
+        return;
+      }
       noise(.13,{vol:.22+k*.16,lp:3400+k*3200,hp:260});
       tone(root*.5*up,.30,{type:"triangle",vol:.15+k*.10,slide:root*.3});
       tone(root*2*up,.16,{type:"triangle",vol:.07+k*.05,when:.02,wet:true});
@@ -918,8 +1029,10 @@ const AudioFX = (() => {
       const root=CHEST_ROOT[tier]||220, s=Math.max(.2,(ms||500)/1000);
       Music.setDuck(0); AudioFX.duckTicks(true,{to:0,ms:60});
       sweep(root*.5,root*.16,s*.9,{vol:.13,type:"sine",lp:340});
-      tone(58,.16,{type:"sine",vol:.30,when:s*.18});
-      tone(52,.18,{type:"sine",vol:.24,when:s*.34});
+      if(!play("heartbeat",{vol:.6,when:s*.18})){
+        tone(58,.16,{type:"sine",vol:.30,when:s*.18});
+        tone(52,.18,{type:"sine",vol:.24,when:s*.34});
+      }
       setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:260}); }, Math.round(ms||500)+60);
     },
     /* 4 — THE WORD. An Epic or better landing off a chest good enough to
@@ -946,8 +1059,12 @@ const AudioFX = (() => {
          shape (pull / breath / swarm) still decides the texture underneath. */
       const root=(CHEST_ROOT[tier]||220)*chestBend(), s=Math.max(.4,ms/1000);
       const p=perf(), shape=p?p.riser:"pull";
-      noise(s,{vol:shape==="swarm"?.035:.045,lp:shape==="breath"?900:1300,hp:180,rise:true});
-      sweep(root*.5,root*(shape==="swarm"?2.6:2),s*(shape==="breath"?.7:1),{vol:.04,type:"triangle",lp:1500});
+      /* The riser recording is 2 s long and peaks at its end: play it at the
+         speed that lands the peak on the lid. */
+      if(!play("chest_riser",{vol:.42,rate:Math.max(.5,Math.min(1.6,2/s)),when:Math.max(0,s-4)})){
+        noise(s,{vol:shape==="swarm"?.035:.045,lp:shape==="breath"?900:1300,hp:180,rise:true});
+        sweep(root*.5,root*(shape==="swarm"?2.6:2),s*(shape==="breath"?.7:1),{vol:.04,type:"triangle",lp:1500});
+      }
       sub(root*.5,{dur:s,vol:.09,drop:1.5});
       const PENTA=[1,1.125,1.25,1.5,1.6875];
       const n=Math.max(6,Math.min(18,Math.round(s*7)));
@@ -966,7 +1083,9 @@ const AudioFX = (() => {
       const root=(CHEST_ROOT[tier]||220)*chestBend();
       const p=perf(), mat=p?p.seal:"wood";
       const j=()=>1+(Math.random()-.5)*.12;                    // the strike is never twice the same
-      if(mat==="metal"){                                       // a latch snapping off a hasp
+      if(play("chest_lock",{vol:.46,rate:(mat==="metal"?1.12:mat==="crystal"?1.24:.94)*j()})){
+        if(mat==="crystal") tone(root*4*j(),.3,{vol:.06,wet:true});
+      } else if(mat==="metal"){                                       // a latch snapping off a hasp
         noise(.10,{vol:.20,lp:3800,hp:700});
         tone(root*2*j(),.13,{type:"triangle",vol:.12,slide:root*1.1});
         tone(root*.5,.24,{type:"sine",vol:.14,slide:root*.36,when:.02});
@@ -1104,7 +1223,7 @@ const AudioFX = (() => {
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
       tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
     roundStart(){ if(play("new_round",{vol:.32})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.12,when:i*.09,wet:true})); },
-    whoosh(){ noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
+    whoosh(){ if(play("travel",{vol:.4})) return; noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
     duel(){ if(play("final_two",{vol:.45})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.13,when:i*.2})); },
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
@@ -1118,6 +1237,8 @@ const AudioFX = (() => {
     keyRemote(){ if(play("type_tick_lo",{vol:.055,rate:.86+Math.random()*.14,lp:2600})) return;
       if(play("type_tick",{vol:.05,rate:.84+Math.random()*.14,lp:2400})) return;
       tone(300+(Math.random()*40-20),.035,{type:"triangle",vol:.022}); },
+    /* The whoosh a screen change rides on. Going back is the same air, slower. */
+    travel(back=false,gain=1){ play("travel",{vol:.3*gain,rate:back?.88:1}); },
     /* ---- every screen arrives differently ----
        One scored arrival per screen (SBAudioCore.SCREEN_CUES): all in the
        same key, each in its own register, timbre and shape. Before this,
@@ -1970,9 +2091,12 @@ function animateBombPass(newHolderId,{isNewRound=false}={}){
     // glow, the bomb's own motion, and the sound to carry the moment instead.
     if(isNewRound) showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
     if(lastHolderId && lastHolderId!==newHolderId){
-      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.3}) || AudioFX.whoosh();
-        if(navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45); }
-      else { AudioFX.playV("bomb_pass",{vol:.24}) || AudioFX.whoosh(); }
+      /* Heard as it is seen: air while the bomb is flying, hands when it
+         lands. A catch in your own hands is closer than one across the table. */
+      const mine=newHolderId===ME, land=(window.FXE && FXE.passMs ? FXE.passMs() : 0)/1000;
+      AudioFX.playV("bomb_pass",{vol:mine?.18:.24}) || AudioFX.whoosh();
+      AudioFX.play("bomb_catch",{vol:mine?.34:.2,when:land});
+      if(mine && navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45);
     }
     lastHolderId=newHolderId;
   });
@@ -5201,12 +5325,13 @@ function onScreenShown(name){
        The gameplay screens are deliberately left out: the arena, the results
        and Word Rush all announce themselves through what is happening on them,
        and a nav jingle on top of a countdown is one cue too many. */
-    if(name==="leaderboard"){ AudioFX.play("ui_page_open",{vol:.11}); AudioFX.leaderboardOpen(); }
+    const back=name==="home";
+    if(name==="leaderboard"){ AudioFX.travel(back,.8); AudioFX.leaderboardOpen(); }
     else if(SCORED_ARRIVALS.has(name)){
-      AudioFX.play("ui_page_open",{vol:name==="settings"?.05:.10});
+      AudioFX.travel(back,name==="settings"?.6:.8);
       AudioFX.screenArrive(name);
     }
-    else AudioFX.play("ui_page_open",{vol:.22});
+    else AudioFX.travel(back,1.2);
   }
   window._screenSeen=true;
   if(name==="leaderboard") loadLeaderboard();
@@ -5397,7 +5522,7 @@ if(matchMedia("(hover: hover) and (pointer: fine)").matches){
     // rank (AudioFX.leaderboardHover) and the flat blip would double it.
     if(e.target.closest("#lbList,#lbCardSheet")) return;
     const n=performance.now(); if(n-lastHover<90) return; lastHover=n;
-    AudioFX.play("ui_hover",{vol:.1});
+    AudioFX.play("ui_hover",{vol:.2});
   },true);
 }
 $("muteBtn").addEventListener("click",()=>Music.refresh());
@@ -7476,7 +7601,7 @@ function wireItemCards(sel=".shop-item", root=$("shopGrid")){
       const now=Date.now();
       if(renderShop._hoverAt && now-renderShop._hoverAt<90) return;
       renderShop._hoverAt=now;
-      AudioFX.play("ui_hover",{vol:.07});
+      AudioFX.play("ui_hover",{vol:.15});
     });
   });
 }
@@ -7736,7 +7861,7 @@ function wireChestCards(){
         if(now-(wireChestCards._ultraAt||0)>1100){ wireChestCards._ultraAt=now; AudioFX.chestHover("ultra"); }
         return;
       }
-      AudioFX.play("ui_hover",{vol:.07});
+      AudioFX.play("ui_hover",{vol:.15});
     });
     if(id==="ultra"){
       card.addEventListener("mouseleave",()=>holdUltraAtmosphere(false));

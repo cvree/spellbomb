@@ -66,6 +66,8 @@ function countAudioNodes() {
   }
 }
 const audio = page => page.evaluate(() => window.__audio || { osc: 0, buf: 0, conv: 0 });
+// Voices are recordings (buffers) once the pack has loaded, oscillators before that.
+const voices = a => a.osc + a.buf;
 
 async function openBoard({ rows = board(), you = YOU_FAR, entrants = 1384 } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -248,28 +250,28 @@ section("7. It is not silent — and the room is a real room");
   const { ctx, page, errors } = await openBoard();
   const opened = await audio(page);
   ok("a convolution reverb was built, not a delay line pretending to be one", opened.conv >= 1, JSON.stringify(opened));
-  ok("the open fanfare and the podium actually reached the audio graph", opened.osc >= 8, JSON.stringify(opened));
+  ok("the open fanfare and the podium actually reached the audio graph", voices(opened) >= 8, JSON.stringify(opened));
   ok("…including its noise voices (air, impact, the mallet chiffs)", opened.buf >= 3, JSON.stringify(opened));
 
-  const beforeHover = (await audio(page)).osc;
+  const beforeHover = voices(await audio(page));
   await page.hover('#lbList .lb-row[data-rank="7"]');
   await sleep(120);
-  ok("hovering a rank plays its note", (await audio(page)).osc > beforeHover);
+  ok("hovering a rank plays its note", voices(await audio(page)) > beforeHover);
 
-  const beforeCard = (await audio(page)).osc;
+  const beforeCard = voices(await audio(page));
   await page.click('#lbList .lb-row[data-rank="7"]');
   await sleep(160);
-  ok("opening a speller card plays its cue", (await audio(page)).osc > beforeCard);
+  ok("opening a speller card plays its cue", voices(await audio(page)) > beforeCard);
 
-  const beforeClose = (await audio(page)).osc;
+  const beforeClose = voices(await audio(page));
   await page.keyboard.press("Escape");
   await sleep(160);
-  ok("closing it plays the smaller cue rather than nothing", (await audio(page)).osc > beforeClose);
+  ok("closing it plays the smaller cue rather than nothing", voices(await audio(page)) > beforeClose);
 
-  const beforeTab = (await audio(page)).osc;
+  const beforeTab = voices(await audio(page));
   await page.click('#lbTabs button[data-lb="daily"]');
   await sleep(140);
-  ok("the tabs are not silent (the generic click is suppressed for them)", (await audio(page)).osc > beforeTab);
+  ok("the tabs are not silent (the generic click is suppressed for them)", voices(await audio(page)) > beforeTab);
   ok("no fatal JS errors while the whole score plays", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }

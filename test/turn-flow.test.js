@@ -99,6 +99,7 @@ function makeGameDom() {
     ${extractFunction(GAME_JS, "applyCardBackground")}
     ${extractFunction(GAME_JS, "pulseClass")}
     ${extractFunction(GAME_JS, "showArenaLabel")}
+    ${extractFunction(GAME_JS, "hideArenaLabel")}
     const NP_ANIMS=["shimmer","sheen","pulse","drift","scan"];
     const ENTRANCE_ANIMS=["descend","slide","ignite","fade","boot"];
     ${extractFunction(GAME_JS, "pzColor")}
@@ -112,7 +113,11 @@ function makeGameDom() {
     ${extractFunction(GAME_JS, "buildPlayerCard")}
     ${extractFunction(GAME_JS, "patchPlayerCard")}
     ${extractFunction(GAME_JS, "renderPlayers")}
+    let HANDOFF=null;
+    function paintArrowCosmetics(){}
     ${extractFunction(GAME_JS, "animateBombPass")}
+    ${extractFunction(GAME_JS, "beginHandoff")}
+    ${extractFunction(GAME_JS, "landHandoff")}
     ${extractFunction(GAME_JS, "computeIsNewRound")}
   `);
   return dom;

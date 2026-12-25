@@ -748,7 +748,7 @@ section("3i. The film does not end — it becomes the board");
     }));
   });
   const early = await gap();
-  await sleep(260);
+  await sleep(300);
   const late = await gap();
   ok("the seven letters fly to the seats the LIVE comb is using",
     early != null && late != null && late < early, `${early} → ${late}`);
@@ -786,6 +786,7 @@ section("3i. The film does not end — it becomes the board");
   /* THE MATCH KEEPS THE COLOUR IT WAS OPENED IN. Not "a class is set" — the
      centre hex a player is about to type into is painted in the colour the
      film's centre hex was painted in. */
+  await sleep(560);          // the clock eases into the board's colour over half a second
   const room = await page.evaluate(() => {
     const scr = document.getElementById("screen-rush");
     const cs = getComputedStyle(scr);
@@ -987,7 +988,9 @@ section("5. Live rankings, announcements, and the clock");
   ok("…by moving the same rows, not rebuilding them", idsAfter === idsBefore, idsAfter + " vs " + idsBefore);
 
   await server(page, "rush_call", { key: "lead", tone: "big", text: "YOU TOOK THE LEAD!" });
-  await sleep(60);
+  // The overtake above raised its own call, and a call keeps the bar for a
+  // third of a second before the next one may replace it (CALL_DWELL).
+  await sleep(450);
   const call = await page.evaluate(() => ({ text: document.getElementById("rushCall").textContent, cls: document.getElementById("rushCall").className }));
   ok("an announcement is shown", /TOOK THE LEAD/.test(call.text), call.text);
   ok("…styled by its tone", /tone-big/.test(call.cls) && /show/.test(call.cls), call.cls);

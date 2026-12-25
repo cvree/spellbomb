@@ -13,8 +13,8 @@
    (see handoff() in fx.js). Opacity only: a transform here would re-anchor any
    position:fixed child it has. */
 .screen.leaving{
-  display:block;position:fixed;top:var(--left-at,0);left:0;right:0;width:100%;z-index:1;
-  pointer-events:none;animation:screenLeave .18s var(--mo-soft) both;
+  display:block;position:fixed !important;top:var(--left-at,0);left:0;right:0;width:100%;z-index:1;   /* some screens set their own position by id */
+  pointer-events:none;animation:screenLeave .13s ease-out both;
 }
 @keyframes screenLeave{to{opacity:0}}
 @media(prefers-reduced-motion:reduce){.screen.leaving{display:none}}

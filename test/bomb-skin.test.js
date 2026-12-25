@@ -75,6 +75,8 @@ function makeGameDom() {
     ${extractFunction(GAME_JS, "applyFuseCosmetic")}
     ${extractFunction(GAME_JS, "applyTrailCosmetic")}
     ${extractFunction(GAME_JS, "myBombSkin")}
+    let HANDOFF=null, isEveryoneTurn=false;
+    ${extractFunction(GAME_JS, "paintArrowCosmetics")}
     ${extractFunction(GAME_JS, "applyHolderCosmetics")}
   `);
   return dom;

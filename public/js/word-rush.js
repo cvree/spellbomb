@@ -235,8 +235,24 @@
     if (!onBoard || reduced()) return;
     const comb = el("rushComb");
     const hex = comb && comb.querySelector(`.rush-hex[data-letter="${cssEscape(ch)}"]`);
-    if (hex) { hex.classList.remove("note"); void hex.offsetWidth; hex.classList.add("note");
-      later(() => hex.classList.remove("note"), 220); }
+    if (hex) lightHex(hex, "note", 130);
+  }
+  /* One timer per hex per light. A shared pile of timeouts let the FIRST press
+     of a double letter switch off the second one half way up. */
+  function lightHex(hex, cls, ms) {
+    const t = hex._lit || (hex._lit = {});
+    clearTimeout(t[cls]);
+    hex.classList.add(cls);
+    t[cls] = setTimeout(() => hex.classList.remove(cls), ms);
+  }
+  /* A scale punch that starts from wherever the last one had got to, so three
+     fast finds read as one swell instead of three restarts. */
+  function punch(node, peak) {
+    const g = G();
+    if (!node || !g || reduced()) return;
+    g.killTweensOf(node, "scale");
+    g.timeline().to(node, { scale: peak, duration: .09, ease: "power2.out" })
+      .to(node, { scale: 1, duration: .34, ease: "power3.out" });
   }
   function backspace() {
     const input = el("rushInput");
@@ -371,7 +387,8 @@
         reason.textContent = `“${(res.word || "").toUpperCase()}” — ${REASON_COPY[res.reason] || "nope"}`;
         reason.className = "rush-reason show " + (res.reason === "duplicate" ? "dupe" : "bad");
         clearTimeout(onWord._reasonT);
-        onWord._reasonT = setTimeout(() => { reason.className = "rush-reason"; }, 1600);
+        // Only `show` leaves: dropping the tone too would recolour it mid-fade.
+        onWord._reasonT = setTimeout(() => { reason.classList.remove("show"); }, 1600);
       }
       /* Each way of being wrong sounds like its OWN mistake — see
          rushRejectCue. "Must start with the centre letter" is the centre
@@ -379,7 +396,9 @@
          to be told off for breaking it. */
       if (AFX()) AudioFX.rushReject ? AudioFX.rushReject(res.reason)
         : (res.reason === "duplicate" ? AudioFX.play("ui_click_lo", { vol: .2 }) : AudioFX.deny());
-      if (input && G() && !reduced()) G().fromTo(input, { x: -7 }, { x: 0, duration: .34, ease: "elastic.out(1.6,0.4)" });
+      // From wherever the box is now: a second miss must not teleport it.
+      if (input && G() && !reduced()) G().to(input, { overwrite: true, ease: "sine.inOut",
+        keyframes: [{ x: -6, duration: .05 }, { x: 5, duration: .08 }, { x: -3, duration: .08 }, { x: 0, duration: .12 }] });
       return;
     }
     /* A valid word. Six things fire at once, and they are all local — the
@@ -387,9 +406,12 @@
     if (Number.isFinite(res.now)) noteNow(res.now);
     S.score = res.score; S.roundScore = res.roundScore; S.chain = res.chain;
     S.words.unshift({ word: res.word, points: res.points, pangram: !!res.pangram, mult: res.mult });
+    // The jackpot owns the screen; anything the announcer has to add waits.
+    if (res.pangram) S.callHold = Date.now() + 1500;
     paintFound();
     paintMine(res.ladder);
-    scorePop(res);
+    // The pangram flash and the big word are the headline when they play.
+    if (!res.pangram || reduced()) scorePop(res);
     rippleWord(res.word);
     shockRing(res);
     bumpHeat(res.chain, res.mult, res);
@@ -420,14 +442,32 @@
     n.className = "rush-bigword";
     n.setAttribute("aria-hidden", "true");
     n.textContent = res.word.toUpperCase();
+    // Across the centre seat, where there is empty space either side of one
+    // letter: at a fixed 38% it landed on top of the meter and the badge.
+    const seat = document.querySelector("#rushComb .rush-hex.center");
+    const b = seat && seat.getBoundingClientRect();
+    if (b && b.height) n.style.top = (b.top + b.height / 2) + "px";
+    retire(host, ".rush-bigword");
     host.appendChild(n);
     const g = G();
     if (g) {
-      g.fromTo(n, { scale: .6, opacity: 0, letterSpacing: "-.06em" },
-        { scale: 1, opacity: 1, letterSpacing: ".08em", duration: .3, ease: "back.out(2.2)" });
-      g.to(n, { scale: 1.14, opacity: 0, duration: .45, delay: .5, ease: "power2.in",
-        onComplete: () => n.remove() });
+      g.timeline({ onComplete: () => n.remove() })
+        .fromTo(n, { scale: .82, opacity: 0 }, { scale: 1, opacity: 1, duration: .26, ease: "back.out(1.4)" })
+        .to(n, { scale: 1.05, opacity: 0, duration: .24, ease: "power2.in" }, "+=.3");
     } else setTimeout(() => n.remove(), 900);
+  }
+
+  /* A new flourish hands over to the last one of its kind: the old one lets go
+     from wherever it is, so two never sit on top of each other. */
+  function retire(host, sel) {
+    const g = G();
+    host.querySelectorAll(sel).forEach(old => {
+      if (!g || reduced()) return old.remove();
+      if (old._leaving) return;
+      old._leaving = true;
+      g.killTweensOf(old);
+      g.to(old, { opacity: 0, y: "-=22", duration: .12, ease: "power2.in", onComplete: () => old.remove() });
+    });
   }
 
   /* One ring, out of the honeycomb, sized by what the word was worth. This is
@@ -474,8 +514,7 @@
     const hexes = String(word).split("").filter(c => !seen.has(c) && seen.add(c))
       .map(c => comb.querySelector(`.rush-hex[data-letter="${cssEscape(c)}"]`)).filter(Boolean);
     hexes.forEach((h, i) => {
-      later(() => h.classList.add("hit"), i * 45);
-      later(() => h.classList.remove("hit"), i * 45 + 200);
+      later(() => lightHex(h, "hit", 190), i * 45);
     });
   }
 
@@ -493,18 +532,17 @@
     const r = anchor ? anchor.getBoundingClientRect() : { left: innerWidth / 2, top: innerHeight / 2, width: 0 };
     pop.style.left = (r.left + r.width / 2) + "px";
     pop.style.top = r.top + "px";
+    retire(host, ".rush-pop");
     host.appendChild(pop);
     const g = G();
     if (g && !reduced()) {
-      g.fromTo(pop, { y: 0, scale: .6, opacity: 0 },
-        { y: -86, scale: big ? 1.5 : 1.1, opacity: 1, duration: .34, ease: "back.out(2.4)" });
-      g.to(pop, { y: -150, opacity: 0, duration: .5, delay: .34, ease: "power2.in", onComplete: () => pop.remove() });
+      g.timeline({ onComplete: () => pop.remove() })
+        .fromTo(pop, { y: -8, scale: .8, opacity: 0 },
+          { y: -58, scale: big ? 1.3 : 1.1, opacity: 1, duration: .28, ease: "back.out(1.4)" })
+        .to(pop, { y: -84, opacity: 0, duration: .24, ease: "power2.in" }, "+=.16");
     } else setTimeout(() => pop.remove(), 700);
-    const score = el("rushScore");
-    if (score) {
-      score.textContent = String(S.score);
-      score.classList.remove("bump"); void score.offsetWidth; score.classList.add("bump");
-    }
+    // The score itself is paintScore's alone: writing the total here showed the
+    // finished number for one frame and then rolled it back down to count up.
   }
 
   /* =====================================================================
@@ -611,7 +649,8 @@
     stopComboDrain();
     S.chain = 0; S.chainEndsAt = 0; S.comboTier = null; S.comboMult = 1; S.comboWarned = false;
     const badge = el("rushCombo");
-    if (badge) { badge.classList.remove("show", "pop", "broke"); badge.style.cssText = ""; badge.innerHTML = ""; }
+    // The words stay in it: `.show` fades it out, and an emptied badge blinks.
+    if (badge) badge.classList.remove("show", "pop", "broke");
     const screen = el("screen-rush");
     if (screen) screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
     paintCombo(1);
@@ -631,10 +670,17 @@
     const tier = S.comboTier;
     if (!badge || !tier) return;
     const m = Number.isFinite(mult) ? mult : S.comboMult;
-    badge.innerHTML = `<span class="rc-x">\u00D7</span><span class="rc-n">${S.chain}</span>
-      <span class="rc-tier">${esc(tier.label)}</span>
-      ${m > 1 ? `<span class="rc-mult">${esc(tier.emoji || "\uD83D\uDD25")} ${m}\u00D7 POINTS</span>`
-              : `<span class="rc-mult">keep it alive</span>`}`;
+    // Built once, rewritten in place: a rebuilt node cannot carry a movement
+    // from one word into the next.
+    if (!badge.querySelector(".rc-n"))
+      badge.innerHTML = `<span class="rc-x">\u00D7</span><span class="rc-n"></span>
+      <span class="rc-tier"></span> <span class="rc-mult"></span>`;
+    const n = badge.querySelector(".rc-n");
+    n.textContent = String(S.chain);
+    badge.querySelector(".rc-tier").textContent = tier.label;
+    badge.querySelector(".rc-mult").textContent = m > 1 ? `${tier.emoji || "\uD83D\uDD25"} ${m}\u00D7 POINTS` : "keep it alive";
+    if (badge.classList.contains("show")) punch(n, 1.22);
+    badge.classList.remove("broke");
     badge.classList.add("show");
     badge.dataset.tier = tier.key;
   }
@@ -647,8 +693,10 @@
       badge.classList.add("pop");
       const g = G();
       if (g && !reduced()) {
-        g.fromTo(badge, { scale: 1.5, rotation: -4, opacity: 0 },
-          { scale: 1, rotation: 0, opacity: 1, duration: .38, ease: "back.out(3)" });
+        // Only the NAME arrives. The badge was already up, and slamming the
+        // whole of it from invisible blanked the count on every rung.
+        g.fromTo(badge.querySelectorAll(".rc-tier,.rc-mult"), { y: 10, scale: .9, opacity: 0 },
+          { y: 0, scale: 1, opacity: 1, duration: .3, ease: "back.out(1.7)", overwrite: true });
       }
     }
     // The screen itself gets hotter with the run. Four steps, so the room a
@@ -723,14 +771,10 @@
     if (screen) screen.classList.remove("combo-1", "combo-2", "combo-3", "combo-4");
     if (badge) {
       badge.classList.remove("pop");
-      if (lost >= 2) {
-        badge.classList.add("broke");
-        const g = G();
-        if (g && !reduced()) {
-          g.to(badge, { scale: .82, opacity: 0, y: 10, duration: .34, ease: "power2.in",
-            onComplete: () => { badge.classList.remove("show", "broke"); badge.style.cssText = ""; } });
-        } else setTimeout(() => { badge.classList.remove("show", "broke"); badge.style.cssText = ""; }, 220);
-      } else badge.classList.remove("show");
+      // The stylesheet fades it (motion-rush.css), so a find landing mid-fade
+      // just turns it round instead of racing a tween to the same opacity.
+      if (lost >= 2) badge.classList.add("broke");
+      badge.classList.remove("show");
     }
     if (lost >= 2 && AFX()) AudioFX.rushComboBreak ? AudioFX.rushComboBreak(lost) : AudioFX.play("ui_click_lo", { vol: .2 });
     if (lost >= 4) haptic([12, 70, 12]);   // the shape of something letting go
@@ -748,10 +792,7 @@
       flash.innerHTML = `<b>PANGRAM!</b><span>${esc((res.word || "").toUpperCase())}</span><i>+${res.points}</i>`;
       host.appendChild(flash);
       setTimeout(() => flash.remove(), 2000);
-      if (!reduced()) {
-        host.classList.add("shake");
-        setTimeout(() => host.classList.remove("shake"), 700);
-      }
+      shakeBoard();
     }
     combDetonate();
     haptic([50, 60, 40, 60, 90]);
@@ -765,6 +806,17 @@
     }
   }
 
+  /* The knock moves the BOARD, never the section. A transform on #screen-rush
+     makes it the containing block for every fixed child it has, so the boom,
+     the flash and the vignettes all jumped for as long as it shook. */
+  function shakeBoard() {
+    const g = G(), node = document.querySelector("#screen-rush .rush-layout");
+    if (!g || !node || reduced() || window.SHAKE_ON === false) return;
+    g.killTweensOf(node);
+    g.to(node, { ease: "sine.inOut", clearProps: "transform", keyframes: [{ x: -6, duration: .05 }, { x: 5, duration: .07 },
+      { x: -4, duration: .07 }, { x: 2, duration: .08 }, { x: 0, duration: .1 }] });
+  }
+
   /* THE BOARD LANDS. Seven hexes dropping into their seats on GO, in the same
      reading order the letters are numbered in — so the first thing a player
      sees is the board being dealt to them, and the last hex to land is the one
@@ -774,8 +826,10 @@
     if (!comb || !g || reduced()) return;
     const hexes = [...comb.querySelectorAll(".rush-hex")];
     g.killTweensOf(hexes);
-    g.fromTo(hexes, { scale: .2, opacity: 0, y: -26 },
-      { scale: 1, opacity: 1, y: 0, duration: .42, ease: "back.out(2.2)", stagger: .045, clearProps: "transform" });
+    // A small drop, and never invisible: the letters have been readable behind
+    // the countdown, and the clock is already running.
+    g.fromTo(hexes, { scale: .86, opacity: .5, y: -12 },
+      { scale: 1, opacity: 1, y: 0, duration: .34, ease: "back.out(1.6)", stagger: .025, clearProps: "transform,opacity" });
   }
   /* GO, WHEN THE FILM ALREADY PUT THE BOARD THERE.
 
@@ -810,7 +864,7 @@
     if (!comb || !g || reduced()) return;
     const hexes = [...comb.querySelectorAll(".rush-hex")];
     g.killTweensOf(hexes);
-    g.fromTo(hexes, { scale: 1 }, { scale: .84, opacity: .55, duration: .5,
+    g.to(hexes, { x: 0, y: 0, scale: .84, duration: .5,
       ease: "power3.out", stagger: { each: .03, from: "end" } });
   }
 
@@ -827,11 +881,10 @@
       const dx = (b.left + b.width / 2) - (r.left + r.width / 2);
       const dy = (b.top + b.height / 2) - (r.top + r.height / 2);
       const d = Math.hypot(dx, dy) || 1;
-      h.classList.add("hit");
-      g.fromTo(h, { x: 0, y: 0, scale: 1 },
-        { x: dx / d * 26, y: dy / d * 26, scale: 1.18, duration: .16, ease: "power3.out" });
-      g.to(h, { x: 0, y: 0, scale: 1, duration: .7, delay: .16, ease: "elastic.out(1,.45)",
-        onComplete: () => h.classList.remove("hit") });
+      lightHex(h, "hit", 420);
+      g.killTweensOf(h);
+      g.timeline().to(h, { x: dx / d * 24, y: dy / d * 24, scale: 1.06, duration: .16, ease: "power3.out" })
+        .to(h, { x: 0, y: 0, scale: 1, duration: .6, ease: "elastic.out(1,.65)", clearProps: "transform" });
     });
   }
 
@@ -839,10 +892,27 @@
     const list = el("rushFound"), count = el("rushFoundCount");
     if (count) count.textContent = `${S.words.length} word${S.words.length === 1 ? "" : "s"}`;
     if (!list) return;
-    list.innerHTML = S.words.slice(0, 40).map((w, i) =>
-      `<span class="rush-chip${w.pangram ? " pangram" : ""}${i === 0 ? " fresh" : ""}">${esc(w.word.toUpperCase())}<b>+${w.points}</b></span>`).join("");
-    const fresh = list.querySelector(".fresh");
-    if (fresh && G() && !reduced()) G().fromTo(fresh, { scale: .5, opacity: 0 }, { scale: 1, opacity: 1, duration: .3, ease: "back.out(2.6)" });
+    const chip = (w, i) =>
+      `<span class="rush-chip${w.pangram ? " pangram" : ""}${i === 0 ? " fresh" : ""}">${esc(w.word.toUpperCase())}<b>+${w.points}</b></span>`;
+    const g = G();
+    const old = [...list.children];
+    // One new word on the front of the list is the only case in play. The chips
+    // already there make room for it instead of being thrown away and redrawn.
+    if (!S.words.length || old.length !== Math.min(40, S.words.length - 1) || !g || reduced()) {
+      list.innerHTML = S.words.slice(0, 40).map(chip).join("");
+      return;
+    }
+    const near = old.slice(0, 14);
+    const was = near.map(n => ({ x: n.offsetLeft + Number(g.getProperty(n, "x")), top: n.offsetTop }));
+    if (old[0]) old[0].classList.remove("fresh");
+    list.insertAdjacentHTML("afterbegin", chip(S.words[0], 0));
+    if (list.children.length > 40) list.lastElementChild.remove();
+    near.forEach((n, i) => {
+      if (n.offsetTop === was[i].top)
+        g.fromTo(n, { x: was[i].x - n.offsetLeft }, { x: 0, scale: 1, opacity: 1, duration: .26, ease: "power3.out", overwrite: true });
+      else g.fromTo(n, { x: 0, scale: 1, opacity: 0 }, { opacity: 1, duration: .26, ease: "power1.out", overwrite: true });
+    });
+    g.fromTo(list.firstElementChild, { scale: .8, opacity: 0 }, { scale: 1, opacity: 1, duration: .26, ease: "back.out(1.6)" });
   }
 
   function paintMine(ladder) {
@@ -880,7 +950,7 @@
         onUpdate: () => { const n = Math.round(o.v); score.dataset.shown = String(n); score.textContent = String(n); },
         onComplete: () => { score.dataset.shown = String(to); score.textContent = String(to); score._sbCount = null; } });
     } else { score.dataset.shown = String(to); score.textContent = String(to); }
-    score.classList.remove("bump"); void score.offsetWidth; score.classList.add("bump");
+    if (from !== to) punch(score, 1.16);
   }
 
   /* ---------------------------------------------------------------------
@@ -961,7 +1031,10 @@
     callMyPlace(mine, wasPlace, standings, wasLeader);
 
     const Flip = window.Flip;
-    const state = (Flip && !reduced() && rail.children.length) ? Flip.getState(rail.querySelectorAll(".rush-rank")) : null;
+    // Only when somebody actually changed places: a tick with the same order
+    // used to restart a swap that was still on its way.
+    const moved = standings.some((r, i) => { const n = rail.querySelector(`[data-rid="${cssEscape(r.id)}"]`); return !n || n.style.order !== String(i); });
+    const state = (moved && Flip && !reduced() && rail.children.length) ? Flip.getState(rail.querySelectorAll(".rush-rank")) : null;
 
     // Rows are keyed by player id and REUSED, not rebuilt — Flip can only
     // animate an element it can still find after the change, and a fresh
@@ -1129,8 +1202,11 @@
     host.appendChild(d);
     const g = G();
     if (g && !reduced()) {
-      g.fromTo(d, { scale: 2.2, opacity: 0 }, { scale: 1, opacity: .95, duration: .22, ease: "power3.out" });
-      g.to(d, { scale: .7, opacity: 0, duration: .5, delay: .3, ease: "power2.in", onComplete: () => d.remove() });
+      // Somebody is still reading letters through this: it only gets loud at 3.
+      g.timeline({ onComplete: () => d.remove() })
+        .fromTo(d, { scale: 1.3, opacity: 0 }, { scale: 1, opacity: n <= 3 ? .8 : .42, duration: .24, ease: "power3.out" })
+        .to(d, { scale: .92, opacity: 0, duration: .36, ease: "power1.in" }, "+=.08");
+      punch(el("rushClock"), n <= 3 ? 1.16 : 1.08);
     } else setTimeout(() => d.remove(), 800);
   }
 
@@ -1141,13 +1217,50 @@
      the six borrowed samples the scored cues replaced — see the announcer note
      in audio-core.js. */
   const CALL_SFX = { jackpot: "rare_unlock", big: "streak_bonus", hot: "streak_bonus", danger: "bomb_critical", tense: "hard_word", good: "leaderboard_row" };
+  /* ONE VOICE. Two calls in the same breath used to overwrite each other before
+     either could be read, so a call gets a moment on screen and the next one
+     waits for it. Only the more important of two waiting calls survives. News
+     about the same thing (your place, twice) replaces itself at once. */
+  const CALL_DWELL = 340;
+  const CALL_RANK = { jackpot: 3, danger: 2, big: 2, tense: 1, hot: 1, good: 0 };
+  function hideCall() {
+    clearTimeout(S.callTimer); clearTimeout(S.callWait);
+    S.callNext = null; S.callHold = 0; S.callKey = null;
+    const bar = el("rushCall"), g = G();
+    if (!bar || !bar.classList.contains("show")) return;
+    if (!g || reduced()) { bar.className = "rush-call"; return; }
+    g.to(bar, { y: -8, opacity: 0, duration: .18, ease: "power2.in", overwrite: true,
+      onComplete: () => { bar.className = "rush-call"; g.set(bar, { clearProps: "all" }); } });
+  }
   function showCall(call, { local = false } = {}) {
     const bar = el("rushCall");
     if (!bar || !call) return;
+    const wait = (S.callHold || 0) - Date.now();
+    if (wait > 0 && !(call.key && call.key === S.callKey)) {
+      const next = S.callNext;
+      if (!next || (CALL_RANK[call.tone] || 0) >= (CALL_RANK[next.call.tone] || 0)) S.callNext = { call, local };
+      clearTimeout(S.callWait);
+      S.callWait = setTimeout(() => { const n = S.callNext; S.callNext = null;
+        if (n && S.phase === "live") showCall(n.call, { local: n.local }); }, wait + 5);
+      return;
+    }
+    S.callHold = Date.now() + CALL_DWELL;
+    S.callKey = call.key || null;
+    const g = G();
+    // The old line leaves upward while the new one arrives under it.
+    if (g && !reduced() && bar.classList.contains("show") && bar.textContent !== call.text) {
+      const ghost = bar.cloneNode(true);
+      ghost.removeAttribute("id"); ghost.removeAttribute("aria-live");
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.classList.add("leaving");
+      ghost.style.top = bar.offsetTop + "px"; ghost.style.left = bar.offsetLeft + "px"; ghost.style.width = bar.offsetWidth + "px";
+      bar.after(ghost);
+      g.to(ghost, { y: -16, opacity: 0, duration: .16, ease: "power2.in", onComplete: () => ghost.remove() });
+    }
     bar.textContent = call.text;
     bar.className = "rush-call show tone-" + (call.tone || "good");
     clearTimeout(S.callTimer);
-    S.callTimer = setTimeout(() => { bar.className = "rush-call"; }, 2100);
+    S.callTimer = setTimeout(() => { if (!S.callNext) hideCall(); }, 2100);
     /* `local` calls are ones the client raised itself (a rung, a combo break,
        your own place changing) — those already played their own sound at the
        moment they happened, and a caption that re-announces them is two
@@ -1156,8 +1269,7 @@
       if (AudioFX.rushCall) AudioFX.rushCall(call.tone);
       else AudioFX.play(CALL_SFX[call.tone] || "leaderboard_row", { vol: call.tone === "jackpot" ? .45 : .3 });
     }
-    const g = G();
-    if (g && !reduced()) g.fromTo(bar, { y: -18, scale: .94, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .3, ease: "back.out(2)" });
+    if (g && !reduced()) g.fromTo(bar, { y: 12, scale: .96, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: .28, ease: "power3.out", overwrite: true });
   }
 
   /* =====================================================================
@@ -1167,16 +1279,42 @@
     const o = el("rushOverlay");
     if (!o) return;
     clearTimeout(S.overlayTimer);
+    letGo(o);
     o.className = "rush-overlay show " + cls;
     o.innerHTML = html;
+    const g = G();
+    if (g) {
+      g.killTweensOf(o); g.set(o, { clearProps: "opacity" });
+      // GO has its own entrance, and after the film the scrim is already there.
+      if (cls !== "go" && !S.handedOff && !reduced()) g.fromTo(o, { opacity: 0 }, { opacity: 1, duration: .24, ease: "power1.out", clearProps: "opacity" });
+      if (cls !== "go" && o.firstElementChild && !reduced())
+        g.fromTo(o.firstElementChild, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: .32, ease: "power3.out" });
+    }
     if (ms) S.overlayTimer = setTimeout(clearOverlay, ms);
   }
-  function clearOverlay() {
+  function clearOverlay({ onto = null, secs = .2 } = {}) {
     const o = el("rushOverlay");
     if (!o) return;
     clearTimeout(S.overlayTimer);
+    letGo(o, onto, secs);
     o.className = "rush-overlay";
     o.innerHTML = "";
+  }
+  /* What was on the overlay fades out on a layer of its own, so the overlay is
+     free the same frame and nothing (GO, the next card) ever waits for it.
+     `onto` parks that layer somewhere that outlives this screen. */
+  function letGo(o, onto, secs = .2) {
+    const g = G();
+    if (!g || reduced() || !o.firstChild || !o.classList.contains("show") || o.classList.contains("go")) return;
+    const ghost = document.createElement("div");
+    ghost.className = o.className + " leaving";
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.append(...o.childNodes);
+    ghost.querySelectorAll("[id]").forEach(n => n.removeAttribute("id"));
+    if (onto) onto.appendChild(ghost); else o.after(ghost);
+    // Words first, dark second, so they are never read across what is arriving.
+    if (ghost.firstElementChild) g.to(ghost.firstElementChild, { opacity: 0, duration: .13, ease: "power1.in", overwrite: true });
+    g.fromTo(ghost, { opacity: Number(g.getProperty(o, "opacity")) }, { opacity: 0, duration: secs, ease: "power1.inOut", onComplete: () => ghost.remove() });
   }
 
   /* ---------------------------------------------------------------------
@@ -1203,7 +1341,11 @@
       if (S.phase !== "intro") return;
       const left = startsAt - serverNow();
       if (left <= 0) { clearOverlay(); return; }
-      const n = Math.ceil(left / 1000);
+      let n = Math.ceil(left / 1000);
+      // The film hands over ~2.1s out, which flashed a "3" for a tenth of a
+      // second before the 2. A number with no time to be read is not shown.
+      if (runIntro._last == null) { if (n > 1 && left - (n - 1) * 1000 < 400) n--; }
+      else n = Math.min(n, runIntro._last);
       if (n !== runIntro._last) {
         runIntro._last = n;
         const node = el("rushIntroCount");
@@ -1214,8 +1356,10 @@
           const g = G();
           if (g && !reduced()) {
             g.killTweensOf(node);
-            g.fromTo(node, { scale: n <= 3 ? 2.1 : 1.3, opacity: 0 },
-              { scale: 1, opacity: 1, duration: n <= 3 ? .34 : .5, ease: "back.out(2.6)" });
+            // In, a hold, and out again just before the next one is due.
+            const stay = left / 1000 - (n - 1);
+            g.fromTo(node, { scale: 1.45, opacity: 0 }, { scale: 1, opacity: 1, duration: .3, ease: "power3.out" });
+            if (stay > .6) g.to(node, { scale: .84, opacity: 0, duration: .14, delay: stay - .15, ease: "power2.in" });
           }
         }
         if (n <= 3 && AFX()) {
@@ -1226,7 +1370,8 @@
           haptic(n === 1 ? 40 : 18);
         }
       }
-      requestAnimationFrame(() => setTimeout(tickIn, 90));
+      // Land on the second itself, not up to a tick late.
+      setTimeout(tickIn, Math.max(8, Math.min(90, (left % 1000) + 2)));
     };
     tickIn();
   }
@@ -1446,15 +1591,24 @@
     if (screen) {
       screen.classList.remove("tense", "final");
       screen.classList.add("locked");
-      if (!reduced()) { screen.classList.add("shake"); setTimeout(() => screen.classList.remove("shake"), 900); }
     }
+    hideCall();
+    shakeBoard();
     const clock = el("rushClock"); if (clock) clock.textContent = "0:00";
     const fill = el("rushFuseFill"); if (fill) fill.style.width = "0%";
     overlay(`<div class="rush-boom">💥<span>TIME!</span><small>pencils down</small></div>`, { cls: "boom" });
     combSlam();
     haptic([90, 50, 140]);
     if (AFX()) AudioFX.play("bomb_explosion", { vol: .55 });
-    if (window.FXE) FXE.explosion && FXE.explosion();
+    // From the honeycomb. With no origin it looks for the arena's bomb, which is
+    // hidden here, and the shockwave went off in the top left corner.
+    if (window.FXE) FXE.explosion && FXE.explosion(el("rushComb"));
+    const g = G(), boom = document.querySelector("#rushOverlay .rush-boom");
+    if (g && boom && !reduced()) {
+      g.killTweensOf(boom); g.set(boom, { opacity: 1, y: 0 });
+      g.fromTo(boom, { scale: .7 }, { scale: 1, duration: .36, ease: "back.out(1.8)" });
+      g.fromTo(boom.children, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: .28, delay: .1, stagger: .08, ease: "power3.out" });
+    }
   });
 
   socket.on("rush_round_result", data => {
@@ -1473,7 +1627,8 @@
     S.phase = "over";
     if (data && data.rounds) S.rounds = data.rounds;   // the show asks multi() too
     stopClock();
-    clearOverlay();
+    // The dark of the tally lifts OFF the results, instead of being cut to them.
+    clearOverlay({ onto: document.body, secs: .42 });
     runTheShow(data);
   });
 
@@ -1737,8 +1892,11 @@
   function resortBoard(board) {
     const Flip = window.Flip;
     const nodes = [...board.querySelectorAll(".rf-row")];
-    const state = (Flip && !reduced()) ? Flip.getState(nodes) : null;
+    const before = nodes.slice().sort((a, b) => Number(a.style.order) - Number(b.style.order));
     nodes.sort((a, b) => Number(b.dataset.live || 0) - Number(a.dataset.live || 0));
+    // Nobody moved: leave a swap that is still travelling alone.
+    const moved = nodes.some((n, i) => n !== before[i]);
+    const state = (moved && Flip && !reduced()) ? Flip.getState(nodes) : null;
     nodes.forEach((n, i) => {
       n.style.order = String(i);
       const p = n.querySelector(".rf-place");
@@ -1775,11 +1933,14 @@
     const g = G();
     if (g && !reduced()) {
       g.fromTo(podium.querySelectorAll(".rp-col"),
-        { y: -90, opacity: 0, scale: .85 },
-        { y: 0, opacity: 1, scale: 1, duration: .5, ease: "back.out(1.9)", stagger: .11,
+        // Up out of the ground, bronze then silver then gold. Dropping in from
+        // above took all three through the page header.
+        { y: 46, opacity: 0, scale: .94 },
+        { y: 0, opacity: 1, scale: 1, duration: .46, ease: "back.out(1.3)",
+          delay: i => podium.children[i].classList.contains("place-1") ? .24 : podium.children[i].classList.contains("place-2") ? .12 : 0,
           onStart: () => { if (AFX()) AudioFX.play("ui_click_lo", { vol: .3 }); } });
     }
-    if (AFX()) AudioFX.play("win_sting", { vol: .4 });
+    if (AFX()) AudioFX.play("win_sting", { vol: .4, when: .25 });
   }
 
   function buildWinner(winner) {
@@ -1891,7 +2052,7 @@
       typeLetter(hex.dataset.letter);
       const input = el("rushInput");
       if (input && !window.IS_MOBILE) { try { input.focus(); } catch (err) {} }
-      if (G() && !reduced()) G().fromTo(hex, { scale: .86 }, { scale: 1, duration: .28, ease: "back.out(3)" });
+      // The press itself is :active and .note; a third scale here fought both.
     });
     const input = el("rushInput");
     if (input) {

@@ -1,0 +1,145 @@
+/* Motion for everything outside live play: sheets, drawers, toasts, tabs and
+   buttons. Curves and lengths come from motion.css, which loads first. */
+
+/* ---- sheets that close with [hidden] ----
+   `display` itself is held for the length of the exit, so the sheet is closed
+   the moment the code says so (state, focus, scroll lock) and still has
+   something to fade. The sheet goes visibility:hidden at once and only its
+   veil and card stay drawn. A browser without allow-discrete just closes
+   instantly, as before.
+   The veil and card fade, never the sheet: opacity on the parent would switch
+   the veil's backdrop blur off for the length of the fade. */
+.vault-sheet[hidden],.item-detail[hidden],.lb-card-sheet[hidden],.chest-stage[hidden]{
+  visibility:hidden;pointer-events:none;
+  transition:display .2s allow-discrete;
+}
+.vault-sheet[hidden] *,.item-detail[hidden] *,.lb-card-sheet[hidden] *,.chest-stage[hidden] *{pointer-events:none}
+
+.vs-veil,.id-veil,.lbc-veil,.cs-veil{transition:opacity var(--mo-base) var(--mo-out)}
+.vs-card,.id-card,.lbc-card{
+  animation:none;
+  transition:opacity .2s var(--mo-out),transform .36s var(--mo-out);
+}
+[hidden]>:is(.vs-veil,.id-veil,.lbc-veil,.cs-veil){
+  opacity:0;transition:opacity .18s linear,visibility 0s .18s;
+}
+[hidden]>:is(.vs-card,.id-card,.lbc-card){
+  opacity:0;transform:translateY(12px) scale(.98);
+  transition:opacity var(--mo-fast) linear,transform var(--mo-fast) var(--mo-in),visibility 0s var(--mo-fast);
+}
+/* The chest stage leaves as one picture. Its column is moved by the cinematic
+   (see punch), so this only ever touches opacity. */
+.cs-inner,.cs-close{transition:opacity .2s var(--mo-out)}
+[hidden]>:is(.cs-inner,.cs-close){opacity:0;transition:opacity var(--mo-fast) linear,visibility 0s var(--mo-fast)}
+
+@starting-style{
+  .vs-veil,.id-veil,.lbc-veil,.cs-veil{opacity:0}
+  .vs-card,.id-card,.lbc-card{opacity:0;transform:translateY(22px) scale(.97)}
+}
+
+/* ---- the two-piece sheets: gauntlet decision, welcome back, claimed ---- */
+.ga-sheet-veil,.cb-veil{transition:opacity var(--mo-base) var(--mo-out)}
+.ga-sheet-veil[hidden],.cb-veil[hidden]{
+  opacity:0;pointer-events:none;transition:opacity .18s linear,display .18s allow-discrete;
+}
+.ga-sheet,.cb-card{transition:transform .4s var(--mo-out),opacity .2s var(--mo-out)}
+.ga-sheet[hidden],.cb-card[hidden]{
+  pointer-events:none;
+  transition:transform .18s var(--mo-in),opacity .18s linear,display .18s allow-discrete;
+}
+.claim-theatre{transition:opacity var(--mo-base) var(--mo-out)}
+.claim-theatre[hidden]{pointer-events:none;transition:opacity .18s linear,display .18s allow-discrete}
+.ct-inner{transition:transform .36s var(--mo-out)}
+@starting-style{
+  .ga-sheet-veil,.cb-veil{opacity:0}
+}
+
+/* ---- overlays that open with .show ---- */
+.block-overlay,.unlock-celebration{
+  opacity:0;pointer-events:none;
+  transition:opacity .18s linear,display .18s allow-discrete;
+}
+.block-overlay.show,.unlock-celebration.show{
+  opacity:1;pointer-events:auto;transition:opacity var(--mo-base) var(--mo-out);
+}
+@starting-style{
+  .block-overlay.show,.unlock-celebration.show{opacity:0}
+}
+/* `translate`, not transform, so a button's own press still works. */
+.quit-match.show>*{animation:moRise .36s var(--mo-out) backwards}
+.quit-match.show>:nth-child(n+3){animation-delay:.04s}
+@keyframes moRise{from{opacity:0;translate:0 14px}to{opacity:1;translate:0 0}}
+
+.return-chip,.tts-warn{
+  opacity:0;pointer-events:none;
+  transition:opacity var(--mo-fast) linear,display var(--mo-fast) allow-discrete;
+}
+.return-chip.show,.tts-warn.show{opacity:1;pointer-events:auto;transition:opacity .2s var(--mo-out)}
+@starting-style{.return-chip.show,.tts-warn.show{opacity:0}}
+
+/* ---- the menu drawer ----
+   visibility too: off screen is not out of the tab order. */
+.nav-sheet{visibility:hidden;transition:transform .2s var(--mo-in),visibility 0s .2s}
+.nav-sheet.open{visibility:visible;transition:transform .34s var(--mo-out)}
+.nav-veil{transition:opacity .2s linear,visibility 0s .2s}
+.nav-veil.show{transition:opacity var(--mo-base) var(--mo-out),visibility 0s}
+
+/* ---- the shop's display case ---- */
+.shop-case{opacity:1;transition:visibility 0s .2s}
+.shop-case.open{transition:visibility 0s}
+.sc-veil,.sc-shell,.sc-nav{opacity:0}
+.sc-veil{transition:opacity .2s linear}
+.sc-shell{transform:scale(.94);transition:opacity var(--mo-fast) linear,transform .2s var(--mo-in)}
+.shop-case.open .sc-veil{opacity:1;transition:opacity var(--mo-base) var(--mo-out)}
+.shop-case.open .sc-shell{opacity:1;transform:none;transition:opacity .2s var(--mo-out),transform .42s var(--mo-out)}
+.shop-case.open .sc-nav{opacity:1}
+
+/* ---- toast: lands with a little give, leaves without any ---- */
+.toast{transition:opacity .18s linear,transform .2s var(--mo-in)}
+.toast.show{transition:opacity .2s var(--mo-out),transform .38s var(--mo-pop)}
+
+/* ---- buttons ----
+   Pressed with `scale` and lifted with `translate`, because the magnet and the
+   entrances write `transform` inline and an inline transform beats :active.
+   Arena buttons keep their own press. */
+.btn:not(.action-btn){
+  transition:scale .3s var(--mo-pop),translate .2s var(--mo-out),
+    background-color var(--mo-fast) linear,border-color var(--mo-fast) linear,color var(--mo-fast) linear;
+}
+.btn:not(.action-btn):active{transform:none}
+.btn:not(.action-btn):not(:disabled):not([aria-disabled="true"]):active{scale:.96;translate:0 0;transition-duration:.07s}
+@media(hover:hover) and (pointer:fine){
+  .btn:not(.action-btn):not(:disabled):not([aria-disabled="true"]):not(:active):hover{translate:0 -1px}
+}
+.equip-swatch{transition:scale .3s var(--mo-pop),border-color var(--mo-fast) linear}
+.equip-swatch:active{scale:.93;transition-duration:.07s}
+.shop-item{transition:transform .16s var(--mo-out),border-color .2s linear}
+
+/* ---- rewards tabs: a gradient cannot cross-fade, a layer holding one can ---- */
+.rw-tab{isolation:isolate}
+.rw-tab::before{
+  content:"";position:absolute;inset:-1px;z-index:-1;border-radius:inherit;
+  background:linear-gradient(180deg,#ffd166,var(--fuse));opacity:0;transition:opacity .2s linear;
+}
+.rw-tab.is-on{background:transparent}
+.rw-tab.is-on::before{opacity:1}
+/* A short tab must not pull the page out from under you. */
+.rw-panels{min-height:60dvh}
+
+/* ---- the leaderboard between boards: the old one steps back while the new
+   one is fetched, instead of blinking to a skeleton and back ---- */
+.lb-list{transition:opacity var(--mo-fast) linear}
+.lb-list.is-stale{opacity:.35;pointer-events:none}
+
+details.patch.old[open]>.patch-old-body{animation:moRise .3s var(--mo-out)}
+
+@media(prefers-reduced-motion:reduce){
+  .vs-card,.id-card,.lbc-card,.sc-shell,
+  [hidden]>:is(.vs-card,.id-card,.lbc-card){transform:none}
+  .btn:not(.action-btn):not(:disabled):active,.equip-swatch:active{scale:none}
+  .btn:not(.action-btn):not(:disabled):hover{translate:none}
+  .quit-match.show>*,details.patch.old[open]>.patch-old-body{animation:none}
+}
+
+/* Drops: the deal-in plays when the data first lands, not on every refresh. */
+.is-same .drop-card{animation:none}

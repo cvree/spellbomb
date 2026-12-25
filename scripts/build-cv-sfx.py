@@ -335,7 +335,7 @@ def build():
     put("chest_buy", mix((0, cut("latch", rate=.75, lp=2600, vol=.5)), (.10, cut("latch2", rate=.75, lp=2600, vol=.6)), (.20, cut("hit2", rate=.9, lp=2000, vol=.7)), (.34, cut("clink", rate=.85, lp=2400, vol=.35)),
                          [(t + .30, c) for t, c in chime(["G4", "B4", "D5", "G5", "B5"], .075, .5, .55, 1.2)]), -19, peak=.84, lp=4800, end=.2)
     chest_top = [(.22 + i * .018, note(n, 2.0, .40 - i * .03)) for i, n in enumerate(["G4", "D5", "G5", "B5", "D6"])]
-    takes("chest_open", -14, [
+    takes("chest_open", -13, [
         mix((0, cut("latch", rate=.7, lp=2600, vol=.5)), (.06, cut("steam", rate=1.1, lp=1900, hp=200, vol=.20, att=.05, rel=.4)), (.20, cut(h, rate=.85, lp=1900, vol=.7)),
             (.20, cut("boom", rate=r, lp=1500, vol=.7, rel=.4)), (.10, cut("swell", a=.65, dur=1.5, rate=1.1, lp=1700, vol=.4, att=.1, rel=.8)), chest_top) for h, r in (("hit1", .85), ("hit3", .78), ("hit5", .92))],
         peak=.88, lp=5000, end=.3)

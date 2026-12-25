@@ -288,7 +288,8 @@ for (const viewport of VIEWPORTS) {
       // --px/--py custom properties instead.
       inlineLeft: c.style.left, inlineTop: c.style.top,
       inlinePx: c.style.getPropertyValue("--px"), inlinePy: c.style.getPropertyValue("--py"),
-      hasOffset: cs.transform !== "none" && cs.transform !== "",
+      // The seat may ride `translate`, leaving `transform` free for accents (motion-match.css).
+      hasOffset: [cs.transform, cs.translate].some(v => v && v !== "none"),
       transitionProps: cs.transitionProperty,
     };
   });
@@ -299,7 +300,7 @@ for (const viewport of VIEWPORTS) {
     architecture.inlinePx !== "" && architecture.inlinePy !== "", JSON.stringify(architecture));
   ok("…and that offset actually reaches the rendered transform", architecture.hasOffset);
   ok("…and that's what transitions, not left/top",
-    architecture.transitionProps.includes("transform") &&
+    architecture.transitionProps.match(/transform|translate/) &&
     !architecture.transitionProps.includes("left") && !architecture.transitionProps.includes("top"),
     architecture.transitionProps);
   await ctx.close();

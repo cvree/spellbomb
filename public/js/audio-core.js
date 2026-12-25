@@ -501,7 +501,7 @@
     /* ZERO. Timing cues. Do not put these in a room — see the note above. */
     ["fuse_tick", 0], ["type_tick", 0], ["letter_correct", 0], ["letter_wrong", 0], ["ui_hover", 0],
     /* A hint. UI answering a press: it should sound like it happened HERE. */
-    ["ui_click", 0.07], ["ui_toggle", 0.07], ["ui_dropdown", 0.09], ["ui_page_open", 0.14],
+    ["ui_click", 0.07], ["ui_toggle", 0.07], ["ui_dropdown", 0.09], ["ui_page_open", 0.14], ["travel", 0.16], ["heartbeat", 0.05], ["inst_", 0],
     ["word_ping", 0.10], ["word_repeat", 0.12], ["equip_", 0.14], ["room_copy_code", 0.10],
     /* Small. Feedback with a result attached. */
     ["word_correct", 0.18], ["word_failed", 0.20], ["ui_success", 0.20], ["ui_error", 0.16],
@@ -515,7 +515,7 @@
     /* Big. The moments the room is FOR. */
     ["win_sting", 0.46], ["lose_sting", 0.42], ["game_over", 0.46], ["round_over", 0.42],
     ["bomb_explosion", 0.40], ["post_boom_pop", 0.30], ["final_two", 0.46], ["sudden_death", 0.46],
-    ["boss_word", 0.44], ["chest_open", 0.44], ["chest_buy", 0.40], ["reward_fanfare", 0.44], ["rare_unlock", 0.48], ["personal_best", 0.46],
+    ["boss_word", 0.44], ["chest_open", 0.44], ["chest_buy", 0.40], ["chest_lock", 0.34], ["chest_riser", 0.30], ["reward_fanfare", 0.44], ["rare_unlock", 0.48], ["personal_best", 0.46],
     ["leader_points", 0.44], ["leaderboard_row", 0.40]
   ];
   const SFX_SPACE_DEFAULT = 0.12;
@@ -529,7 +529,7 @@
   }
 
   /* ---- the reward kit is played, not replayed ----
-     Every sound that GIVES the player something (scripts/build-reward-sfx.py
+     Every sound that GIVES the player something (scripts/build-cv-sfx.py
      builds them: coins, purchases, chests, unlocks, dailies, streaks, points,
      the right-word "yes") is nudged a little each time it plays: a few cents
      of pitch and a few milliseconds of lateness. Small enough that the note is
@@ -573,7 +573,9 @@
     "daily_", "word_correct", "chest_buy", "reward_fanfare",
     /* the everyday UI too: a click is not a timing cue, and twenty identical
        clicks in a row is exactly the machine-gun feel this is here to stop */
-    "ui_click", "ui_page_open", "ui_dropdown", "ui_toggle", "ui_error", "room_", "lobby_", "profile_open"];
+    "ui_click", "ui_page_open", "ui_dropdown", "ui_toggle", "ui_error", "room_", "lobby_", "profile_open",
+    /* and the things that happen every turn */
+    "travel", "bomb_pass", "bomb_catch", "turn_change", "word_failed", "chest_lock"];
   const REWARD_VARY_CENTS = 14;     // ± — a sixth of a semitone at most
   const REWARD_VARY_MS = 9;         // 0..this late, never early
   function rewardVary(name, rnd) {

@@ -1,0 +1,98 @@
+/* =====================================================================
+   WORD RUSH — how it moves. Loaded after style.css and motion.css; the
+   curves and lengths (--mo-*) are motion.css's.
+   ===================================================================== */
+
+/* ---- the honeycomb ----
+   Two things move a hex: GSAP (the deal, the wake, the burst) through
+   `transform`, and these classes through `scale`. They multiply. Sharing one
+   property meant a CSS transition chasing every GSAP frame. */
+.rush-hex{transition:background-color .16s ease,color .16s ease,scale .2s var(--mo-out)}
+.rush-hex:active{transform:none;scale:.94}
+.rush-hex.note{transform:none;scale:1.06}
+.rush-hex.hit{transform:none;scale:1.1}
+/* The board dims as one piece, so its fade never argues with a hex's own. */
+.rush-comb{transition:opacity var(--mo-base) ease,filter .6s ease}
+.rush-comb.dead{opacity:.5}
+.rush-comb.dead .rush-hex{opacity:1}
+#screen-rush.lit.opening .rush-comb.dead{opacity:1}
+/* A gradient cannot transition. The centre keeps one and is lit by a white
+   layer over it that can. */
+.rush-hex.center:is(.used,.note,.hit,:hover){background:linear-gradient(160deg,var(--rush-a),var(--rush-b));color:#1a1030}
+.rush-hex{position:relative}
+.rush-hex span{position:relative;z-index:1}
+.rush-hex.center::before{content:"";position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .16s ease}
+.rush-hex.center:is(.used,.note)::before{opacity:.3}
+.rush-hex.center.hit::before{opacity:.6}
+
+/* ---- the opening ----
+   The film flies the letters home and the countdown used to swallow them: at
+   .88 the scrim hid the board it had just been handed. Both sides of the
+   handoff settle on the same lighter dark, and GO lifts it. */
+.rfx.on::before{animation:rushGround .3s ease backwards}
+@keyframes rushGround{from{opacity:0}}
+.rfx.hand::before{opacity:.76;animation:none}
+#screen-rush.lit .rush-overlay.intro{background:radial-gradient(ellipse at 50% 45%,
+  color-mix(in srgb,var(--rush-c) 76%,transparent) 0%,rgba(5,3,13,.76) 78%)}
+.rfx.e-chroma .rfx-stage{animation-timing-function:ease-out}
+.rush-go{animation:rushGoIn .7s both}
+@keyframes rushGoIn{
+  0%{transform:scale(.72);opacity:0;animation-timing-function:cubic-bezier(.34,1.4,.64,1)}
+  32%{transform:scale(1);opacity:1}
+  52%{transform:scale(1.02);opacity:1;animation-timing-function:cubic-bezier(.5,0,.75,0)}
+  100%{transform:scale(1.14);opacity:0}}
+.rush-overlay.boom{background:radial-gradient(ellipse at 50% 48%,rgba(10,7,20,.8),rgba(10,7,20,.42) 75%)}
+.rush-overlay.leaving{pointer-events:none}
+#rushInput{transition:border-color .16s ease,box-shadow .2s ease,color .16s ease,opacity var(--mo-base) ease}
+
+/* ---- the badge, the calls ---- */
+.rush-combo{scale:.92;translate:0 6px;
+  transition:opacity .2s var(--mo-in),scale .2s var(--mo-in),translate .2s var(--mo-in)}
+.rush-combo.show{scale:1;translate:0 0;
+  transition:opacity .2s ease,scale var(--mo-base) var(--mo-pop),translate var(--mo-base) var(--mo-out)}
+/* The jackpot is written where the badge sits, so the badge steps aside. */
+#screen-rush:has(.rush-pangram-flash) .rush-combo{opacity:0}
+.rush-combo .rc-n,.rush-combo .rc-tier,.rush-combo .rc-mult{display:inline-block;transition:color .2s ease}
+.rush-call{transition:none}               /* GSAP's alone; see showCall */
+.rush-call.leaving{position:absolute;margin:0;pointer-events:none}
+/* The rail holds its height before it has anything to say. It used to grow on
+   the first word and push the honeycomb down under a thumb. */
+.rl-rung:empty::before,.rl-next:empty::before{content:"\200b"}
+/* `translate`, not `transform`: Flip owns that while a row is changing places. */
+.rush-rank{transition:border-color var(--mo-base) ease,background-color var(--mo-base) ease}
+.rush-rank.scored{animation:rushRowLit .65s ease-out}
+@keyframes rushRowLit{0%{background-color:#3a2a5f;border-color:var(--good);translate:3px 0}}
+
+/* ---- the heat of the room ----
+   One glow whose COLOUR moves, where four rules used to be swapped. */
+@property --rush-heat{syntax:"<color>";inherits:true;initial-value:rgba(255,183,3,0)}
+#screen-rush{transition:--rush-heat .5s ease}
+#screen-rush.combo-1{--rush-heat:rgba(255,183,3,.14)}
+#screen-rush.combo-2{--rush-heat:rgba(255,183,3,.21)}
+#screen-rush.combo-3{--rush-heat:rgba(255,140,60,.27)}
+#screen-rush.combo-4{--rush-heat:rgba(255,77,109,.34)}
+#screen-rush::after,#screen-rush:is(.combo-1,.combo-2,.combo-3,.combo-4)::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:1;animation:none;
+  background:radial-gradient(ellipse at 50% 50%,transparent 50%,var(--rush-heat) 100%);
+  box-shadow:inset 0 0 100px var(--rush-heat)}
+
+/* ---- the last ten seconds ----
+   Red rises over the room's own vignette instead of replacing it in a frame,
+   and the clock beats once a second (bigCount) rather than flickering. */
+.rush-clock{transition:color .5s ease,text-shadow .5s ease}
+#screen-rush.final .rush-clock{animation:none}
+#screen-rush.final::before{animation:rushRed .7s ease-out both,rushBreathe 1s .7s ease-in-out infinite alternate}
+@keyframes rushRed{from{opacity:0}to{opacity:1}}
+@keyframes rushBreathe{from{opacity:1}to{opacity:.62}}
+.rush-fuse{transition:box-shadow .5s ease}
+.rush-heat.dying{animation-duration:.42s;animation-timing-function:ease-in-out}
+
+/* ---- the show ---- */
+.rush-show .rs-beat{transition:opacity .34s var(--mo-out)}
+
+@media(prefers-reduced-motion:reduce){
+  .rush-hex,.rush-hex.center::before,.rush-comb,.rush-combo,.rush-combo.show,.rush-clock,.rush-rank,
+  #screen-rush,.rush-show .rs-beat{transition:none}
+  .rush-hex:is(.note,.hit,:active),.rush-combo{scale:1;translate:none}
+  .rush-go,.rush-rank.scored,.rfx.on::before,#screen-rush.final::before,.rush-heat.dying{animation:none !important}
+}

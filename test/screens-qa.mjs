@@ -69,6 +69,8 @@ async function open({ reduced = false } = {}) {
 }
 const go = async (page, name) => { await page.evaluate(n => window.goNav(n), name); await sleep(220); };
 const audio = page => page.evaluate(() => window.__audio || { osc: 0, buf: 0, conv: 0 });
+// Voices are recordings (buffers) once the pack has loaded, oscillators before that.
+const voices = a => a.osc + a.buf;
 const accent = page => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--scr-accent").trim());
 
 // ============================================================
@@ -84,9 +86,9 @@ section("1. Every screen makes its own sound");
     ok(name + " arrives audibly", built[name].osc + built[name].buf > 0, JSON.stringify(built[name]));
   }
   ok("the shop's arrival is a bigger event than Settings'",
-    built.shop.osc > built.settings.osc, JSON.stringify({ shop: built.shop, settings: built.settings }));
+    voices(built.shop) > voices(built.settings), JSON.stringify({ shop: built.shop, settings: built.settings }));
   ok("the trophy room is the biggest arrival of all",
-    built.leaderboard.osc >= Math.max(...NAV.filter(n => n !== "leaderboard").map(n => built[n].osc)),
+    voices(built.leaderboard) >= Math.max(...NAV.filter(n => n !== "leaderboard").map(n => voices(built[n]))),
     JSON.stringify(built));
   ok("no fatal JS errors walking the whole game", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
@@ -179,7 +181,7 @@ section("4. Reduced motion turns the light off, not the game");
   }));
   ok("the accent is STILL published — it is a colour, not an animation",
     /^#[0-9a-f]{6}$/i.test(await accent(page)), await accent(page));
-  ok("…and the screen still made its sound", (await audio(page)).osc > 0);
+  ok("…and the screen still made its sound", voices(await audio(page)) > 0);
   ok("no fatal JS errors under reduced motion", errors.length === 0, errors.slice(0, 2).join(" | "));
   await ctx.close();
 }

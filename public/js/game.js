@@ -184,6 +184,7 @@ function showScreen(name,opts){
     return;
   }
   onScreenLeaving(CURRENT_SCREEN, name); // clean up whatever we're leaving before switching
+  const leaving=document.querySelector(".screen.active"), leftAt=scrollY;
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("screen-"+name).classList.add("active");
   [...document.body.classList].filter(c=>c.startsWith("scr-")).forEach(c=>document.body.classList.remove(c));
@@ -191,7 +192,7 @@ function showScreen(name,opts){
   if(name==="game") requestAnimationFrame(()=>arrangeArena(ROOM));
   CURRENT_SCREEN=name;
   onScreenShown(name); // nav highlight, return chip, lazy page loads (defined below)
-  if(window.FXE) FXE.screenChange(name); // GSAP entrance + backdrop mood shift
+  if(window.FXE) FXE.screenChange(name,leaving,leftAt); // GSAP entrance + backdrop mood shift
 }
 function onScreenLeaving(prevName,nextName){
   if(prevName==="daily" && nextName!=="daily") abandonDailyRun();
@@ -300,8 +301,31 @@ const AudioFX = (() => {
     "fuse_tick","fuse_tick_hi","fuse_tick_lo","bomb_half","bomb_low","bomb_critical","bomb_final","bomb_explosion","post_boom_pop","player_eliminated","player_survive",
     "difficulty_up","difficulty_down","new_round","hard_word","boss_word","final_two","sudden_death",
     "win_sting","lose_sting","round_over","game_over","leaderboard_row","leaderboard_row_hi","leaderboard_row_lo","personal_best","streak_bonus","coin","coin_hi","coin_lo","leader_points","chest_open",
-    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak"];
+    "profile_open","equip_avatar","equip_arrow","equip_bomb_skin","shop_buy","shop_broke","rare_unlock","chest_buy","reward_fanfare","reward_fanfare_small","daily_open","daily_start","daily_complete","daily_failed","daily_streak",
+    /* more takes of the above, the transition whoosh, and the raw instruments */
+    "bomb_catch_2","bomb_catch_3","bomb_catch_4","bomb_catch_5","bomb_explosion_2","bomb_explosion_3","bomb_pass_2","bomb_pass_3","chest_lock","chest_lock_2",
+    "chest_lock_3","chest_open_2","chest_open_3","chest_riser","chest_riser_2","coin_2","coin_3","equip_avatar_2","equip_bomb_skin_2","heartbeat","inst_bell",
+    "inst_noise","inst_thump","leaderboard_row_2","leaderboard_row_3","letter_correct_2","letter_correct_3","letter_wrong_2","lobby_player_join_2","lobby_player_join_3",
+    "new_round_2","post_boom_pop_2","shop_buy_2","shop_buy_3","streak_bonus_2","travel","travel_2","travel_3","travel_4","type_tick_2","type_tick_3","ui_click_2",
+    "ui_click_3","ui_dropdown_close_2","ui_dropdown_open_2","ui_error_2","ui_hover_2","ui_hover_3","ui_page_open_2","ui_page_open_3","ui_success_2","ui_success_3",
+    "word_correct_2","word_correct_3","word_correct_4","word_correct_alt1_2","word_correct_alt1_3","word_failed_2","word_failed_3"];
   const raw={}, buffers={};
+  /* --- takes ---
+     Most sounds ship as several takes cut from different recordings
+     (scripts/build-cv-sfx.py). Asking for the plain name plays any of them
+     except the one that played last; asking for a take by its full name
+     still plays exactly that one. The countdown is numbered, not takes. */
+  const TAKES={}, lastTake={};
+  for(const n of SFX_NAMES){
+    const base=/^countdown_/.test(n) ? n : n.replace(/_(hi|lo|\d)$/,"");
+    (TAKES[base]=TAKES[base]||[]).push(n);
+  }
+  function pickTake(name){
+    const all=TAKES[name]; if(!all || all.length<2) return name;
+    const ready=all.filter(n=>buffers[n]); if(ready.length<2) return ready[0]||name;
+    const fresh=ready.filter(n=>n!==lastTake[name]);
+    return (lastTake[name]=fresh[Math.floor(Math.random()*fresh.length)]);
+  }
   /* --- two-stage loading -------------------------------------------------
      The full pack is 89 sounds, so fetching it all at module scope used to put ~2.8 MB of uncompressed
      audio on the wire before the player had typed their name — competing
@@ -312,7 +336,7 @@ const AudioFX = (() => {
      i.e. once someone is committed to playing, not while they are reading. */
   const EAGER_NAMES=["ui_hover","ui_click","ui_click_hi","ui_click_lo","ui_page_open","ui_error","ui_success","room_create","room_join"];
   let restRequested=false;
-  /* Opus at 128 kbps first: past the point where anyone can pick it from the
+  /* Opus at 96 kbps (mono) first: past the point where anyone can pick it from the
      original, at a fraction of the bytes. FLAC (lossless) is next for a
      browser that cannot decode Ogg Opus, which is mostly Safari before 18.4,
      and WAV after that. A file that fails to load or decode moves down one. */
@@ -387,6 +411,7 @@ const AudioFX = (() => {
      an explicit number to override, including 0 for bone dry. */
   function play(name,{vol=1,rate=1,when=0,lp=null,bus=null,verb=null}={}){
     if(muted) return false; ensure();
+    name=pickTake(name);
     const b=buffers[name]; if(!b) return false;
     /* The reward kit is humanized: a few cents and a few ms, fresh every
        play, so repeats never sound copy-pasted (SBAudioCore.rewardVary). */
@@ -403,23 +428,50 @@ const AudioFX = (() => {
     src.start(t);
     return true;
   }
-  function playV(base,opts={}){ // random pitch variant to avoid machine-gun repetition
-    const variants=[base,base+"_hi",base+"_lo"].filter(n=>buffers[n]);
-    if(!variants.length) return play(base,opts);
-    // An equipped announcer pins the variant for its own calls, which is what
-    // makes a pack sound like one voice instead of three. Everything else
-    // keeps the random pick that stops repeated calls sounding machine-gunned.
+  function playV(base,opts={}){ // a take of `base`; an equipped announcer pins which one for its own calls
     if(announcer && ANNOUNCER_SFX.has(base)){
       const pinned=base+"_"+announcer.variant;
       if(buffers[pinned]) return play(pinned,opts);
     }
-    return play(variants[Math.floor(Math.random()*variants.length)],opts);
+    return play(base,opts);
   }
+  /* --- the instruments are recordings too ---
+     cv's bell, steam and boom, prepared as loopable instruments by the build
+     script. Every voice below asks for one of these first and only falls back
+     to an oscillator or white noise while the pack is still loading, so the
+     scored cues and the sample pack are made of the same stuff. The gains
+     bring each recording to the level of the oscillator it stands in for. */
+  const INST={
+    bell:  {hz:523.25, start:.30, loop:100/523.25, gain:1.1},
+    noise: {start:.12, loop:.45, gain:1.5}
+  };
+  /* A held, looping source at `freq`, or null if it is not loaded. Below 150 Hz
+     a slowed-down bell is mud, so the low voices keep their sine. */
+  function bellSrc(freq,det=0){
+    const b=buffers.inst_bell; if(!b || !(freq>=150)) return null;
+    const s=ctx.createBufferSource(); s.buffer=b; s.loop=true;
+    s.loopStart=INST.bell.start; s.loopEnd=INST.bell.start+INST.bell.loop;
+    s.playbackRate.value=freq/INST.bell.hz*Math.pow(2,det/1200);
+    return s;
+  }
+  /* A stretch of noise. A random speed each time, so no two bursts match. */
+  function noiseSrc(){
+    const b=buffers.inst_noise; if(!b) return null;
+    const s=ctx.createBufferSource(); s.buffer=b; s.loop=true;
+    s.loopStart=INST.noise.start; s.loopEnd=INST.noise.start+INST.noise.loop;
+    s.playbackRate.value=.92+Math.random()*.16;
+    return s;
+  }
+  function gainOf(v){ const g=ctx.createGain(); g.gain.value=v; return g; }
   function tone(freq,dur,{type="sine",vol=.25,slide=null,when=0,wet=false,bus=null}={}){
     if(muted) return; ensure();
-    const t=ctx.currentTime+when, o=ctx.createOscillator(), g=ctx.createGain();
-    o.type=type; o.frequency.setValueAtTime(freq,t);
-    if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    const t=ctx.currentTime+when, g=ctx.createGain();
+    const smp=bellSrc(freq), o=smp||ctx.createOscillator();
+    if(smp){ if(slide) o.playbackRate.exponentialRampToValueAtTime(Math.max(.06,slide/INST.bell.hz),t+dur); vol*=INST.bell.gain; }
+    else {
+      o.type=type; o.frequency.setValueAtTime(freq,t);
+      if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30,slide),t+dur);
+    }
     /* 4ms onset, not a step: a gain that jumps from 0 to `vol` in one sample
        is a click on every speaker, and it was on every raw tone in the game. */
     const atk=Math.min(.004,dur*.2);
@@ -429,7 +481,9 @@ const AudioFX = (() => {
   }
   function noise(dur,{vol=.5,when=0,lp=null,hp=null,rise=false}={}){
     if(muted) return; ensure();
-    const t=ctx.currentTime+when, len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const t=ctx.currentTime+when, smp=noiseSrc();
+    if(smp) return void steam(smp,t,dur,{vol,lp,hp,rise});
+    const len=ctx.sampleRate*dur, buf=ctx.createBuffer(1,len,ctx.sampleRate);
     const d=buf.getChannelData(0);
     // `rise` inverts the envelope: a swell into the hit instead of a decay away
     // from it — the difference between a riser and a crash.
@@ -443,6 +497,19 @@ const AudioFX = (() => {
     if(lp){ const f=ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=lp; node.connect(f); node=f; }
     if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=hp; node.connect(f); node=f; }
     node.connect(g).connect(master); src.start(t);
+  }
+  /* noise(), played on the steam recording. A burst eases in over 8ms instead
+     of snapping, and tops out at 4.5 kHz: this is where most of the old hiss was. */
+  function steam(src,t,dur,{vol,lp,hp,rise}){
+    const g=ctx.createGain(), peak=Math.max(.0002,vol*INST.noise.gain), top=ctx.createBiquadFilter();
+    top.type="lowpass"; top.frequency.value=Math.min(4500,lp||4500);
+    g.gain.setValueAtTime(.0001,t);
+    if(rise) g.gain.exponentialRampToValueAtTime(peak,t+dur*.92);
+    else g.gain.linearRampToValueAtTime(peak,t+Math.min(.008,dur*.25));
+    g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+    let node=src.connect(top);
+    if(hp){ const f=ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value=Math.min(1200,hp); node=node.connect(f); }
+    node.connect(g).connect(master); src.start(t); src.stop(t+dur+.03);
   }
   /* A chord, struck or rolled. `spread` is the per-note delay, so the same
      call covers a stab (0) and an arpeggio (0.06) without a second helper. */
@@ -539,6 +606,19 @@ const AudioFX = (() => {
   function bell(freq,{dur=1.6,vol=.08,when=0,ratio=2.74,index=1.8,verb=.55,pan=0,tone=1,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    const smp=bellSrc(freq,det);
+    if(smp){
+      const g=ctx.createGain(), lp=ctx.createBiquadFilter();
+      lp.type="lowpass";
+      lp.frequency.setValueAtTime(Math.min(7000,freq*8*tone),t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(300,freq*2.2),t+dur);
+      g.gain.setValueAtTime(.0001,t);
+      g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol*INST.bell.gain),t+.006);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      smp.connect(lp); lp.connect(g); outTo(g,{pan,verb});
+      smp.start(t); smp.stop(t+dur+.06);
+      return;
+    }
     const car=ctx.createOscillator(), mod=ctx.createOscillator();
     const mg=ctx.createGain(), g=ctx.createGain(), lp=ctx.createBiquadFilter();
     /* `det` is CENTS, and it is deliberately not a change of frequency: a
@@ -575,8 +655,10 @@ const AudioFX = (() => {
     f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[1]),t+dur*.45);
     f.frequency.exponentialRampToValueAtTime(Math.max(60,cut[0]*.8),t+dur);
     list.forEach(fr=>[-detune,detune].forEach(d=>{
-      const o=ctx.createOscillator(); o.type=type; o.frequency.value=fr; o.detune.value=d;
-      o.connect(f); o.start(t); o.stop(t+dur+.06);
+      let o=bellSrc(fr,d);
+      if(o) o.connect(gainOf(INST.bell.gain)).connect(f);
+      else { o=ctx.createOscillator(); o.type=type; o.frequency.value=fr; o.detune.value=d; o.connect(f); }
+      o.start(t); o.stop(t+dur+.06);
     }));
     const peak=Math.max(.0002,vol/(list.length*2));
     g.gain.setValueAtTime(.0001,t);
@@ -608,10 +690,15 @@ const AudioFX = (() => {
      more than heard, and the moment you can pick it out it is too loud. */
   function air(dur,{vol=.04,when=0,from=400,to=5200,q=.8,verb=.4,pan=0,fall=false}={}){
     if(muted) return; ensure(); if(!ctx) return;
-    const t=ctx.currentTime+when, len=Math.max(1,Math.floor(ctx.sampleRate*dur));
-    const buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
-    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
-    const src=ctx.createBufferSource(); src.buffer=buf;
+    const t=ctx.currentTime+when;
+    let src=noiseSrc();
+    if(src){ from=Math.min(from,3600); to=Math.min(to,3600); vol*=INST.noise.gain; }   // air you feel, not hiss
+    else {
+      const len=Math.max(1,Math.floor(ctx.sampleRate*dur));
+      const buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
+      for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      src=ctx.createBufferSource(); src.buffer=buf;
+    }
     const bp=ctx.createBiquadFilter(); bp.type="bandpass"; bp.Q.value=q;
     bp.frequency.setValueAtTime(Math.max(40,from),t);
     bp.frequency.exponentialRampToValueAtTime(Math.max(40,to),t+dur);
@@ -619,7 +706,7 @@ const AudioFX = (() => {
     if(fall){ g.gain.setValueAtTime(Math.max(.0002,vol),t); g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
     else { g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+dur*.82);
            g.gain.exponentialRampToValueAtTime(.0001,t+dur); }
-    src.connect(bp); bp.connect(g); outTo(g,{pan,verb}); src.start(t);
+    src.connect(bp); bp.connect(g); outTo(g,{pan,verb}); src.start(t); src.stop(t+dur+.05);
   }
 
   /* ---- impact: the arrival ----
@@ -629,6 +716,11 @@ const AudioFX = (() => {
   function impact({vol=.24,when=0,f=88,verb=.3}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    if(buffers.inst_thump){
+      const s=ctx.createBufferSource(), sg=gainOf(vol*1.1);
+      s.buffer=buffers.inst_thump; s.playbackRate.value=Math.max(.6,Math.min(1.6,f/88))*(.96+Math.random()*.08);
+      s.connect(sg); outTo(sg,{verb}); s.start(t); return;
+    }
     noise(.075,{vol:vol*.42,lp:1300,when});                        // contact
     const o=ctx.createOscillator(), g=ctx.createGain();
     o.type="sine"; o.frequency.setValueAtTime(f,t);
@@ -648,6 +740,20 @@ const AudioFX = (() => {
   function pluck(freq,{dur=.4,vol=.06,when=0,verb=.35,pan=0,tone=6,det=0}={}){
     if(muted) return; ensure(); if(!ctx) return;
     const t=ctx.currentTime+when;
+    const smp=bellSrc(freq,det);
+    if(smp){   // the bell with a hand on it: same strike, damped
+      const g=ctx.createGain(), lp=ctx.createBiquadFilter();
+      lp.type="lowpass";
+      lp.frequency.setValueAtTime(Math.min(6000,freq*tone),t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(240,freq*1.4),t+dur*.7);
+      g.gain.setValueAtTime(.0001,t);
+      g.gain.exponentialRampToValueAtTime(Math.max(.0002,vol*INST.bell.gain),t+.004);
+      g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+      smp.connect(lp); lp.connect(g); outTo(g,{pan,verb});
+      smp.start(t); smp.stop(t+dur+.05);
+      if(vol>.03) noise(.03,{vol:vol*.3,hp:900,lp:3200,when});
+      return;
+    }
     const o=ctx.createOscillator(), o2=ctx.createOscillator();
     const g=ctx.createGain(), lp=ctx.createBiquadFilter();
     o.type="triangle"; o.frequency.value=freq; o.detune.value=det;        // `det` is cents — see bell()
@@ -735,7 +841,7 @@ const AudioFX = (() => {
     duckTicks(down,{to=.4,ms=200}={}){ if(!ctx||!tickBus) return; const t=ctx.currentTime;
       tickBus.gain.cancelScheduledValues(t); tickBus.gain.setValueAtTime(tickBus.gain.value,t);
       tickBus.gain.linearRampToValueAtTime(down?to:1, t+ms/1000); },
-    heartbeat(){ tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
+    heartbeat(){ if(play("heartbeat",{vol:.35})) return; tone(58,.14,{type:"sine",vol:.5}); tone(52,.14,{type:"sine",vol:.4,when:.17}); },
     /* A run of correct answers CLIMBS. The ladder (SBAudioCore.streakCue) is
        layered ON TOP of whichever sample plays, never instead of it: the
        sample is the "right!", the ladder is the "…again, and again, and
@@ -899,6 +1005,11 @@ const AudioFX = (() => {
       const root=(CHEST_ROOT[tier]||220)*chestBend();
       const k=(i+1)/Math.max(1,total);                 // 1/3, 2/3, 1
       const up=Math.pow(2,i*2/12);
+      if(play("chest_lock",{vol:.34+k*.2,rate:.94+k*.1})){
+        tone(root*2*up,.3,{vol:.05+k*.04,when:.02,wet:true});     // which seal this was, as a note
+        if(i+1>=total) chord([root*2,root*3,root*4],{vol:.05,dur:.9,spread:.03,wet:true});
+        return;
+      }
       noise(.13,{vol:.22+k*.16,lp:3400+k*3200,hp:260});
       tone(root*.5*up,.30,{type:"triangle",vol:.15+k*.10,slide:root*.3});
       tone(root*2*up,.16,{type:"triangle",vol:.07+k*.05,when:.02,wet:true});
@@ -918,8 +1029,10 @@ const AudioFX = (() => {
       const root=CHEST_ROOT[tier]||220, s=Math.max(.2,(ms||500)/1000);
       Music.setDuck(0); AudioFX.duckTicks(true,{to:0,ms:60});
       sweep(root*.5,root*.16,s*.9,{vol:.13,type:"sine",lp:340});
-      tone(58,.16,{type:"sine",vol:.30,when:s*.18});
-      tone(52,.18,{type:"sine",vol:.24,when:s*.34});
+      if(!play("heartbeat",{vol:.6,when:s*.18})){
+        tone(58,.16,{type:"sine",vol:.30,when:s*.18});
+        tone(52,.18,{type:"sine",vol:.24,when:s*.34});
+      }
       setTimeout(()=>{ Music.setDuck(1); AudioFX.duckTicks(false,{ms:260}); }, Math.round(ms||500)+60);
     },
     /* 4 — THE WORD. An Epic or better landing off a chest good enough to
@@ -946,8 +1059,12 @@ const AudioFX = (() => {
          shape (pull / breath / swarm) still decides the texture underneath. */
       const root=(CHEST_ROOT[tier]||220)*chestBend(), s=Math.max(.4,ms/1000);
       const p=perf(), shape=p?p.riser:"pull";
-      noise(s,{vol:shape==="swarm"?.035:.045,lp:shape==="breath"?900:1300,hp:180,rise:true});
-      sweep(root*.5,root*(shape==="swarm"?2.6:2),s*(shape==="breath"?.7:1),{vol:.04,type:"triangle",lp:1500});
+      /* The riser recording is 2 s long and peaks at its end: play it at the
+         speed that lands the peak on the lid. */
+      if(!play("chest_riser",{vol:.42,rate:Math.max(.5,Math.min(1.6,2/s)),when:Math.max(0,s-4)})){
+        noise(s,{vol:shape==="swarm"?.035:.045,lp:shape==="breath"?900:1300,hp:180,rise:true});
+        sweep(root*.5,root*(shape==="swarm"?2.6:2),s*(shape==="breath"?.7:1),{vol:.04,type:"triangle",lp:1500});
+      }
       sub(root*.5,{dur:s,vol:.09,drop:1.5});
       const PENTA=[1,1.125,1.25,1.5,1.6875];
       const n=Math.max(6,Math.min(18,Math.round(s*7)));
@@ -966,7 +1083,9 @@ const AudioFX = (() => {
       const root=(CHEST_ROOT[tier]||220)*chestBend();
       const p=perf(), mat=p?p.seal:"wood";
       const j=()=>1+(Math.random()-.5)*.12;                    // the strike is never twice the same
-      if(mat==="metal"){                                       // a latch snapping off a hasp
+      if(play("chest_lock",{vol:.46,rate:(mat==="metal"?1.12:mat==="crystal"?1.24:.94)*j()})){
+        if(mat==="crystal") tone(root*4*j(),.3,{vol:.06,wet:true});
+      } else if(mat==="metal"){                                       // a latch snapping off a hasp
         noise(.10,{vol:.20,lp:3800,hp:700});
         tone(root*2*j(),.13,{type:"triangle",vol:.12,slide:root*1.1});
         tone(root*.5,.24,{type:"sine",vol:.14,slide:root*.36,when:.02});
@@ -1104,7 +1223,7 @@ const AudioFX = (() => {
       noise(.9,{vol:.5,lp:800}); tone(65,.9,{type:"sine",vol:.42,slide:30});
       tone(38,1.2,{type:"triangle",vol:.28,slide:24,when:.05}); noise(.4,{vol:.18,lp:4000,when:.08}); },
     roundStart(){ if(play("new_round",{vol:.32})) return; [392,523,659].forEach((f,i)=>tone(f,.16,{type:"triangle",vol:.12,when:i*.09,wet:true})); },
-    whoosh(){ noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
+    whoosh(){ if(play("travel",{vol:.4})) return; noise(.3,{vol:.13,lp:2500}); tone(280,.28,{type:"sine",vol:.07,slide:900}); },
     duel(){ if(play("final_two",{vol:.45})) return; [220,220,220,330].forEach((f,i)=>tone(f,.18,{type:"sawtooth",vol:.13,when:i*.2})); },
     spooky(){ tone(300,.8,{type:"sine",vol:.15,slide:150}); },
     pop(){ if(playV("ui_click",{vol:.28})) return; tone(520,.05,{type:"triangle",vol:.1}); tone(780,.06,{type:"sine",vol:.06,when:.02}); },
@@ -1118,6 +1237,8 @@ const AudioFX = (() => {
     keyRemote(){ if(play("type_tick_lo",{vol:.055,rate:.86+Math.random()*.14,lp:2600})) return;
       if(play("type_tick",{vol:.05,rate:.84+Math.random()*.14,lp:2400})) return;
       tone(300+(Math.random()*40-20),.035,{type:"triangle",vol:.022}); },
+    /* The whoosh a screen change rides on. Going back is the same air, slower. */
+    travel(back=false,gain=1){ play("travel",{vol:.3*gain,rate:back?.88:1}); },
     /* ---- every screen arrives differently ----
        One scored arrival per screen (SBAudioCore.SCREEN_CUES): all in the
        same key, each in its own register, timbre and shape. Before this,
@@ -1611,11 +1732,9 @@ function setTimerFill(ratio){
   const fill=$("timeFill");
   if(fill){
     fill.style.width=(clamped*100).toFixed(1)+"%";
-    fill.style.background = clamped>.55
-      ? "linear-gradient(90deg,#3ddc97,#b8ffca)"
-      : clamped>.30
-        ? "linear-gradient(90deg,#ffb703,#ff7b54)"
-        : "linear-gradient(90deg,#ff4d6d,#ff1744)";
+    // A flat colour, because that can fade into the next one; a gradient can't.
+    // The sheen over it is in motion-match.css.
+    fill.style.backgroundColor = clamped>.55 ? "#3ddc97" : clamped>.30 ? "#ffb703" : "#ff4d6d";
   }
 
   // The wick uses the same server-driven remaining ratio as the bar, so it
@@ -1664,24 +1783,58 @@ function applyFuseCosmetic(holderPlayer){
   pzVar(wrap,"--pz-fuse", art?pzColor(art.color,null):null);
   pzVar(wrap,"--pz-fuse-glow", art?pzColor(art.glow,null):null);
 }
-function pulseClass(el,cls,ms=700){ if(!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(()=>el.classList.remove(cls),ms); }
+function pulseClass(el,cls,ms=700){
+  if(!el) return;
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  // One timer per class: an earlier pulse's timer used to cut a later one short.
+  const T=el._pulse||(el._pulse={});
+  clearTimeout(T[cls]); T[cls]=setTimeout(()=>el.classList.remove(cls),ms);
+}
 /* The old STABLE/WARM/HOT fuse-status chip is gone: the fuse ring, timebar,
    bomb face, and ticking already tell the same story without a word. */
+/* One banner at a time. A new one waits for the old one to leave, except in the
+   same instant, where it simply takes its place (a wrong answer IS the boom). */
 function showArenaLabel(text,kind="pass",ms=1450){
   const el=$("arenaLabel"); if(!el) return;
+  clearTimeout(showArenaLabel._next);
+  if(el.classList.contains("show") && performance.now()-(showArenaLabel._at||0)>90){
+    hideArenaLabel();
+    showArenaLabel._next=setTimeout(()=>showArenaLabel(text,kind,ms),110);
+    return;
+  }
+  if(!el.classList.contains("show")){ el.className="arena-label"; void el.offsetWidth; }
   el.textContent=text; el.className="arena-label show "+kind;
-  clearTimeout(showArenaLabel._h); showArenaLabel._h=setTimeout(()=>{ el.className="arena-label"; el.textContent=""; },ms);
+  showArenaLabel._at=performance.now();
+  clearTimeout(showArenaLabel._h); showArenaLabel._h=setTimeout(hideArenaLabel,Math.max(0,ms-150));
 }
-function clearTypingBubble(){ const b=$("typingBubble"); if(b){ b.textContent=""; b.classList.remove("show","masked"); } }
+function hideArenaLabel(){
+  const el=$("arenaLabel");
+  clearTimeout(showArenaLabel._h); clearTimeout(showArenaLabel._next);
+  if(!el || !el.classList.contains("show")) return;
+  el.classList.replace("show","out");
+  showArenaLabel._h=setTimeout(()=>{ el.className="arena-label"; el.textContent=""; },160);
+}
+// Emptied only once it has faded, so it never collapses to a sliver on the way out.
+function clearTypingBubble(){
+  const b=$("typingBubble"); if(!b) return;
+  b.classList.remove("show");
+  clearTimeout(b._h); b._h=setTimeout(()=>{ if(!b.classList.contains("show")){ b.textContent=""; b.classList.remove("masked"); } },150);
+}
+function setWarn(text){
+  const w=$("warnText"); if(!w) return;
+  if(text && w.textContent!==text) w.textContent=text;
+  w.classList.toggle("on",!!text);
+  if(text) $("chaosBanner")?.classList.remove("on");   // read by now, and the danger needs the space
+}
 function clearTurnVisuals({keepTimer=false}={}){
   turnTimerActive=false;
   clearTypingBubble();
-  const warn=$("warnText"); if(warn){ warn.style.display="none"; warn.textContent="FUSE UNSTABLE"; }
-  const label=$("arenaLabel"); if(label){ label.className="arena-label"; label.textContent=""; }
+  setWarn(null); hideArenaLabel();
   const bomb=$("bombWrap"); if(bomb) bomb.classList.remove("panic","pass-pop","success-pop","explode-pop");
   document.body.classList.remove("shaking","hard"); document.body.style.setProperty("--shake","0px");
   if(!keepTimer){
     // Fresh turn: full bar, calm bomb.
+    pulseClass($("bombCenter"),"refill",360);
     setTimerFill(1);
     lastFuseFrac=0;
     setDanger("0");
@@ -1696,8 +1849,9 @@ function heartLossFx(playerId, hearts){
   const r=card.getBoundingClientRect();
   const h=document.createElement("div"); h.className="heart-pop"; h.innerHTML="💔 <small>-1</small>";
   h.style.left=(r.left+r.width/2)+"px"; h.style.top=(r.top+18)+"px";
-  document.body.appendChild(h); setTimeout(()=>h.remove(),1100);
-  if(playerId===currentHolderId) showArenaLabel("-1 HEART","damage",1200);
+  document.body.appendChild(h); setTimeout(()=>h.remove(),1400);
+  // No "-1 HEART" banner: it landed in the same instant as BOOM! and wiped it
+  // off the board. The heart leaving the card says it where it happened.
 }
 function setFeedCount(){ const c=$("feedCount"), f=$("feed"); if(c&&f) c.textContent=String(f.children.length); }
 /* Top-center exclusion corridor: a permanent no-go strip directly above the
@@ -1837,6 +1991,7 @@ function arrowTargets(holderId){
 function updatePassArrow(holderId=currentHolderId){
   const svg=$("passArrowSvg"), arena=$("arena"), grad=document.getElementById("arrowGrad");
   if(!svg || !arena || !ROOM || !ROOM.running){ if(svg) svg.classList.remove("show"); return; }
+  if(HANDOFF && !isEveryoneTurn) return;   // it points once the bomb has landed
   const ids=arrowTargets(holderId);
   const cards=ids.map(id=>$("pc-"+id)).filter(Boolean);
   if(!cards.length){ svg.classList.remove("show"); return; }
@@ -1952,30 +2107,63 @@ function updatePassArrow(holderId=currentHolderId){
 }
 function animateBombPass(newHolderId,{isNewRound=false}={}){
   currentHolderId=newHolderId;
+  const moved=lastHolderId!==newHolderId;
+  if(moved) beginHandoff(newHolderId);
   requestAnimationFrame(()=>{
+    if(currentHolderId!==newHolderId) return;   // a newer turn already took over
     arrangeArena(ROOM);
-    // The bomb visibly flying card-to-card, the outgoing/incoming card pop,
-    // the bomb's own pass-pop, the arrow, and the catch/whoosh sound ALWAYS
-    // play — that's what makes a pass feel alive. Keep every bit of that for
-    // every single turn, routine or not.
-    if(window.FXE && lastHolderId && lastHolderId!==newHolderId) FXE.bombPass($("pc-"+lastHolderId), $("pc-"+newHolderId));
-    if(lastHolderId && lastHolderId!==newHolderId) pulseClass($("pc-"+lastHolderId),"pass-out",500);
-    pulseClass($("pc-"+newHolderId),"pass-in",760);
-    pulseClass($("bombWrap"),"pass-pop",650);
-    updatePassArrow(newHolderId);
-    // Only the big center-screen "YOUR TURN!"/"BOMB PASSED!" banner is gated —
-    // that's the one piece that made every routine pass feel like a fresh
-    // round. A genuinely new round (or the game's very first turn) still gets
-    // the full-size fanfare; a routine same-round pass relies on the card
-    // glow, the bomb's own motion, and the sound to carry the moment instead.
-    if(isNewRound) showArenaLabel(newHolderId===ME ? "YOUR TURN!" : "BOMB PASSED!", newHolderId===ME ? "your-turn" : "pass", 1450);
-    if(lastHolderId && lastHolderId!==newHolderId){
-      if(newHolderId===ME){ AudioFX.play("bomb_catch",{vol:.3}) || AudioFX.whoosh();
-        if(navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45); }
-      else { AudioFX.playV("bomb_pass",{vol:.24}) || AudioFX.whoosh(); }
-    }
+    // The bomb visibly flying, the outgoing/incoming card pop, the bomb's own
+    // pass-pop, the arrow, and the catch/whoosh sound ALWAYS play — that's
+    // what makes a pass feel alive. Keep every bit of that for every single
+    // turn, routine or not. They play in order, though: throw, flight, catch.
+    const mine=newHolderId===ME, thrower=lastHolderId && moved ? $("pc-"+lastHolderId) : null;
     lastHolderId=newHolderId;
+    const land=()=>{
+      landHandoff(newHolderId);
+      if(moved) pulseClass($("pc-"+newHolderId),"pass-in",500);
+      // Only the big center-screen "YOUR TURN!"/"BOMB PASSED!" banner is gated —
+      // that's the one piece that made every routine pass feel like a fresh
+      // round. A genuinely new round (or the game's very first turn) still gets
+      // the full-size fanfare; a routine same-round pass relies on the card
+      // glow, the bomb's own motion, and the sound to carry the moment instead.
+      if(isNewRound) showArenaLabel(mine ? "YOUR TURN!" : "BOMB PASSED!", mine ? "your-turn" : "pass", 1450);
+      if(moved && mine && navigator.vibrate && window.SHAKE_ON!==false) navigator.vibrate(45);
+    };
+    // After a boom, and on the first turn, there is no bomb in anybody's hands
+    // to throw: the fresh one is dealt from the middle.
+    const from=isNewRound || !thrower ? $("bombWrap") : thrower;
+    const flying=!!(moved && window.FXE && FXE.bombPass(from, $("pc-"+newHolderId), land));
+    if(from===thrower) pulseClass(thrower,"pass-out",380);
+    pulseClass($("bombWrap"),"pass-pop",440);
+    if(moved){
+      /* Heard as it is seen: air while the bomb is flying, hands when it
+         lands. A catch in your own hands is closer than one across the table. */
+      AudioFX.playV("bomb_pass",{vol:mine?.18:.24}) || AudioFX.whoosh();
+      AudioFX.play("bomb_catch",{vol:mine?.34:.2,when:flying ? FXE.passMs()/1000 : 0});
+    }
+    if(!flying) land();
   });
+}
+/* While the bomb is in the air the new holder is only `inbound`: the server has
+   already named them, but their card, and the arrow at it, wait for the catch.
+   Lighting them up on the throw gave the ending away and split the eye in two. */
+let HANDOFF=null;
+function beginHandoff(id){
+  if(HANDOFF===id) return;
+  document.querySelectorAll(".pcard.inbound").forEach(c=>c.classList.remove("inbound"));
+  HANDOFF=id;
+  $("pc-"+id)?.classList.add("inbound");
+  $("passArrowSvg")?.classList.remove("show");
+  clearTimeout(beginHandoff._h);
+  beginHandoff._h=setTimeout(()=>landHandoff(id),1200);   // never strand a holder in the dark
+}
+function landHandoff(id){
+  if(HANDOFF===id){
+    clearTimeout(beginHandoff._h); HANDOFF=null;
+    document.querySelectorAll(".pcard.inbound").forEach(c=>c.classList.remove("inbound"));
+    if(ROOM) paintArrowCosmetics(ROOM.players.find(p=>p.id===id));
+  }
+  updatePassArrow(id);
 }
 /* ---- somebody else's typing, shown at the right moment ----------------------
    The bubble over the bomb is a genuinely good thing to watch — right up until
@@ -2054,11 +2242,12 @@ function successPassFx(){
 }
 function explosionFx(playerId){
   setTimerFill(0);
-  const warn=$("warnText"); if(warn){ warn.textContent="BOOM!"; warn.style.display="block"; }
+  setWarn(null); $("chaosBanner")?.classList.remove("on");
+  $("bombWrap").classList.remove("panic","rattled");  // or the tremble picks up again after the bang
   if(window.FXE) FXE.explosion($("bombWrap"));
-  pulseClass($("bombWrap"),"explode-pop",720);
-  showArenaLabel("BOOM!","boom",1500);
-  if(playerId) pulseClass($("pc-"+playerId),"exploding",650);
+  pulseClass($("bombWrap"),"explode-pop",2300);
+  showArenaLabel("BOOM!","boom",760);   // gone as the reveal card arrives
+  if(playerId) pulseClass($("pc-"+playerId),"exploding",600);
 }
 window.addEventListener("resize",()=>{ arrangeArena(ROOM); requestAnimationFrame(()=>updatePassArrow(currentHolderId)); });
 // Orientation flips can settle layout after the resize event fires — recalc again once the new viewport is stable.
@@ -2076,7 +2265,7 @@ if(window.visualViewport) window.visualViewport.addEventListener("resize",()=>{ 
    updatePassArrow() only draws from live geometry and a redundant call here
    is cheap next to a stale arrow. */
 $("playerCards")?.addEventListener("transitionend",e=>{
-  if(e.propertyName!=="transform") return;
+  if(!["translate","scale","transform"].includes(e.propertyName)) return;   // seat, holder's size
   if(!e.target.classList || !e.target.classList.contains("pcard")) return;
   updatePassArrow();
 });
@@ -3026,15 +3215,10 @@ const SettingsSheet=(()=>{
     // style.css). It has been. It can stop now — for this room.
     $("openSettingsBtn")?.classList.remove("beckon");
     $("settingsCard").focus();
-    if(window.gsap && window.FXE && !FXE.reduced()){
-      gsap.fromTo($("settingsCard"),{opacity:0,y:24,scale:.97},
-        {opacity:1,y:0,scale:1,duration:.3,ease:"back.out(1.5)",clearProps:"transform,opacity"});
-      /* The rows deal themselves in behind the card. It costs 180ms nobody is
-         waiting on — the sheet is already readable — and it is the difference
-         between a dialog appearing and a panel being handed to you. */
-      gsap.fromTo("#settingsPanel .setting",{opacity:0,y:10},
-        {opacity:1,y:0,duration:.26,stagger:.028,delay:.06,ease:"power2.out",clearProps:"transform,opacity"});
-    }
+    /* The card itself comes and goes in motion-menus.css. The rows deal
+       themselves in behind it: the sheet is already readable, and it is the
+       difference between a dialog appearing and a panel being handed to you. */
+    if(window.FXE && FXE.arrive) FXE.arrive("#settingsPanel .setting",{y:10,delay:60,each:24});
   }
   function close(){
     const s=sheet(); if(!s||s.hidden) return;
@@ -3134,7 +3318,13 @@ socket.on("room_update", state=>{
   // game also ended while still on round 1 (a 2-player game can end on round 1) —
   // comparing round numbers alone would miss that. Force the "new round" fanfare
   // for that first turn by forgetting whatever round we last saw.
-  if(prev && !prev.running && state.running) lastKnownRound=null;
+  // The seats are dealt afresh too. The cards were first built behind the lobby,
+  // so their entrance (a prize people equip) had already played to nobody.
+  if(prev && !prev.running && state.running){ lastKnownRound=null; lastHolderId=null; $("playerCards").replaceChildren(); }
+  // The holder changes here, a moment before turn_start says so. Hold their
+  // card back now, or it lights for a frame before the bomb has even left.
+  if(prev && prev.running && state.running && lastHolderId && state.holder && state.holder!==lastHolderId
+     && !(state.settings && state.settings.turnStyle==="everyone")) beginHandoff(state.holder);
   ROOM=state; IS_HOST = state.hostId===ME; document.body.classList.toggle("streamer-mode",!!(state.settings&&state.settings.streamerMode));
   try{ updateDiscordStatus(state); }catch(e){}
   // Screen sync FIRST so a spectator (or anyone) joining a running game can't get
@@ -3452,7 +3642,9 @@ function showClipCard({type="wrong",name="Player",guess="",word="",roast="",msLe
   card.innerHTML = isClutch
     ? `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} passed with ${msLeft!=null?(msLeft/1000).toFixed(1):"<1"}s left</div><div class="clip-sub">${compact?"clutch save":"Screenshot-worthy save"}</div>`
     : `<div class="clip-kicker">${kicker}</div><div class="clip-title">${title}</div><div class="clip-player">${safeName} exploded</div><div class="clip-words"><div class="clip-word bad"><b>${type==="timeout"?"typed":"wrote"}</b><span>${safeGuess}</span></div><div class="clip-word good"><b>correct</b><span>${safeWord}</span></div></div>${meaningHtml}<div class="clip-roast">${safeRoast}</div><div class="clip-sub">-1 heart</div>`;
-  const duration = compact ? 2250 : (meaningHtml ? 4300 : 3500);
+  // Includes the .74s the reveal waits for the bang (motion-match.css). The
+  // compact one has to be gone before the next throw, 2.6s after the boom.
+  const duration = compact ? (isClutch ? 1720 : 2470) : (meaningHtml ? 4900 : 4100);
   clearTimeout(showClipCard._h); showClipCard._h=setTimeout(()=>{ card.className="clip-card"; card.innerHTML=""; },duration);
 }
 
@@ -3527,6 +3719,7 @@ function buildPlayerCard(p){
     // .pcbg-* helper as the profile view (see applyCardBackground). Falls
     // back to the card's normal look when nothing is equipped.
     `<div class="pc-bg" data-role="bg" aria-hidden="true"></div>`+
+    `<div class="pc-glow" aria-hidden="true"></div>`+   // the holder's light (motion-match.css)
     `<div class="avatar" data-role="avatar"></div>`+
     `<div class="nm" data-role="name"></div>`+
     // The BOT badge gets its OWN row, for the same reason the title does. It
@@ -3614,6 +3807,7 @@ function patchPlayerCard(card,p,holder){
 function renderPlayers(state){
   const holder=state.holder, container=$("playerCards");
   const seen=new Set();
+  let dealt=0;
   state.players.forEach(p=>{
     seen.add("pc-"+p.id);
     let card=document.getElementById("pc-"+p.id);
@@ -3626,7 +3820,11 @@ function renderPlayers(state){
     // An equipped ENTRANCE prize replaces that pop with its own arrival; this
     // is the only moment in a match it ever plays, which is the whole point of
     // an entrance.
-    if(isNewCard) playEntrance(card,p);
+    if(isNewCard){
+      card.style.setProperty("--deal",String(dealt++));   // dealt round the table, not all at once
+      pulseClass(card,"dealt",1100);
+      playEntrance(card,p);
+    }
   });
   // Anyone no longer in the roster (left, kicked, disconnected-and-dropped) —
   // remove only their card, leave every other node untouched.
@@ -3644,7 +3842,8 @@ function playEntrance(card,p){
   if(!anim || matchMedia("(prefers-reduced-motion: reduce)").matches) return pulseClass(card,"pass-in",760);
   pulseClass(card,"pz-enter-"+anim,1000);
 }
-function flashCard(id,cls="hit"){ const c=$("pc-"+id); if(c){ c.classList.remove(cls); void c.offsetWidth; c.classList.add(cls); } }
+// Taken off again when it is over: a leftover .hit outranked every later card animation.
+function flashCard(id,cls="hit"){ pulseClass($("pc-"+id),cls,700); }
 function updateHUD(state){
   const alive=state.players.filter(p=>p.alive).length;
   $("hudRound").textContent=state.round; $("hudTier").textContent=state.tier;
@@ -3780,7 +3979,7 @@ function applyTurnUpdate({playerId,name,wordLength,tier,round,chaos,turnTime,bos
   updateWordInPlace({name,boss,wordLength,tier});
   setTurnZoneActive(myTurn);
   $("answerInput").value=""; typingOpen=false; updateAnswerUI();
-  $("chaosBanner").style.display = chaos ? "block" : "none"; if(chaos) $("chaosBanner").textContent=chaos;
+  $("chaosBanner").classList.toggle("on",!!chaos); if(chaos) $("chaosBanner").textContent=chaos;
   const bb=$("bossBanner");
   bb.classList.remove("show"); void bb.offsetWidth;
   if(boss){ bb.classList.add("show"); AudioFX.play("boss_word",{vol:.4}); }
@@ -3905,7 +4104,7 @@ socket.on("es_round_start", ({round,tier,turnTime,chaos})=>{
   wordSlots=0; heldPreview=null; lastHintArgs={};
   esLockedIn=false; esAnswered=0; esOf=0; esChaosLabel=chaos?String(chaos):"";
   document.querySelectorAll(".pcard.locked-in").forEach(c=>c.classList.remove("locked-in"));
-  $("chaosBanner").style.display = chaos?"block":"none"; if(chaos)$("chaosBanner").textContent=chaos;
+  $("chaosBanner").classList.toggle("on",!!chaos); if(chaos)$("chaosBanner").textContent=chaos;
   isEveryoneTurn=true;
   renderAnswerEcho();
   updatePassArrow();
@@ -4346,15 +4545,16 @@ socket.on("fuse", ({frac,seconds,label,warn})=>{
     else if(stage===4) AudioFX.play("bomb_final",{vol:.3});
   }
   if(panic && (!socket._lastBeatAt || tNow-socket._lastBeatAt>520)){ AudioFX.heartbeat(); socket._lastBeatAt=tNow; }
-  if(panic){ $("warnText").textContent=warn || (myTurn ? "PASS IT!" : "FUSE LOW"); $("warnText").style.display="block"; }
-  else { $("warnText").style.display="none"; }
+  setWarn(panic ? warn || (myTurn ? "PASS IT!" : "FUSE LOW") : null);
 });
+let LAST_BOOM_AT=-1e9;
 socket.on("boom", ({playerId,fake,lethal}={})=>{
   if(fake){
     showArenaLabel("FAKE BOOM!","pass",1100);
-    pulseClass($("bombWrap"),"explode-pop",520);
+    pulseClass($("bombWrap"),"fake-pop",520);
     return;
   }
+  LAST_BOOM_AT=performance.now();
   turnTimerActive=false;
   TickEngine.stop();   // cut ticking so the explosion hits clean
   setTimerFill(0);
@@ -4372,13 +4572,13 @@ socket.on("boom", ({playerId,fake,lethal}={})=>{
     document.body.style.setProperty("--shake", lethal ? "17px" : "9px");
   }
   if(lethal){
-    showArenaLabel("💀 ELIMINATED!","damage",1600);
+    showArenaLabel("💀 ELIMINATED!","damage",760);
     AudioFX.play("bomb_final",{vol:.4,when:.05});
     if(navigator.vibrate && shakeOk) navigator.vibrate([90,50,140]);
   } else if(navigator.vibrate && shakeOk) navigator.vibrate(60);
   setTimeout(()=>{ document.body.classList.remove("shaking","hard"); document.body.style.setProperty("--shake","0px"); $("bombWrap").classList.remove("panic"); }, lethal?1150:720);
 });
-socket.on("rattle", ()=>{ const w=$("bombWrap"); w.style.animationDuration=".12s"; setTimeout(()=>w.style.animationDuration="",1200); });
+socket.on("rattle", ()=>pulseClass($("bombWrap"),"rattled",720));
 
 socket.on("turn_result", ({type,playerId,msLeft})=>{
   turnTimerActive=false;
@@ -4388,6 +4588,8 @@ socket.on("turn_result", ({type,playerId,msLeft})=>{
   if(type==="correct" && playerId===ME && !IS_SPECTATOR) tmSettleMyWord();
   else TM_RUN=null;
   paintTypeMeter();
+  setWarn(null);   // the danger is over either way; it used to nag until the next turn
+  $("bombWrap").classList.remove("panic");
   if(type==="correct"){
     successPassFx();
     const p=ROOM&&ROOM.players.find(pl=>pl.id===playerId);
@@ -4518,7 +4720,11 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
   // be in flight from the moment we were the last to leave — ignore it, exactly
   // like back_to_lobby does. No stale standings modal over another screen.
   if(!ROOM) return;
-  clearTurnVisuals({keepTimer:true});
+  // A match nearly always ends ON an explosion, in the same instant. Wiping the
+  // board then cut the last and biggest bang dead on its first frame. Its reveal
+  // card would only flash up as the screen changes, so that one does go.
+  if(performance.now()-LAST_BOOM_AT>800) clearTurnVisuals({keepTimer:true});
+  else { clearTypingBubble(); $("clipCard").className="clip-card"; }
   const rc=$("rewardsCard"); if(rc){ rc.style.display="none"; rc.innerHTML=""; }
   $("winnerName").textContent=winnerName;
   $("standings").innerHTML=standings.map((p,i)=>`
@@ -4572,7 +4778,7 @@ socket.on("game_over", ({winnerName,standings,matchDurationMs,roundsPlayed,lobby
   // synth" rule the chest ceremony follows) and is tiered by placement, so a
   // win and a 5th-place finish do not share a soundtrack.
   AudioFX.victoryFanfare(myPlace);
-  setTimeout(()=>showScreen("over"),800);
+  setTimeout(()=>{ document.body.classList.remove("shaking","hard"); showScreen("over"); },800);   // the blast stays on the board
   // Host controls the rematch; everyone else waits for the auto-return.
   $("againBtn").style.display = IS_HOST ? "" : "none";
   $("lobbyBtn").textContent = IS_HOST ? "⚙️ Back to lobby" : "⚙️ Back to lobby (just me)";
@@ -4935,8 +5141,13 @@ function applyHolderCosmetics(state, holderId){
   const bw=$("bombWrap"), svg=$("passArrowSvg");
   const mine=myBombSkin();
   if(bw){ BOMB_KEYS.forEach(k=>bw.classList.remove("bombskin-"+k)); if(mine) bw.classList.add("bombskin-"+mine); }
-  if(svg){ ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin); }
   applyFuseCosmetic(hp);
+  // Mid-pass the arrow is still fading out in the last holder's skin; landHandoff dresses it.
+  if(svg && !(HANDOFF && !isEveryoneTurn)) paintArrowCosmetics(hp);
+}
+function paintArrowCosmetics(hp){
+  const svg=$("passArrowSvg"); if(!svg) return;
+  ARROW_KEYS.forEach(k=>svg.classList.remove("arrowskin-"+k)); if(hp && ARROW_KEYS.includes(hp.arrowSkin)) svg.classList.add("arrowskin-"+hp.arrowSkin);
   applyTrailCosmetic(svg,hp);
 }
 /* A trail is the rarer, earned version of an arrow skin, so it wins when both
@@ -5201,12 +5412,13 @@ function onScreenShown(name){
        The gameplay screens are deliberately left out: the arena, the results
        and Word Rush all announce themselves through what is happening on them,
        and a nav jingle on top of a countdown is one cue too many. */
-    if(name==="leaderboard"){ AudioFX.play("ui_page_open",{vol:.11}); AudioFX.leaderboardOpen(); }
+    const back=name==="home";
+    if(name==="leaderboard"){ AudioFX.travel(back,.8); AudioFX.leaderboardOpen(); }
     else if(SCORED_ARRIVALS.has(name)){
-      AudioFX.play("ui_page_open",{vol:name==="settings"?.05:.10});
+      AudioFX.travel(back,name==="settings"?.6:.8);
       AudioFX.screenArrive(name);
     }
-    else AudioFX.play("ui_page_open",{vol:.22});
+    else AudioFX.travel(back,1.2);
   }
   window._screenSeen=true;
   if(name==="leaderboard") loadLeaderboard();
@@ -5219,7 +5431,7 @@ function onScreenShown(name){
      arriving to a blank one while the socket answers is the shape of bug the
      Rewards screen used to have. */
   if(name==="daily"){ socket.emit("daily_get"); socket.emit("gauntlet_get"); renderGauntlet(); }
-  if(name==="shop"){ renderShop(); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
+  if(name==="shop"){ renderShop({enter:true}); if(window.FXE && FXE.shopScroll) FXE.shopScroll(); }
   if(name==="profile") renderProfile();
   if(name==="words") loadWords();
   if(name==="about") renderPatchNotes();   // the update log lives at the bottom of About
@@ -5397,7 +5609,7 @@ if(matchMedia("(hover: hover) and (pointer: fine)").matches){
     // rank (AudioFX.leaderboardHover) and the flat blip would double it.
     if(e.target.closest("#lbList,#lbCardSheet")) return;
     const n=performance.now(); if(n-lastHover<90) return; lastHover=n;
-    AudioFX.play("ui_hover",{vol:.1});
+    AudioFX.play("ui_hover",{vol:.2});
   },true);
 }
 $("muteBtn").addEventListener("click",()=>Music.refresh());
@@ -5627,7 +5839,7 @@ function setShopTab(tab){
   // and doing it ahead of the render puts that cost in front of the one thing
   // the player is waiting to see.
   const tabIndex=Math.max(0, shopTabOrder.indexOf(tab));
-  const swap=()=>{ renderShop(); shopTabSwitching=false; AudioFX.ensure(); AudioFX.tabSwitch(tabIndex); };
+  const swap=()=>{ renderShop({enter:true}); shopTabSwitching=false; AudioFX.ensure(); AudioFX.tabSwitch(tabIndex); };
   if(window.FXE && FXE.gridExit) FXE.gridExit("#shopGrid > *").then(swap);
   else swap();
 }
@@ -5722,7 +5934,9 @@ function renderTrophy(place){
   // the reward, so it scales with the result like everything else here.
   const big = tier==="gold";
   gsap.fromTo(art,{y:-46,scale:.55,opacity:0,rotation:big?-14:-6},
-    {y:0,scale:1,opacity:1,rotation:0,duration:big?.85:.65,ease:"back.out(1.7)",delay:.12});
+    // Counted from game_over, 800ms before this screen is up. Any sooner and
+    // the cup lands behind the board and is just standing there on arrival.
+    {y:0,scale:1,opacity:1,rotation:0,duration:big?.85:.65,ease:"back.out(1.7)",delay:.92});
 }
 /* The winner's victory flourish: their glyphs falling across the trophy stage,
    tinted with the set's accent. `standing` is the row from the game_over
@@ -6387,7 +6601,57 @@ $("shopGrid")?.addEventListener("scroll",()=>{
   revealShelfInView();
 },{passive:true});
 
-function renderShop(){
+/* Two ways in. ARRIVING on a shelf (the screen opening, a tab change) builds it
+   and deals it. Everything else (a purchase, an equip, a filter, somebody
+   else's profile_update) is the same shelf with something changed on it: the
+   cards that did not change stay exactly where they are, the ones that moved
+   travel, and only a card you have not seen yet makes an entrance. */
+function renderShop({enter=false}={}){
+  const grid=$("shopGrid");
+  if(enter || !window.FXE || !FXE.glide || !grid || grid._shelf!==shopTab){
+    if(grid) grid._cards=null;
+    paintShop(); revealShopPage();
+  }else{
+    FXE.glide(()=>grid.querySelectorAll(SHELF_CARD), paintShop);
+    // Rebuilt rather than kept (the curated tabs): already seen, so no entrance.
+    if(!grid._cards) for(const el of shelfCardsInView(grid)) el.dataset.revealed="1";
+    revealShelfInView();
+  }
+  scheduleShopFit();
+}
+/* The catalog shelf, card by card: an unchanged card keeps its node, and with
+   it its art mid-loop, its tilt and the keyboard focus. */
+function paintItemCards(grid, items){
+  const had=grid._cards, now=new Map(), used=document.activeElement;
+  const refocus=used && grid.contains(used) ? used.closest(".shop-item")?.dataset.id : null;
+  const changed=[];
+  for(const it of items){
+    const html=itemCardHtml(it), old=had && had.get(it.id);
+    if(old && old.html===html && old.el.parentNode===grid){ now.set(it.id,old); continue; }
+    const t=document.createElement("template"); t.innerHTML=html;
+    const el=/** @type {HTMLElement} */(document.importNode(t.content.firstElementChild,true));
+    if(old){
+      if(old.el.dataset.revealed) el.dataset.revealed="1";
+      // Its own state changed (bought, equipped, taken off), not just the wallet.
+      if(["owned","equipped"].some(c=>old.el.classList.contains(c)!==el.classList.contains(c))) changed.push(el);
+    }
+    now.set(it.id,{html,el});
+  }
+  const els=[...now.values()].map(c=>c.el);
+  if(els.some((el,i)=>grid.children[i]!==el) || grid.children.length!==els.length){
+    const top=grid.scrollTop;
+    if(had){
+      const keep=new Set(els);
+      for(const el of [...grid.children]) if(!keep.has(el)) el.remove();
+      els.forEach((el,i)=>{ if(grid.children[i]!==el) grid.insertBefore(el, grid.children[i]||null); });
+    }else grid.replaceChildren(...els);
+    grid.scrollTop=top;
+  }
+  grid._cards=now;
+  changed.forEach(el=>FXE.settle && FXE.settle(el.querySelector(".si-action")));
+  if(refocus && !grid.contains(document.activeElement)) now.get(refocus)?.el.focus({preventScroll:true});
+}
+function paintShop(){
   renderShopBody();
   /* Synchronously, in the same task that wrote the markup: reading a layout
      value forces the browser to lay out on demand, so the page is decided
@@ -6396,8 +6660,6 @@ function renderShop(){
      it is idempotent, and catches anything that settles late (a web font, an
      image, the address bar sliding away on a phone). */
   fitShopPages();
-  revealShopPage();
-  scheduleShopFit();
 }
 /* The entrance stagger runs on the cards the player can actually SEE. On a
    shelf of 78 arrows that distinction is the whole thing: staggering all of
@@ -6431,8 +6693,9 @@ function revealShelfInView(){
 }
 function renderShopBody(){
   const grid=$("shopGrid"), empty=$("shopEmpty");
-  if(!CATALOG||!PROFILE){ renderShopSkeleton(); armShopLoadTimeout(); return; }
+  if(!CATALOG||!PROFILE){ grid._shelf=null; renderShopSkeleton(); armShopLoadTimeout(); return; }
   clearTimeout(shopLoadTimer);
+  grid._shelf=shopTab;
   updateFeaturedHead();
   const sc=$("shopCoins");
   const prevShopCoins=parseInt(String(sc.textContent).replace(/\D/g,""))||0;
@@ -6466,7 +6729,7 @@ function renderShopBody(){
   grid.className="shop-grid";
 
   const items = sortItems(catalogFor(shopTab).filter(passesFilters));
-  grid.innerHTML = items.map(itemCardHtml).join("");
+  paintItemCards(grid, items);
   if(!items.length && empty){
     // An empty state that only says "nothing here" is a dead end. Say WHY it
     // is empty and give the one action that fixes it.
@@ -6909,7 +7172,9 @@ function updateFilterCount(){
   el.textContent=String(n); el.hidden=n===0;
 }
 $("shopFilterBtn")?.addEventListener("click",()=>{
-  const p=$("shopFilters"); p.hidden=!p.hidden;
+  const p=$("shopFilters"), flip=()=>{ p.hidden=!p.hidden; };
+  if(window.FXE) FXE.glide(()=>[$("shopStage")],flip); else flip();
+  if(!p.hidden && window.FXE) FXE.arrive([p],{y:-8});
   $("shopFilterBtn").setAttribute("aria-expanded",p.hidden?"false":"true");
   AudioFX.play(p.hidden?"ui_dropdown_close":"ui_dropdown_open",{vol:.2,lp:4200});
   scheduleShopFit();   // the panel is chrome: opening it takes room off the goods
@@ -7006,9 +7271,6 @@ const Vault=(()=>{
       // "Open all 6" of one tier is a salvo too — six lids, one frame.
       if(n>1) openChestSalvo([[id,n]]); else openChests(id,1);
     }));
-    if(window.gsap && window.FXE && !FXE.reduced())
-      gsap.fromTo(list.querySelectorAll(".vs-row"),{opacity:0,y:14},
-        {opacity:1,y:0,duration:.32,ease:"back.out(1.4)",stagger:.05,clearProps:"opacity,transform"});
   }
   /* EVERYTHING, AT ONCE. This used to chain: open one tier, sit through its
      whole cinematic, press Open next, repeat — five tiers deep it was about a
@@ -7032,8 +7294,8 @@ const Vault=(()=>{
     document.body.classList.add("vault-open");
     AudioFX.play("ui_page_open",{vol:.26})||AudioFX.whoosh();
     $("vaultCard").focus();
-    if(window.gsap && window.FXE && !FXE.reduced())
-      gsap.fromTo($("vaultCard"),{opacity:0,y:26,scale:.96},{opacity:1,y:0,scale:1,duration:.34,ease:"back.out(1.5)",clearProps:"transform,opacity"});
+    // The card itself is CSS (motion-menus.css). Rows rise on opening only, not on every recount.
+    if(window.FXE) FXE.arrive("#vaultList .vs-row",{y:10,delay:60,each:30});
   }
   function close(){
     const s=sheet(); if(!s||s.hidden) return;
@@ -7244,15 +7506,27 @@ function railHtml(it){
 
 /* Cross-fade rather than a hard innerHTML cut (Framer Motion AnimatePresence,
    ported): out is faster than in, so the panel never feels like it stalled. */
-function swapRail(html){
+function swapRail(html,{opening=false}={}){
   const box=$("shopRailInner"); if(!box) return;
   const M=window.FXE && FXE.MOTION;
-  if(!window.gsap || !M || (window.FXE && FXE.reduced())){ box.innerHTML=html; wireRail(); return; }
-  gsap.killTweensOf(box);
+  clearTimeout(closeRail._t);
+  if(window.gsap) gsap.killTweensOf(box);
+  box.style.opacity=""; box.style.transform="";
+  /* Straight in when there is nothing to fade away from: the case is only now
+     opening, or it is the same thing with a new price or button on it. */
+  const same=box.firstElementChild && box.dataset.shows===RAIL_ID;
+  box.dataset.shows=RAIL_ID||"";
+  if(opening || same || !window.gsap || !M || (window.FXE && FXE.reduced())){
+    if(box._html===html && box.firstElementChild) return;
+    const act=same && box.querySelector(".sr-act")?.outerHTML;
+    box.innerHTML=box._html=html; wireRail();
+    if(same && window.FXE && FXE.settle){ const b=box.querySelector(".sr-act"); if(b && b.outerHTML!==act) FXE.settle(b); }
+    return;
+  }
   gsap.timeline()
-    .to(box,{opacity:0,y:6,duration:M.instant.d,ease:"power2.in"})
-    .add(()=>{ box.innerHTML=html; wireRail(); })
-    .fromTo(box,{opacity:0,y:-6},{opacity:1,y:0,duration:M.panel.d,ease:M.panel.e,clearProps:"transform"});
+    .to(box,{opacity:0,duration:.09,ease:"power1.in"})
+    .add(()=>{ box.innerHTML=box._html=html; wireRail(); })
+    .fromTo(box,{opacity:0,y:6},{opacity:1,y:0,duration:.26,ease:M.panel.e,clearProps:"transform,opacity"});
 }
 
 function selectForPreview(id){
@@ -7272,10 +7546,12 @@ function selectForPreview(id){
     // the case grows out of the thing you picked rather than appearing from
     // the middle of the screen with no connection to the gesture.
     CASE_ORIGIN=CASE_ORIGIN || (card && card.getBoundingClientRect());
+    // Filled first: a case that opens empty is a 40px bar that jumps to full
+    // height a few frames into its own entrance.
+    swapRail(railHtml(it),{opening:true});
     openCase();
-  }
+  }else swapRail(railHtml(it));
   markCaseSiblings();
-  swapRail(railHtml(it));
   AudioFX.play("ui_click_hi",{vol:.12});
   // The living backdrop takes on the item's atmosphere and HOLDS it for as
   // long as the item is selected (see fx.js) — the ultra-exclusive one is its
@@ -7296,8 +7572,10 @@ let CASE_RETURN=null;                // what to hand focus back to on close
 function openCase(){
   const rail=railEl(), shell=$("shopCaseShell"); if(!rail||!shell) return;
   CASE_RETURN=document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  rail.classList.add("open");
-  const b=shell.getBoundingClientRect();
+  // offset sizes, not the rect: the shell is already part-way through its
+  // opening scale (motion-menus.css) by the time anything could measure it.
+  const w=shell.offsetWidth, h=shell.offsetHeight;
+  const b={width:w, height:h, left:(innerWidth-w)/2, top:(innerHeight-h)/2};
   const o=CASE_ORIGIN;
   if(o && b.width && b.height){
     const clamp=(v)=>Math.max(-25,Math.min(125,v));
@@ -7308,12 +7586,7 @@ function openCase(){
     shell.style.setProperty("--sc-oy","50%");
   }
   CASE_ORIGIN=null;
-  const M=window.FXE && FXE.MOTION;
-  if(window.gsap && M && !(window.FXE && FXE.reduced())){
-    gsap.killTweensOf(shell);
-    gsap.fromTo(shell,{scale:.82,opacity:0,y:12},
-      {scale:1,opacity:1,y:0,duration:.44,ease:"expo.out",clearProps:"transform,opacity"});
-  }
+  rail.classList.add("open");
   // Focus moves into the case so Escape, Tab and the arrow keys all land here
   // rather than on whatever card happened to be focused behind it.
   requestAnimationFrame(()=>{ try{ shell.focus({preventScroll:true}); }catch(e){} });
@@ -7396,7 +7669,14 @@ function closeRail(){
     if(window.gsap) gsap.killTweensOf(box);
     box.style.opacity=""; box.style.transform="";
     clearTimeout(closeRail._t);
-    closeRail._t=setTimeout(()=>{ if(!RAIL_ID) box.innerHTML=""; },240);
+    const empty=()=>{
+      if(RAIL_ID) return;
+      // On a slow frame the fade starts late; wait for it rather than for a clock.
+      const shell=$("shopCaseShell");
+      if(shell && shell.getAnimations && shell.getAnimations().length) closeRail._t=setTimeout(empty,80);
+      else box.innerHTML="";
+    };
+    closeRail._t=setTimeout(empty,260);
   }
   // Back where they were: the card they opened is still under the pointer and
   // still lit, so closing is a step back rather than a place to get lost.
@@ -7463,6 +7743,8 @@ function wireItemCards(sel=".shop-item", root=$("shopGrid")){
   if(!root) return;
   root.querySelectorAll(sel).forEach(card=>{
     const it=findShopItem(card.dataset.id); if(!it) return;
+    if(card._wired) return;      // unchanged cards survive a re-render, listeners and all
+    card._wired=true;
     const buy=card.querySelector("[data-buy]"), eqb=card.querySelector("[data-equip]"), emEq=card.querySelector("[data-emote-eq]");
     if(buy) buy.addEventListener("click",e=>{ e.stopPropagation(); tryBuy(it,card); });
     if(eqb) eqb.addEventListener("click",e=>{ e.stopPropagation(); doEquipItem(it); });
@@ -7476,7 +7758,7 @@ function wireItemCards(sel=".shop-item", root=$("shopGrid")){
       const now=Date.now();
       if(renderShop._hoverAt && now-renderShop._hoverAt<90) return;
       renderShop._hoverAt=now;
-      AudioFX.play("ui_hover",{vol:.07});
+      AudioFX.play("ui_hover",{vol:.15});
     });
   });
 }
@@ -7736,7 +8018,7 @@ function wireChestCards(){
         if(now-(wireChestCards._ultraAt||0)>1100){ wireChestCards._ultraAt=now; AudioFX.chestHover("ultra"); }
         return;
       }
-      AudioFX.play("ui_hover",{vol:.07});
+      AudioFX.play("ui_hover",{vol:.15});
     });
     if(id==="ultra"){
       card.addEventListener("mouseleave",()=>holdUltraAtmosphere(false));
@@ -7984,7 +8266,9 @@ function itemFlavor(it,rar){
 }
 function closeItemDetail(){
   $("itemDetail").hidden=true;
-  $("itemDetailCard").innerHTML="";
+  // Emptied once it has faded: a card that blanks first collapses in view.
+  clearTimeout(closeItemDetail._t);
+  closeItemDetail._t=setTimeout(()=>{ if($("itemDetail").hidden) $("itemDetailCard").innerHTML=""; },260);
   if(detailPrevFocus && detailPrevFocus.focus) detailPrevFocus.focus();
   detailPrevFocus=null;
 }
@@ -10358,7 +10642,12 @@ function lbSkeletonHtml(n=6){
     Array.from({length:n},(_,i)=>`<div class="lb-skel-row" style="--i:${i}"></div>`).join("")+"</div>";
 }
 function loadLeaderboard(){
-  $("lbList").innerHTML=lbSkeletonHtml();
+  /* The server usually answers in a few frames, so the rows on screen dim and
+     wait; the skeleton is only for an answer that is really late. */
+  const list=$("lbList"), skeleton=()=>{ list.classList.remove("is-stale"); list.innerHTML=lbSkeletonHtml(); };
+  clearTimeout(loadLeaderboard._t);
+  if(list.querySelector("[data-rank]")){ list.classList.add("is-stale"); loadLeaderboard._t=setTimeout(skeleton,220); }
+  else skeleton();
   $("lbMeta").textContent="Reading the ledger…";
   $("lbJumpBtn").hidden=true;
   socket.emit(lbTab==="daily" ? "daily_leaderboard_get" : "leaderboard_get");
@@ -10397,6 +10686,7 @@ function paintLbMeta(){
    surfaces can never drift apart. */
 function renderLeaderboardBoard(){
   const v=lbView(), rows=LB_BOARD.rows||[], you=LB_BOARD.you, list=$("lbList");
+  clearTimeout(loadLeaderboard._t); list.classList.remove("is-stale");
   paintLbMeta();
   wireLeaderboard();
   if(!rows.length){
@@ -10593,7 +10883,8 @@ function closeSpellerCard(silent){
   if(LB_CARD_RANK==null) return;
   LB_CARD_RANK=null;
   $("lbCardSheet").hidden=true;
-  $("lbCardBody").innerHTML="";
+  clearTimeout(closeSpellerCard._t);   // same as the item drawer: fade, then empty
+  closeSpellerCard._t=setTimeout(()=>{ if($("lbCardSheet").hidden) $("lbCardBody").innerHTML=""; },260);
   document.body.classList.remove("lbc-open");
   if(!silent) AudioFX.leaderboardCardClose();
   if(lbCardPrevFocus && lbCardPrevFocus.focus) lbCardPrevFocus.focus();
@@ -11549,9 +11840,11 @@ socket.on("rewards", r=>{
         ${r.multi?`<div class="rewards-total lp"><small>${["🥇","🥈","🥉"][r.place-1]||"#"+r.place} place</small><b id="rwLp">0</b></div>`:`<div class="rewards-total lp"><small>Practice game</small><b id="rwLp">0</b></div>`}
       </div>`;
     rc.style.display="";
+    $("rwOpenChest")?.addEventListener("click",()=>openChests(r.chest,1));
+    setTimeout(()=>{   // the card has settled: now the money
+    if(!rc.isConnected || !$("rwCoins")) return;
     animateCount($("rwCoins"),0,r.coins,1000,"+"," 🪙");
     animateCount($("rwLp"),0,r.lp||0,1000,"+"," ⭐","lp");
-    $("rwOpenChest")?.addEventListener("click",()=>openChests(r.chest,1));
     if(r.chest==="ultra"){
       // Beating the Chad Bot is the rarest thing in the game — it gets its own moment.
       AudioFX.play("rare_unlock",{vol:.5,when:.3});
@@ -11560,7 +11853,8 @@ socket.on("rewards", r=>{
     if(r.isWin) burstFX(12,["🏆","⭐","🪙","🎉"], rc);
     if(isNewBest) burstFX(16,["🌟","🔥","✨"], rc);
     if(newlyUnlocked.length) setTimeout(()=>queueUnlockCelebrations(newlyUnlocked),1800);
-  }, 1000);
+    }, 600);
+  }, 740);   // in place before the results screen opens at 800, or it shoves the standings down
 });
 
 /* ---- reactions: quick responses + animated emotes ----
@@ -12473,11 +12767,16 @@ const Drops = (() => {
   }
   /* Only the visible panel is built; the rest are emptied so a hidden tab
      cannot hold stale DOM, duplicate ids, or focusable buttons. */
+  let dealt = false;
   function paint(name, fn) {
     const p = el("rwpanel-" + name);
     if (!p) return;
     if (name !== tab) { p.hidden = true; p.innerHTML = ""; return; }
     p.hidden = false;
+    // The cards deal in once, when the data first lands. A refresh or a tab
+    // change must not deal them again.
+    p.classList.toggle("is-same", dealt);
+    if (data) dealt = true;
     p.innerHTML = fn();
   }
   function wireReady() {
@@ -12501,6 +12800,8 @@ const Drops = (() => {
 
   /* ---- tabs ---- */
   function show(name) {
+    const order = [].map.call(document.querySelectorAll(".rw-tab"), b => b.dataset.tab);
+    const step = Math.sign(order.indexOf(name) - order.indexOf(tab));
     tab = name;
     document.querySelectorAll(".rw-tab").forEach(b => {
       const on = b.dataset.tab === name;
@@ -12509,6 +12810,8 @@ const Drops = (() => {
       b.tabIndex = on ? 0 : -1;                 // roving tabindex: one stop for the whole strip
     });
     render();
+    // The new panel comes from the side its tab is on.
+    if (step && window.FXE) FXE.arrive("#rwpanel-" + name, { x: 18 * step, y: 0 });
   }
   document.querySelectorAll(".rw-tab").forEach(b => {
     b.addEventListener("click", () => show(b.dataset.tab));
@@ -12654,7 +12957,7 @@ const Drops = (() => {
     if (!t || t.hidden) return;
     revealTimers.forEach(clearTimeout); revealTimers = [];
     t.classList.remove("show");
-    setTimeout(() => { t.hidden = true; }, 240);
+    t.hidden = true;             // CSS keeps it drawn through its fade
   }
 
   function updateDot() {

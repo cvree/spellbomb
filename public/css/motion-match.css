@@ -1,0 +1,150 @@
+/* Motion for the live match. One thing moves at a time and hands over to the
+   next: the bomb leaves, flies, lands, and only then does the new holder light
+   up. Curves and lengths come from motion.css. */
+
+/* ---- player cards ---- */
+/* The seat is `translate`, the holder's size is `scale`, and `transform` is left
+   free for accents. Sharing one property, an accent wiped out the slide it
+   interrupted and the card snapped when either of them ended. */
+.arena-players .pcard{
+  --pz-rest-x:0px;--pz-rest-y:0px;   /* entrance prizes play around the seat now */
+  translate:calc(-50% + var(--px,0px)) calc(-50% + var(--py,0px));
+  scale:var(--pcard-scale,1);
+  transform:none;
+  transition:translate .45s var(--mo-out),scale .34s var(--mo-out),opacity .28s var(--mo-out),border-color .2s linear;
+}
+/* The holder's glow is its own layer, so lighting a card up is an opacity fade
+   rather than a repainted shadow. */
+.arena-players .pcard .pc-glow{
+  position:absolute;inset:0;z-index:-2;border-radius:inherit;pointer-events:none;opacity:0;
+  box-shadow:0 0 0 7px rgba(255,183,3,.18),0 0 32px rgba(255,183,3,.66);
+  transition:opacity .2s var(--mo-out);
+}
+.arena-players .pcard.current{box-shadow:0 8px 18px rgba(0,0,0,.20)}
+.arena-players .pcard.current .pc-glow{opacity:1;transition-duration:.28s}
+/* The bomb is still in the air: theirs by the rules, not yet on screen. */
+.arena-players .pcard.current.inbound{--pcard-scale:.98;border-color:rgba(180,130,255,.26)}
+.arena-players .pcard.current.inbound .pc-glow{opacity:0;transition-duration:.12s}
+
+.arena-players .pcard.pass-in{animation:mmCatch .44s linear}
+.arena-players .pcard.pass-out{animation:mmThrow .34s linear}
+.arena-players .pcard.exploding{animation:mmHurt .56s linear}
+.arena-players .pcard.hit{animation:mmHurt .56s linear,mmHitFlash .56s ease-out}
+.arena-players .pcard.dealt{transition-delay:calc(var(--deal,0) * 55ms)}
+.arena-players .pcard.dealt.pass-in{animation:mmDeal .36s var(--mo-out) calc(var(--deal,0) * 55ms) backwards}
+@keyframes mmCatch{0%,100%{transform:scale(1);animation-timing-function:ease-out}20%{transform:scale(1.05,.93);animation-timing-function:ease-in-out}55%{transform:scale(.99,1.03);animation-timing-function:ease-in-out}}
+@keyframes mmThrow{0%,100%{transform:translateY(0);animation-timing-function:ease-in-out}28%{transform:translateY(5px);animation-timing-function:ease-out}60%{transform:translateY(-4px);animation-timing-function:ease-in-out}}
+@keyframes mmHurt{0%,100%{transform:translateX(0)}12%{transform:translateX(-9px) rotate(-3deg)}30%{transform:translateX(7px) rotate(2.2deg)}50%{transform:translateX(-4px) rotate(-1.2deg)}72%{transform:translateX(2px) rotate(.5deg)}}
+@keyframes mmHitFlash{0%{background-color:#6b1836}}
+@keyframes mmDeal{0%{transform:scale(.5);opacity:0}}
+
+/* Out of the match: take the hit first, then dim. */
+.arena-players .pcard.dead{--pcard-scale:.92;transition-delay:.55s;transition-duration:.5s}
+.heart-pop:not(.gain){animation-delay:.24s;animation-fill-mode:both}
+
+/* ---- the pass ---- */
+/* Scaled from the bomb outwards, so the arrow is fired rather than switched on. */
+.pass-arrow-svg{transform:scale(.8);transform-origin:50% 50%;transition:opacity .12s linear,transform 0s linear .12s}
+.pass-arrow-svg.show{transform:none;transition:opacity .16s linear,transform .34s var(--mo-out)}
+.fly-bomb{will-change:transform}
+
+/* ---- the bomb ---- */
+.bomb-wrap.pass-pop{animation:mmBombThrow .42s linear}
+.bomb-wrap.success-pop{animation:mmBombYes .5s linear}
+@keyframes mmBombThrow{0%,100%{transform:none;animation-timing-function:ease-in-out}22%{transform:scale(1.03,.95);animation-timing-function:ease-out}55%{transform:translateY(-6px) scale(.99,1.03);animation-timing-function:ease-in-out}}
+@keyframes mmBombYes{0%,100%{transform:scale(1);animation-timing-function:ease-out}36%{transform:scale(1.1);animation-timing-function:ease-in-out}72%{transform:scale(.985);animation-timing-function:ease-in-out}}
+/* A tremble that starts and ends at rest, on its own property so a pop can play
+   over it. Its old version cut in and out at five degrees. */
+.bomb-wrap.panic{animation:mmPanic .36s ease-in-out infinite}
+@keyframes mmPanic{0%,50%,100%{rotate:0deg}25%{rotate:-2.4deg}75%{rotate:2.4deg}}
+.bomb-wrap.rattled{animation:mmRattle .7s ease-in-out}
+@keyframes mmRattle{0%,100%{rotate:0deg}14%{rotate:-7deg}30%{rotate:6deg}48%{rotate:-4deg}66%{rotate:2.5deg}84%{rotate:-1deg}}
+/* The bang itself peaks where it always did. After it the bomb is gone, and a
+   fresh one is set down just before the next turn is dealt. */
+.bomb-wrap.explode-pop{animation:mmBombBang 2.3s linear}
+@keyframes mmBombBang{
+  0%{transform:scale(1);opacity:1;animation-timing-function:cubic-bezier(.16,1,.3,1)}
+  5.5%{transform:scale(1.48);opacity:1;animation-timing-function:ease-out}
+  12%{transform:scale(1.7);opacity:0;animation-timing-function:step-end}
+  84%{transform:scale(.6);opacity:0;animation-timing-function:cubic-bezier(.34,1.4,.64,1)}
+  100%{transform:scale(1);opacity:1}
+}
+.bomb-wrap.fake-pop{animation:mmFake .5s linear}
+@keyframes mmFake{0%,100%{transform:scale(1);animation-timing-function:ease-out}25%{transform:scale(1.28);animation-timing-function:ease-in-out}65%{transform:scale(.96);animation-timing-function:ease-in-out}}
+
+/* The board takes the blow and settles; the word box and header hold still. It
+   used to shake the whole page at full strength and then stop dead. */
+body.scr-game.shaking,body.scr-game.shaking.hard{animation:none}
+body.scr-game.shaking #stage{animation:mmShake .6s linear}
+body.scr-game.shaking.hard #stage{animation:mmShake .85s linear}
+@keyframes mmShake{0%,100%{transform:none}
+  8%{transform:translate(var(--shake),calc(var(--shake)*-.8))}20%{transform:translate(calc(var(--shake)*-.8),calc(var(--shake)*.6))}
+  34%{transform:translate(calc(var(--shake)*.55),calc(var(--shake)*.45))}50%{transform:translate(calc(var(--shake)*-.36),calc(var(--shake)*-.28))}
+  68%{transform:translate(calc(var(--shake)*.2),calc(var(--shake)*.12))}84%{transform:translate(calc(var(--shake)*-.08),0)}}
+.boom-flash.go.mega{animation-name:mmFlashMega}
+@keyframes mmFlashMega{0%{opacity:0}6%{opacity:1;animation-timing-function:cubic-bezier(.3,0,.4,1)}100%{opacity:0}}
+
+/* ---- the fuse ---- */
+/* The server speaks every 150ms; a 45ms slide left the bar standing still for
+   two thirds of that. A refill is a new turn, so it gets its own, softer move. */
+.arena-timebar i{background-image:linear-gradient(90deg,transparent,rgba(255,255,255,.34));
+  transition:width .15s linear,background-color .35s linear !important}
+.fuse-ring-arc{transition:stroke-dashoffset .15s linear,stroke .35s linear}
+.refill .arena-timebar i{transition:width .34s var(--mo-out),background-color .2s linear !important}
+.refill .fuse-ring-arc{transition:stroke-dashoffset .34s var(--mo-out),stroke .2s linear}
+.warn-text{display:block;opacity:0;transform:translate(-50%,6px) scale(.94);transition:opacity .14s linear,transform .14s var(--mo-in)}
+.warn-text.on{opacity:1;transform:translate(-50%,0);transition:opacity .16s linear,transform .28s var(--mo-pop)}
+
+/* ---- somebody typing ---- */
+.typing-bubble,.typing-bubble.masked{--bub-y:-14px;opacity:0;visibility:hidden;
+  transform:translate(-50%,calc(var(--bub-y) + 6px)) scale(.96);
+  transition:opacity .13s linear,transform .13s var(--mo-in),visibility 0s linear .13s}
+.typing-bubble{display:block}
+.typing-bubble.show{animation:none;opacity:1;visibility:visible;transform:translate(-50%,var(--bub-y));
+  transition:opacity .14s linear,transform .24s var(--mo-out)}
+@media(min-width:721px){.warn-text.on + .typing-bubble.show{--bub-y:-42px}}   /* both live above the bomb */
+@media(max-width:720px){.typing-bubble,.typing-bubble.show,.typing-bubble.masked{--bub-y:7px}}
+
+/* ---- banners ---- */
+.arena-label.show{animation:mmLabelIn .36s var(--mo-out) both}
+.arena-label.out{animation:mmLabelOut .15s var(--mo-in) both}
+@keyframes mmLabelIn{0%{opacity:0;transform:translate(-50%,-50%) translateY(14px) scale(.86)}45%{opacity:1}100%{opacity:1;transform:translate(-50%,-50%)}}
+@keyframes mmLabelOut{0%{opacity:1;transform:translate(-50%,-50%)}100%{opacity:0;transform:translate(-50%,-50%) translateY(-10px) scale(.97)}}
+/* These take no room in the column: showing one used to push the whole board
+   down in the same instant the bomb was thrown across it. */
+#screen-game .chaos-banner{display:block;position:relative;z-index:24;box-sizing:border-box;height:34px;line-height:18px;
+  width:max-content;max-width:94%;margin:0 auto -34px;padding:8px 16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  opacity:0;visibility:hidden;transform:translateY(-10px) scale(.96);animation:none;pointer-events:none;
+  transition:opacity .14s linear,transform .14s var(--mo-in),visibility 0s linear .14s}
+#screen-game .chaos-banner.on{opacity:1;visibility:visible;transform:none;transition:opacity .18s linear,transform .32s var(--mo-out)}
+#screen-game .boss-banner{position:relative;z-index:25;box-sizing:border-box;height:60px;margin:0 auto -60px;pointer-events:none}
+/* Said once, then out of the way: the hint line keeps saying "boss word". */
+#screen-game .boss-banner.show{animation:mmBoss 2.8s linear both}
+@keyframes mmBoss{0%{opacity:0;transform:translateY(-14px) scale(.9);animation-timing-function:cubic-bezier(.22,1,.36,1)}
+  14%,90%{opacity:1;transform:none;animation-timing-function:cubic-bezier(.5,0,.75,0)}100%{opacity:0;transform:translateY(-10px) scale(.97)}}
+body.kb-open #screen-game .boss-banner,body.kb-open #screen-game .chaos-banner{display:none}
+
+/* ---- the reveal ---- */
+/* Dealt after the bang and gone before the next throw, instead of covering the
+   explosion on its first frame. */
+.clip-card.show:not(.clutch){animation-delay:.74s;animation-fill-mode:both}
+.clip-card.compact.show{animation:mmClip 1.7s linear .74s both}
+/* A pass is under way: a clutch save is announced above it, not over it. */
+.clip-card.compact.clutch{top:13%;padding:10px 16px;width:max-content}
+.clip-card.compact.clutch.show{animation:mmClip 1.7s linear both}
+.clip-card.compact.clutch .clip-title{font-size:1.1rem}
+.clip-card.compact.clutch .clip-sub{display:none}
+@keyframes mmClip{0%{opacity:0;transform:translate(-50%,-50%) translateY(14px) scale(.94);animation-timing-function:cubic-bezier(.22,1,.36,1)}
+  17%,91%{opacity:1;transform:translate(-50%,-50%);animation-timing-function:cubic-bezier(.5,0,.75,0)}
+  100%{opacity:0;transform:translate(-50%,-50%) translateY(-10px) scale(.97)}}
+
+/* ---- your side of it ---- */
+.turn-zone{transition:border-color .2s linear}
+.answer-row input{transition:border-color .16s linear,opacity .16s linear}
+.rewards-total b{font-variant-numeric:tabular-nums}
+
+@media(prefers-reduced-motion:reduce){
+  .arena-players .pcard,.arena-players .pcard.dead,.heart-pop,.clip-card.show{transition-delay:0s !important;animation-delay:0s !important}
+  .bomb-wrap.explode-pop,.bomb-wrap.panic,.bomb-wrap.rattled{animation:none}
+  .arena-label.out{animation:none;opacity:0}
+}

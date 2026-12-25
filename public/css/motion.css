@@ -1,0 +1,20 @@
+/* Motion: one set of curves and lengths for the whole game, and the pieces
+   that carry you from one state to the next. Exits are shorter than entrances,
+   and everything here moves on transform and opacity only. */
+:root{
+  --mo-out:cubic-bezier(.22,1,.36,1);     /* arrives fast, settles slowly */
+  --mo-in:cubic-bezier(.5,0,.75,0);       /* leaves */
+  --mo-soft:cubic-bezier(.65,0,.35,1);    /* from one place to another */
+  --mo-pop:cubic-bezier(.34,1.4,.64,1);   /* lands with a little give */
+  --mo-fast:.16s; --mo-base:.28s; --mo-slow:.5s;
+}
+
+/* The screen you just left, held where you were reading it while it lets go
+   (see handoff() in fx.js). Opacity only: a transform here would re-anchor any
+   position:fixed child it has. */
+.screen.leaving{
+  display:block;position:fixed !important;top:var(--left-at,0);left:0;right:0;width:100%;z-index:1;   /* some screens set their own position by id */
+  pointer-events:none;animation:screenLeave .13s ease-out both;
+}
+@keyframes screenLeave{to{opacity:0}}
+@media(prefers-reduced-motion:reduce){.screen.leaving{display:none}}

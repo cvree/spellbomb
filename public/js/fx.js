@@ -473,7 +473,31 @@ window.FXE = (() => {
     document.documentElement.style.setProperty("--scr-accent", accentNow);
   }
 
-  function screenChange(name) {
+  /* ---- the handoff ----
+     The old screen used to vanish in one frame and the new one fade up from
+     nothing: a hard cut to black with a nice ending. Now the old screen stays
+     where the eye left it, lets go over a few frames, and the new one
+     arrives as it clears, so the two are never both readable. It is display only: `.active` has moved on, clicks
+     go to the new screen, and nothing waits for this. */
+  const HANDOFF_MS = 130;
+  let leaver = null, leaverTimer = 0;
+  function letGo() {
+    clearTimeout(leaverTimer);
+    if (leaver) { leaver.classList.remove("leaving"); leaver.style.removeProperty("--left-at"); leaver.inert = false; }
+    leaver = null;
+  }
+  function handoff(from, to, leftAt) {
+    letGo();
+    if (!from || from === to || REDUCED) return;
+    leaver = from;
+    from.style.setProperty("--left-at", -(leftAt || 0) + "px");
+    from.inert = true;
+    from.classList.add("leaving");
+    leaverTimer = setTimeout(letGo, HANDOFF_MS + 20);
+  }
+
+  function screenChange(name, from, leftAt) {
+    handoff(from, document.getElementById("screen-" + name), leftAt);
     if (name !== "shop") scrollTriggerOff();
     if (window.SBCalm) SBCalm.wake();   // a match can pull a resting player onto the board
     // Every screen with weather of its own gets it; the rest fall to `page`.
@@ -500,43 +524,64 @@ window.FXE = (() => {
       // runTheShow in word-rush.js). A 16px slide on the whole section on top
       // of that is a second entrance moving the same pixels the first one is
       // trying to hold still.
-      G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out", clearProps: "opacity" });
+      G.fromTo(sec, { opacity: 0 }, { opacity: 1, duration: 0.32, delay: 0.1, ease: "power2.out", clearProps: "opacity" });
       return;
     }
-    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .lb-bar, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .invite-band, :scope > .lobby-pulse, :scope > .share-box, :scope > .start-bar, :scope > .updates-block");
+    const kids = sec.querySelectorAll(":scope > .page-head, :scope > .card, :scope > .shop-tabs, :scope > .hscroll-wrap, :scope > .shop-note, :scope > .lb-bar, :scope > .shop-topbar, :scope > .shop-stage, :scope > .home-wrap > *, :scope > .over-wrap > *, :scope > .lobby-head, :scope > .invite-band, :scope > .lobby-pulse, :scope > .share-box, :scope > .start-bar, :scope > .updates-block");
     const targets = kids.length ? kids : [sec];
     G.killTweensOf(targets);
     G.fromTo(targets,
-      { opacity: 0, y: 16 },
-      { opacity: 1, y: 0, duration: 0.42, ease: "power3.out", stagger: 0.045, overwrite: "auto", clearProps: "opacity,transform" });
+      { opacity: 0, y: name === "home" ? -12 : 18 },      // home is back, everything else is onward
+      // The stagger is a total, not a per-item step: a page of twelve blocks
+      // must settle as quickly as a page of three.
+      { opacity: 1, y: 0, duration: 0.46, delay: 0.1, ease: "expo.out", stagger: { amount: Math.min(0.2, targets.length * 0.04) }, overwrite: "auto", clearProps: "opacity,transform" });
     if (name === "over") setTimeout(() => { confetti(); standingsReveal(); }, 60);
     // rush-over runs its own beat-by-beat show (see public/js/word-rush.js) —
     // it fires its own confetti at the winner reveal, not on arrival.
   }
 
   /* ---------------- flying bomb pass (GSAP arc between player cards) ---------------- */
-  function bombPass(fromEl, toEl) {
-    if (!G || REDUCED || !fromEl || !toEl || fromEl === toEl) return;
+  const PASS_MS = 460;                       // touch-down, which is also when the catch is heard
+  const passMs = () => (G && !REDUCED ? PASS_MS : 0);
+  /* onLand runs on the touch-down frame. Returns true when a bomb is actually
+     in the air, so the caller knows whether to wait for it. A pass thrown while
+     another is flying replaces it. */
+  let flight = null;
+  function bombPass(fromEl, toEl, onLand) {
+    if (!G || REDUCED || !fromEl || !toEl || fromEl === toEl) return false;
     const fr = fromEl.getBoundingClientRect(), tr = toEl.getBoundingClientRect();
+    if (!fr.width || !tr.width) return false;
+    if (flight) { flight.tl.kill(); flight.b.remove(); flight = null; }
     const x0 = fr.left + fr.width / 2, y0 = fr.top + fr.height / 2;
-    const x1 = tr.left + tr.width / 2, y1 = tr.top + tr.height / 2;
+    let x1 = tr.left + tr.width / 2, y1 = tr.top + tr.height / 2;
     const b = document.createElement("div");
     b.className = "fly-bomb"; b.textContent = "💣";
     b.style.left = "0px"; b.style.top = "0px";
     sparkLayer().appendChild(b);
-    // quadratic bezier with the control point lifted above the midpoint = a lob
-    const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - Math.max(60, Math.hypot(x1 - x0, y1 - y0) * 0.3);
-    const p = { t: 0 };
-    G.timeline({ onComplete: () => { sparkBurst(x1, y1, 6, "#ffd166"); b.remove(); } })
+    // Gathered in the hand, thrown, caught. The gather is part of PASS_MS.
+    const wind = 0.08, p = { t: 0 };
+    G.set(b, { x: x0, y: y0, scale: 0.4, opacity: 0 });
+    const tl = G.timeline({ onComplete: () => { b.remove(); if (flight && flight.b === b) flight = null; } });
+    flight = { tl, b };
+    tl.to(b, { scale: 1, opacity: 1, y: y0 + 6, duration: wind, ease: "power2.out" })
       .to(p, {
-        t: 1, duration: 0.5, ease: "power1.inOut",
+        t: 1, duration: PASS_MS / 1000 - wind, ease: "sine.inOut",
         onUpdate: () => {
+          // A seat can still be sliding when the bomb is thrown at it: aim live.
+          const r = toEl.getBoundingClientRect();
+          if (r.width) { x1 = r.left + r.width / 2; y1 = r.top + r.height / 2; }
+          // quadratic bezier with the control point lifted above the midpoint = a lob
+          const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - Math.max(60, Math.hypot(x1 - x0, y1 - y0) * 0.3);
           const k = p.t, ik = 1 - k;
           const x = ik * ik * x0 + 2 * ik * k * mx + k * k * x1;
-          const y = ik * ik * y0 + 2 * ik * k * my + k * k * y1;
-          G.set(b, { x, y, rotation: k * 340, scale: 1 + Math.sin(k * Math.PI) * 0.5 });
+          const y = ik * ik * (y0 + 6) + 2 * ik * k * my + k * k * y1;
+          G.set(b, { x, y, rotation: k * 360, scale: 1 + Math.sin(k * Math.PI) * 0.45 });
         }
-      });
+      })
+      .call(() => { sparkBurst(x1, y1, 6, "#ffd166"); if (onLand) onLand(); })
+      .to(b, { scaleX: 1.35, scaleY: 0.7, duration: 0.06, ease: "power2.out" })
+      .to(b, { scaleX: 0.7, scaleY: 0.7, opacity: 0, duration: 0.13, ease: "power1.in" });
+    return true;
   }
 
   /* ---------------- explosion: shockwave ring + ember shower ---------------- */
@@ -793,12 +838,13 @@ window.FXE = (() => {
   function standingsReveal() {
     if (!G || REDUCED) return;
     const rows = document.querySelectorAll("#standings .row");
-    if (rows.length) G.fromTo(rows, { opacity: 0, x: -26 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out", stagger: 0.09, clearProps: "opacity,transform" });
+    // After the trophy and the winner's name, and the same way up they came.
+    if (rows.length) G.fromTo(rows, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out", delay: 0.38, stagger: 0.07, clearProps: "opacity,transform" });
   }
 
   /* stagger-pop for freshly rendered grids (shop cards, lobby list, leaderboard)
-     The clip-path wipe rides along with the y/scale so cards resolve rather
-     than simply appearing; clip-path composites, so this stays within L4. */
+     Transform and opacity only: the clip-path wipe that used to ride along cut
+     every card's glow off until the last frame, where it popped back on. */
   /* `sel` is a selector, or the elements themselves — the shop pages its grid
      and has to reveal the page rather than everything the selector would find
      (see revealShopPage in game.js). */
@@ -813,11 +859,56 @@ window.FXE = (() => {
       for (const el of els) if (!G.isTweening(el)) el.style.transition = "";
     }));
     G.fromTo(els,
-      { opacity: 0, y, scale: 0.97, clipPath: "inset(0 0 12% 0 round 16px)", transition: "none" },
-      { opacity: 1, y: 0, scale: 1, clipPath: "inset(0 0 0% 0 round 16px)",
-        duration: MOTION.arrive.d, ease: MOTION.arrive.e,
-        stagger: { each: MOTION.stagger, from: "start" },
-        clearProps: "opacity,transform,clipPath", onComplete: restore });
+      { opacity: 0, y, scale: 0.97, transition: "none" },
+      { opacity: 1, y: 0, scale: 1,
+        duration: MOTION.arrive.d, ease: "power3.out",
+        // A total, not a gap per card: a full shelf used to take a second to deal.
+        stagger: { amount: Math.min(0.24, els.length * MOTION.stagger), from: "start" },
+        clearProps: "opacity,transform", onComplete: restore });
+  }
+
+  /* ---- small changes, in place ----
+     Web Animations on the individual `translate` / `scale` properties, so they
+     never fight a hover, a tilt or a GSAP tween over `transform`, and leave no
+     inline style behind when they end or are interrupted. */
+  const canAnimate = () => !reducedMotionNow() && !!Element.prototype.animate;
+  const EASE_OUT = "cubic-bezier(.22,1,.36,1)";
+
+  /* Whatever `mutate` does to the layout, the things that moved travel to
+     their new places instead of jumping there. `find` runs before and after. */
+  function glide(find, mutate, ms = 320) {
+    if (!canAnimate()) return mutate();
+    const was = new Map();
+    for (const el of find()) {
+      const r = el.getBoundingClientRect();
+      if (r.width) was.set(el, r);
+      if (el._glide) el._glide.cancel();
+    }
+    const out = mutate();
+    for (const el of find()) {
+      const a = was.get(el), b = a && el.getBoundingClientRect();
+      if (!b || !b.width) continue;
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (Math.abs(dx) + Math.abs(dy) < 1) continue;
+      if ((a.top > innerHeight && b.top > innerHeight) || (a.bottom < 0 && b.bottom < 0)) continue;
+      el._glide = el.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0px 0px" }], { duration: ms, easing: EASE_OUT });
+    }
+    return out;
+  }
+  /* New content in a frame that stayed where it was. */
+  function arrive(sel, { x = 0, y = 8, ms = 260, delay = 0, each = 0 } = {}) {
+    if (!canAnimate()) return;
+    const els = typeof sel === "string" ? document.querySelectorAll(sel) : sel;
+    let i = 0;
+    for (const el of els) {
+      el.animate([{ opacity: 0, translate: `${x}px ${y}px` }, { opacity: 1, translate: "0px 0px" }],
+        { duration: ms, delay: delay + Math.min(240, each * i++), easing: EASE_OUT, fill: "backwards" });
+    }
+  }
+  /* The one control whose state just changed: a small landing, nothing else. */
+  function settle(el) {
+    if (!el || !canAnimate()) return;
+    el.animate([{ scale: 0.9 }, { scale: 1 }], { duration: 320, easing: "cubic-bezier(.34,1.4,.64,1)" });
   }
 
   /* The missing half of gridReveal: content used to be replaced by a hard
@@ -936,6 +1027,7 @@ window.FXE = (() => {
     screenChange: on(screenChange),
     mood: on(mood),
     bombPass: on(bombPass),
+    passMs,
     explosion: on(explosion),
     correct: on(correct),
     danger: on(danger),
@@ -948,6 +1040,7 @@ window.FXE = (() => {
     pulse: on(pulse),
     confetti: on(confetti),
     gridReveal: on(gridReveal),
+    glide, arrive: on(arrive), settle: on(settle),
     gridExit: (sel) => { try { return gridExit(sel); } catch (e) { return Promise.resolve(); } },
     flipTabs: on(flipTabs),
     shopScroll: on(shopScroll),
